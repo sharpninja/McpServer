@@ -1,0 +1,116 @@
+# 2026-11-24, TR-MCP-FEDERATION-013 and TEST-MCP-234.
+# Shared supervisor and controller identity and process containment observations.
+
+function Initialize-DoltContainment {
+    if (-not ('DoltTestNativeContainment' -as [type])) {
+        Add-Type -Path (Join-Path $PSScriptRoot 'DoltTestNativeContainment.cs') -CompilerOptions '/nullable:enable'
+    }
+}
+
+function Get-DoltLinuxStat {
+    param([int]$Identifier)
+
+    try {
+        $raw = [IO.File]::ReadAllText("/proc/$Identifier/stat")
+        $fields = $raw.Substring($raw.LastIndexOf(') ') + 2) -split ' '
+        [pscustomobject]@{state=$fields[0];parent=[int]$fields[1];group=[int]$fields[2];session=[int]$fields[3];birth=[long]$fields[19]}
+    } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return }
+}
+
+function Get-DoltProcessOwner {
+    param([int]$Identifier)
+
+    if ($IsWindows) {
+        if ($Identifier -eq $PID) {
+            return [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        }
+        $row = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$Identifier" -ErrorAction Stop
+        if (-not $row) { return }
+        $owner = Invoke-CimMethod -InputObject $row -MethodName GetOwnerSid -ErrorAction Stop
+        if ($owner.ReturnValue -eq 0) { return $owner.Sid }
+    } else {
+        try {
+            $raw = [IO.File]::ReadAllText("/proc/$Identifier/status")
+            $identity = [regex]::Match($raw, '(?m)^Uid:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$')
+            if ($identity.Success) {
+                return (@($identity.Groups[1].Value,$identity.Groups[2].Value,$identity.Groups[3].Value,$identity.Groups[4].Value) -join ':')
+            }
+        } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return }
+    }
+}
+
+function Get-DoltProcessBirth {
+    param([Diagnostics.Process]$Instance)
+    if ($IsWindows) { return $Instance.StartTime.ToUniversalTime().Ticks }
+    $stat = Get-DoltLinuxStat -Identifier $Instance.Id
+    if ($stat) { return $stat.birth }
+}
+
+function Get-DoltJobName {
+    param([string]$RunId)
+    return "Local\QBrainDoltTest-$RunId"
+}
+
+function Get-DoltGroupMember {
+    param([int]$GroupId)
+
+    foreach ($folder in [IO.Directory]::EnumerateDirectories('/proc')) {
+        $identifier = 0
+        if (-not [int]::TryParse([IO.Path]::GetFileName($folder), [ref]$identifier) -or $identifier -eq $GroupId) { continue }
+        $stat = Get-DoltLinuxStat -Identifier $identifier
+        if ($stat -and ($stat.session -eq $GroupId -or $stat.parent -eq $GroupId) -and $stat.state -notin @('Z','X')) {
+            [pscustomobject]@{id=$identifier;birth=$stat.birth}
+        }
+    }
+}
+
+function Stop-DoltLinuxGroup {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([int]$GroupId, [string]$Owner)
+
+    if (-not $PSCmdlet.ShouldProcess([string]$GroupId, 'terminate and verify the exact Dolt fixture session members')) { return }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $members = @(Get-DoltGroupMember -GroupId $GroupId)
+        if ($members.Count -eq 0) { return }
+        $signal = if ($clock.Elapsed.TotalMilliseconds -lt 500) { 15 } else { 9 }
+        foreach ($member in $members) {
+            $descriptor = [DoltTestNativeContainment]::OpenPid($member.id, 0)
+            if ($descriptor -lt 0) { continue }
+            $handle = [Microsoft.Win32.SafeHandles.SafeFileHandle]::new([IntPtr]$descriptor,$true)
+            try {
+                $live = Get-DoltLinuxStat -Identifier $member.id
+                if ($live -and $live.birth -eq $member.birth -and ($live.session -eq $GroupId -or $live.parent -eq $GroupId) -and (Get-DoltProcessOwner -Identifier $member.id) -ceq $Owner) {
+                    [void][DoltTestNativeContainment]::SignalPid($handle,$signal,[IntPtr]::Zero,0)
+                }
+            } finally { $handle.Dispose() }
+        }
+        Start-Sleep -Milliseconds 50
+    } while ($clock.Elapsed.TotalSeconds -lt 6)
+    throw "Owned Dolt process session $GroupId did not drain within its deadline."
+}
+
+function Get-DoltServerArgument {
+    param([string]$Root, [int]$LocalPort)
+
+    @('--out-and-err',(Join-Path $Root 'server.log'),'sql-server','--host','127.0.0.1','--port',"$LocalPort",
+        '--data-dir',(Join-Path $Root 'data'))
+    if ($IsLinux) { @('--socket','dolt.sock') }
+}
+
+function Save-DoltRunState {
+    param([string]$Path, [System.Collections.IDictionary]$Value)
+
+    $draft = $Path + '.next'
+    [IO.File]::WriteAllText($draft, ($Value | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+    [IO.File]::Move($draft,$Path,$true)
+}
+
+function Read-DoltRunState {
+    param([string]$Path)
+
+    $stream = [IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    $reader = [IO.StreamReader]::new($stream)
+    try { return $reader.ReadToEnd() | ConvertFrom-Json -AsHashtable }
+    finally { $reader.Dispose() }
+}

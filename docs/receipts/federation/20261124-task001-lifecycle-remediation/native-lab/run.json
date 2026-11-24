@@ -1,0 +1,57 @@
+{
+  "host": "LAB-OMARCHY",
+  "localTime": "2026-11-24T13:52:25",
+  "runId": "t001-hv-native-20261124T135024",
+  "pinnedIntegration": "552e282240d99b90dd767c87e881a635148c572f",
+  "mockCommit": "92ca83d0c4c0ba95a4bb9cba68ff57c3545e0b84",
+  "observedNativeWorktrees": [
+    "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T135041",
+    "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T135042"
+  ],
+  "nativeEvidence": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/dolt-native-binding-7d0c19aa051e42459e7a64bd74850972",
+  "command": "./build.ps1 TestGroups --test-groups Build.Tests:DoltTestInstanceContractTests NukeBuild.IntegrationTests:DoltTestInstanceNativeBindingTests --test-run-id t001-hv-native-20261124T135024",
+  "exitCode": 0,
+  "focusedContract": {
+    "skipped": 0,
+    "passed": 39,
+    "failed": 0
+  },
+  "nativeBinding": {
+    "skipped": 0,
+    "passed": 1,
+    "failed": 0
+  },
+  "archiveSha256": "BFADC7C38C3883309770691445BF963BE84C99EA4274F782B398BE21E837C85C",
+  "sessionId": "Codex-20261124T192626Z-plugin-session",
+  "requestId": "req-20261124T192627Z-task001-lifecycle-remediation",
+  "sources": {
+    "build/Build.DoltTestInstances.cs": "AC3D7F0369CBA2127B0C3085D4975A5D679002EC6E1296982FD2977616D1EB97",
+    "tools/powershell/federation/DoltTestNativeContainment.cs": "90222D1E5FDC6B14F0855F974218FD8CAFDD9EDFC98C0F989419D46B85DA577A",
+    "tools/powershell/federation/DoltTestInstanceProcess.ps1": "2FA287A18D0867982F5327CEA846022321AD7CF4CD9FDAEED519531941C59EA0",
+    "tools/powershell/federation/Invoke-DoltTestInstanceWorker.ps1": "7E8323ED8E185625636CBFF25BFD04FFA01343A77FEE528B72F6776AA58AEB94",
+    "tools/powershell/federation/Invoke-DoltTestInstance.ps1": "BCAB1D775EFF45F0A038E8BBFC583323801D7A431905D45AE3A2716BAC0B6E29",
+    "tests/NukeBuild.IntegrationTests/DoltTestInstanceNativeBindingTests.cs": "FC9B2A8FD9F08073F3D26B762BA01E9BE137765AD3BF20F4615A629BD92EF1D7",
+    "tests/NukeBuild.IntegrationTests/Fixtures/Measure-DoltTestInstance.ps1": "002CD50B7D84C89A764CEC0917A0D38BEA5BD18F929FFD7183F308C82C30CBC9"
+  },
+  "receipts": {
+    "native-observations.json": "97E64A3E1CB44935D6753E77E1B9CEE2E568CF1DD6DDB227F3C2F12B1B7B3938",
+    "lab-testgroups.log": "4551CEE20B87D3560FFF96DDE4742746C8C740824D690530064D34DF893FE392",
+    "lab-build-contract.trx": "F1F9703907F01E6E05FC59A49187D0FAE8419F04928619D3880F9798AD739633",
+    "lab-native-binding.trx": "9E6F673BA485FD1A5B193A6EDB268DFF1A4B05DE6D060D96561CE0FF4E8373ED",
+    "start-a.stdout.log": "4C583D91F7C3E3EFF7F307529779F44DA65C32E12AAB409CF180C4C84F5D427A",
+    "start-b.stdout.log": "99D1B70A450AC42C020F152B4216B4E912101826A2A249C9D427B94620A56E8D",
+    "stop-a-port.stdout.log": "E4299AF77946806B965EEEF8080F3B389B07D3CF2A484B27A3070FF09237606F",
+    "stop-b-pid.stdout.log": "0ECA3F2D6D181DA41F689FAE6D89BEE6DF34E2B374D02402FDA3896E36A0D5E5",
+    "reject-foreign.stdout.log": "2FBBDC7D34B5AFA9BC17C385C634B3B7856EA2A624FBBAA2909F525B6481763D",
+    "reject-reused-port.stdout.log": "FB4C9A4C23131C14C2F69E0EEA57E841D548D44A9A6379BE428933D989AABE4E",
+    "failure-result-write.stderr.log": "DC444E024D11F534FF78C27CFA291A1C20D0BF1CC5F53CABE02287E56417B807"
+  },
+  "pending": [
+    "Native Windows remediation on PAYTON-LEGION2",
+    "Native forced OS PID-reuse scenario",
+    "Original public target with real bind loss, early server exit, and SQL wait deadline",
+    "Abrupt caller death after durable Ready before the final stdout write",
+    "Full applicable phase suite and independent hostile validation",
+    "Historical all-nine ready/prompt chronology from before this remediation"
+  ]
+}

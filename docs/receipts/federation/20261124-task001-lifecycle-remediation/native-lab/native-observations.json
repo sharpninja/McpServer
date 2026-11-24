@@ -1,0 +1,175 @@
+{
+  "host": "LAB-OMARCHY",
+  "time": "2026-11-24T13:52:25",
+  "roots": [
+    "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T135041",
+    "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T135042"
+  ],
+  "starts": [
+    {
+      "exitCode": 0,
+      "port": 45305,
+      "processId": 2908019,
+      "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T135041/TestResults/dolt-test-instances/0b7ddf22d74a4cc583a432453fa471a9",
+      "address": "127.0.0.1",
+      "listenerOwners": [
+        2908019
+      ],
+      "sqlResult": 1,
+      "usedElevation": false,
+      "createdService": false,
+      "resultCount": 1,
+      "actualOwner": "1000:1000:1000:1000",
+      "expectedOwner": "1000:1000:1000:1000",
+      "result": "{\"port\":45305,\"processId\":2908019}"
+    },
+    {
+      "exitCode": 0,
+      "port": 36477,
+      "processId": 2907995,
+      "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T135042/TestResults/dolt-test-instances/0ccc803022cb41df83eb77e1b2b6b529",
+      "address": "127.0.0.1",
+      "listenerOwners": [
+        2907995
+      ],
+      "sqlResult": 1,
+      "usedElevation": false,
+      "createdService": false,
+      "resultCount": 1,
+      "actualOwner": "1000:1000:1000:1000",
+      "expectedOwner": "1000:1000:1000:1000",
+      "result": "{\"port\":36477,\"processId\":2907995}"
+    }
+  ],
+  "stops": [
+    {
+      "exitCode": 0,
+      "selectedProcessId": 2908019,
+      "ownedBefore": [
+        2907902,
+        2908019
+      ],
+      "exitedProcessIds": [
+        2907902,
+        2908019
+      ],
+      "aliveOwnedAfter": [],
+      "selectedListenerGone": true,
+      "siblingSqlResult": 1,
+      "retainedData": true,
+      "retainedLogs": true
+    },
+    {
+      "exitCode": 0,
+      "selectedProcessId": 2907995,
+      "ownedBefore": [
+        2907887,
+        2907995
+      ],
+      "exitedProcessIds": [
+        2907887,
+        2907995
+      ],
+      "aliveOwnedAfter": [],
+      "selectedListenerGone": true,
+      "siblingSqlResult": 1,
+      "retainedData": true,
+      "retainedLogs": true
+    }
+  ],
+  "rejects": [
+    {
+      "exitCode": 255,
+      "reason": "foreign-worktree",
+      "resultCount": 0,
+      "protectedBefore": [
+        2907887,
+        2907995
+      ],
+      "exitedProtectedIds": [],
+      "siblingStillReady": true
+    },
+    {
+      "exitCode": 255,
+      "reason": "port-recycled",
+      "resultCount": 0,
+      "protectedBefore": [
+        2906141,
+        2907887,
+        2907995
+      ],
+      "exitedProtectedIds": [],
+      "siblingStillReady": true
+    }
+  ],
+  "failed": {
+    "exitCode": 1,
+    "reason": "result-write",
+    "attempts": 1,
+    "readyRecordPublished": false,
+    "activeOwnedProcesses": [],
+    "retainedLogs": true,
+    "siblingSqlResult": 1,
+    "retainedData": true,
+    "terminalFailed": true,
+    "resultCount": 0,
+    "elapsed": "00:00:05.1515581",
+    "foreignProcessAlive": true
+  },
+  "parallelCommands": [
+    {
+      "exit": 0,
+      "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T135041",
+      "name": "start-a",
+      "elapsed": {
+        "Ticks": 232800127,
+        "Days": 0,
+        "Hours": 0,
+        "Milliseconds": 280,
+        "Microseconds": 12,
+        "Nanoseconds": 700,
+        "Minutes": 0,
+        "Seconds": 23,
+        "TotalDays": 0.0002694445914351852,
+        "TotalHours": 0.006466670194444445,
+        "TotalMilliseconds": 23280.0127,
+        "TotalMicroseconds": 23280012.7,
+        "TotalNanoseconds": 23280012700.0,
+        "TotalMinutes": 0.38800021166666665,
+        "TotalSeconds": 23.2800127
+      },
+      "count": 1,
+      "line": "{\"port\":45305,\"processId\":2908019}",
+      "started": "2026-11-24T13:51:14.0580440-06:00",
+      "ended": "2026-11-24T13:51:37.3452306-06:00",
+      "invocationPid": 2906171
+    },
+    {
+      "exit": 0,
+      "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T135042",
+      "name": "start-b",
+      "elapsed": {
+        "Ticks": 232843580,
+        "Days": 0,
+        "Hours": 0,
+        "Milliseconds": 284,
+        "Microseconds": 358,
+        "Nanoseconds": 0,
+        "Minutes": 0,
+        "Seconds": 23,
+        "TotalDays": 0.00026949488425925924,
+        "TotalHours": 0.006467877222222222,
+        "TotalMilliseconds": 23284.358,
+        "TotalMicroseconds": 23284358.0,
+        "TotalNanoseconds": 23284358000.0,
+        "TotalMinutes": 0.38807263333333336,
+        "TotalSeconds": 23.284358
+      },
+      "count": 1,
+      "line": "{\"port\":36477,\"processId\":2907995}",
+      "started": "2026-11-24T13:51:14.0655247-06:00",
+      "ended": "2026-11-24T13:51:37.3510029-06:00",
+      "invocationPid": 2906193
+    }
+  ]
+}

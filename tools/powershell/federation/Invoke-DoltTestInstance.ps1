@@ -1,11 +1,13 @@
 #Requires -Version 7.4
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [Parameter(Mandatory)][ValidateSet('Start','Stop')][string]$Operation,
+    [Parameter(Mandatory)][ValidateSet('Start','Stop','Confirm','Abandon')][string]$Operation,
     [Parameter(Mandatory)][string]$RepositoryRoot,
     [int]$Port,
     [int]$ProcessId,
-    [string]$ResultPath
+    [string]$ResultPath,
+    [string]$InvocationId,
+    [int]$CallerProcessId
 )
 
 <#
@@ -21,6 +23,7 @@ Server data and logs stay in the run directory. The script never invokes SCM or 
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'DoltTestInstanceProcess.ps1')
 
 function Enter-DoltRegistry {
     param([string]$Path)
@@ -28,7 +31,7 @@ function Enter-DoltRegistry {
     do {
         try { return [IO.File]::Open($Path, 'OpenOrCreate', 'ReadWrite', 'None') }
         catch [IO.IOException] {
-            if ($clock.Elapsed.TotalSeconds -ge 90) { throw }
+            if ($clock.Elapsed.TotalSeconds -ge 20) { throw }
             Start-Sleep -Milliseconds 100
         }
     } while ($true)
@@ -51,11 +54,11 @@ function Read-DoltReceipt {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
         if ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked Dolt test ownership record: $path" }
         $record = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable
-        if ($record.schema -ne 1 -or $record.runId -cne $folder.Name -or $record.root -cne $folder.FullName -or
-                $record.state -notin @('Starting','Failed','Ready','Stopped','Stale') -or
+        if ($record.schema -notin @(1,2) -or $record.runId -cne $folder.Name -or $record.root -cne $folder.FullName -or
+                $record.state -notin @('Starting','Prepared','Failed','Ready','Stopped','Stale') -or
                 $record.port -isnot [long] -or $record.port -lt 1024 -or $record.port -gt 65535 -or
                 $record.processId -isnot [long] -or $record.processId -lt 0 -or $record.processId -gt [int]::MaxValue -or
-                $record.published -isnot [bool] -or ($record.published -and $record.processId -eq 0)) {
+                $record.published -isnot [bool] -or ($record.schema -eq 2 -and $record.invocation -cnotmatch '^[0-9a-f]{32}$') -or ($record.published -and $record.processId -eq 0)) {
             throw "Invalid Dolt test ownership record: $path"
         }
         $record
@@ -81,7 +84,7 @@ function Get-DoltBinary {
     $archive = Join-Path $runtime $archiveName
     if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
         $download = Join-Path $runtime ($archiveName + '.download')
-        Invoke-WebRequest -Uri "https://github.com/dolthub/dolt/releases/download/v2.7.4/$archiveName" -OutFile $download -TimeoutSec 60
+        Invoke-WebRequest -Uri "https://github.com/dolthub/dolt/releases/download/v2.7.4/$archiveName" -OutFile $download -TimeoutSec 45
         if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $archiveHash) { throw 'Dolt test archive download checksum mismatch.' }
         [IO.File]::Move($download, $archive)
     }
@@ -105,14 +108,6 @@ function Get-DoltBinary {
     }
     if ((Get-Item -LiteralPath $binaryPath).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The Dolt test executable is a link.' }
     return @{ path=$binaryPath; sha256=$binaryHash }
-}
-
-function Get-DoltServerArgument {
-    param([string]$Root, [int]$LocalPort)
-    $data = Join-Path $Root 'data'
-    $log = Join-Path $Root 'server.log'
-    @('--out-and-err', $log, 'sql-server','--host','127.0.0.1','--port',"$LocalPort",'--data-dir',$data)
-    if ($IsLinux) { @('--socket', 'dolt.sock') }
 }
 
 function Get-DoltListener {
@@ -145,17 +140,10 @@ function Test-DoltListener {
     return $listeners.Count -eq 1
 }
 
-function Get-DoltBirth {
-    param([Diagnostics.Process]$Instance)
-    if ($IsWindows) { return $Instance.StartTime.ToUniversalTime().Ticks }
-    # On Linux, /proc stat starttime is a boot-relative tick count, independent of wall-clock changes.
-    $fields = (([IO.File]::ReadAllText("/proc/$($Instance.Id)/stat") -replace '^.*\)\s+', '') -split '\s+')
-    return [long]$fields[19]
-}
-
 function Test-DoltProcess {
     param([System.Collections.IDictionary]$Record, [Diagnostics.Process]$Instance)
-    if ($Instance.HasExited -or (Get-DoltBirth -Instance $Instance) -ne $Record.birth) { return $false }
+    if ($Instance.HasExited -or (Get-DoltProcessBirth -Instance $Instance) -ne $Record.birth) { return $false }
+    if ((Get-DoltProcessOwner -Identifier $Instance.Id) -cne (Get-DoltProcessOwner -Identifier $PID)) { return $false }
 
     $expected = @(Get-DoltServerArgument -Root $Record.root -LocalPort $Record.port)
     if ($IsWindows) {
@@ -197,187 +185,368 @@ function Invoke-DoltReadiness {
             if (-not $client.WaitForExit(5000)) { throw 'Dolt SQL probe cleanup did not finish.' }
             throw 'Dolt SQL readiness exceeded five seconds.'
         }
+        if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout,$stderr),2000)) {
+            throw 'Dolt SQL output-deadline: probe output did not close within two seconds.'
+        }
         if ($client.ExitCode -ne 0) { throw "Dolt SQL readiness exited $($client.ExitCode): $($stderr.GetAwaiter().GetResult())" }
         if ($stdout.GetAwaiter().GetResult().Trim() -cnotmatch '^ready\r?\n1$') { throw 'Dolt SQL readiness returned an unexpected result.' }
     } finally { $client.Dispose() }
 }
 
-function Initialize-DoltPidHandle {
-    if (-not $IsLinux -or ('DoltTestPidHandle' -as [type])) { return }
-    Add-Type -TypeDefinition @'
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
-
-/// <summary>2026-11-24, TR-MCP-FEDERATION-013. Signals the Linux process identity held open by a pidfd.</summary>
-public static class DoltTestPidHandle
-{
-    /// <summary>Opens a stable handle for the process currently at pid.</summary>
-    [DllImport("libc", EntryPoint="pidfd_open", SetLastError=true)]
-    public static extern int Open(int pid, uint flags);
-
-    /// <summary>Sends a signal to the exact process referenced by an open handle.</summary>
-    [DllImport("libc", EntryPoint="pidfd_send_signal", SetLastError=true)]
-    public static extern int Signal(SafeFileHandle handle, int signal, nint info, uint flags);
-}
-'@
-}
-
-function Open-DoltPidHandle {
-    param([Diagnostics.Process]$Instance)
-    if ($IsWindows) {
-        # Force the managed Process to retain its native handle before any validation.
-        return $Instance.SafeHandle
-    }
-    $descriptor = [DoltTestPidHandle]::Open($Instance.Id, 0)
-    if ($descriptor -lt 0) { throw "Could not open a stable handle for Dolt test PID $($Instance.Id)." }
-    return [Microsoft.Win32.SafeHandles.SafeFileHandle]::new([IntPtr]$descriptor, $true)
-}
-
-function Stop-DoltOwnedProcess {
+function Stop-DoltLegacyProcess {
     [CmdletBinding(SupportsShouldProcess)]
-    param([Diagnostics.Process]$Instance, [Runtime.InteropServices.SafeHandle]$Handle)
-    if (-not $PSCmdlet.ShouldProcess([string]$Instance.Id, 'stop the exact owned Dolt test process')) { return }
-    if ($Instance.HasExited) { return }
-    if ($IsWindows) { $Instance.Kill() }
-    elseif ([DoltTestPidHandle]::Signal($Handle, 15, 0, 0) -ne 0 -and -not $Instance.HasExited) { throw "Could not signal owned Dolt PID $($Instance.Id)." }
-    if (-not $Instance.WaitForExit(5000)) {
-        if ($IsLinux -and [DoltTestPidHandle]::Signal($Handle, 9, 0, 0) -ne 0 -and -not $Instance.HasExited) {
-            throw "Could not force-stop owned Dolt PID $($Instance.Id)."
+    param([System.Collections.IDictionary]$Record,[Diagnostics.Process]$Instance)
+
+    if (-not $PSCmdlet.ShouldProcess($Record.root,'stop a verified pre-supervisor Dolt fixture')) { return }
+    if ($IsWindows) {
+        $handle = $Instance.SafeHandle
+        if (-not $handle.IsInvalid -and (Test-DoltProcess -Record $Record -Instance $Instance)) {
+            $Instance.Kill($true)
+            return
         }
-        if (-not $Instance.WaitForExit(5000)) { throw "Owned Dolt PID $($Instance.Id) remained alive." }
+    } else {
+        $descriptor = [DoltTestNativeContainment]::OpenPid($Instance.Id,0)
+        if ($descriptor -ge 0) {
+            $handle = [Microsoft.Win32.SafeHandles.SafeFileHandle]::new([IntPtr]$descriptor,$true)
+            try {
+                if ((Test-DoltProcess -Record $Record -Instance $Instance) -and
+                        [DoltTestNativeContainment]::SignalPid($handle,15,[IntPtr]::Zero,0) -eq 0) { return }
+            } finally { $handle.Dispose() }
+        }
     }
+    throw 'Cannot verify an exact handle for this previous-format Dolt fixture.'
+}
+
+function Test-DoltCaller {
+    param([System.Collections.IDictionary]$Record)
+
+    $caller = Get-Process -Id $Record.callerId -ErrorAction Ignore
+    if (-not $caller) { return $false }
+    try {
+        return -not $caller.HasExited -and (Get-DoltProcessBirth -Instance $caller) -eq $Record.callerBirth -and
+            (Get-DoltProcessOwner -Identifier $caller.Id) -ceq $Record.owner
+    } finally { $caller.Dispose() }
+}
+
+function Get-DoltWorkerRecord {
+    param([string]$Root)
+
+    $path = Join-Path $Root 'worker.json'
+    if ([IO.File]::Exists($path)) { return Read-DoltRunState -Path $path }
+}
+
+function Test-DoltWorker {
+    param([System.Collections.IDictionary]$Record,[System.Collections.IDictionary]$Authority,[Diagnostics.Process]$Worker)
+
+    if (-not $Authority -or $Worker.HasExited -or $Authority.id -ne $Worker.Id -or $Authority.owner -cne $Record.owner -or
+        (Get-DoltProcessBirth -Instance $Worker) -ne $Authority.birth -or
+        (Get-DoltProcessOwner -Identifier $Worker.Id) -cne $Record.owner) { return $false }
+
+    $script = Join-Path $PSScriptRoot 'Invoke-DoltTestInstanceWorker.ps1'
+    if ($IsWindows) {
+        $observed = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$($Worker.Id)"
+        return $observed -and $observed.ExecutablePath -ieq (Get-Process -Id $PID).Path -and
+            $observed.CommandLine.Contains($script,[StringComparison]::OrdinalIgnoreCase) -and
+            $observed.CommandLine.EndsWith(' -RunRoot "' + $Record.root + '"',[StringComparison]::Ordinal)
+    }
+
+    $stat = Get-DoltLinuxStat -Identifier $Worker.Id
+    if (-not $stat -or $stat.group -ne $Worker.Id -or $stat.session -ne $Worker.Id -or $stat.birth -ne $Authority.birth) { return $false }
+    $arguments = [IO.File]::ReadAllText("/proc/$($Worker.Id)/cmdline").TrimEnd([char]0) -split '\x00'
+    return $arguments.Count -ge 3 -and $arguments[-1] -ceq $Record.root -and $arguments[-2] -ceq '-RunRoot' -and $arguments -ccontains $script
+}
+
+function Assert-DoltPinnedImage {
+    param([System.Collections.IDictionary]$Record,[string]$Registry)
+
+    $runtime = (Join-Path $Registry 'runtime') + [IO.Path]::DirectorySeparatorChar
+    if (-not $Record.binary.StartsWith($runtime,[StringComparison]::Ordinal) -or
+            ((Get-Item -LiteralPath $Record.binary).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-FileHash -LiteralPath $Record.binary -Algorithm SHA256).Hash -cne $Record.binarySha256) {
+        throw 'The selected Dolt image does not match the verified worktree runtime.'
+    }
+}
+
+function Stop-DoltAuthority {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([System.Collections.IDictionary]$Record,[Diagnostics.Process]$LaunchedWorker)
+
+    if (-not $PSCmdlet.ShouldProcess($Record.root,'stop the verified Dolt supervisor and its process tree')) { return }
+    $authority = Get-DoltWorkerRecord -Root $Record.root
+    $worker = if ($LaunchedWorker) { $LaunchedWorker } elseif ($authority) {
+        Get-Process -Id $authority.id -ErrorAction Ignore
+    }
+    $job = $null
+    try {
+        if ($worker -and -not $worker.HasExited) {
+            if (-not $LaunchedWorker -and -not (Test-DoltWorker -Record $Record -Authority $authority -Worker $worker)) {
+                throw 'The Dolt supervisor identity changed. No process was stopped.'
+            }
+            if ($IsWindows -and $authority) {
+                $job = [DoltTestNativeContainment]::FindJob((Get-DoltJobName -RunId $Record.runId))
+                if ($job -and -not [DoltTestNativeContainment]::Contains($job,$worker.SafeHandle)) {
+                    throw 'The process is outside the selected Dolt job. No process was stopped.'
+                }
+            }
+        }
+        [IO.File]::WriteAllText((Join-Path $Record.root 'stop.request'),'stop')
+
+        if ($job) {
+            [DoltTestNativeContainment]::EndJob($job)
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            while ([DoltTestNativeContainment]::ActiveMembers($job) -ne 0) {
+                if ($clock.Elapsed.TotalSeconds -ge 6) { throw 'The selected Dolt job did not drain.' }
+                Start-Sleep -Milliseconds 50
+            }
+        }
+        if ($worker -and -not $worker.HasExited -and -not $worker.WaitForExit(8000)) {
+            throw 'Dolt supervisor did not complete owned cleanup within eight seconds.'
+        }
+        if ($IsLinux -and $authority -and @(Get-DoltGroupMember -GroupId $authority.id).Count) {
+            throw 'The selected Dolt session still has live members.'
+        }
+    } finally {
+        if ($job) { $job.Dispose() }
+        if ($worker -and -not $LaunchedWorker) { $worker.Dispose() }
+    }
+
+    $childId = if ($authority) { $authority.processId } else { $Record.processId }
+    if ($childId -and @(Get-DoltListener -LocalPort $Record.port).Where({ $_.processId -eq $childId }).Count) {
+        throw 'The selected Dolt child still owns its listener.'
+    }
+}
+
+function Invoke-DoltReconciliation {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([object[]]$History,[string]$CurrentInvocation)
+
+    foreach ($record in $History) {
+        if ($record.schema -ne 2 -or $record.invocation -ceq $CurrentInvocation -or
+                $record.state -cnotin @('Starting','Prepared') -or (Test-DoltCaller -Record $record)) { continue }
+        if (-not $PSCmdlet.ShouldProcess($record.root,'recover an interrupted Dolt startup')) { continue }
+        Stop-DoltAuthority -Record $record
+        $record.state = 'Failed'
+        $record.failure = 'interrupted-start'
+        Save-DoltReceipt -Root $record.root -Receipt $record
+    }
+}
+
+function Start-DoltSupervisor {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Repository,[string]$RunRoot)
+
+    if (-not $PSCmdlet.ShouldProcess($RunRoot,'launch the owned Dolt supervisor')) { return }
+    $pwsh = (Get-Process -Id $PID).Path
+    $script = Join-Path $PSScriptRoot 'Invoke-DoltTestInstanceWorker.ps1'
+    $arguments = @('-NoLogo','-NoProfile','-NonInteractive','-File',('"' + $script + '"'),
+        '-RepositoryRoot',('"' + $Repository + '"'),'-RunRoot',('"' + $RunRoot + '"'))
+    if ($IsWindows) {
+        # Detached hidden console prevents the worker retaining Nuke's host capture pipes.
+        $info = [Diagnostics.ProcessStartInfo]::new($pwsh, ($arguments -join ' '))
+        $info.WorkingDirectory = $RunRoot
+        $info.UseShellExecute = $true
+        $info.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+        return [Diagnostics.Process]::Start($info)
+    }
+
+    $inputPath = Join-Path $RunRoot 'worker.stdin'
+    [IO.File]::WriteAllBytes($inputPath,[byte[]]::new(0))
+    $setsid = (Get-Command setsid -CommandType Application -ErrorAction Stop).Source
+    Start-Process -FilePath $setsid -ArgumentList (@(('"' + $pwsh + '"')) + $arguments) -WorkingDirectory $RunRoot -PassThru `
+        -RedirectStandardInput $inputPath -RedirectStandardOutput (Join-Path $RunRoot 'worker.stdout.log') `
+        -RedirectStandardError (Join-Path $RunRoot 'worker.stderr.log')
+}
+
+function Write-DoltTestResult {
+    param([string]$Path,[System.Collections.IDictionary]$Value)
+
+    $json = $Value | ConvertTo-Json -Compress
+    if ($Path) { [IO.File]::WriteAllText($Path,$json,[Text.UTF8Encoding]::new($false)) }
+    else { $json }
 }
 
 function Start-DoltOwnedProcess {
     [CmdletBinding(SupportsShouldProcess)]
-    param([string]$Registry, [System.Collections.IDictionary]$Artifact, [object[]]$History)
+    param([string]$Repository,[string]$Registry,[System.Collections.IDictionary]$Artifact,[object[]]$History,
+        [string]$Invocation,[int]$CallerId,[long]$CallerBirth,[string]$Owner,[string]$PrivateResult,[bool]$AwaitConfirmation)
 
     for ($attempt = 1; $attempt -le 3; $attempt++) {
-        $reservation = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+        $reservation = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
         try {
             $reservation.Start()
             $candidate = ([Net.IPEndPoint]$reservation.LocalEndpoint).Port
         } finally { $reservation.Stop() }
-        if ($History.Where({ $_.published -and $_.port -eq $candidate }).Count -gt 0) { continue }
+        if ($History.Where({ $_.published -and $_.port -eq $candidate }).Count) { continue }
 
         $runId = [guid]::NewGuid().ToString('N')
         $root = Join-Path $Registry $runId
-        if (-not $PSCmdlet.ShouldProcess($root, 'start one isolated loopback Dolt test process')) { return }
-        $data = Join-Path $root 'data'
-        [void][IO.Directory]::CreateDirectory($data)
+        if (-not $PSCmdlet.ShouldProcess($root,'start one isolated loopback Dolt test process')) { return }
+        [void][IO.Directory]::CreateDirectory((Join-Path $root 'data'))
         $record = [ordered]@{
-            schema=1; state='Starting'; published=$false; runId=$runId; root=$root; processId=0; port=$candidate
-            binary=$Artifact.path; binarySha256=$Artifact.sha256; birth=0
+            schema=2; state='Starting'; published=$false; runId=$runId; root=$root; processId=0; port=$candidate
+            binary=$Artifact.path; binarySha256=$Artifact.sha256; birth=0; owner=$Owner
+            invocation=$Invocation; callerId=$CallerId; callerBirth=$CallerBirth; attempt=$attempt
         }
         Save-DoltReceipt -Root $root -Receipt $record
-        $instance = $null
-        $handle = $null
+        $worker = $instance = $null
+        $phase = 'owner-observation'
         try {
-            $argumentLine = @(Get-DoltServerArgument -Root $root -LocalPort $candidate) |
-                ForEach-Object { if ($_ -match '[/\\]') { '"' + $_ + '"' } else { $_ } }
-            if ($IsWindows) {
-                # ShellExecute opens a hidden console without inheriting Nuke's pipes.
-                # Dolt opens the persistent server log itself through --out-and-err.
-                $launch = [Diagnostics.ProcessStartInfo]::new($Artifact.path, ($argumentLine -join ' '))
-                $launch.WorkingDirectory = $data
-                $launch.UseShellExecute = $true
-                $launch.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
-                # Dolt 2.7.4 otherwise launches a detached send-metrics process at exit.
-                # ShellExecute inherits this short-lived runner's environment.
-                $previousEventFlush = [Environment]::GetEnvironmentVariable('DOLT_DISABLE_EVENT_FLUSH')
-                try {
-                    [Environment]::SetEnvironmentVariable('DOLT_DISABLE_EVENT_FLUSH', '1')
-                    $instance = [Diagnostics.Process]::Start($launch)
-                } finally {
-                    [Environment]::SetEnvironmentVariable('DOLT_DISABLE_EVENT_FLUSH', $previousEventFlush)
-                }
-            } else {
-                $inputPath = Join-Path $root 'launcher.stdin'
-                [IO.File]::WriteAllBytes($inputPath, [byte[]]::new(0))
-                $instance = Start-Process -FilePath $Artifact.path -ArgumentList $argumentLine -WorkingDirectory $data -PassThru `
-                    -RedirectStandardInput $inputPath -RedirectStandardOutput (Join-Path $root 'launcher.stdout.log') `
-                    -RedirectStandardError (Join-Path $root 'launcher.stderr.log') -Environment @{ DOLT_DISABLE_EVENT_FLUSH='1' }
-            }
-            $handle = Open-DoltPidHandle -Instance $instance
-            $record.processId = $instance.Id
-            $record.birth = Get-DoltBirth -Instance $instance
-            Save-DoltReceipt -Root $root -Receipt $record
-            if ($History.Where({ $_.published -and $_.processId -eq $instance.Id }).Count -gt 0) { throw 'The new process ID was previously issued.' }
-
+            $worker = Start-DoltSupervisor -Repository $Repository -RunRoot $root
+            if (-not $worker) { throw 'Dolt supervisor launch returned no process.' }
             $clock = [Diagnostics.Stopwatch]::StartNew()
             do {
-                if ($instance.HasExited) { throw "Dolt child exited before readiness with code $($instance.ExitCode)." }
+                if ($worker.HasExited) { throw 'Dolt supervisor exited before authorizing its launch.' }
+                $observed = Get-DoltWorkerRecord -Root $root
+                if ($observed) { break }
+                Start-Sleep -Milliseconds 50
+            } while ($clock.Elapsed.TotalSeconds -lt 10)
+            if (-not (Test-DoltWorker -Record $record -Authority $observed -Worker $worker)) {
+                throw 'Dolt supervisor ownership could not be verified.'
+            }
+
+            [IO.File]::WriteAllText((Join-Path $root 'launch.request'),'start')
+            $phase = 'process-exited'
+            $clock.Restart()
+            do {
+                $observed = Get-DoltWorkerRecord -Root $root
+                if ($observed -and $observed.processId -gt 0) { break }
+                if ($worker.HasExited) { throw 'Dolt child exited during launch.' }
+                Start-Sleep -Milliseconds 50
+            } while ($clock.Elapsed.TotalSeconds -lt 8)
+            if (-not $observed -or $observed.processId -le 0) { throw 'Dolt child did not report its launch.' }
+            $record.processId = $observed.processId
+            $record.birth = $observed.processBirth
+            Save-DoltReceipt -Root $root -Receipt $record
+            $instance = Get-Process -Id $record.processId -ErrorAction Ignore
+            if (-not $instance -or $instance.HasExited) { throw 'Dolt child exited before SQL readiness.' }
+            if ($History.Where({ $_.published -and $_.processId -eq $record.processId }).Count) {
+                throw 'The newly launched process ID was already issued by this worktree.'
+            }
+
+            $clock.Restart()
+            do {
+                if ($instance.HasExited) { throw 'Dolt child exited before its listener became ready.' }
+                $phase = 'port-lost'
                 if (Test-DoltListener -LocalPort $candidate -Identifier $instance.Id) { break }
+                $phase = 'process-exited'
                 Start-Sleep -Milliseconds 100
             } while ($clock.Elapsed.TotalSeconds -lt 10)
+            $phase = 'owner-observation'
             if (-not (Test-DoltListener -LocalPort $candidate -Identifier $instance.Id) -or
-                    -not (Test-DoltProcess -Record $record -Instance $instance)) { throw 'The exact Dolt child did not become ready.' }
+                    -not (Test-DoltProcess -Record $record -Instance $instance)) {
+                throw 'The exact Dolt child did not acquire its loopback listener.'
+            }
+            $phase = 'sql-timeout'
             Invoke-DoltReadiness -Binary $Artifact.path -Root $root -LocalPort $candidate
+            $phase = 'owner-observation'
             if (-not (Test-DoltListener -LocalPort $candidate -Identifier $instance.Id) -or
-                    -not (Test-DoltProcess -Record $record -Instance $instance)) { throw 'The Dolt child lost ownership during SQL readiness.' }
+                    -not (Test-DoltProcess -Record $record -Instance $instance)) {
+                throw 'Dolt child ownership changed during SQL readiness.'
+            }
 
-            $record.state = 'Ready'
-            $record.published = $true
+            $phase = 'result-write'
+            $value = [ordered]@{port=$candidate;processId=$instance.Id}
+            if ($PrivateResult) { Write-DoltTestResult -Path $PrivateResult -Value $value }
+            $record.state = if ($AwaitConfirmation) { 'Prepared' } else { 'Ready' }
+            $record.published = -not $AwaitConfirmation
             Save-DoltReceipt -Root $root -Receipt $record
-            return [ordered]@{ port=$candidate; processId=$instance.Id }
+            if (-not $PrivateResult) { Write-DoltTestResult -Value $value }
+            return
         } catch {
-            if ($instance -and -not $instance.HasExited) {
-                if (-not $handle -or ($IsLinux -and -not (Test-DoltProcess -Record $record -Instance $instance))) {
-                    throw "Unable to prove ownership for failed-start cleanup in $root."
-                }
-                Stop-DoltOwnedProcess -Instance $instance -Handle $handle
+            $detail = $_.Exception.Message
+            try { Stop-DoltAuthority -Record $record -LaunchedWorker $worker }
+            catch {
+                $record.failure = $phase
+                $record.error = "$detail. Cleanup is pending: $($_.Exception.Message)"
+                Save-DoltReceipt -Root $root -Receipt $record
+                throw "Exact Dolt startup cleanup did not finish. See $root."
             }
             $record.state = 'Failed'
-            $record.error = $_.Exception.Message
+            $record.failure = $phase
+            $record.error = $detail
             Save-DoltReceipt -Root $root -Receipt $record
+            if ($phase -eq 'result-write') { throw "Dolt result handoff failed. See $root." }
         } finally {
-            if ($handle -and $IsLinux) { $handle.Dispose() }
             if ($instance) { $instance.Dispose() }
+            if ($worker) { $worker.Dispose() }
         }
     }
-    throw "Dolt test startup failed after three attempts. Retained run logs are under $Registry."
+    throw "Dolt test startup failed after bounded retries. Retained logs are under $Registry."
+}
+
+function Complete-DoltStartup {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([object[]]$History,[string]$Invocation,[int]$CallerId,[string]$ResultFile,[string]$CurrentOwner,[bool]$Abandon)
+
+    $run = @($History | Where-Object {
+        $_.schema -eq 2 -and $_.invocation -ceq $Invocation -and $_.state -cin @('Starting','Prepared','Ready')
+    })
+    if ($Abandon -and $run.Count -eq 0) { return }
+    if ($run.Count -ne 1 -or $run[0].callerId -ne $CallerId -or $run[0].owner -cne $CurrentOwner -or
+            -not (Test-DoltCaller -Record $run[0])) {
+        throw 'The startup invocation is unavailable or its caller no longer matches.'
+    }
+    $record = $run[0]
+    if (-not $PSCmdlet.ShouldProcess($record.root,'settle the exact private Dolt startup invocation')) { return }
+    if ($Abandon) {
+        Stop-DoltAuthority -Record $record
+        $record.state = 'Failed'
+        $record.failure = 'invalid-result'
+        Save-DoltReceipt -Root $record.root -Receipt $record
+        return
+    }
+    if ($record.state -cne 'Prepared' -or $record.published) { throw 'The Dolt startup has no prepared result.' }
+    $value = Read-DoltRunState -Path $ResultFile
+    if ($value.Count -ne 2 -or $value.port -isnot [long] -or $value.processId -isnot [long] -or
+        $value.port -ne $record.port -or $value.processId -ne $record.processId) { throw 'The prepared Dolt result differs from its run.' }
+
+    $instance = Get-Process -Id $record.processId -ErrorAction Ignore
+    if (-not $instance) { throw 'The prepared Dolt process has exited.' }
+    try {
+        if (-not (Test-DoltProcess -Record $record -Instance $instance) -or
+                -not (Test-DoltListener -LocalPort $record.port -Identifier $record.processId)) {
+            throw 'The prepared Dolt process no longer owns its listener.'
+        }
+        $record.state = 'Ready'
+        $record.published = $true
+        Save-DoltReceipt -Root $record.root -Receipt $record
+    } finally { $instance.Dispose() }
 }
 
 function Stop-DoltInstance {
     [CmdletBinding(SupportsShouldProcess)]
-    param([object[]]$History, [int]$SelectedPort, [int]$SelectedProcessId, [string]$Registry)
+    param([object[]]$History,[int]$SelectedPort,[int]$SelectedProcessId,[string]$Registry,[string]$Owner)
+
     $matching = @($History | Where-Object {
         $_.published -and (($_.port -eq $SelectedPort) -or ($_.processId -eq $SelectedProcessId))
     })
     if ($matching.Count -ne 1) { throw 'The selector does not identify one owned Dolt test receipt in this worktree.' }
     $record = $matching[0]
     if ($record.state -cne 'Ready') { throw "The selected Dolt test receipt is $($record.state)." }
-    if (-not $PSCmdlet.ShouldProcess($record.root, 'verify and stop the selected Dolt test instance')) { return }
-    $runtime = (Join-Path $Registry 'runtime') + [IO.Path]::DirectorySeparatorChar
-    if (-not $record.binary.StartsWith($runtime, [StringComparison]::Ordinal) -or
-            (Get-FileHash -LiteralPath $record.binary -Algorithm SHA256).Hash -cne $record.binarySha256) {
-        throw 'The selected Dolt binary path or checksum no longer matches the ownership receipt.'
-    }
+    if ($record.schema -eq 2 -and $record.owner -cne $Owner) { throw 'The selected Dolt process belongs to a different owner.' }
+    if (-not $PSCmdlet.ShouldProcess($record.root,'verify and stop the selected Dolt test instance')) { return }
+    Assert-DoltPinnedImage -Record $record -Registry $Registry
     $instance = Get-Process -Id $record.processId -ErrorAction Ignore
     if (-not $instance) {
         $record.state = 'Stale'
         Save-DoltReceipt -Root $record.root -Receipt $record
         throw 'The selected Dolt test process has already exited.'
     }
-
-    $handle = $null
     try {
-        $handle = Open-DoltPidHandle -Instance $instance
         if (-not (Test-DoltProcess -Record $record -Instance $instance) -or
                 -not (Test-DoltListener -LocalPort $record.port -Identifier $record.processId)) {
-            throw 'The live process, start identity, run directory, or listener no longer matches the receipt.'
+            throw 'The live process owner, incarnation, run directory, or listener no longer matches the receipt.'
         }
-        Stop-DoltOwnedProcess -Instance $instance -Handle $handle
-        if (@(Get-DoltListener -LocalPort $record.port).Where({ $_.processId -eq $record.processId }).Count -ne 0) {
-            throw 'The selected Dolt test process still owns a listener.'
+        if ($record.schema -eq 2) { Stop-DoltAuthority -Record $record }
+        else { Stop-DoltLegacyProcess -Record $record -Instance $instance }
+        if (-not $instance.WaitForExit(5000) -or
+            @(Get-DoltListener -LocalPort $record.port).Where({ $_.processId -eq $record.processId }).Count) {
+            throw 'The selected Dolt child or listener did not exit.'
         }
         $record.state = 'Stopped'
         Save-DoltReceipt -Root $record.root -Receipt $record
-        return [ordered]@{ port=[int]$record.port; processId=[int]$record.processId }
-    } finally {
-        if ($handle -and $IsLinux) { $handle.Dispose() }
-        $instance.Dispose()
-    }
+        [ordered]@{port=[int]$record.port;processId=[int]$record.processId}
+    } finally { $instance.Dispose() }
 }
 
 if (-not ($IsWindows -or $IsLinux) -or [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64') {
@@ -386,8 +555,9 @@ if (-not ($IsWindows -or $IsLinux) -or [Runtime.InteropServices.RuntimeInformati
 if ($IsWindows -and ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Run Dolt test instances under an ordinary Windows user.'
 }
-if ($IsLinux -and [IO.File]::ReadAllText('/proc/self/status') -match '(?m)^Uid:\s+0\s') {
-    throw 'Run Dolt test instances under an ordinary Linux user.'
+$owner = Get-DoltProcessOwner -Identifier $PID
+if (-not $owner -or ($IsLinux -and ($owner -split ':') -contains '0')) {
+    throw 'Run Dolt test instances under a verifiable ordinary user.'
 }
 $portSelected = $PSBoundParameters.ContainsKey('Port')
 $pidSelected = $PSBoundParameters.ContainsKey('ProcessId')
@@ -397,6 +567,17 @@ if ($Operation -eq 'Stop') {
     }
 } elseif ($portSelected -or $pidSelected) {
     throw 'Dolt test startup selects its own port and process ID.'
+}
+$privateInvocation = $PSBoundParameters.ContainsKey('InvocationId')
+if ($privateInvocation -and ($InvocationId -cnotmatch '^[0-9a-f]{32}$' -or $CallerProcessId -le 0 -or $Operation -eq 'Stop')) {
+    throw 'Invalid private Dolt startup invocation.'
+}
+if (($Operation -cin @('Confirm','Abandon') -and -not $privateInvocation) -or
+    ($privateInvocation -and $Operation -cin @('Start','Confirm') -and -not $ResultPath)) {
+    throw 'The private Dolt startup invocation requires its caller and result destination.'
+}
+if ($PSBoundParameters.ContainsKey('CallerProcessId') -and -not $privateInvocation) {
+    throw 'A caller process ID requires a private Dolt startup invocation.'
 }
 
 $repository = (Resolve-Path -LiteralPath $RepositoryRoot).ProviderPath
@@ -409,19 +590,39 @@ foreach ($location in @($results,$registry)) {
         throw "Linked Dolt test registry directory: $location"
     }
 }
-if ($Operation -eq 'Stop' -and -not (Test-Path -LiteralPath $registry -PathType Container)) { throw 'This worktree has no Dolt test instance registry.' }
-[void][IO.Directory]::CreateDirectory($registry)
-Initialize-DoltPidHandle
+if (-not (Test-Path -LiteralPath $registry -PathType Container)) {
+    if ($Operation -eq 'Abandon') { return }
+    if ($Operation -ne 'Start') { throw 'This worktree has no Dolt test instance registry.' }
+    [void][IO.Directory]::CreateDirectory($registry)
+}
+Initialize-DoltContainment
 $lock = Enter-DoltRegistry -Path (Join-Path $registry 'registry.lock')
 try {
     $history = @(Read-DoltReceipt -Registry $registry)
-    $result = if ($Operation -eq 'Start') {
-        $artifact = Get-DoltBinary -Registry $registry
-        Start-DoltOwnedProcess -Registry $registry -Artifact $artifact -History $history
-    } else {
-        Stop-DoltInstance -History $history -SelectedPort $Port -SelectedProcessId $ProcessId -Registry $registry
+    Invoke-DoltReconciliation -History $history -CurrentInvocation $InvocationId
+    switch ($Operation) {
+        'Start' {
+            $callerIdentifier = if ($privateInvocation) { $CallerProcessId } else { $PID }
+            $caller = Get-Process -Id $callerIdentifier -ErrorAction Stop
+            try {
+                $callerBirth = Get-DoltProcessBirth -Instance $caller
+                if (-not $callerBirth -or (Get-DoltProcessOwner -Identifier $caller.Id) -cne $owner) {
+                    throw 'The reported Dolt launch caller does not match the current owner.'
+                }
+            } finally { $caller.Dispose() }
+            $callId = if ($privateInvocation) { $InvocationId } else { [guid]::NewGuid().ToString('N') }
+            $artifact = Get-DoltBinary -Registry $registry
+            Start-DoltOwnedProcess -Repository $repository -Registry $registry -Artifact $artifact -History $history `
+                -Invocation $callId -CallerId $callerIdentifier -CallerBirth $callerBirth -Owner $owner `
+                -PrivateResult $ResultPath -AwaitConfirmation $privateInvocation
+        }
+        'Stop' {
+            $value = Stop-DoltInstance -History $history -SelectedPort $Port -SelectedProcessId $ProcessId -Registry $registry -Owner $owner
+            Write-DoltTestResult -Path $ResultPath -Value $value
+        }
+        default {
+            Complete-DoltStartup -History $history -Invocation $InvocationId -CallerId $CallerProcessId `
+                -ResultFile $ResultPath -CurrentOwner $owner -Abandon ($Operation -eq 'Abandon')
+        }
     }
-    $json = $result | ConvertTo-Json -Compress
-    if ($ResultPath) { [IO.File]::WriteAllText($ResultPath, $json, [Text.UTF8Encoding]::new($false)) }
-    else { $json }
 } finally { $lock.Dispose() }

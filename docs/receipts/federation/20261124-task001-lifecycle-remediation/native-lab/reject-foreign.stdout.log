@@ -1,0 +1,39 @@
+​
+███╗   ██╗██╗   ██╗██╗  ██╗███████╗
+████╗  ██║██║   ██║██║ ██╔╝██╔════╝
+██╔██╗ ██║██║   ██║█████╔╝ █████╗  
+██║╚██╗██║██║   ██║██╔═██╗ ██╔══╝  
+██║ ╚████║╚██████╔╝██║  ██╗███████╗
+╚═╝  ╚═══╝ ╚═════╝ ╚═╝  ╚═╝╚══════╝
+​
+NUKE Execution Engine version 9.0.4 (Linux,.NETCoreApp,Version=v10.0)
+​
+​
+╬═════════════════════════
+║ StopDoltTestInstance
+╬════════════════
+​
+13:51:43 [ERR] Target StopDoltTestInstance has thrown an exception
+System.InvalidOperationException: Dolt test runner failed with exit code 1.
+   at Build.InvokeDoltTestRunner(AbsolutePath script, String operation, String resultPath, String invocation, Int32 timeout) in /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T135041/build/Build.DoltTestInstances.cs:line 152
+   at Build.RunDoltTestInstance(String operation) in /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T135041/build/Build.DoltTestInstances.cs:line 57
+   at Build.<get_StopDoltTestInstance>b__41_1() in /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T135041/build/Build.DoltTestInstances.cs:line 45
+   at Nuke.Common.Execution.BuildExecutor.<>c.<Execute>b__4_2(Action x) in /_/source/Nuke.Build/Execution/BuildExecutor.cs:line 120
+   at System.Collections.Generic.List`1.ForEach(Action`1 action)
+   at Nuke.Common.Execution.BuildExecutor.Execute(NukeBuild build, ExecutableTarget target, IReadOnlyCollection`1 previouslyExecutedTargets, Boolean failureMode) in /_/source/Nuke.Build/Execution/BuildExecutor.cs:line 120
+​
+╬══════════════════════
+║ Errors & Warnings
+╬═════════════
+​
+[ERR] StopDoltTestInstance: Target StopDoltTestInstance has thrown an exception
+​
+════════════════════════════════════════════
+Target                  Status      Duration
+────────────────────────────────────────────
+StopDoltTestInstance    Failed          0:01   // InvalidOperationException: Dolt test runner failed with exit code 1.
+────────────────────────────────────────────
+Total                                   0:01
+════════════════════════════════════════════
+​
+Build failed on 11/24/2026 13:51:44. (╯°□°）╯︵ ┻━┻

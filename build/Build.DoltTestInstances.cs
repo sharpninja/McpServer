@@ -17,6 +17,7 @@ partial class Build
     /// 2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234; ac-StartIsolatedDoltTestInstance and
     /// ac-DoltTestInstanceStartupCleansUp. The native runner verifies SQL readiness before
     /// publishing selectors and cleans up failures without using elevation or SCM.
+    /// 2026-11-24, F03/F05 remediation: stage and validate the result before confirming its run.
     /// </remarks>
     public Target StartDoltTestInstance => _ => _
         .Description("Start one isolated loopback Dolt test process and print its port and processId as JSON")
@@ -44,14 +45,34 @@ partial class Build
             RunDoltTestInstance("Stop");
         });
 
-    /// <summary>Runs the repository's PowerShell process fixture and forwards exactly its verified JSON result.</summary>
+    /// <summary>Publishes one validated result and abandons only the private invocation on a start failure.</summary>
     private void RunDoltTestInstance(string operation)
     {
         var script = RootDirectory / "tools" / "powershell" / "federation" / "Invoke-DoltTestInstance.ps1";
+        var starting = operation == "Start";
+        var invocation = starting ? Guid.NewGuid().ToString("N") : null;
         var resultPath = Path.GetTempFileName();
         try
         {
-            RunDoltTestInstance(script, operation, resultPath);
+            InvokeDoltTestRunner(script, operation, resultPath, invocation, 180_000);
+            var result = ReadDoltTestResult(resultPath);
+            if (starting)
+                InvokeDoltTestRunner(script, "Confirm", resultPath, invocation, 30_000);
+
+            Console.WriteLine(JsonSerializer.Serialize(result));
+            Console.Out.Flush();
+        }
+        catch (Exception failure) when (starting)
+        {
+            try
+            {
+                InvokeDoltTestRunner(script, "Abandon", null, invocation, 30_000);
+            }
+            catch (Exception cleanupFailure)
+            {
+                throw new AggregateException($"Dolt startup and cleanup failed for invocation {invocation}. Check its retained run receipts.", failure, cleanupFailure);
+            }
+            throw;
         }
         finally
         {
@@ -59,8 +80,23 @@ partial class Build
         }
     }
 
-    /// <summary>Waits for the runner process itself and reads JSON from the invocation-owned result file.</summary>
-    private void RunDoltTestInstance(AbsolutePath script, string operation, string resultPath)
+    /// <summary>Reads the private result as exactly two numeric selectors before confirming or displaying it.</summary>
+    private static JsonElement ReadDoltTestResult(string resultPath)
+    {
+        using var result = JsonDocument.Parse(File.ReadAllText(resultPath));
+        var value = result.RootElement;
+        if (value.ValueKind != JsonValueKind.Object || value.EnumerateObject().Count() != 2 ||
+            !value.TryGetProperty("port", out var port) || port.ValueKind != JsonValueKind.Number ||
+            !port.TryGetInt32(out var portNumber) || portNumber is < 1024 or > 65535 ||
+            !value.TryGetProperty("processId", out var identifier) || identifier.ValueKind != JsonValueKind.Number ||
+            !identifier.TryGetInt32(out var processId) || processId < 1)
+            throw new InvalidOperationException("Dolt test runner returned invalid process selectors.");
+
+        return value.Clone();
+    }
+
+    /// <summary>Invokes and bounds one runner call while its separately supervised fixture can outlive Nuke.</summary>
+    private void InvokeDoltTestRunner(AbsolutePath script, string operation, string? resultPath, string? invocation, int timeout)
     {
         var start = new ProcessStartInfo(OperatingSystem.IsWindows() ? "pwsh.exe" : "pwsh")
         {
@@ -68,8 +104,22 @@ partial class Build
         };
 
         foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-File", script.ToString(),
-                     "-Operation", operation, "-RepositoryRoot", RootDirectory.ToString(), "-ResultPath", resultPath })
+                     "-Operation", operation, "-RepositoryRoot", RootDirectory.ToString() })
             start.ArgumentList.Add(argument);
+
+        if (resultPath is not null)
+        {
+            start.ArgumentList.Add("-ResultPath");
+            start.ArgumentList.Add(resultPath);
+        }
+
+        if (invocation is not null)
+        {
+            start.ArgumentList.Add("-InvocationId");
+            start.ArgumentList.Add(invocation);
+            start.ArgumentList.Add("-CallerProcessId");
+            start.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        }
 
         if (DoltTestPort is { } port)
         {
@@ -84,15 +134,21 @@ partial class Build
         }
 
         using var shell = Process.Start(start) ?? throw new InvalidOperationException("Could not start the Dolt test runner.");
-        // A detached Dolt child may inherit job streams. The handoff is a file, so stream EOF is never a gate.
-        shell.WaitForExit();
+        if (!shell.WaitForExit(timeout))
+        {
+            // The durable run owns its fixture. Terminate only the short-lived runner here.
+            try
+            {
+                shell.Kill();
+            }
+            catch (InvalidOperationException) when (shell.HasExited)
+            {
+            }
+            if (!shell.WaitForExit(5_000))
+                throw new TimeoutException($"Dolt test runner {operation} did not exit after its deadline and termination request.");
+            throw new TimeoutException($"Dolt test runner {operation} exceeded its deadline.");
+        }
         if (shell.ExitCode != 0)
             throw new InvalidOperationException($"Dolt test runner failed with exit code {shell.ExitCode}.");
-
-        using var result = JsonDocument.Parse(File.ReadAllText(resultPath));
-        var value = result.RootElement;
-        if (value.GetProperty("port").GetInt32() is < 1024 or > 65535 || value.GetProperty("processId").GetInt32() < 1)
-            throw new InvalidOperationException("Dolt test runner returned invalid process selectors.");
-        Console.WriteLine(JsonSerializer.Serialize(value));
     }
 }
