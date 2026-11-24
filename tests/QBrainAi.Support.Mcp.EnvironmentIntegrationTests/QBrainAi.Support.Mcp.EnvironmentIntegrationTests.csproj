@@ -224,6 +224,7 @@
        weakening their assertions. -->
   <ItemGroup>
     <Compile Include="..\QBrainAi.Support.Mcp.Tests\Federation\Phase0\Phase0B1EvidenceContract.cs" Link="Shared\Federation\Phase0\Phase0B1EvidenceContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0B1RuntimeContract.cs" Link="Shared/Federation/Phase0/Phase0B1RuntimeContract.cs" />
     <Compile Include="..\QBrainAi.Support.Mcp.Tests\Federation\Phase0\Phase0HostLifecycleContract.cs" Link="Shared\Federation\Phase0\Phase0HostLifecycleContract.cs" />
     <!-- 2026-11-19, TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish and ac-LocalAppUserCannotPush;
          TR-MCP-FEDERATION-012; TEST-MCP-233: same-source native binding of all four approved identity contracts. -->
