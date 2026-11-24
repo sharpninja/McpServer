@@ -16,14 +16,14 @@ public sealed class Phase0Task004NativeBindingTests
     /// <param name="sequence">The literal sequence.</param>
     /// <param name="expected">The canonical string supplied by the pinned fixture.</param>
     [Theory]
-    [MemberData(nameof(Phase0IdentityGrammarMockGateTests.ValidInputs), MemberType = typeof(Phase0IdentityGrammarMockGateTests))]
+    [MemberData(nameof(Phase0IdentityGrammarInputs.ValidInputs), MemberType = typeof(Phase0IdentityGrammarInputs))]
     public void ParsesAndFormatsCanonicalIdentity(string family, string tag, long sequence, string expected)
         => Phase0IdentityGrammarContract.AssertValid(Grammar, family, tag, sequence, expected);
 
     /// <summary>Checks rejection of malformed, unregistered and legacy text as generated identity input.</summary>
     /// <param name="input">The exact text supplied by the pinned fixture.</param>
     [Theory]
-    [MemberData(nameof(Phase0IdentityGrammarMockGateTests.InvalidInputs), MemberType = typeof(Phase0IdentityGrammarMockGateTests))]
+    [MemberData(nameof(Phase0IdentityGrammarInputs.InvalidInputs), MemberType = typeof(Phase0IdentityGrammarInputs))]
     public void RejectsInvalidGeneratedIdentity(string? input)
         => Phase0IdentityGrammarContract.AssertRejected(Grammar, input);
 
@@ -32,7 +32,7 @@ public sealed class Phase0Task004NativeBindingTests
     /// <param name="tag">The input creator tag.</param>
     /// <param name="sequence">The input numeric sequence.</param>
     [Theory]
-    [MemberData(nameof(Phase0IdentityGrammarMockGateTests.InvalidFormatInputs), MemberType = typeof(Phase0IdentityGrammarMockGateTests))]
+    [MemberData(nameof(Phase0IdentityGrammarInputs.InvalidFormatInputs), MemberType = typeof(Phase0IdentityGrammarInputs))]
     public void RejectsInvalidFormatterInput(string family, string tag, long sequence)
         => Phase0IdentityGrammarContract.AssertInvalidFormat(Grammar, family, tag, sequence);
 
@@ -40,7 +40,7 @@ public sealed class Phase0Task004NativeBindingTests
     /// <param name="family">The registered semantic family.</param>
     /// <param name="tag">The input creator tag.</param>
     [Theory]
-    [MemberData(nameof(Phase0IdentityGrammarMockGateTests.SortInputs), MemberType = typeof(Phase0IdentityGrammarMockGateTests))]
+    [MemberData(nameof(Phase0IdentityGrammarInputs.SortInputs), MemberType = typeof(Phase0IdentityGrammarInputs))]
     public void SortsCanonicalIdentitiesNumerically(string family, string tag)
         => Phase0IdentityGrammarContract.AssertNumericOrder(Grammar, family, tag);
 
@@ -48,7 +48,7 @@ public sealed class Phase0Task004NativeBindingTests
     private sealed class GrammarProbe : IPhase0IdentityGrammarProbe
     {
         private readonly Phase0Task004NativeGrammar _grammar = new(
-            Phase0IdentityGrammarMockGateTests.ValidInputs.Select(row => (string)row[0]).Distinct(StringComparer.Ordinal));
+            Phase0IdentityGrammarInputs.ValidInputs.Select(row => (string)row[0]).Distinct(StringComparer.Ordinal));
 
         /// <inheritdoc />
         public string? Format(string family, string tag, long sequence) => _grammar.Format(family, tag, sequence);

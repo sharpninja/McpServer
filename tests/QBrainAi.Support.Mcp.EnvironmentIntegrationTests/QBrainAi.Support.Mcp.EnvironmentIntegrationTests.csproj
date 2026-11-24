@@ -263,10 +263,29 @@
   <ItemGroup>
     <!-- 2026-11-24: TASK-FEDPH0-004 B4; FR-MCP-182 ac-TwoNodesCreateDistinctIds and ac-LegacyIdsRemainValid;
          TR-MCP-FEDERATION-009; TEST-MCP-230. Share the pinned assertions and fixtures with the native grammar binding. -->
-    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityGrammarMockGateTests.cs"
-             Link="Shared/Federation/Phase0/Phase0IdentityGrammarMockGateTests.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityGrammarContract.cs"
+             Link="Shared/Federation/Phase0/Phase0IdentityGrammarContract.cs" />
     <!-- Task005's linked platform contract also uses the pinned lifecycle publication reply. -->
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityLifecycleContract.cs"
              Link="Shared/Federation/Phase0/Phase0IdentityLifecycleContract.cs" />
+  </ItemGroup>
+  <!-- 2026-11-24: TASK-FEDPH0-004 B2/B3; FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch;
+       FR-MCP-182 ac-LegacyIdsRemainValid; TR-MCP-FEDERATION-009/011; TEST-MCP-230/232.
+       Use the unchanged mock-proven assertions and exact manifest inputs in the native bindings. -->
+  <ItemGroup>
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityIsolationContract.cs"
+             Link="Shared/Federation/Phase0/Phase0IdentityIsolationContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0AutomaticWriterContract.cs"
+             Link="Shared/Federation/Phase0/Phase0AutomaticWriterContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0ReferenceManifestContract.cs"
+             Link="Shared/Federation/Phase0/Phase0ReferenceManifestContract.cs" />
+    <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/proposed-storage-classification.json"
+                      LogicalName="Federation.Phase0.proposed-storage-classification.json" />
+    <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/relational-mcp-sqlite-model-r2.json"
+                      LogicalName="Federation.Phase0.relational-mcp-sqlite-model-r2.json" />
+    <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/relational-identity-sqlite-model-r2.json"
+                      LogicalName="Federation.Phase0.relational-identity-sqlite-model-r2.json" />
+    <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/relational-transaction-sqlite-model-r2.json"
+                      LogicalName="Federation.Phase0.relational-transaction-sqlite-model-r2.json" />
   </ItemGroup>
 </Project>
