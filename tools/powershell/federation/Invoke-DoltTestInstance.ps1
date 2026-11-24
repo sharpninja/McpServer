@@ -323,6 +323,14 @@ function Assert-DoltPinnedImage {
 }
 
 function Stop-DoltAuthority {
+    <#
+    .SYNOPSIS
+    Stops the supervisor and verifies the published fixture has exited.
+    .DESCRIPTION
+    2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance.
+    Rechecks verified Windows ownership after job drainage so the same public stop can
+    finish recovery if its published Dolt child survives the supervisor.
+    #>
     [CmdletBinding(SupportsShouldProcess)]
     param([System.Collections.IDictionary]$Record,[Diagnostics.Process]$LaunchedWorker,[Diagnostics.Process]$PublishedChild)
 
@@ -340,6 +348,9 @@ function Stop-DoltAuthority {
     $worker = if ($LaunchedWorker) { $LaunchedWorker } elseif ($authority) {
         Get-Process -Id $authority.id -ErrorAction Ignore
     }
+    $verifiedPublishedChild = $IsWindows -and $PublishedChild -and $authority -and
+        $authority.owner -ceq $Record.owner -and $authority.processId -eq $Record.processId -and
+        $authority.processBirth -eq $Record.birth
     $job = $null
     try {
         if ($worker -and -not $worker.HasExited) {
@@ -352,18 +363,11 @@ function Stop-DoltAuthority {
                     throw 'The process is outside the selected Dolt job. No process was stopped.'
                 }
             }
-        } elseif ($IsWindows -and $PublishedChild -and $authority -and
-                $authority.owner -ceq $Record.owner -and $authority.processId -eq $Record.processId -and
-                $authority.processBirth -eq $Record.birth) {
+        } elseif ($verifiedPublishedChild) {
             # The live published child matches both durable observations after its supervisor exited.
             $job = [DoltTestNativeContainment]::FindJob((Get-DoltJobName -RunId $Record.runId))
-            if ($job) {
-                if (-not [DoltTestNativeContainment]::Contains($job,$PublishedChild.SafeHandle)) {
-                    throw 'The selected Dolt child is outside the retained job. No process was stopped.'
-                }
-            } else {
-                Stop-DoltDetachedWindowsProcess -Record $Record -Instance $PublishedChild
-                if (-not $PublishedChild.WaitForExit(5000)) { throw 'The detached Windows Dolt process did not exit.' }
+            if ($job -and -not [DoltTestNativeContainment]::Contains($job,$PublishedChild.SafeHandle)) {
+                throw 'The selected Dolt child is outside the retained job. No process was stopped.'
             }
         }
         if (-not $LaunchedWorker) { [IO.File]::WriteAllText($stopRequest,'stop') }
@@ -379,6 +383,7 @@ function Stop-DoltAuthority {
         if ($worker -and -not $worker.HasExited -and -not $worker.WaitForExit(8000)) {
             throw 'Dolt supervisor did not complete owned cleanup within eight seconds.'
         }
+        $supervisorExited = -not $worker -or $worker.HasExited
         $groupId = if ($LaunchedWorker) { $LaunchedWorker.Id } elseif ($authority) { $authority.id }
         if ($IsLinux -and $groupId -and @(Get-DoltGroupMember -GroupId $groupId).Count) {
             throw 'The selected Dolt session still has live members.'
@@ -390,6 +395,16 @@ function Stop-DoltAuthority {
 
     $childId = if ($authority) { $authority.processId } else { $Record.processId }
     if (-not $LaunchedWorker -and $childId -and @(Get-DoltListener -LocalPort $Record.port).Where({ $_.processId -eq $childId }).Count) {
+        if ($verifiedPublishedChild -and $supervisorExited) {
+            $remainingJob = [DoltTestNativeContainment]::FindJob((Get-DoltJobName -RunId $Record.runId))
+            if ($remainingJob) {
+                $remainingJob.Dispose()
+                throw 'The selected Dolt job still exists while the child owns its listener.'
+            }
+            Stop-DoltDetachedWindowsProcess -Record $Record -Instance $PublishedChild
+            if ($PublishedChild.WaitForExit(5000) -and
+                    -not @(Get-DoltListener -LocalPort $Record.port).Where({ $_.processId -eq $childId }).Count) { return }
+        }
         throw 'The selected Dolt child still owns its listener.'
     }
 }
