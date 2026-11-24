@@ -1,0 +1,88 @@
+{
+  "timestampLocal": "2026-11-24T07:43:07",
+  "taskId": "TASK-FEDPH0-004",
+  "host": "PAYTON-LEGION2",
+  "sessionId": "Codex-20261124T132529Z-plugin-session",
+  "requestId": "req-20261124T132529Z-resume-fedph0-task004-sol-high",
+  "source": {
+    "sharedBase": "553db2bf809889b76c183581a541972306119bfb",
+    "b1SharedParent": "e00cb03c7f9ff1ef81ca7a9ed224417336c9e278",
+    "localSourcePins": [
+      {
+        "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.csproj",
+        "rawSha256": "B9D2841621DB7F32031F372627718947A5B1EB5BACD249837F4DAC7A54FD167D",
+        "lfSha256": "B9D2841621DB7F32031F372627718947A5B1EB5BACD249837F4DAC7A54FD167D"
+      },
+      {
+        "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityGrammarMockGateTests.cs",
+        "rawSha256": "7EDAC6D2331F4A4A37B96AC524B21EBEB131D6CE8B3384CE1A354832CB940AC5",
+        "lfSha256": "7EDAC6D2331F4A4A37B96AC524B21EBEB131D6CE8B3384CE1A354832CB940AC5"
+      },
+      {
+        "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityLifecycleContract.cs",
+        "rawSha256": "D514F1520DA9B73534487CECDA40C4397C4B2537BCB7FE95149B3095AD1B161D",
+        "lfSha256": "D514F1520DA9B73534487CECDA40C4397C4B2537BCB7FE95149B3095AD1B161D"
+      },
+      {
+        "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task004NativeAdapters.cs",
+        "rawSha256": "A07177AC10C66EE4DC1E1037A1C701702691F4F66A6D280D2886FD74E5010D55",
+        "lfSha256": "00276E509EB2606FABF4E9F46528B3D962C2D780A09A038C9361C35E1F4641A3"
+      },
+      {
+        "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task004NativeBindingTests.cs",
+        "rawSha256": "5B71277DA29947C679677A252EABEACA283A3CDAA08856BDD22113F8B456B694",
+        "lfSha256": "3A1BB5F044EA3FBF47A23B0737DE41A50B6F6B1094A5DA592CCB89BB04B3BE9D"
+      }
+    ]
+  },
+  "run": {
+    "id": "20261124T074111-task004-b4-native-grammar",
+    "command": "./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeBindingTests' --test-run-id 20261124T074111-task004-b4-native-grammar",
+    "nukeExit": 0,
+    "passed": 2106,
+    "failed": 0,
+    "skipped": 0,
+    "actualResultRows": 2106,
+    "countsByTest": {
+      "ParsesAndFormatsCanonicalIdentity": 720,
+      "RejectsInvalidFormatterInput": 297,
+      "RejectsInvalidGeneratedIdentity": 945,
+      "SortsCanonicalIdentitiesNumerically": 144
+    },
+    "ordinalTestNameMultisetSha256": "C2E080CB336FB439342EB9016A712C925FDFF1F78F3F8F383BCC206B2636623B",
+    "rosterEncoding": "UTF-8 with LF separators and no terminal LF"
+  },
+  "archive": {
+    "path": "windows-native-trx-and-nuke-logs.zip",
+    "sha256": "4E6ACAC612AA1564FDE978326E397890D33E41FA8ABD24A90E37BCCAA33334C0",
+    "entries": [
+      {
+        "entry": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+        "original": "./TestResults/20261124T074111-task004-b4-native-grammar/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+        "sha256": "FBA60F75A40374BF7CA04CA9DDC1AA76174186EEB0766E7F816F7621A130A2D5",
+        "bytes": 3787025
+      },
+      {
+        "entry": "build.2026-11-24_07-41-13.log",
+        "original": ".nuke/temp/build.2026-11-24_07-41-13.log",
+        "sha256": "4693663471C7765E3F726A89693FD1B15620DBFBE2745D2118C6A832A884F74A",
+        "bytes": 6928
+      },
+      {
+        "entry": "build.2026-11-24_07-39-30.log",
+        "original": ".nuke/temp/build.2026-11-24_07-39-30.log",
+        "sha256": "15FB49ECFEB1DF1AE2BD53537A62D1B42F068D98EDD82289603C4EBC6A937CCA",
+        "bytes": 11968
+      }
+    ],
+    "originalsRetained": true
+  },
+  "C007": {
+    "handoff": "553db2bf809889b76c183581a541972306119bfb",
+    "diagnosticRunId": "20261124T073926-task004-link-diagnostic",
+    "diagnostic": "Phase0IdentityPlatformContract.cs:52 CS0246 Phase0IdentityPublishReply",
+    "resolution": "Linked the pinned Phase0IdentityLifecycleContract.cs into the shared environment integration project; CodeVerify succeeded before running native tests.",
+    "noteUpdateRequestId": "req-20261124T134034Z-e51b"
+  },
+  "scope": "Disposable B4 exact positive grammar cases executed on PAYTON-LEGION2. The task remains Started. Linux grammar, provider-backed Task004 bindings, and acceptance are pending."
+}

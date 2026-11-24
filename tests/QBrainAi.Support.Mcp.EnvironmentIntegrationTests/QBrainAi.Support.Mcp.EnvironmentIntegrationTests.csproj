@@ -260,4 +260,13 @@
     <Compile Remove="Services\RequirementsFourteenthLinuxNativeTests.cs" />
     <Compile Remove="Documentation\BugTriage139SixteenthWindowsProcessTests.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- 2026-11-24: TASK-FEDPH0-004 B4; FR-MCP-182 ac-TwoNodesCreateDistinctIds and ac-LegacyIdsRemainValid;
+         TR-MCP-FEDERATION-009; TEST-MCP-230. Share the pinned assertions and fixtures with the native grammar binding. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityGrammarMockGateTests.cs"
+             Link="Shared/Federation/Phase0/Phase0IdentityGrammarMockGateTests.cs" />
+    <!-- Task005's linked platform contract also uses the pinned lifecycle publication reply. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityLifecycleContract.cs"
+             Link="Shared/Federation/Phase0/Phase0IdentityLifecycleContract.cs" />
+  </ItemGroup>
 </Project>
