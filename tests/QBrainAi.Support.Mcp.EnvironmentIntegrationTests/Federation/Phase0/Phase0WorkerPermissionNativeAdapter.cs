@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using MySqlConnector;
@@ -58,6 +59,9 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// TR-MCP-FEDERATION-012; TEST-MCP-233: qualified native procedure calls against the base database so the pinned
 /// go-mysql-server authorization path checks the existing routine grant without changing Dolt's active
 /// integration/private revision or broadening worker SQL privileges.</description></item>
+/// <item><term>2026-11-24</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: verify the Dolt 2.7.4 executable against the independent pin for
+/// the Windows or Linux x64 platform before preparing the native worker fixture.</description></item>
 /// </list>
 /// The procedures expose only Task003's already-designed transfer seam effects. They do not implement transport or
 /// Task006 ownership admission and cannot update public or application-live refs.
@@ -65,7 +69,6 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermissionProbe, IDisposable
 {
     private const string BinaryVariable = "MCP_PHASE0_DOLT_BINARY";
-    private const string ExpectedBinarySha256 = "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A";
     private readonly string root = Path.Combine(Path.GetTempPath(), "qbrain-fedph0-task005-dolt-" + Guid.NewGuid().ToString("N"));
     private readonly string remoteRoot = Path.Combine(Path.GetTempPath(), "qbrain-fedph0-task005-remotes-" + Guid.NewGuid().ToString("N"));
     private readonly string ordinaryPassword = CreateSecret();
@@ -87,7 +90,8 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
         {
             throw new InvalidOperationException($"{BinaryVariable} must name the retained checksum-pinned Dolt 2.7.4 binary.");
         }
-        Assert.Equal(ExpectedBinarySha256, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(binary))));
+        Phase0DoltBinaryPin.AssertMatch(OperatingSystem.IsWindows(), OperatingSystem.IsLinux(),
+            RuntimeInformation.ProcessArchitecture, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(binary))));
         binaryPath = binary;
         RunInitialization(binary);
         port = ReservePort();

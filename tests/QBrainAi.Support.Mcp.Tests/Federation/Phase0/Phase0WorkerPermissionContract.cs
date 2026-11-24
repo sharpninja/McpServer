@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 
 /// <summary>Test command for a named SQL principal and permitted target namespace; never contains credentials.</summary>
@@ -95,5 +97,31 @@ internal static class Phase0WorkerPermissionContract
         Assert.Equal(allowed && operation == "RemotePush" ? 1 : 0, state.UploadedCandidates);
         Assert.Equal(0, state.PublishedObjects);
         Assert.Equal(0, state.DirectLiveWrites);
+    }
+}
+
+/// <summary>Checks the checksum-pinned x64 Dolt release input before a worker fixture can start.</summary>
+/// <remarks>
+/// 2026-11-24, TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: preserve the Windows r29 pin and admit only the separately
+/// verified Dolt 2.7.4 Linux x64 binary from the Task001 B1 release archive.
+/// </remarks>
+internal static class Phase0DoltBinaryPin
+{
+    /// <summary>Requires the exact executable checksum for the configured runtime platform.</summary>
+    /// <param name="windows">Whether the runtime is Windows.</param>
+    /// <param name="linux">Whether the runtime is Linux.</param>
+    /// <param name="architecture">Runtime process architecture.</param>
+    /// <param name="observedSha256">Uppercase hex SHA-256 of the selected executable.</param>
+    /// <exception cref="PlatformNotSupportedException">The runtime has no separately verified release pin.</exception>
+    internal static void AssertMatch(bool windows, bool linux, Architecture architecture, string observedSha256)
+    {
+        var expectedSha256 = (windows, linux, architecture) switch
+        {
+            (true, false, Architecture.X64) => "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A",
+            (false, true, Architecture.X64) => "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+            _ => throw new PlatformNotSupportedException("The Task 005 worker fixture supports pinned Windows and Linux x64 Dolt binaries.")
+        };
+        Assert.Equal(expectedSha256, observedSha256);
     }
 }
