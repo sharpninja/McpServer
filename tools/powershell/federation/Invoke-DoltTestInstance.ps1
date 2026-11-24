@@ -217,6 +217,61 @@ function Stop-DoltLegacyProcess {
     throw 'Cannot verify an exact handle for this previous-format Dolt fixture.'
 }
 
+function Stop-DoltDetachedWindowsProcess {
+    <#
+    .SYNOPSIS
+    Stops a published Windows fixture after its verified supervisor and named job are gone.
+    .DESCRIPTION
+    2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance.
+    Holds the verified original process handle and verifies exit of its observed same-owner descendants.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([System.Collections.IDictionary]$Record,[Diagnostics.Process]$Instance)
+
+    if (-not $PSCmdlet.ShouldProcess($Record.root,'stop the verified detached Windows Dolt fixture')) { return }
+    $handle = $Instance.SafeHandle
+    if ($handle.IsInvalid -or -not (Test-DoltProcess -Record $Record -Instance $Instance) -or
+            -not (Test-DoltListener -LocalPort $Record.port -Identifier $Instance.Id)) {
+        throw 'The detached Windows Dolt process or listener no longer matches the published receipt.'
+    }
+
+    $descendants = [Collections.Generic.List[Diagnostics.Process]]::new()
+    $parents = [Collections.Generic.Queue[Diagnostics.Process]]::new()
+    $parents.Enqueue($Instance)
+    try {
+        while ($parents.Count) {
+            $parent = $parents.Dequeue()
+            foreach ($candidate in @(Get-CimInstance -ClassName Win32_Process -Filter "ParentProcessId=$($parent.Id)")) {
+                $process = Get-Process -Id $candidate.ProcessId -ErrorAction Ignore
+                if (-not $process) { continue }
+                $descendants.Add($process)
+                if ($process.HasExited) { continue }
+                $observedBirthDifference = $process.StartTime.ToUniversalTime() - $candidate.CreationDate.ToUniversalTime()
+                if ($process.SafeHandle.IsInvalid -or $process.StartTime -lt $parent.StartTime -or
+                        [Math]::Abs($observedBirthDifference.Ticks) -ge 10 -or
+                        (Get-DoltProcessOwner -Identifier $process.Id) -cne $Record.owner) {
+                    throw 'A detached Windows Dolt descendant no longer matches its observed identity.'
+                }
+                $parents.Enqueue($process)
+            }
+        }
+
+        if (-not (Test-DoltProcess -Record $Record -Instance $Instance) -or
+                -not (Test-DoltListener -LocalPort $Record.port -Identifier $Instance.Id)) {
+            throw 'The detached Windows Dolt process changed before teardown.'
+        }
+        $Instance.Kill($true)
+        $deadline = [Diagnostics.Stopwatch]::StartNew()
+        foreach ($descendant in $descendants) {
+            if (-not $descendant.WaitForExit([Math]::Max(0, 5000 - [int]$deadline.ElapsedMilliseconds))) {
+                throw 'An observed detached Windows Dolt descendant did not exit.'
+            }
+        }
+    } finally {
+        foreach ($descendant in $descendants) { $descendant.Dispose() }
+    }
+}
+
 function Test-DoltCaller {
     param([System.Collections.IDictionary]$Record)
 
@@ -269,7 +324,7 @@ function Assert-DoltPinnedImage {
 
 function Stop-DoltAuthority {
     [CmdletBinding(SupportsShouldProcess)]
-    param([System.Collections.IDictionary]$Record,[Diagnostics.Process]$LaunchedWorker)
+    param([System.Collections.IDictionary]$Record,[Diagnostics.Process]$LaunchedWorker,[Diagnostics.Process]$PublishedChild)
 
     if (-not $PSCmdlet.ShouldProcess($Record.root,'stop the verified Dolt supervisor and its process tree')) { return }
     $authority = $null
@@ -296,6 +351,19 @@ function Stop-DoltAuthority {
                 if ($job -and -not [DoltTestNativeContainment]::Contains($job,$worker.SafeHandle)) {
                     throw 'The process is outside the selected Dolt job. No process was stopped.'
                 }
+            }
+        } elseif ($IsWindows -and $PublishedChild -and $authority -and
+                $authority.owner -ceq $Record.owner -and $authority.processId -eq $Record.processId -and
+                $authority.processBirth -eq $Record.birth) {
+            # The live published child matches both durable observations after its supervisor exited.
+            $job = [DoltTestNativeContainment]::FindJob((Get-DoltJobName -RunId $Record.runId))
+            if ($job) {
+                if (-not [DoltTestNativeContainment]::Contains($job,$PublishedChild.SafeHandle)) {
+                    throw 'The selected Dolt child is outside the retained job. No process was stopped.'
+                }
+            } else {
+                Stop-DoltDetachedWindowsProcess -Record $Record -Instance $PublishedChild
+                if (-not $PublishedChild.WaitForExit(5000)) { throw 'The detached Windows Dolt process did not exit.' }
             }
         }
         if (-not $LaunchedWorker) { [IO.File]::WriteAllText($stopRequest,'stop') }
@@ -563,7 +631,7 @@ function Stop-DoltInstance {
                 -not (Test-DoltListener -LocalPort $record.port -Identifier $record.processId)) {
             throw 'The live process owner, incarnation, run directory, or listener no longer matches the receipt.'
         }
-        if ($record.schema -eq 2) { Stop-DoltAuthority -Record $record }
+        if ($record.schema -eq 2) { Stop-DoltAuthority -Record $record -PublishedChild $instance }
         else { Stop-DoltLegacyProcess -Record $record -Instance $instance }
         if (-not $instance.WaitForExit(5000) -or
             @(Get-DoltListener -LocalPort $record.port).Where({ $_.processId -eq $record.processId }).Count) {
