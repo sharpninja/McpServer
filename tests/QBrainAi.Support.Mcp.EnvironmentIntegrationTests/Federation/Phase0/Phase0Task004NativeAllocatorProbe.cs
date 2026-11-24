@@ -164,7 +164,7 @@ internal sealed class Phase0Task004NativeAllocatorProbe(
     public void Dispose() => _concurrentRequests?.Dispose();
 
     /// <summary>Creates the durable scoped counter and request receipt schema, with no coupling to Dolt.</summary>
-    private static void SeedControl(DbConnection connection, long initial, bool safe)
+    internal static void SeedControl(DbConnection connection, long initial, bool safe)
     {
         using var transaction = BeginWrite(connection);
         Execute(transaction, """
@@ -190,7 +190,7 @@ internal sealed class Phase0Task004NativeAllocatorProbe(
     }
 
     /// <summary>Issues or replays within a native transaction, retrying only recognized allocation conflicts.</summary>
-    private Phase0SafetyReply Allocate(DbConnection connection, Phase0SafetyCommand input)
+    internal Phase0SafetyReply Allocate(DbConnection connection, Phase0SafetyCommand input)
     {
         const int attemptLimit = 4;
         for (var attempt = 1; attempt <= attemptLimit; attempt++)
