@@ -26,6 +26,16 @@ internal interface IPhase0B1EvidenceProbe
     IReadOnlyList<Phase0B1HostEvidence>? Read();
 }
 
+/// <summary>Reads independently captured host observations through the existing evidence boundary.</summary>
+/// <param name="readCapture">Reads observed inventory, independent of the expected policy.</param>
+/// <remarks>2026-11-24: TASK-FEDPH0-001 B1, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234. The same reader is used for mock and native captures.</remarks>
+internal sealed class Phase0B1CapturedEvidenceProbe(Func<string> readCapture) : IPhase0B1EvidenceProbe
+{
+    /// <inheritdoc />
+    public IReadOnlyList<Phase0B1HostEvidence>? Read() =>
+        System.Text.Json.JsonSerializer.Deserialize<Phase0B1HostEvidence[]>(readCapture());
+}
+
 /// <summary>Exact B1 artifact/fixture/native-inventory assertions reused by mocks and later native binding.</summary>
 /// <remarks>
 /// 2026-11-18: FR-MCP-186 ac-FourProvidersResolve (supporting dependency evidence),

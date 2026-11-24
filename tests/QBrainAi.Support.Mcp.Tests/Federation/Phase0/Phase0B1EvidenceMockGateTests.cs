@@ -110,6 +110,57 @@ public sealed class Phase0B1EvidenceMockGateTests
         }, expected);
     }
 
+    /// <summary>Evaluates a captured inventory with the same assertions as the direct scripted observer.</summary>
+    /// <remarks>2026-11-24: TASK-FEDPH0-001 B1, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
+    [Fact]
+    public void CompleteCapturedB1EvidencePasses()
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(Observations());
+        Phase0B1EvidenceContract.AssertEvidence(Policy(), new Phase0B1CapturedEvidenceProbe(() => json));
+    }
+
+    /// <summary>Rejects native capture substitutions at the original artifact, fixture and host assertions.</summary>
+    /// <param name="field">Independently corrupted observation category.</param>
+    /// <remarks>2026-11-24: TASK-FEDPH0-001 B1, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
+    [Theory]
+    [InlineData("artifact")]
+    [InlineData("fixture")]
+    [InlineData("host")]
+    public void WrongCapturedB1EvidenceIsRejected(string field)
+    {
+        var rows = ChangeHost("PAYTON-LEGION2", row => field switch
+        {
+            "artifact" => row with
+            {
+                Artifacts = row.Artifacts!.Select(pin => pin.Role == "driver" ? pin with { Sha256 = new string('0', 64) } : pin).ToArray(),
+            },
+            "fixture" => row with { FixtureVersions = Extra(row.FixtureVersions!) },
+            "host" => row with { NativeFacts = null },
+            _ => throw new ArgumentOutOfRangeException(nameof(field)),
+        });
+        var json = System.Text.Json.JsonSerializer.Serialize(rows);
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            Phase0B1EvidenceContract.AssertEvidence(Policy(), new Phase0B1CapturedEvidenceProbe(() => json)));
+    }
+
+    /// <summary>Accepts scoped process evidence and rejects it against the complete service policy.</summary>
+    /// <remarks>2026-11-24: TASK-FEDPH0-001/008 B1, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234. The stage supplies its own immutable policy.</remarks>
+    [Fact]
+    public void CapturedProcessFactsDoNotSubstituteForServiceFacts()
+    {
+        var readinessPolicy = Policy().Select(row => row.Host == "PAYTON-LEGION2"
+            ? row with { NativeFacts = new Dictionary<string, string> { ["listener"] = "127.0.0.1", ["ownedProcessExited"] = "true" } }
+            : row).ToArray();
+        var readinessObservation = ChangeHost("PAYTON-LEGION2", row => row with
+        {
+            NativeFacts = new Dictionary<string, string> { ["ownedProcessExited"] = "true", ["listener"] = "127.0.0.1" },
+        });
+        var json = System.Text.Json.JsonSerializer.Serialize(readinessObservation);
+        var probe = new Phase0B1CapturedEvidenceProbe(() => json);
+        Phase0B1EvidenceContract.AssertEvidence(readinessPolicy, probe);
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0B1EvidenceContract.AssertEvidence(Policy(), probe));
+    }
+
     /// <summary>Creates an extra unexpected fact.</summary>
     private static Dictionary<string, string> Extra(IReadOnlyDictionary<string, string> source)
     { var copy = source.ToDictionary(pair => pair.Key, pair => pair.Value); copy.Add("extra", "unexpected"); return copy; }
