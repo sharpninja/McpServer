@@ -1,0 +1,218 @@
+{
+  "taskId": "TASK-FEDPH0-004",
+  "mode": "B2/B3 named automatic writer feasibility prototype",
+  "receiptLocal": "2026-11-24T10:18:03",
+  "sourceCommit": "f1283a09b22e1e6724c5bc0a18552ba55f72ffdb",
+  "sourcePins": {
+    "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task004NativeStateStore.cs": {
+      "windowsSha256": "5AA6AB932757CC6AAF18BAF6C9FBE0CEF367BE6CF62C0813C0A29AFFB95DFAA2",
+      "lfSha256": "649CAFB3DF6C8C98A9456970BF57D5D391830B08DE6B713AAE5603D9B1A37063"
+    },
+    "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task004NativeAutomaticWriterProbe.cs": {
+      "windowsSha256": "0494B3B38A7FDA89EC7FDF3F1FD79C7BCA6586EA008CCA62E19858F42860F634",
+      "lfSha256": "0587F3BDB41CB0C4C50605615371D138B708CDA8FEBBB3D9C601DC652FE61E88"
+    },
+    "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task004NativeBindingTests.cs": {
+      "windowsSha256": "FD24B49137C255A83856C49D34C31AAE91EBD4F00331409BF72959595FD55701",
+      "lfSha256": "6A4CC310721F1FB4FA61FBA35252BF371F6D6C96B7617CACC7F8CAFBF3CA099F"
+    },
+    "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0AutomaticWriterContract.cs": {
+      "windowsSha256": "FEF12A6C96EB420B1469BF6098607B61FD2AE5424F51C90E75BA9FEAFAB2B822",
+      "lfSha256": "FEF12A6C96EB420B1469BF6098607B61FD2AE5424F51C90E75BA9FEAFAB2B822"
+    }
+  },
+  "sessionId": "Codex-20261124T153140Z-plugin-session",
+  "requestId": "req-20261124T153300Z-resolve-fedph0-004",
+  "parentSessionId": "Codex-20261123T205700Z-plugin-session",
+  "parentRequestId": "req-20261124T152941Z-resolve-fedph0",
+  "assertions": {
+    "sharedContract": "Phase0AutomaticWriterContract.AssertIsolation",
+    "protected": "Dolt source and independent restored peer heads, working/staged roots, unrelated project, protected control, lease, exact durable control effects, ordered native receipt journal",
+    "leaseModes": [
+      "unowned",
+      "owned"
+    ],
+    "names": [
+      "heartbeat",
+      "audit",
+      "automatic-session",
+      "requirements-read-empty",
+      "requirements-read-initialized",
+      "session-backfill",
+      "memory-index-main",
+      "memory-index-failure",
+      "co-retrieval-off",
+      "co-retrieval-on",
+      "workspace-bootstrap",
+      "context-ingestion",
+      "agent-seeding",
+      "agent-seeding-repeat",
+      "second-agent-session"
+    ],
+    "caseNamesMatchAcrossHosts": true,
+    "nativeDoltVersion": "2.7.4"
+  },
+  "windows": {
+    "host": "PAYTON-LEGION2",
+    "runs": [
+      {
+        "run": "20261124T101048-task004-automatic-windows",
+        "nukeExit": -1,
+        "passed": 0,
+        "failed": 2,
+        "skipped": 0,
+        "failure": "Fixture setup: Dolt rejected direct filesystem clone of an open chunk journal",
+        "pid": 14216,
+        "port": 50528,
+        "ownershipFolder": "016dc9d9b95a4080bbfc42cdb238104a",
+        "readySha": "A2F512E3FF18C1F5EA50D8AC1B84C5D3468CA32443409FC169048AE62A8434AD",
+        "stoppedSha": "8C20BF575BF4F7D5459909892B0C466A1AD193EAD06DAB52357E132CDF52C440",
+        "ownershipPath": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-impl-20261119\\TestResults\\dolt-test-instances\\016dc9d9b95a4080bbfc42cdb238104a\\ownership.json",
+        "ownershipState": "Stopped",
+        "stopExit": 0,
+        "processAbsent": true,
+        "listenerAbsentVerifiedByOwner": true,
+        "command": "./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeAutomaticWriterTests' --test-run-id 20261124T101048-task004-automatic-windows",
+        "trxOriginal": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-impl-20261119\\TestResults\\20261124T101048-task004-automatic-windows\\groups\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+        "trxSha256": "18B9F86BA9CAB53E53AAC0BB9D5E58AF7BE04CB8E250B2A977C2A99389EA06B5",
+        "logOriginal": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T101048-task004-automatic-windows.nuke.log",
+        "logSha256": "C36D70E18F27B398135AFBD50410B731C21ED755A0C5817F19BDB390792F4EFA"
+      },
+      {
+        "run": "20261124T101231-task004-automatic-windows",
+        "nukeExit": -1,
+        "passed": 0,
+        "failed": 2,
+        "skipped": 0,
+        "failure": "Fixture setup: automaticcontrol was 16 characters, exceeding the existing store suffix bound of 15",
+        "pid": 1596,
+        "port": 61085,
+        "ownershipFolder": "795262c52d284527bd93d995bc27129f",
+        "readySha": "BE13C030000AA998A72822C5011A8D270846B40B92FC976DBDD609ABFA9D1AEC",
+        "stoppedSha": "4D98AC851192674EB16419182A4EA6F1B92B741F9E8157B0841D15EBEBF9FA91",
+        "ownershipPath": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-impl-20261119\\TestResults\\dolt-test-instances\\795262c52d284527bd93d995bc27129f\\ownership.json",
+        "ownershipState": "Stopped",
+        "stopExit": 0,
+        "processAbsent": true,
+        "listenerAbsentVerifiedByOwner": true,
+        "command": "./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeAutomaticWriterTests' --test-run-id 20261124T101231-task004-automatic-windows",
+        "trxOriginal": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-impl-20261119\\TestResults\\20261124T101231-task004-automatic-windows\\groups\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+        "trxSha256": "4EEA77C530EEEF070BDFD7C962FEE8F06663B5BE607505604250FA6E2266C60D",
+        "logOriginal": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T101231-task004-automatic-windows.nuke.log",
+        "logSha256": "5BB4412319F8902B0BEC40A15B912BE357CD33E344F88851B17FDC247190984C"
+      },
+      {
+        "run": "20261124T101353-task004-automatic-windows",
+        "nukeExit": 0,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "completedLocal": "2026-11-24T10:14:07",
+        "pid": 1596,
+        "port": 61085,
+        "ownershipFolder": "795262c52d284527bd93d995bc27129f",
+        "readySha": "BE13C030000AA998A72822C5011A8D270846B40B92FC976DBDD609ABFA9D1AEC",
+        "stoppedSha": "4D98AC851192674EB16419182A4EA6F1B92B741F9E8157B0841D15EBEBF9FA91",
+        "writerDispatchesPerLease": 15,
+        "hostReopensPerLease": 15,
+        "cases": [
+          {
+            "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAutomaticWriterTests.HostedNamedDispatchesLeaveAuthoredBranchAndLeaseStable(owned: False)",
+            "outcome": "Passed",
+            "stdout": "Task004 lease owned initially: False\r\nTask004 completed hosted dispatches: 15\r\nTask004 independent host reopens: 15\r\nTask004 retained control store directory: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-3lmpuzmn.ty5"
+          },
+          {
+            "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAutomaticWriterTests.HostedNamedDispatchesLeaveAuthoredBranchAndLeaseStable(owned: True)",
+            "outcome": "Passed",
+            "stdout": "Task004 lease owned initially: True\r\nTask004 completed hosted dispatches: 15\r\nTask004 independent host reopens: 15\r\nTask004 retained control store directory: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-o5rtbzx3.02a"
+          }
+        ],
+        "ownershipPath": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-impl-20261119\\TestResults\\dolt-test-instances\\795262c52d284527bd93d995bc27129f\\ownership.json",
+        "ownershipState": "Stopped",
+        "stopExit": 0,
+        "processAbsent": true,
+        "listenerAbsentVerifiedByOwner": true,
+        "command": "./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeAutomaticWriterTests' --test-run-id 20261124T101353-task004-automatic-windows",
+        "trxOriginal": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-impl-20261119\\TestResults\\20261124T101353-task004-automatic-windows\\groups\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+        "trxSha256": "77C3D76C264D6DE38DF840605D74C1D438E20D4FE920775A2209380B50EC703A",
+        "logOriginal": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T101353-task004-automatic-windows.nuke.log",
+        "logSha256": "1EED73206A317A471F54FC76BF5771012A2B93646435241C9B435D7E020C943F"
+      }
+    ]
+  },
+  "linux": {
+    "host": "LAB-OMARCHY",
+    "timestampLocal": "2026-11-24T10:15:22",
+    "head": "f1283a09b22e1e6724c5bc0a18552ba55f72ffdb",
+    "worktree": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124",
+    "runId": "20261124T101455-task004-automatic-linux",
+    "native": {
+      "port": 40897,
+      "processId": 2204685,
+      "ownershipPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/dolt-test-instances/876928c60e8e419ca5c5769b1b635344/ownership.json",
+      "readyOwnershipSha256": "392F098E3705C57BD9BA2C6FA770FD7C23F54BA7DAD0175A0CC44866628142A6",
+      "startExit": 0,
+      "stopExit": 0,
+      "stoppedLocal": "2026-11-24T10:16:45",
+      "stoppedOwnershipSha256": "A822A05D65D718A053CA9AB47ED90747514641E36C580A73A9695D1198E8DF2A",
+      "state": "Stopped",
+      "processAbsent": true,
+      "listenerRemovedByNuke": true
+    },
+    "nukeExit": 0,
+    "cases": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "actualResultRows": 2,
+      "writerDispatchesPerLease": 15,
+      "hostReopensPerLease": 15
+    },
+    "completedLocal": "2026-11-24T10:16:35",
+    "name": [
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAutomaticWriterTests.HostedNamedDispatchesLeaveAuthoredBranchAndLeaseStable(owned: True)",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAutomaticWriterTests.HostedNamedDispatchesLeaveAuthoredBranchAndLeaseStable(owned: False)"
+    ],
+    "stdout": [
+      "Task004 lease owned initially: True\nTask004 completed hosted dispatches: 15\nTask004 independent host reopens: 15\nTask004 retained control store directory: /tmp/qbrain-task004-RgO8D4",
+      "Task004 lease owned initially: False\nTask004 completed hosted dispatches: 15\nTask004 independent host reopens: 15\nTask004 retained control store directory: /tmp/qbrain-task004-e6ijFN"
+    ],
+    "trxPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124/TestResults/20261124T101455-task004-automatic-linux/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+    "trxSha256": "DC202917F38377E8B917D21367741AF1BA0256C54664203CD93A696827D6DE85",
+    "nukeLogPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124/.nuke/temp/build.2026-11-24_10-15-36.log",
+    "nukeLogSha256": "68ECA2A73004DF18353B9E49B9FFE90C9C04E457650B48A9FE7FA298F079D51E",
+    "sshExit": 0,
+    "literalCommand": "pwsh -NoLogo -NoProfile -NonInteractive -File ./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeAutomaticWriterTests' --test-run-id 20261124T101455-task004-automatic-linux",
+    "helperChecks": {
+      "parserErrors": 0,
+      "analyzerWarningErrorCount": 0,
+      "whatIfExit": 0,
+      "helperSha256": "D51D6D675A7E56478C649549F88DDBA37C62DCC0504FDDDD0F21EAAF3BF38CF0",
+      "bundleSha256": "CE8964C06D438D9105511DA94C2E420BEB1EAFC6BDE6B1FCA7B57C07B475EDAB"
+    }
+  },
+  "preservedCopy": {
+    "file": "named-automatic-writers-dual-host.zip",
+    "sha256": "3AD57D66E433C9303DDD9BEF9EC8BEC41D62F4DCACEAFAC31DAA79A85DF0D5AC",
+    "readbackMatchesOriginal": true,
+    "originalsRetained": true,
+    "entries": {
+      "20261124T101048-task004-automatic-windows/run.trx": "18B9F86BA9CAB53E53AAC0BB9D5E58AF7BE04CB8E250B2A977C2A99389EA06B5",
+      "20261124T101048-task004-automatic-windows/nuke.log": "C36D70E18F27B398135AFBD50410B731C21ED755A0C5817F19BDB390792F4EFA",
+      "20261124T101048-task004-automatic-windows/stopped-ownership.json": "8C20BF575BF4F7D5459909892B0C466A1AD193EAD06DAB52357E132CDF52C440",
+      "20261124T101231-task004-automatic-windows/run.trx": "4EEA77C530EEEF070BDFD7C962FEE8F06663B5BE607505604250FA6E2266C60D",
+      "20261124T101231-task004-automatic-windows/nuke.log": "5BB4412319F8902B0BEC40A15B912BE357CD33E344F88851B17FDC247190984C",
+      "20261124T101231-task004-automatic-windows/stopped-ownership.json": "4D98AC851192674EB16419182A4EA6F1B92B741F9E8157B0841D15EBEBF9FA91",
+      "20261124T101353-task004-automatic-windows/run.trx": "77C3D76C264D6DE38DF840605D74C1D438E20D4FE920775A2209380B50EC703A",
+      "20261124T101353-task004-automatic-windows/nuke.log": "1EED73206A317A471F54FC76BF5771012A2B93646435241C9B435D7E020C943F",
+      "20261124T101353-task004-automatic-windows/stopped-ownership.json": "4D98AC851192674EB16419182A4EA6F1B92B741F9E8157B0841D15EBEBF9FA91",
+      "20261124T101455-task004-automatic-linux/run.trx": "DC202917F38377E8B917D21367741AF1BA0256C54664203CD93A696827D6DE85",
+      "20261124T101455-task004-automatic-linux/nuke.log": "68ECA2A73004DF18353B9E49B9FFE90C9C04E457650B48A9FE7FA298F079D51E",
+      "20261124T101455-task004-automatic-linux/stopped-ownership.json": "A822A05D65D718A053CA9AB47ED90747514641E36C580A73A9695D1198E8DF2A",
+      "20261124T101455-task004-automatic-linux/ssh.stdout.log": "1A50ABF9A0E53742FEDFBE6AF315B652B896D7E8AD22E587FB3EA2B151FDB799",
+      "20261124T101455-task004-automatic-linux/ssh.stderr.log": "61DF474E33CABB67BEB6BED3482E791509DDEE683A1F1689EE89555827E6B652",
+      "20261124T101455-task004-automatic-linux/Invoke-Task004AutomaticLinux.ps1": "D51D6D675A7E56478C649549F88DDBA37C62DCC0504FDDDD0F21EAAF3BF38CF0"
+    }
+  },
+  "scope": "All named handlers execute in the test-owned .NET BackgroundService. Authored, peer, and unrelated data use native Dolt, and the unversioned control store uses file-backed SQLite. Session backfill calls the current product plan-path normalizer. This evidence exercises disposable Phase 0 routing; it does not execute the current production application writer entry points or an EF provider migration."
+}
