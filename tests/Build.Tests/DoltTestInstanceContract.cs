@@ -22,6 +22,11 @@ internal static class DoltTestInstanceContract
     internal sealed record StopObservation(int ExitCode, int SelectedProcessId, int[] OwnedBefore, int[] ExitedProcessIds,
         int[] AliveOwnedAfter, bool SelectedListenerGone, int SiblingSqlResult, bool RetainedData, bool RetainedLogs);
 
+    /// <summary>Windows teardown when the recorded supervisor and its named job have disappeared.</summary>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance: independently observe the remaining fixture before stop and read its terminal receipt after stop.</remarks>
+    internal sealed record DetachedWindowsStopObservation(bool SupervisorPresent, bool JobPresent, bool CreationTimeMatches,
+        bool OwnerMatches, bool PinnedImageMatches, bool LoopbackListenerMatches, bool StoppedReceipt, StopObservation Teardown);
+
     /// <summary>Invalid selector classification and distinct foreign resource observations.</summary>
     internal sealed record RejectedStopObservation(int ExitCode, string Reason, int ResultCount, int[] ProtectedBefore,
         int[] ExitedProtectedIds, bool SiblingStillReady);
@@ -70,6 +75,21 @@ internal static class DoltTestInstanceContract
         Assert.Equal(1, actual.SiblingSqlResult);
         Assert.True(actual.RetainedData);
         Assert.True(actual.RetainedLogs);
+    }
+
+    /// <summary>Requires an exact remaining fixture before applying the shared teardown assertions.</summary>
+    /// <param name="actual">Independent Windows job, process, listener, and stop observations.</param>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance: refuse ambiguous evidence and require terminal readback.</remarks>
+    internal static void AssertDetachedWindowsStop(DetachedWindowsStopObservation actual)
+    {
+        Assert.False(actual.SupervisorPresent);
+        Assert.False(actual.JobPresent);
+        Assert.True(actual.CreationTimeMatches);
+        Assert.True(actual.OwnerMatches);
+        Assert.True(actual.PinnedImageMatches);
+        Assert.True(actual.LoopbackListenerMatches);
+        Assert.True(actual.StoppedReceipt);
+        AssertStop(actual.Teardown);
     }
 
     /// <summary>Checks that rejected selectors emit no result and preserve observed foreign identities.</summary>

@@ -87,6 +87,45 @@ public sealed class DoltTestInstanceContractTests
         Assert.ThrowsAny<XunitException>(() => AssertStop(corrupted));
     }
 
+    /// <summary>Either public selector can stop the exact remaining Windows fixture when supervisor and job are absent.</summary>
+    /// <param name="byPort">True selects by port. False selects by process ID.</param>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance: post-supervisor cleanup must preserve the sibling and original artifacts.</remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WindowsStopAfterSupervisorExitPreservesSiblingAndEvidence(bool byPort)
+        => AssertDetachedWindowsStop(new ScriptedRunner().StopAfterSupervisorExit(byPort));
+
+    /// <summary>Corrupts one detached Windows observation to prove that the shared assertions reject it.</summary>
+    /// <param name="fault">One missing or inconsistent pre-stop or post-stop observation.</param>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance: discriminate stale identity and incomplete cleanup.</remarks>
+    [Theory]
+    [InlineData("supervisor-alive")]
+    [InlineData("job-present")]
+    [InlineData("pid-reused")]
+    [InlineData("owner-mismatch")]
+    [InlineData("image-mismatch")]
+    [InlineData("foreign-listener")]
+    [InlineData("receipt-not-stopped")]
+    [InlineData("descendant-still-alive")]
+    public void DetachedWindowsStopAssertionsRejectInvalidObservations(string fault)
+    {
+        var observation = new ScriptedRunner().StopAfterSupervisorExit(byPort: true);
+        var corrupted = fault switch
+        {
+            "supervisor-alive" => observation with { SupervisorPresent = true },
+            "job-present" => observation with { JobPresent = true },
+            "pid-reused" => observation with { CreationTimeMatches = false },
+            "owner-mismatch" => observation with { OwnerMatches = false },
+            "image-mismatch" => observation with { PinnedImageMatches = false },
+            "foreign-listener" => observation with { LoopbackListenerMatches = false },
+            "receipt-not-stopped" => observation with { StoppedReceipt = false },
+            "descendant-still-alive" => observation with { Teardown = observation.Teardown with { AliveOwnedAfter = [1603] } },
+            _ => throw new ArgumentOutOfRangeException(nameof(fault)),
+        };
+        Assert.ThrowsAny<XunitException>(() => AssertDetachedWindowsStop(corrupted));
+    }
+
     [Theory]
     [InlineData("no-selector")]
     [InlineData("two-selectors")]
@@ -146,6 +185,12 @@ public sealed class DoltTestInstanceContractTests
             Assert.True((port == 52761 && processId is null) || (port is null && processId == 1601));
             return new(0, 1601, [1601, 1603], [1601, 1603], [], true, 1, true, true);
         }
+
+        /// <summary>Supplies fixed mock observations after a Windows supervisor and its job have exited.</summary>
+        /// <param name="byPort">True selects the same fixture by its port.</param>
+        /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance.</remarks>
+        public DetachedWindowsStopObservation StopAfterSupervisorExit(bool byPort) =>
+            new(false, false, true, true, true, true, true, Stop(byPort ? 52761 : null, byPort ? null : 1601));
 
         /// <summary>Simulates a known fail-closed outcome without mutating any process.</summary>
         public RejectedStopObservation RejectStop(string reason) => new(1, reason, 0, [42], [], true);
