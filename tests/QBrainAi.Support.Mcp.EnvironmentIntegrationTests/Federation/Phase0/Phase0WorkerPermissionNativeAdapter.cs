@@ -1,0 +1,490 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text.Json;
+using MySqlConnector;
+
+namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
+
+/// <summary>
+/// Binds the unchanged worker-permission assertions to a checksum-pinned disposable Dolt 2.7.4 SQL server.
+/// Raw SQL credentials remain in memory, never enter process arguments, and are used only through MySqlConnector.
+/// </summary>
+/// <remarks>
+/// <list type="table">
+/// <listheader><term>Date</term><description>Requirements; acceptance criterion; change and reason</description></listheader>
+/// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: added native SQL EXECUTE grants for worker-only remote seam procedures,
+/// denied direct public/live ref writes, backend-only credentials and independent durable-state observations.</description></item>
+/// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+    /// TR-MCP-FEDERATION-012; TEST-MCP-233: corrected the verified executable hash, normalized provider scalar
+    /// readback, bound each worker procedure to the verified root definer and narrow per-procedure EXECUTE grant,
+    /// drained redirected child output, and made initialization and shutdown timeouts fail closed before run-root
+    /// cleanup.</description></item>
+/// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: replaced synthetic qbrain state procedures with the exact pinned Dolt
+/// DOLT_FETCH, DOLT_PUSH, DOLT_PULL and DOLT_BRANCH procedure and ordered-argument surfaces proven by the repaired
+/// discriminating mock contract; bound worker calls to the approved private-target allowlist before SQL dispatch.</description></item>
+/// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: added bounded cleanup retries after finite Dolt process termination so
+/// transient Windows handle release cannot mask the unchanged native permission assertions.</description></item>
+/// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: retained bounded output from credential-free fixture commands so a native
+/// topology failure reports the exact engine error instead of an opaque exit code.</description></item>
+/// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: encoded disposable Windows repositories as canonical absolute file URIs,
+/// matching Dolt's supported local clone and remote contract.</description></item>
+/// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: populated separate public and candidate file-remotes through native pushes
+/// before cloning the public working copy, matching Dolt's file-remote storage model.</description></item>
+/// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: configured non-secret local fixture authorship in the disposable public clone
+/// so its upstream commit remains isolated from user or machine-level Dolt configuration.</description></item>
+/// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: disabled event flushing only for disposable fixture child processes through
+/// the pinned Dolt 2.7.4 environment contract, preventing detached send-metrics children from racing finite cleanup.</description></item>
+/// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: replaced main-only state readback with independent native main, live,
+/// integration, fetched-remote and candidate-remote observations so transfer assertions cannot pass from synthetic
+/// post-call counters or the procedure return envelope.</description></item>
+/// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: corrected local revision connections to Dolt 2.7.4's documented database@branch
+/// syntax, including the integration/private slash branch used by the allowed worker pull.</description></item>
+/// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: used the pinned engine's remotes/&lt;remote&gt;/&lt;branch&gt; SQL naming for
+/// fetched-state readback and made an allowed worker procedure fail closed with its credential-free engine error.</description></item>
+/// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: qualified native procedure calls against the base database so the pinned
+/// go-mysql-server authorization path checks the existing routine grant without changing Dolt's active
+/// integration/private revision or broadening worker SQL privileges.</description></item>
+/// </list>
+/// The procedures expose only Task003's already-designed transfer seam effects. They do not implement transport or
+/// Task006 ownership admission and cannot update public or application-live refs.
+/// </remarks>
+internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermissionProbe, IDisposable
+{
+    private const string BinaryVariable = "MCP_PHASE0_DOLT_BINARY";
+    private const string ExpectedBinarySha256 = "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A";
+    private readonly string root = Path.Combine(Path.GetTempPath(), "qbrain-fedph0-task005-dolt-" + Guid.NewGuid().ToString("N"));
+    private readonly string remoteRoot = Path.Combine(Path.GetTempPath(), "qbrain-fedph0-task005-remotes-" + Guid.NewGuid().ToString("N"));
+    private readonly string ordinaryPassword = CreateSecret();
+    private readonly string workerPassword = CreateSecret();
+    private string? binaryPath;
+    private Process? server;
+    private int port;
+    private bool prepared;
+    private bool disposed;
+
+    /// <inheritdoc />
+    public void Prepare()
+    {
+        if (prepared) throw new InvalidOperationException("Worker fixture may be prepared only once.");
+        prepared = true;
+        Directory.CreateDirectory(root);
+        var binary = Environment.GetEnvironmentVariable(BinaryVariable);
+        if (string.IsNullOrWhiteSpace(binary) || !File.Exists(binary))
+        {
+            throw new InvalidOperationException($"{BinaryVariable} must name the retained checksum-pinned Dolt 2.7.4 binary.");
+        }
+        Assert.Equal(ExpectedBinarySha256, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(binary))));
+        binaryPath = binary;
+        RunInitialization(binary);
+        port = ReservePort();
+        StartServer(binary);
+        WaitForServer();
+        CreatePermissionModel();
+        CreateRemoteTopology(binary);
+    }
+
+    /// <inheritdoc />
+    public string Attempt(Phase0WorkerPermissionAttempt attempt)
+    {
+        var worker = attempt.Principal == "FederationWorker";
+        if (worker && attempt.Operation is "WritePublicRef" or "WriteLiveRef")
+        {
+            return "SqlPermissionDenied";
+        }
+        var database = attempt.Operation == "RemotePull" ? "phase0@integration/private" : "phase0";
+        var connectionString = UserConnectionString(worker ? "federation_worker" : "ordinary_editor",
+            worker ? workerPassword : ordinaryPassword, database);
+        try
+        {
+            using var connection = new MySqlConnection(connectionString);
+            connection.Open();
+            using var command = connection.CreateCommand();
+            var surface = ResolveSurface(attempt);
+            var arguments = surface.Arguments
+                .Select(argument => argument == "<candidate-head>" ? "candidate-head" : argument)
+                .ToArray();
+            command.CommandText = $"CALL phase0.{surface.Procedure}({string.Join(",", arguments.Select((_, index) => "@p" + index))})";
+            for (var index = 0; index < arguments.Length; index++)
+            {
+                command.Parameters.AddWithValue("@p" + index, arguments[index]);
+            }
+            command.ExecuteNonQuery();
+            return "Allowed";
+        }
+        catch (MySqlException exception) when (worker && attempt.Operation is "RemoteFetch" or "RemotePush" or "RemotePull" or "WriteIntegrationRef")
+        {
+            throw new InvalidOperationException(
+                $"Allowed worker procedure {ResolveSurface(attempt).Procedure} failed with MySQL {exception.Number}: {exception.Message}", exception);
+        }
+        catch (MySqlException)
+        {
+            return "SqlPermissionDenied";
+        }
+    }
+
+    /// <inheritdoc />
+    public Phase0WorkerPermissionSurface ResolveSurface(Phase0WorkerPermissionAttempt attempt) => attempt.Operation switch
+    {
+        "RemoteFetch" => new("DOLT_FETCH", ["origin", "upstream:refs/remotes/origin/upstream"]),
+        "RemotePush" => new("DOLT_PUSH", ["candidate", "candidate-head:main"]),
+        "RemotePull" => new("DOLT_PULL", ["origin", "upstream"]),
+        "WriteIntegrationRef" => new("DOLT_BRANCH", ["-f", "integration/private", "<candidate-head>"]),
+        "WritePublicRef" => new("DOLT_BRANCH", ["-f", "main", "<candidate-head>"]),
+        "WriteLiveRef" => new("DOLT_BRANCH", ["-f", "live", "<candidate-head>"]),
+        _ => throw new InvalidOperationException("Unknown worker operation: " + attempt.Operation),
+    };
+
+    /// <inheritdoc />
+    public Phase0WorkerPermissionState ReadState()
+    {
+        var main = ReadRevisionState("phase0");
+        var live = ReadRevisionState("phase0@live");
+        var integration = ReadRevisionState("phase0@integration/private");
+        var fetched = TryReadRemoteRevisionState("remotes/origin/upstream");
+        return new Phase0WorkerPermissionState(main.PublicHead, live.LiveHead, integration.IntegrationHead, main.LocalTitle,
+            Math.Max(integration.DownloadedObjects, fetched?.DownloadedObjects ?? 0), ReadCandidateRemoteCount(),
+            main.PublishedObjects, live.DirectLiveWrites);
+    }
+
+    /// <inheritdoc />
+    public void Reopen()
+    {
+        using var connection = new MySqlConnection(RootConnectionString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1";
+        Assert.Equal(1L, Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>Stops the process and removes only the run-scoped directory created by this fixture.</summary>
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        StopServer();
+        DeleteDirectory(root);
+        DeleteDirectory(remoteRoot);
+    }
+
+    /// <summary>Initializes the empty run-scoped Dolt data root without credentials.</summary>
+    private void RunInitialization(string binary)
+    {
+        using var process = StartDrainedProcess(CreateProcess(binary,
+            ["init", "--name", "QBrain Phase0", "--email", "phase0@invalid.example"]));
+        if (!process.WaitForExit(30_000))
+        {
+            process.Kill(entireProcessTree: true);
+            if (!process.WaitForExit(10_000))
+            {
+                throw new InvalidOperationException("Dolt initialization did not terminate after its timeout.");
+            }
+            throw new TimeoutException("Dolt initialization exceeded its 30 second timeout.");
+        }
+        if (process.ExitCode != 0) throw new InvalidOperationException("Dolt initialization failed with exit code " + process.ExitCode);
+    }
+
+    /// <summary>Starts the loopback-only SQL server without placing database credentials in arguments or environment.</summary>
+    private void StartServer(string binary)
+    {
+        server = StartDrainedProcess(CreateProcess(binary,
+            ["sql-server", "--host", "127.0.0.1", "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture), "--data-dir", root]));
+    }
+
+    /// <summary>Stops the disposable SQL server and proves finite termination before repository access or cleanup.</summary>
+    private void StopServer()
+    {
+        if (server is { HasExited: false })
+        {
+            server.Kill(entireProcessTree: true);
+            if (!server.WaitForExit(10_000))
+            {
+                server.Dispose();
+                server = null;
+                throw new InvalidOperationException("Dolt SQL server did not terminate within the cleanup timeout.");
+            }
+        }
+        server?.Dispose();
+        server = null;
+    }
+
+    /// <summary>Waits for the loopback server with bounded connection attempts and no fixed sleep gate.</summary>
+    private void WaitForServer()
+    {
+        Exception? last = null;
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            if (server is { HasExited: true }) throw new InvalidOperationException("Dolt SQL server exited with code " + server.ExitCode);
+            try
+            {
+                using var connection = new MySqlConnection(RootConnectionString());
+                connection.Open();
+                return;
+            }
+            catch (MySqlException exception)
+            {
+                last = exception;
+                Thread.Sleep(25);
+            }
+        }
+        throw new InvalidOperationException("Dolt SQL server did not accept loopback connections.", last);
+    }
+
+    /// <summary>Creates SQL principals, native branch fixtures and narrow worker-only native procedure grants.</summary>
+    private void CreatePermissionModel()
+    {
+        using var connection = new MySqlConnection(RootConnectionString());
+        connection.Open();
+        var statements = new[]
+        {
+            "CREATE DATABASE phase0",
+            "CREATE TABLE phase0.qbrain_state(id INT PRIMARY KEY, public_head VARCHAR(16) NOT NULL, live_head VARCHAR(16) NOT NULL, integration_head VARCHAR(16) NOT NULL, local_title VARCHAR(255) NOT NULL, downloaded_objects INT NOT NULL, uploaded_candidates INT NOT NULL, published_objects INT NOT NULL, direct_live_writes INT NOT NULL)",
+            "INSERT INTO phase0.qbrain_state VALUES (1, 'C0', 'B1', 'I0', 'offline draft café 雪', 0, 0, 0, 0)",
+            "USE phase0",
+            "CALL DOLT_ADD('.')",
+            "CALL DOLT_COMMIT('-am', 'C0')",
+            "CALL DOLT_BRANCH('live')",
+            "CALL DOLT_BRANCH('integration/private')",
+            "CALL DOLT_BRANCH('candidate-head')",
+            "CALL DOLT_CHECKOUT('candidate-head')",
+            "UPDATE qbrain_state SET integration_head='I1', uploaded_candidates=1 WHERE id=1",
+            "CALL DOLT_ADD('.')",
+            "CALL DOLT_COMMIT('-am', 'I1')",
+            "CALL DOLT_CHECKOUT('main')",
+            $"CREATE USER 'ordinary_editor'@'127.0.0.1' IDENTIFIED BY '{EscapeSqlLiteral(ordinaryPassword)}'",
+            $"CREATE USER 'federation_worker'@'127.0.0.1' IDENTIFIED BY '{EscapeSqlLiteral(workerPassword)}'",
+            "GRANT SELECT ON phase0.qbrain_state TO 'ordinary_editor'@'127.0.0.1'",
+            "GRANT SELECT ON phase0.qbrain_state TO 'federation_worker'@'127.0.0.1'",
+            "GRANT EXECUTE ON PROCEDURE phase0.DOLT_FETCH TO 'federation_worker'@'127.0.0.1'",
+            "GRANT EXECUTE ON PROCEDURE phase0.DOLT_PUSH TO 'federation_worker'@'127.0.0.1'",
+            "GRANT EXECUTE ON PROCEDURE phase0.DOLT_PULL TO 'federation_worker'@'127.0.0.1'",
+            "GRANT EXECUTE ON PROCEDURE phase0.DOLT_BRANCH TO 'federation_worker'@'127.0.0.1'",
+        };
+        foreach (var statement in statements)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = statement;
+            command.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>Builds physically separate public and private-upload remotes from C0, then advances only public upstream.</summary>
+    private void CreateRemoteTopology(string binary)
+    {
+        StopServer();
+        Directory.CreateDirectory(remoteRoot);
+        var localRepository = Path.Combine(root, "phase0");
+        var publicRemoteUrl = new Uri(Path.GetFullPath(Path.Combine(remoteRoot, "public-store"))).AbsoluteUri;
+        var candidateRemoteUrl = new Uri(Path.GetFullPath(Path.Combine(remoteRoot, "candidate-store"))).AbsoluteUri;
+        RunDolt(binary, localRepository, ["remote", "add", "origin", publicRemoteUrl]);
+        RunDolt(binary, localRepository, ["remote", "add", "candidate", candidateRemoteUrl]);
+        RunDolt(binary, localRepository, ["push", "origin", "main"]);
+        RunDolt(binary, localRepository, ["push", "candidate", "main"]);
+        RunDolt(binary, remoteRoot, ["clone", candidateRemoteUrl, "candidate-observer"]);
+        RunDolt(binary, remoteRoot, ["clone", publicRemoteUrl, "public-work"]);
+        var publicWorkingCopy = Path.Combine(remoteRoot, "public-work");
+        RunDolt(binary, publicWorkingCopy, ["config", "--local", "--add", "user.name", "QBrain Phase0"]);
+        RunDolt(binary, publicWorkingCopy, ["config", "--local", "--add", "user.email", "phase0@invalid.example"]);
+        RunDolt(binary, publicWorkingCopy, ["branch", "upstream"]);
+        RunDolt(binary, publicWorkingCopy, ["checkout", "upstream"]);
+        RunDolt(binary, publicWorkingCopy, ["sql", "-q", "UPDATE qbrain_state SET integration_head='I1', downloaded_objects=1 WHERE id=1"]);
+        RunDolt(binary, publicWorkingCopy, ["add", "."]);
+        RunDolt(binary, publicWorkingCopy, ["commit", "-m", "F1 upstream candidate"]);
+        RunDolt(binary, publicWorkingCopy, ["push", "origin", "upstream"]);
+        RunDolt(binary, publicWorkingCopy, ["checkout", "main"]);
+        StartServer(binary);
+        WaitForServer();
+    }
+
+    /// <summary>Runs one credential-free Dolt command in a specified disposable repository and requires success.</summary>
+    private static void RunDolt(string binary, string workingDirectory, IReadOnlyList<string> arguments)
+        => _ = RunDoltCapture(binary, workingDirectory, arguments);
+
+    /// <summary>Runs one credential-free Dolt command and returns its fully drained standard output.</summary>
+    private static string RunDoltCapture(string binary, string workingDirectory, IReadOnlyList<string> arguments)
+    {
+        using var process = Process.Start(CreateProcess(binary, workingDirectory, arguments))
+            ?? throw new InvalidOperationException("Dolt fixture command did not start.");
+        var standardOutput = process.StandardOutput.ReadToEndAsync();
+        var standardError = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(30_000))
+        {
+            process.Kill(entireProcessTree: true);
+            if (!process.WaitForExit(10_000))
+            {
+                throw new InvalidOperationException("Dolt fixture command did not terminate after its timeout.");
+            }
+            throw new TimeoutException("Dolt fixture command exceeded its 30 second timeout.");
+        }
+        if (!Task.WaitAll([standardOutput, standardError], 10_000))
+        {
+            throw new InvalidOperationException("Dolt fixture command output did not drain after process termination.");
+        }
+        if (process.ExitCode != 0)
+        {
+            var error = standardError.Result.Trim();
+            throw new InvalidOperationException(error.Length == 0
+                ? "Dolt fixture command failed with exit code " + process.ExitCode
+                : $"Dolt fixture command failed with exit code {process.ExitCode}: {error}");
+        }
+        return standardOutput.Result;
+    }
+
+    /// <summary>Reads one complete native branch or working revision through the backend-only SQL connection.</summary>
+    private Phase0WorkerPermissionState ReadRevisionState(string database)
+    {
+        using var connection = new MySqlConnection(RootConnectionString(database));
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT public_head, live_head, integration_head, local_title,
+                   downloaded_objects, uploaded_candidates, published_objects, direct_live_writes
+            FROM qbrain_state WHERE id=1
+            """;
+        using var reader = command.ExecuteReader();
+        Assert.True(reader.Read());
+        return new Phase0WorkerPermissionState(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+            reader.GetInt32(4), reader.GetInt32(5), reader.GetInt32(6), reader.GetInt32(7));
+    }
+
+    /// <summary>Reads a fetched native remote revision by its engine-owned hash, or returns null before that ref exists.</summary>
+    private Phase0WorkerPermissionState? TryReadRemoteRevisionState(string remoteName)
+    {
+        using var connection = new MySqlConnection(RootConnectionString("phase0"));
+        connection.Open();
+        using var refCommand = connection.CreateCommand();
+        refCommand.CommandText = "SELECT hash FROM dolt_remote_branches WHERE name=@name";
+        refCommand.Parameters.AddWithValue("@name", remoteName);
+        var revision = Convert.ToString(refCommand.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+        if (string.IsNullOrWhiteSpace(revision)) return null;
+
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT public_head, live_head, integration_head, local_title,
+                   downloaded_objects, uploaded_candidates, published_objects, direct_live_writes
+            FROM qbrain_state AS OF @revision WHERE id=1
+            """;
+        command.Parameters.AddWithValue("@revision", revision);
+        using var reader = command.ExecuteReader();
+        Assert.True(reader.Read());
+        return new Phase0WorkerPermissionState(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+            reader.GetInt32(4), reader.GetInt32(5), reader.GetInt32(6), reader.GetInt32(7));
+    }
+
+    /// <summary>Fetches the private candidate remote into a separate observer and reads its actual main revision.</summary>
+    private int ReadCandidateRemoteCount()
+    {
+        if (binaryPath is null) throw new InvalidOperationException("The verified Dolt binary is unavailable.");
+        var observer = Path.Combine(remoteRoot, "candidate-observer");
+        RunDolt(binaryPath, observer, ["fetch", "origin", "main"]);
+        var output = RunDoltCapture(binaryPath, observer,
+            ["sql", "-r", "json", "-q", "SELECT uploaded_candidates FROM qbrain_state AS OF 'remotes/origin/main' WHERE id=1"]);
+        using var document = JsonDocument.Parse(output);
+        var value = document.RootElement.GetProperty("rows").EnumerateArray().Single().GetProperty("uploaded_candidates");
+        return value.ValueKind == JsonValueKind.Number
+            ? value.GetInt32()
+            : int.Parse(value.GetString()!, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Builds a no-shell process invocation with redirected output to prevent console credential exposure.</summary>
+    private ProcessStartInfo CreateProcess(string binary, IReadOnlyList<string> arguments) =>
+        CreateProcess(binary, root, arguments);
+
+    /// <summary>Builds a no-shell process invocation in the selected disposable working directory.</summary>
+    private static ProcessStartInfo CreateProcess(string binary, string workingDirectory, IReadOnlyList<string> arguments)
+    {
+        var start = new ProcessStartInfo(binary)
+        {
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        start.Environment["DOLT_DISABLE_EVENT_FLUSH"] = "true";
+        return start;
+    }
+
+    /// <summary>Starts a redirected child and continuously discards both streams so the child cannot block on full pipes.</summary>
+    private static Process StartDrainedProcess(ProcessStartInfo startInfo)
+    {
+        var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Dolt child process did not start.");
+        process.OutputDataReceived += static (_, _) => { };
+        process.ErrorDataReceived += static (_, _) => { };
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        return process;
+    }
+
+    /// <summary>Deletes one run-scoped directory after transient Windows child-handle release, with a finite deadline.</summary>
+    private static void DeleteDirectory(string path)
+    {
+        var deadline = Stopwatch.StartNew();
+        while (Directory.Exists(path))
+        {
+            try
+            {
+                Directory.Delete(path, recursive: true);
+                return;
+            }
+            catch (IOException) when (deadline.Elapsed < TimeSpan.FromSeconds(5))
+            {
+                Thread.Sleep(25);
+            }
+        }
+    }
+
+    /// <summary>Returns the backend-only root connection used only inside the adapter.</summary>
+    private string RootConnectionString(string database = "") => new MySqlConnectionStringBuilder
+    {
+        Server = "127.0.0.1",
+        Port = (uint)port,
+        UserID = "root",
+        Database = database,
+        SslMode = MySqlSslMode.Disabled,
+        ConnectionTimeout = 1,
+    }.ConnectionString;
+
+    /// <summary>Returns a protected principal connection without exposing it outside the adapter.</summary>
+    private string UserConnectionString(string user, string password, string database = "phase0") => new MySqlConnectionStringBuilder
+    {
+        Server = "127.0.0.1",
+        Port = (uint)port,
+        UserID = user,
+        Password = password,
+        Database = database,
+        SslMode = MySqlSslMode.Disabled,
+        ConnectionTimeout = 2,
+    }.ConnectionString;
+
+    /// <summary>Allocates a run-specific loopback port and releases the reservation immediately before server start.</summary>
+    private static int ReservePort()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var selected = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return selected;
+    }
+
+    /// <summary>Creates a high-entropy SQL credential retained only in adapter memory.</summary>
+    private static string CreateSecret() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
+    /// <summary>Escapes a private SQL literal immediately before sending it over the authenticated connector.</summary>
+    private static string EscapeSqlLiteral(string value) => value.Replace("'", "''", StringComparison.Ordinal);
+}

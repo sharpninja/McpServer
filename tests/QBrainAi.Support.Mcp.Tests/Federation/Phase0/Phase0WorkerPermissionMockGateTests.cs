@@ -33,6 +33,7 @@ public sealed class Phase0WorkerPermissionMockGateTests
                 for (var checkpoint = 0; checkpoint < 3; checkpoint++)
                 foreach (var facet in Facets) yield return [scenario, $"State:{checkpoint}:{facet}"];
                 yield return [scenario, "Outcome"];
+                yield return [scenario, "Surface"];
             }
         }
     }
@@ -87,6 +88,23 @@ public sealed class Phase0WorkerPermissionMockGateTests
             if (fault != "Outcome") return allowed ? "Allowed" : "SqlPermissionDenied";
             FaultReached = true;
             return allowed ? "SqlPermissionDenied" : "Allowed";
+        }
+        /// <inheritdoc />
+        public Phase0WorkerPermissionSurface ResolveSurface(Phase0WorkerPermissionAttempt attempt)
+        {
+            var valid = attempt.Operation switch
+            {
+                "RemoteFetch" => new Phase0WorkerPermissionSurface("DOLT_FETCH", ["origin", "upstream:refs/remotes/origin/upstream"]),
+                "RemotePush" => new("DOLT_PUSH", ["candidate", "candidate-head:main"]),
+                "RemotePull" => new("DOLT_PULL", ["origin", "upstream"]),
+                "WriteIntegrationRef" => new("DOLT_BRANCH", ["-f", "integration/private", "<candidate-head>"]),
+                "WritePublicRef" => new("DOLT_BRANCH", ["-f", "main", "<candidate-head>"]),
+                "WriteLiveRef" => new("DOLT_BRANCH", ["-f", "live", "<candidate-head>"]),
+                _ => throw new InvalidOperationException("Unknown worker operation: " + attempt.Operation),
+            };
+            if (fault != "Surface") return valid;
+            FaultReached = true;
+            return new("qbrain_" + attempt.Operation.ToLowerInvariant(), []);
         }
         /// <inheritdoc />
         public Phase0WorkerPermissionState? ReadState()

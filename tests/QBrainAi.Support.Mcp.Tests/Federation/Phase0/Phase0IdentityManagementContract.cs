@@ -24,10 +24,32 @@ internal sealed record Phase0ManagedNode(string Owner, string ClientId, bool Ena
 /// <param name="RemoteHead">Public project ref.</param><param name="LocalTitle">Retained local work.</param>
 /// <param name="PublishedObjects">Published object count.</param><param name="RemoteSqlCalls">Calls using editing credentials to remote administrative procedures.</param>
 /// <param name="InMemoryFallbacks">Fallbacks after protected store failure.</param>
-/// <remarks>2026-11-19: B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
+/// <param name="ContextProviders">Actual provider selected for each protected identity context.</param>
+/// <param name="ContextTypes">Actual EF context type selected for each protected identity role.</param>
+/// <param name="MigrationHistoryTables">Context-specific migration-history table identity for each protected store.</param>
+/// <param name="DatabaseNames">Run-specific database identity for each protected store.</param>
+/// <param name="AppliedMigrations">Applied migration identifiers read from each context-specific history.</param>
+/// <param name="HumanUserManagementBoundary">Resolved host-human management boundary.</param>
+/// <param name="HumanUserStoreBoundary">Resolved ASP.NET Identity EF store boundary.</param>
+/// <param name="HumanUserManagementCalls">UserManager validation calls caused by the tested management command.</param>
+/// <remarks>
+/// 2026-11-19: B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.
+/// 2026-11-19: added provider, context, migration-history, and UserManager observations so the mock and native gates
+/// reject SQLite, raw-table human management, shared migration history, and other substitutions for the approved design.
+/// 2026-11-19: added distinct run-database identities, applied migration rows, the resolved EF user store, and an
+/// observed UserManager validation call so an adapter cannot satisfy the gate by returning topology labels alone.
+/// </remarks>
 internal sealed record Phase0IdentityManagementState(IReadOnlyDictionary<string, bool>? Users,
     IReadOnlyDictionary<string, Phase0ManagedNode>? Nodes, IReadOnlyList<string>? ProtectedStores,
-    string? RemoteHead, string? LocalTitle, int PublishedObjects, int RemoteSqlCalls, int InMemoryFallbacks);
+    string? RemoteHead, string? LocalTitle, int PublishedObjects, int RemoteSqlCalls, int InMemoryFallbacks,
+    IReadOnlyDictionary<string, string>? ContextProviders = null,
+    IReadOnlyDictionary<string, string>? ContextTypes = null,
+    IReadOnlyDictionary<string, string>? MigrationHistoryTables = null,
+    IReadOnlyDictionary<string, string>? DatabaseNames = null,
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? AppliedMigrations = null,
+    string? HumanUserManagementBoundary = null,
+    string? HumanUserStoreBoundary = null,
+    int HumanUserManagementCalls = 0);
 
 /// <summary>Non-secret command outcome; protocol values are asserted only where the existing contract specifies them.</summary>
 /// <param name="Outcome">Applied, Denied or Unavailable.</param><param name="Status">Existing authorization/outage HTTP status; absent for internal administration success.</param>
@@ -118,6 +140,36 @@ internal static class Phase0IdentityManagementContract
         }
         Assert.Equal(new[] { "DuendeConfiguration", "DuendeOperational", "HumanIdentity" },
             Assert.IsAssignableFrom<IReadOnlyList<string>>(state.ProtectedStores).OrderBy(x => x, StringComparer.Ordinal));
+        AssertExactMap(state.ContextProviders, new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["DuendeConfiguration"] = "Microsoft.EntityFrameworkCore.SqlServer",
+            ["DuendeOperational"] = "Microsoft.EntityFrameworkCore.SqlServer",
+            ["HumanIdentity"] = "Microsoft.EntityFrameworkCore.SqlServer",
+        });
+        AssertExactMap(state.ContextTypes, new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["DuendeConfiguration"] = "ConfigurationDbContext",
+            ["DuendeOperational"] = "PersistedGrantDbContext",
+            ["HumanIdentity"] = "McpIdentityDbContext",
+        });
+        var migrationHistories = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(state.MigrationHistoryTables);
+        Assert.Equal(new[] { "DuendeConfiguration", "DuendeOperational", "HumanIdentity" },
+            migrationHistories.Keys.OrderBy(x => x, StringComparer.Ordinal));
+        Assert.All(migrationHistories.Values, value => Assert.False(string.IsNullOrWhiteSpace(value)));
+        Assert.Equal(3, migrationHistories.Values.Distinct(StringComparer.Ordinal).Count());
+        var databaseNames = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(state.DatabaseNames);
+        Assert.Equal(new[] { "DuendeConfiguration", "DuendeOperational", "HumanIdentity" },
+            databaseNames.Keys.OrderBy(x => x, StringComparer.Ordinal));
+        Assert.All(databaseNames.Values, value => Assert.StartsWith("QBrainFedPh0_", value, StringComparison.Ordinal));
+        Assert.Equal(3, databaseNames.Values.Distinct(StringComparer.Ordinal).Count());
+        var appliedMigrations = Assert.IsAssignableFrom<IReadOnlyDictionary<string, IReadOnlyList<string>>>(state.AppliedMigrations);
+        Assert.Equal(new[] { "DuendeConfiguration", "DuendeOperational", "HumanIdentity" },
+            appliedMigrations.Keys.OrderBy(x => x, StringComparer.Ordinal));
+        Assert.All(appliedMigrations.Values, migrations => Assert.NotEmpty(
+            Assert.IsAssignableFrom<IReadOnlyList<string>>(migrations)));
+        Assert.Equal("UserManager<McpUser>", state.HumanUserManagementBoundary);
+        Assert.Equal("UserStore<McpUser,McpIdentityDbContext>", state.HumanUserStoreBoundary);
+        Assert.Equal(provisioned ? 1 : 0, state.HumanUserManagementCalls);
         Assert.Equal("C0", state.RemoteHead);
         Assert.Equal("offline draft café 雪", state.LocalTitle);
         Assert.Equal(0, state.PublishedObjects);
@@ -134,5 +186,19 @@ internal static class Phase0IdentityManagementContract
         Assert.True(node.Enabled);
         Assert.Equal(generation, node.SecretGeneration);
         Assert.Equal(new[] { "fed.project.Atlas.publish" }, node.Scopes);
+    }
+
+    /// <summary>Checks a protected identity metadata map without accepting missing, extra, or substituted entries.</summary>
+    private static void AssertExactMap(
+        IReadOnlyDictionary<string, string>? actual,
+        IReadOnlyDictionary<string, string> expected)
+    {
+        var observed = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(actual);
+        Assert.Equal(expected.Count, observed.Count);
+        foreach (var pair in expected)
+        {
+            Assert.True(observed.TryGetValue(pair.Key, out var value), "Missing protected identity role: " + pair.Key);
+            Assert.Equal(pair.Value, value);
+        }
     }
 }

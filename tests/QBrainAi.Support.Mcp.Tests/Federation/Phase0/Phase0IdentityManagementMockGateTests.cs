@@ -6,7 +6,7 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 public sealed class Phase0IdentityManagementMockGateTests
 {
     private static readonly string[] Scenarios = ["Enroll", "EnrollDenied", "Unapproved", "WrongOwner", "SecondOwner", "ScopeElevation", "Rotate", "RotateDenied", "StoreUnavailable", "ProvisionOwner", "ProvisionDenied"];
-    private static readonly string[] StateFacets = ["Missing", "UsersMissing", "UserMissing", "UserExtra", "OwnerADisabled", "OwnerBDisabled", "NodesMissing", "NodeMissing", "NodeExtra", "StoresMissing", "StoreMissing", "StoreExtra", "StoreDuplicate", "Head", "LocalTitle", "Objects", "SqlCalls", "Fallback"];
+    private static readonly string[] StateFacets = ["Missing", "UsersMissing", "UserMissing", "UserExtra", "OwnerADisabled", "OwnerBDisabled", "NodesMissing", "NodeMissing", "NodeExtra", "StoresMissing", "StoreMissing", "StoreExtra", "StoreDuplicate", "ProvidersMissing", "ProviderMissing", "ProviderExtra", "ProviderWrong", "ContextsMissing", "ContextMissing", "ContextExtra", "ContextWrong", "HistoriesMissing", "HistoryMissing", "HistoryExtra", "HistoryDuplicate", "HistoryEmpty", "DatabasesMissing", "DatabaseMissing", "DatabaseExtra", "DatabaseDuplicate", "DatabaseEmpty", "MigrationsMissing", "MigrationMissing", "MigrationExtra", "MigrationEmpty", "UserManagerMissing", "UserManagerWrong", "UserStoreMissing", "UserStoreWrong", "UserManagerCalls", "Head", "LocalTitle", "Objects", "SqlCalls", "Fallback"];
     private static readonly string[] NodeFacets = ["Missing", "Owner", "Client", "Enabled", "Generation", "ScopesMissing", "ScopeWrong", "ScopeExtra", "ScopeAbbreviated"];
 
     /// <summary>Every command path also permits harmless ordering differences in independently observed store metadata.</summary>
@@ -118,7 +118,39 @@ public sealed class Phase0IdentityManagementMockGateTests
             if (scenario is "SecondOwner" or "Rotate" or "RotateDenied" || (applied && scenario == "Enroll"))
                 nodes["A"] = new("owner-A", "fed.node.A", true, applied && scenario == "Rotate" ? 2 : 1, ["fed.project.Atlas.publish"]);
             string[] stores = reverseStores ? ["DuendeOperational", "HumanIdentity", "DuendeConfiguration"] : ["HumanIdentity", "DuendeConfiguration", "DuendeOperational"];
-            var state = new Phase0IdentityManagementState(users, nodes, stores, "C0", "offline draft café 雪", 0, 0, 0);
+            var providers = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["DuendeConfiguration"] = "Microsoft.EntityFrameworkCore.SqlServer",
+                ["DuendeOperational"] = "Microsoft.EntityFrameworkCore.SqlServer",
+                ["HumanIdentity"] = "Microsoft.EntityFrameworkCore.SqlServer",
+            };
+            var contexts = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["DuendeConfiguration"] = "ConfigurationDbContext",
+                ["DuendeOperational"] = "PersistedGrantDbContext",
+                ["HumanIdentity"] = "McpIdentityDbContext",
+            };
+            var histories = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["DuendeConfiguration"] = "__EFMigrationsHistory_Configuration",
+                ["DuendeOperational"] = "__EFMigrationsHistory_Operational",
+                ["HumanIdentity"] = "__EFMigrationsHistory_HumanIdentity",
+            };
+            var databases = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["DuendeConfiguration"] = "QBrainFedPh0_fixture_Configuration",
+                ["DuendeOperational"] = "QBrainFedPh0_fixture_Operational",
+                ["HumanIdentity"] = "QBrainFedPh0_fixture_HumanIdentity",
+            };
+            var migrations = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+            {
+                ["DuendeConfiguration"] = ["20261119170000_InitialConfiguration"],
+                ["DuendeOperational"] = ["20261119170001_InitialOperational"],
+                ["HumanIdentity"] = ["20261119170002_InitialHumanIdentity"],
+            };
+            var state = new Phase0IdentityManagementState(users, nodes, stores, "C0", "offline draft café 雪", 0, 0, 0,
+                providers, contexts, histories, databases, migrations, "UserManager<McpUser>",
+                "UserStore<McpUser,McpIdentityDbContext>", applied && scenario == "ProvisionOwner" ? 1 : 0);
             var prefix = $"State:{checkpoint}:";
             if (!fault.StartsWith(prefix, StringComparison.Ordinal)) return state;
             FaultReached = true;
@@ -159,6 +191,33 @@ public sealed class Phase0IdentityManagementMockGateTests
                 case "StoreMissing": return state with { ProtectedStores = ["HumanIdentity", "DuendeConfiguration"] };
                 case "StoreExtra": return state with { ProtectedStores = [.. stores, "VersionedProject"] };
                 case "StoreDuplicate": return state with { ProtectedStores = [.. stores, "HumanIdentity"] };
+                case "ProvidersMissing": return state with { ContextProviders = null };
+                case "ProviderMissing": providers.Remove("HumanIdentity"); break;
+                case "ProviderExtra": providers["VersionedProject"] = "Microsoft.EntityFrameworkCore.SqlServer"; break;
+                case "ProviderWrong": providers["HumanIdentity"] = "Microsoft.EntityFrameworkCore.Sqlite"; break;
+                case "ContextsMissing": return state with { ContextTypes = null };
+                case "ContextMissing": contexts.Remove("HumanIdentity"); break;
+                case "ContextExtra": contexts["VersionedProject"] = "ProjectDbContext"; break;
+                case "ContextWrong": contexts["HumanIdentity"] = "RawHostUserTable"; break;
+                case "HistoriesMissing": return state with { MigrationHistoryTables = null };
+                case "HistoryMissing": histories.Remove("HumanIdentity"); break;
+                case "HistoryExtra": histories["VersionedProject"] = "__EFMigrationsHistory_Project"; break;
+                case "HistoryDuplicate": histories["HumanIdentity"] = histories["DuendeConfiguration"]; break;
+                case "HistoryEmpty": histories["HumanIdentity"] = string.Empty; break;
+                case "DatabasesMissing": return state with { DatabaseNames = null };
+                case "DatabaseMissing": databases.Remove("HumanIdentity"); break;
+                case "DatabaseExtra": databases["VersionedProject"] = "QBrainFedPh0_fixture_Project"; break;
+                case "DatabaseDuplicate": databases["HumanIdentity"] = databases["DuendeConfiguration"]; break;
+                case "DatabaseEmpty": databases["HumanIdentity"] = string.Empty; break;
+                case "MigrationsMissing": return state with { AppliedMigrations = null };
+                case "MigrationMissing": migrations.Remove("HumanIdentity"); break;
+                case "MigrationExtra": migrations["VersionedProject"] = ["20261119170003_InitialProject"]; break;
+                case "MigrationEmpty": migrations["HumanIdentity"] = []; break;
+                case "UserManagerMissing": return state with { HumanUserManagementBoundary = null };
+                case "UserManagerWrong": return state with { HumanUserManagementBoundary = "RawSqlInsert" };
+                case "UserStoreMissing": return state with { HumanUserStoreBoundary = null };
+                case "UserStoreWrong": return state with { HumanUserStoreBoundary = "RawHostUserTable" };
+                case "UserManagerCalls": return state with { HumanUserManagementCalls = WrongManagementCallCount(state) };
                 case "Head": return state with { RemoteHead = "unexpected-head" };
                 case "LocalTitle": return state with { LocalTitle = "lost-local-work" };
                 case "Objects": return state with { PublishedObjects = 1 };
@@ -167,6 +226,9 @@ public sealed class Phase0IdentityManagementMockGateTests
                 default: throw new InvalidOperationException("Unknown fixture state fault.");
             }
             return state;
+
+            static int WrongManagementCallCount(Phase0IdentityManagementState current) =>
+                current.HumanUserManagementCalls == 0 ? 1 : 0;
         }
 
         /// <inheritdoc />

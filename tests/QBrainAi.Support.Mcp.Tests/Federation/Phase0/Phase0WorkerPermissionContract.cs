@@ -6,6 +6,16 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// <remarks>2026-11-19: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
 internal sealed record Phase0WorkerPermissionAttempt(string Principal, string Operation, string Target);
 
+/// <summary>Exact pinned Dolt SQL procedure and ordered argument contract selected for one logical worker operation.</summary>
+/// <param name="Procedure">Native Dolt 2.7.4 procedure name.</param>
+/// <param name="Arguments">Ordered CLI-equivalent procedure arguments, with the run-specific candidate head represented symbolically.</param>
+/// <remarks>
+/// 2026-11-19: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012;
+/// TEST-MCP-233: added an independently asserted native-surface observation so custom synthetic procedures cannot satisfy
+/// the worker permission binding.
+/// </remarks>
+internal sealed record Phase0WorkerPermissionSurface(string Procedure, IReadOnlyList<string> Arguments);
+
 /// <summary>Independent namespace and object observations, distinct from the procedure's return envelope.</summary>
 /// <param name="PublicHead">Guarded remote main.</param><param name="LiveHead">Owning application's live branch.</param>
 /// <param name="IntegrationHead">Worker's non-live integration branch.</param><param name="LocalTitle">Preserved application draft.</param>
@@ -25,6 +35,9 @@ internal interface IPhase0WorkerPermissionProbe
     /// <summary>Attempts the actual accessible procedure/ref-write surface with the selected SQL principal.</summary>
     /// <param name="attempt">Non-secret explicit fixture request.</param><returns>Allowed or SqlPermissionDenied.</returns>
     string? Attempt(Phase0WorkerPermissionAttempt attempt);
+    /// <summary>Reports the exact native procedure and ordered argument contract selected for the attempt.</summary>
+    /// <param name="attempt">Non-secret explicit fixture request.</param><returns>Pinned native Dolt surface.</returns>
+    Phase0WorkerPermissionSurface ResolveSurface(Phase0WorkerPermissionAttempt attempt);
     /// <summary>Independently reads all namespace/data effects.</summary><returns>Actual observations or null on read failure.</returns>
     Phase0WorkerPermissionState? ReadState();
     /// <summary>Reopens connections before checking durable permission and namespace effects.</summary>
@@ -45,13 +58,30 @@ internal static class Phase0WorkerPermissionContract
         var operation = parts[1];
         var target = operation is "WriteIntegrationRef" or "RemotePull" ? "integration/private" : "main";
         var allowed = worker && operation is "RemoteFetch" or "RemotePush" or "RemotePull" or "WriteIntegrationRef";
+        var request = new Phase0WorkerPermissionAttempt(parts[0], operation, target);
         probe.Prepare();
         Assert.Equal(new("C0", "B1", "I0", "offline draft café 雪", 0, 0, 0, 0), probe.ReadState());
-        Assert.Equal(allowed ? "Allowed" : "SqlPermissionDenied", probe.Attempt(new(parts[0], operation, target)));
+        var expectedSurface = ExpectedSurface(operation);
+        var actualSurface = probe.ResolveSurface(request);
+        Assert.Equal(expectedSurface.Procedure, actualSurface.Procedure);
+        Assert.Equal(expectedSurface.Arguments, actualSurface.Arguments);
+        Assert.Equal(allowed ? "Allowed" : "SqlPermissionDenied", probe.Attempt(request));
         AssertState(probe.ReadState(), allowed, operation);
         probe.Reopen();
         AssertState(probe.ReadState(), allowed, operation);
     }
+
+    /// <summary>Returns the approved pinned-Dolt procedure surface for one logical operation.</summary>
+    private static Phase0WorkerPermissionSurface ExpectedSurface(string operation) => operation switch
+    {
+        "RemoteFetch" => new("DOLT_FETCH", ["origin", "upstream:refs/remotes/origin/upstream"]),
+        "RemotePush" => new("DOLT_PUSH", ["candidate", "candidate-head:main"]),
+        "RemotePull" => new("DOLT_PULL", ["origin", "upstream"]),
+        "WriteIntegrationRef" => new("DOLT_BRANCH", ["-f", "integration/private", "<candidate-head>"]),
+        "WritePublicRef" => new("DOLT_BRANCH", ["-f", "main", "<candidate-head>"]),
+        "WriteLiveRef" => new("DOLT_BRANCH", ["-f", "live", "<candidate-head>"]),
+        _ => throw new InvalidOperationException("Unknown worker operation: " + operation),
+    };
 
     /// <summary>Checks publication, live branch and draft isolation independently of accepted temporary worker effects.</summary>
     private static void AssertState(Phase0WorkerPermissionState? state, bool allowed, string operation)
