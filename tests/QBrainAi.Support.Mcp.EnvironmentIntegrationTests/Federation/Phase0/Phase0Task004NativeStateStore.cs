@@ -72,6 +72,28 @@ internal sealed class Phase0Task004NativeStateStore
         Execute(connection, $"CREATE DATABASE {DatabaseName(name)}");
     }
 
+    /// <summary>Creates an independent local Dolt peer from a committed fixture repository, using no network remote.</summary>
+    /// <param name="source">Existing local fixture database suffix.</param>
+    /// <param name="destination">New local fixture database suffix.</param>
+    /// <remarks>2026-11-24: FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch; TR-MCP-FEDERATION-011 and TEST-MCP-232.
+    /// The peer owns its own repository and read connection. The copy excludes all unversioned control state.</remarks>
+    internal void CloneDoltDatabase(string source, string destination)
+    {
+        var backup = Directory.CreateDirectory(Path.Combine(ControlRoot, DatabaseName(destination) + "-backup"));
+        var backupUri = new Uri(backup.FullName).AbsoluteUri;
+        using var connection = OpenDolt(source);
+
+        // DOLT_BACKUP copies the live repository through Dolt rather than reopening its active journal.
+        // https://www.dolthub.com/docs/sql-reference/version-control/dolt-sql-procedures/#dolt_backup
+        using var sync = Command(connection, "CALL DOLT_BACKUP('sync-url', @p0)", backupUri);
+        using var restore = Command(connection, "CALL DOLT_BACKUP('restore', @p0, @p1)", backupUri, DatabaseName(destination));
+        if (sync.ExecuteScalar() is not IConvertible copied || copied.ToInt32(CultureInfo.InvariantCulture) != 0
+            || restore.ExecuteScalar() is not IConvertible restored || restored.ToInt32(CultureInfo.InvariantCulture) != 0)
+        {
+            throw new InvalidOperationException("Dolt did not complete the fixture peer backup and restore.");
+        }
+    }
+
     /// <summary>Opens a fresh nonpooled Dolt connection for a fixture database.</summary>
     /// <param name="name">Fixed fixture store suffix, or null for server initialization.</param>
     /// <returns>The opened connection. The caller owns its disposal.</returns>

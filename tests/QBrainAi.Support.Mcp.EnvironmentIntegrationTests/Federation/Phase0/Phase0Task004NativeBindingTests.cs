@@ -102,3 +102,29 @@ public sealed class Phase0Task004NativeOperationalTests(ITestOutputHelper output
         output.WriteLine("Task004 independently reread operational rows: " + probe.ReadOperationalRows().Count);
     }
 }
+
+/// <summary>Runs the 15 named Task004 automatic operations through a disposable hosted writer.</summary>
+/// <remarks>2026-11-24: TASK-FEDPH0-004 B2/B3; FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch
+/// and ac-SecondAgentLoggingNeedsNoLease; TR-MCP-FEDERATION-011; TEST-MCP-232.</remarks>
+[Trait("Category", "Integration")]
+public sealed class Phase0Task004NativeAutomaticWriterTests(ITestOutputHelper output)
+{
+    /// <summary>Checks authored branch, peer, unrelated store, and editing lease across reopened writer operations.</summary>
+    /// <param name="owned">Whether an existing author holds the editing lease in the fixture.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HostedNamedDispatchesLeaveAuthoredBranchAndLeaseStable(bool owned)
+    {
+        var ownership = Environment.GetEnvironmentVariable(Phase0Task004NativeStateStore.OwnershipVariable);
+        Assert.False(string.IsNullOrWhiteSpace(ownership), "Start and supply the run-owned Task004 Dolt test instance first.");
+        var stores = new Phase0Task004NativeStateStore(ownership);
+        using var probe = new Phase0Task004NativeAutomaticWriterProbe(stores);
+        Phase0AutomaticWriterContract.AssertIsolation(owned, probe);
+        var trace = probe.ReadTrace();
+        output.WriteLine($"Task004 lease owned initially: {owned}");
+        output.WriteLine($"Task004 completed hosted dispatches: {trace.Completed?.Length}");
+        output.WriteLine($"Task004 independent host reopens: {trace.Reopens}");
+        output.WriteLine("Task004 retained control store directory: " + stores.ControlRoot);
+    }
+}
