@@ -28,6 +28,23 @@ public sealed class Phase0B1LocalRuntimeTests(ITestOutputHelper output)
     }
 }
 
+/// <summary>Verifies the native Windows PostgreSQL fixture in isolation.</summary>
+/// <remarks>2026-11-24: TASK-FEDPH0-001 B1, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
+[Trait("Category", "Integration")]
+[Trait("Platform", "Windows")]
+public sealed class Phase0B1WindowsPostgresRuntimeTests(ITestOutputHelper output)
+{
+    /// <summary>Measures the pinned PostgreSQL engine through the real managed driver.</summary>
+    [Fact]
+    public async Task WindowsPostgresUsesExactFixtureVersion()
+    {
+        const string provider = "postgresql";
+        var row = await Phase0B1NativeRuntimeProbe.ReadAsync(provider, TestContext.Current.CancellationToken);
+        output.WriteLine(JsonSerializer.Serialize(row));
+        Phase0B1RuntimeContract.AssertFixture(provider, row);
+    }
+}
+
 /// <summary>Binds the full B1 runtime inventory to separately provisioned, run-owned loopback fixtures.</summary>
 /// <remarks>2026-11-24: TASK-FEDPH0-001 B1, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
 [Trait("Category", "Integration")]
