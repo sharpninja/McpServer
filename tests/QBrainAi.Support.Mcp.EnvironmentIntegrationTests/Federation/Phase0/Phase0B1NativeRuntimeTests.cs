@@ -45,7 +45,24 @@ public sealed class Phase0B1WindowsPostgresRuntimeTests(ITestOutputHelper output
     }
 }
 
-/// <summary>Binds the full B1 runtime inventory to separately provisioned, run-owned loopback fixtures.</summary>
+/// <summary>Verifies a private, native Windows SQL Server 2025 instance.</summary>
+/// <remarks>2026-11-24: TASK-FEDPH0-001 B1, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234. Uses a run-owned LocalDB instance and records the complete SQL Server 17.0 build.</remarks>
+[Trait("Category", "Integration")]
+[Trait("Platform", "Windows")]
+public sealed class Phase0B1WindowsSqlServerRuntimeTests(ITestOutputHelper output)
+{
+    /// <summary>Opens the disposable SQL Server engine through SqlClient and reads its actual build.</summary>
+    [Fact]
+    public async Task WindowsSqlServerUsesNative17Dot0Fixture()
+    {
+        const string provider = "sqlserver";
+        var row = await Phase0B1NativeRuntimeProbe.ReadAsync(provider, TestContext.Current.CancellationToken);
+        output.WriteLine(JsonSerializer.Serialize(row));
+        Phase0B1RuntimeContract.AssertFixture(provider, row, windowsSqlServer2025: true);
+    }
+}
+
+/// <summary>Binds the full B1 runtime inventory to separately provisioned, run-owned local fixtures.</summary>
 /// <remarks>2026-11-24: TASK-FEDPH0-001 B1, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
 [Trait("Category", "Integration")]
 public sealed class Phase0B1FourProviderRuntimeTests(ITestOutputHelper output)
@@ -62,14 +79,15 @@ public sealed class Phase0B1FourProviderRuntimeTests(ITestOutputHelper output)
             observations.Add(row);
         }
 
-        Phase0B1RuntimeContract.AssertInventory(observations);
+        Phase0B1RuntimeContract.AssertInventory(observations, windowsSqlServer2025: OperatingSystem.IsWindows());
     }
 }
 
 /// <summary>Opens run-provisioned loopback fixtures and measures engine versions using read-only SQL.</summary>
 /// <remarks>
 /// 2026-11-24: TASK-FEDPH0-001 B1, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
-/// Linux uses a run-specific container account. The Windows native loopback fixture uses its local root account.
+/// Linux Dolt uses a run-specific container account. Native Windows Dolt uses a local root account.
+/// 2026-11-24: Native Windows SQL Server uses a private LocalDB instance with integrated authentication.
 /// </remarks>
 internal static class Phase0B1NativeRuntimeProbe
 {
@@ -120,6 +138,15 @@ internal static class Phase0B1NativeRuntimeProbe
             Timeout = 5,
         }.ConnectionString), "SHOW server_version_num"),
         "sqlite" => (new SqliteConnection("Data Source=:memory:;Pooling=False"), "SELECT sqlite_version()"),
+        "sqlserver" when OperatingSystem.IsWindows() => (new SqlConnection(new SqlConnectionStringBuilder
+        {
+            DataSource = ReadWindowsLocalDbDataSource(),
+            IntegratedSecurity = true,
+            InitialCatalog = "master",
+            Pooling = false,
+            TrustServerCertificate = true,
+            ConnectTimeout = 5,
+        }.ConnectionString), "SELECT CONVERT(varchar(32), SERVERPROPERTY('ProductVersion'))"),
         "sqlserver" => (new SqlConnection(new SqlConnectionStringBuilder
         {
             DataSource = $"127.0.0.1,{ReadPort("MCP_PHASE0_B1_SQLSERVER_PORT")}",
@@ -133,6 +160,15 @@ internal static class Phase0B1NativeRuntimeProbe
         }.ConnectionString), "SELECT CONVERT(varchar(32), SERVERPROPERTY('ProductVersion'))"),
         _ => throw new ArgumentOutOfRangeException(nameof(provider), "Unknown Phase 0 B1 fixture."),
     };
+
+    /// <summary>Constructs a private named-pipe endpoint from a run identifier, with no shared-instance fallback.</summary>
+    /// <remarks>2026-11-24: TASK-FEDPH0-001 B1, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
+    private static string ReadWindowsLocalDbDataSource()
+    {
+        const string variable = "MCP_PHASE0_B1_SQLSERVER_LOCALDB_RUN_ID";
+        Assert.True(Guid.TryParseExact(ReadInput(variable), "N", out var runId), $"Invalid private instance ID in {variable}.");
+        return $@"(localdb)\McpPhase0B1_{runId:N}";
+    }
 
     /// <summary>Accepts only the unprivileged port allocated to a disposable test instance.</summary>
     private static int ReadPort(string variable)

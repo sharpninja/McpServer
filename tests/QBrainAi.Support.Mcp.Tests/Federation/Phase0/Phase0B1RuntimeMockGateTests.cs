@@ -56,6 +56,51 @@ public sealed class Phase0B1RuntimeMockGateTests
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0B1RuntimeContract.AssertFixture("foreign", rows[0]));
     }
 
+    /// <summary>Accepts distinct exact 17.0 builds for the native Windows fixture only.</summary>
+    /// <param name="build">Complete engine build reported by the fixture.</param>
+    /// <remarks>2026-11-24: TASK-FEDPH0-001 B1, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234. Covers the operator-approved Windows version family.</remarks>
+    [Theory]
+    [InlineData("17.0.1155.3")]
+    [InlineData("17.0.4025.3")]
+    [InlineData("17.0.5065.9")]
+    public void NativeWindowsSqlServerAcceptsComplete17Dot0Build(string build)
+    {
+        var rows = Observations();
+        var observation = rows[2] with { EngineVersion = build };
+        rows[2] = observation;
+        Phase0B1RuntimeContract.AssertFixture("sqlserver", observation, windowsSqlServer2025: true);
+        Phase0B1RuntimeContract.AssertInventory(rows, windowsSqlServer2025: true);
+    }
+
+    /// <summary>Rejects other version families, incomplete versions, wrong driver and missing SQL proof.</summary>
+    /// <param name="build">Exact candidate version text to evaluate.</param>
+    /// <param name="wrongDriver">Whether to substitute an unrelated driver identity.</param>
+    /// <param name="selectOne">Result of the independent SQL scalar query.</param>
+    /// <remarks>2026-11-24: TASK-FEDPH0-001 B1, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234. Retains discriminating runtime evidence checks.</remarks>
+    [Theory]
+    [InlineData("16.0.1000.6", false, 1)]
+    [InlineData("17.1.1000.6", false, 1)]
+    [InlineData("18.0.1000.6", false, 1)]
+    [InlineData("17.0", false, 1)]
+    [InlineData("17.0.invalid.9", false, 1)]
+    [InlineData("17.0.4025.3", true, 1)]
+    [InlineData("17.0.4025.3", false, 0)]
+    public void NativeWindowsSqlServerRejectsWrongFixtureFacts(string build, bool wrongDriver, int selectOne)
+    {
+        var rows = Observations();
+        var observation = rows[2] with
+        {
+            EngineVersion = build,
+            ConnectionType = wrongDriver ? rows[0].ConnectionType : rows[2].ConnectionType,
+            SelectOne = selectOne,
+        };
+        rows[2] = observation;
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            Phase0B1RuntimeContract.AssertFixture("sqlserver", observation, windowsSqlServer2025: true));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            Phase0B1RuntimeContract.AssertInventory(rows, windowsSqlServer2025: true));
+    }
+
     /// <summary>Independently authored SQL observations used for the mock-first gate.</summary>
     private static Phase0B1RuntimeObservation[] Observations() =>
     [
