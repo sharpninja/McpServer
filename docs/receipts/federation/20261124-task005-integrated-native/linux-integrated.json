@@ -1,0 +1,129 @@
+{
+  "task": "TASK-FEDPH0-005",
+  "purpose": "Native Phase 0 identity and worker-permission bindings on integrated source",
+  "timestampLocal": "2026-11-24T10:26:24",
+  "command": "./build.ps1 TestPhase0IdentityLinux --test-run-id <run-id> --test-groups \"QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0IdentityNativeBindingTests,Phase0WorkerPermissionNativeBindingTests\"",
+  "verificationScope": "69 identity and 12 worker-permission cases. Detached, clean source, pinned Linux Dolt, owned disposable Docker SQL Server and unique Dolt fixture root. This is a focused integration receipt. Task acceptance and phase exit continue to require the applicable gates and independent hostile validation.",
+  "credentialReview": "Read-only named raw file scan for JWT, private-key data, provider token, Authorization values, credential assignments, and URI userinfo, with zero matches. Raw archive members read back and verified by SHA-256.",
+  "nativeDoltSha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+  "firstIntegratedLinux": {
+    "host": "LAB-OMARCHY",
+    "commit": "8c1a6348a5d5f4cb784b15b8aab73ace535e866e",
+    "runId": "fedph0-task005-integrated-linux-20261124T094658",
+    "started": "2026-11-24T09:50:40.4818286-06:00",
+    "ended": "2026-11-24T10:06:20.4762663-06:00",
+    "nukeExit": 255,
+    "pins": 32,
+    "manifestSha256": "DED6A258787FFF66A6FF1036F77B43104162E593D29486ECD1E25EA58C840B96",
+    "bundleSha256": "08931FD77B30BC5334879536BE98B664C7A16CF967B904F9DE8A901A9B6E5EAB",
+    "evidence": {
+      "observedOutcome": "Failed",
+      "caseRosterSha256": "479A9CBA3E356593EF3153DE65DDCCD64216D0FFA99FDA92AFEDF0C7FB561CC0",
+      "discoveryBreakdown": {
+        "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0IdentityNativeBindingTests": 69,
+        "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0WorkerPermissionNativeBindingTests": 12
+      },
+      "executed": 81,
+      "passed": 80,
+      "failed": 1,
+      "skipped": 0,
+      "aborted": 0,
+      "unexpected": [
+        {
+          "name": "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0WorkerPermissionNativeBindingTests.NativeWorkerPermissionPasses(scenario: \"OrdinaryEditor:RemotePull\")",
+          "outcome": "Failed",
+          "started": "2026-11-24T09:53:18.7193744-06:00",
+          "ended": "2026-11-24T09:53:27.9563340-06:00",
+          "duration": "00:00:09.2288759",
+          "messages": [
+            "System.InvalidOperationException : Dolt SQL server did not accept loopback connections.",
+            "---- MySqlConnector.MySqlException : Unable to connect to any of the specified MySQL hosts."
+          ],
+          "initialDoltReadiness": true
+        }
+      ]
+    },
+    "cleanup": {
+      "sqlAuthenticatedReadiness": true,
+      "ownedSqlQueryExit": 0,
+      "ownedSqlContainersRemaining": 0,
+      "ownedDoltDirectoriesRemaining": 0,
+      "ownedDoltProcessesRemaining": 0,
+      "cleanSourceCheckoutAfterNuke": true
+    }
+  },
+  "toolReadinessDiagnostic": {
+    "commit": "8c1a6348a5d5f4cb784b15b8aab73ace535e866e",
+    "elapsedMilliseconds": 156,
+    "ownedListener": true,
+    "tcpReady": true,
+    "deadlineSeconds": 15,
+    "observedAt": "2026-11-24T10:06:39.1889504-06:00",
+    "limit": "Separate, successful child process startup and TCP readiness probe. The trigger for the original integration failure remains unknown."
+  },
+  "repeatIntegratedLinux": {
+    "host": "LAB-OMARCHY",
+    "commit": "2f5c33462ac56d76dfc9983f6c61ac9ca250cbe9",
+    "runId": "fedph0-task005-integrated-linux-20261124T101234",
+    "started": "2026-11-24T10:16:05.9018611-06:00",
+    "ended": "2026-11-24T10:25:32.9238601-06:00",
+    "nukeExit": 0,
+    "pins": 35,
+    "manifestSha256": "C529BD1844B3AD43CFE77454F1F0222BC665A1FF3FAB004BC36C4552B4D0E2F6",
+    "bundleSha256": "D238095F8195F38C7B0FF970EFF306910E6D24E6A9AA590EE18333E99CF49128",
+    "evidence": {
+      "observedOutcome": "Completed",
+      "caseRosterSha256": "479A9CBA3E356593EF3153DE65DDCCD64216D0FFA99FDA92AFEDF0C7FB561CC0",
+      "discoveryBreakdown": {
+        "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0IdentityNativeBindingTests": 69,
+        "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0WorkerPermissionNativeBindingTests": 12
+      },
+      "executed": 81,
+      "passed": 81,
+      "failed": 0,
+      "skipped": 0,
+      "aborted": 0,
+      "unexpected": []
+    },
+    "cleanup": {
+      "sqlAuthenticatedReadiness": true,
+      "ownedSqlQueryExit": 0,
+      "ownedSqlContainersRemaining": 0,
+      "ownedDoltDirectoriesRemaining": 0,
+      "ownedDoltProcessesRemaining": 0,
+      "cleanSourceCheckoutAfterNuke": true
+    }
+  },
+  "earlierIntegratedWindows": {
+    "host": "PAYTON-LEGION2",
+    "commit": "51cf9fe7c221d55e6cbf72f5be743c29f190e40b",
+    "runId": "fedph0-task005-integrated-win-20261124T094052",
+    "trx": "F:/GitHub/McpServer/.worktrees/federation-phase0-20261117/TestResults/fedph0-task005-integrated-win-20261124T094052/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+    "trxSha256": "25AB1865AA2E67F51BEC5B4C4AA75223E4F7D64A43F15FA8DEADC08BC124DB1C",
+    "passed": 81,
+    "failed": 0,
+    "skipped": 0,
+    "cleanup": "Owned disposable SQL and Dolt fixtures removed."
+  },
+  "archive": {
+    "file": "linux-integrated-raw-trx-and-nuke.zip",
+    "sha256": "56D9081201703C952A38917269AD667A4DD4EE8FDD20677E858CB8A8CA8411A1",
+    "memberSha256": {
+      "first-integrated-linux.trx": "46ABF5C2B73A4CB0B3E8516A471A689308B1FC7B0BFAA11E465C1CD74EBB3A3D",
+      "first-integrated-linux.nuke.log": "E2B4997CB48C68120DC532775A8DB9311C7A5CCE2103AE484ACDCF59CDDC1EA2",
+      "first-integrated-linux.runner.json": "25D9A9ECB728050D3BBC5135A4859C5F125A996A966D67F3EC8E741A3EF10649",
+      "first-integrated-linux.dolt-diagnostic.json": "53C10ED6EE81789BDA9FFBE6B3CFADEBC25F28349C46A1DE288E17B6DE9E8E72",
+      "repeat-integrated-linux.trx": "DF64488302768FA4254F21CF97C38EFBDBB45E599A72A02793BEB13AC183B827",
+      "repeat-integrated-linux.nuke.log": "B70F989420376613443870EB1AD04373D5D00E74EA8FEB0D0B1AD0F2D784F701",
+      "repeat-integrated-linux.runner.json": "ABD36D6CC24E265D9DA7CE16F5C710ED90AF368D7F9A56788B64273C0E54CD8B"
+    }
+  },
+  "audit": {
+    "priorSession": "Codex-20261124T153230Z-task005-integration",
+    "priorRequest": "req-20261124T153230Z-resolve-fedph0-task005",
+    "repeatSession": "Codex-20261124T161234Z-task005-lab-rerun",
+    "repeatRequest": "req-20261124T161234Z-resolve-fedph0-task005-lab-rerun",
+    "parentSession": "Codex-20261123T205700Z-plugin-session",
+    "parentRequest": "req-20261124T152941Z-resolve-fedph0"
+  }
+}
