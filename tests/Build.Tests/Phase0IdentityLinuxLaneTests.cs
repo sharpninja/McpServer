@@ -16,7 +16,6 @@ public sealed class Phase0IdentityLinuxLaneTests
     private const string Label = "qbrain.phase0.identity.run=" + Owner;
     private const string Container = "09f1ca52d45b194e3cfbf62a841756d26c3c24fe77c513d741b04d91a1b80733";
     private const string FakePassword = "Mock-only-sentinel!63A";
-    private const string RunId = "test-phase0-identity-linux";
     private const string Group = "QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0IdentityNativeBindingTests,Phase0WorkerPermissionNativeBindingTests";
     private const string ConnectionVariable = "MCP_TEST_SQLSERVER_CONNECTION";
 
@@ -53,9 +52,6 @@ public sealed class Phase0IdentityLinuxLaneTests
         var lane = new Phase0IdentityLinuxLane(command =>
         {
             calls.Add(new Call(command.File, command.Args, new Dictionary<string, string>(command.Variables)));
-            if (command.File == "pwsh")
-                return new(scenario == "TestFailure" ? 1 : 0, string.Empty);
-
             return command.Args[3] switch
             {
                 "create" => new(scenario == "CreateFailure" ? 1 : 0, Container),
@@ -69,7 +65,20 @@ public sealed class Phase0IdentityLinuxLaneTests
             };
         }, _ => { }, _ => { });
 
-        var error = Record.Exception(() => lane.Execute(RunId, Owner, FakePassword));
+        var error = Record.Exception(() =>
+        {
+            try
+            {
+                var connection = lane.Begin(Owner, FakePassword);
+                calls.Add(new Call("Nuke", ["TestGroups", Group], new() { [ConnectionVariable] = connection }));
+                if (scenario == "TestFailure")
+                    throw new InvalidOperationException("Mock TestGroups failure.");
+            }
+            finally
+            {
+                lane.Stop();
+            }
+        });
         AssertLifecycle(scenario, new Trace(calls, error is null));
 
         Phase0IdentityLinuxLane.Result ReadinessResult()
@@ -140,8 +149,7 @@ public sealed class Phase0IdentityLinuxLaneTests
         var probe = Docker(["container", "exec", "--env", "SQLCMDPASSWORD", Container,
             "/opt/mssql-tools18/bin/sqlcmd", "-S", "localhost", "-U", "sa", "-C", "-b", "-l", "3",
             "-h", "-1", "-W", "-Q", "SET NOCOUNT ON; SELECT 1"], "SQLCMDPASSWORD");
-        var test = new Call("pwsh",
-            ["-NoProfile", "-NonInteractive", "-File", "build.ps1", "TestGroups", "--test-groups", Group, "--test-run-id", RunId],
+        var test = new Call("Nuke", ["TestGroups", Group],
             new()
             {
                 [ConnectionVariable] = "Data Source=127.0.0.1,49153;User ID=sa;Password=" + FakePassword +
