@@ -1,0 +1,82 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="e1d15df8-1201-4827-a2ea-b1b0fa1092ef" name="SYSTEM@PAYTON-LEGION2 2026-11-24 07:58:18" runUser="PAYTON-LEGION2\kingd" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-24T07:58:18.4418919-06:00" queuing="2026-11-24T07:58:18.4418923-06:00" start="2026-11-24T07:58:16.9884173-06:00" finish="2026-11-24T07:58:18.4460001-06:00" />
+  <TestSettings name="default" id="64586657-1bac-487e-91b3-39cda85e3771">
+    <Deployment runDeploymentRoot="SYSTEM_PAYTON-LEGION2_2026-11-24_07_58_18" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="49101bef-f7af-4759-a35a-3b2243310ac9" testId="72bb4a3f-239b-4687-2a23-ff2beda14f01" testName="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksRejectWrongObservation(fault: &quot;NestedNuke&quot;)" computerName="PAYTON-LEGION2" duration="00:00:00.0003512" startTime="2026-11-24T07:58:18.3093807-06:00" endTime="2026-11-24T07:58:18.3097491-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="49101bef-f7af-4759-a35a-3b2243310ac9" />
+    <UnitTestResult executionId="ff3f4732-d18e-4063-a292-815bc23ccdf3" testId="4867dcdc-52a6-d4dc-0480-6257db70b883" testName="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksRejectWrongObservation(fault: &quot;PersistentOverride&quot;)" computerName="PAYTON-LEGION2" duration="00:00:00.0001700" startTime="2026-11-24T07:58:18.3090513-06:00" endTime="2026-11-24T07:58:18.3092402-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="ff3f4732-d18e-4063-a292-815bc23ccdf3" />
+    <UnitTestResult executionId="8c1b02aa-7fef-420f-b83a-e66e2c2b021a" testId="5c6a9b55-777c-8732-d966-ad1ca0a307a0" testName="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksRejectWrongObservation(fault: &quot;CleanupMissing&quot;)" computerName="PAYTON-LEGION2" duration="00:00:00.0033351" startTime="2026-11-24T07:58:18.3055105-06:00" endTime="2026-11-24T07:58:18.3088696-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="8c1b02aa-7fef-420f-b83a-e66e2c2b021a" />
+    <UnitTestResult executionId="004f169a-efe8-4812-be67-b9c87cec2601" testId="d4b9c58c-3e0a-4515-a853-93f3c933fb5f" testName="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksPass(outcome: &quot;TestFailure&quot;)" computerName="PAYTON-LEGION2" duration="00:00:00.0000355" startTime="2026-11-24T07:58:18.3141202-06:00" endTime="2026-11-24T07:58:18.3141734-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="004f169a-efe8-4812-be67-b9c87cec2601" />
+    <UnitTestResult executionId="9db52cff-5c75-4053-8c02-58aadecd4310" testId="c4d322d4-74ca-4e90-fefd-1495c9d1ce96" testName="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksRejectWrongObservation(fault: &quot;ContinuedAfterSetupFailure&quot;)" computerName="PAYTON-LEGION2" duration="00:00:00.0001979" startTime="2026-11-24T07:58:18.3098926-06:00" endTime="2026-11-24T07:58:18.3101079-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="9db52cff-5c75-4053-8c02-58aadecd4310" />
+    <UnitTestResult executionId="96fe4ac4-8ec0-45bd-9c28-bc0937c263ed" testId="4864ae7a-f56a-54f6-4cd8-7ad9b20c1cda" testName="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksRejectWrongObservation(fault: &quot;WrongSelectors&quot;)" computerName="PAYTON-LEGION2" duration="00:00:00.0275035" startTime="2026-11-24T07:58:18.2644102-06:00" endTime="2026-11-24T07:58:18.3005261-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="96fe4ac4-8ec0-45bd-9c28-bc0937c263ed" />
+    <UnitTestResult executionId="fe885fb8-b990-4079-bc25-8b45e98368eb" testId="953e54e0-c5fd-2de1-27d3-2a6b142097e3" testName="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksRejectWrongObservation(fault: &quot;WrongVariableAtTest&quot;)" computerName="PAYTON-LEGION2" duration="00:00:00.0005404" startTime="2026-11-24T07:58:18.3047406-06:00" endTime="2026-11-24T07:58:18.3053352-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="fe885fb8-b990-4079-bc25-8b45e98368eb" />
+    <UnitTestResult executionId="00f960eb-fb7f-4fc2-ae23-b1845355f074" testId="9833d715-f2ed-1325-3d81-c3940e457f51" testName="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksPass(outcome: &quot;SetupFailure&quot;)" computerName="PAYTON-LEGION2" duration="00:00:00.0002152" startTime="2026-11-24T07:58:18.3137281-06:00" endTime="2026-11-24T07:58:18.3139616-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="00f960eb-fb7f-4fc2-ae23-b1845355f074" />
+    <UnitTestResult executionId="44cb4cf5-7cee-4cdb-8425-258defeb84d6" testId="661899d4-5010-0b0f-f160-f8b5fb8a9b43" testName="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksPass(outcome: &quot;Success&quot;)" computerName="PAYTON-LEGION2" duration="00:00:00.0019057" startTime="2026-11-24T07:58:18.3116291-06:00" endTime="2026-11-24T07:58:18.3135580-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="44cb4cf5-7cee-4cdb-8425-258defeb84d6" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksRejectWrongObservation(fault: &quot;WrongVariableAtTest&quot;)" storage="f:\github\mcpserver\.worktrees\fedph0-task005-impl-20261119\tests\build.tests\bin\debug\net10.0\build.tests.dll" id="953e54e0-c5fd-2de1-27d3-2a6b142097e3">
+      <Execution id="fe885fb8-b990-4079-bc25-8b45e98368eb" />
+      <TestMethod codeBase="F:\GitHub\McpServer\.worktrees\fedph0-task005-impl-20261119\tests\Build.Tests\bin\Debug\net10.0\Build.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests" name="IndependentScheduleMocksRejectWrongObservation" />
+    </UnitTest>
+    <UnitTest name="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksRejectWrongObservation(fault: &quot;PersistentOverride&quot;)" storage="f:\github\mcpserver\.worktrees\fedph0-task005-impl-20261119\tests\build.tests\bin\debug\net10.0\build.tests.dll" id="4867dcdc-52a6-d4dc-0480-6257db70b883">
+      <Execution id="ff3f4732-d18e-4063-a292-815bc23ccdf3" />
+      <TestMethod codeBase="F:\GitHub\McpServer\.worktrees\fedph0-task005-impl-20261119\tests\Build.Tests\bin\Debug\net10.0\Build.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests" name="IndependentScheduleMocksRejectWrongObservation" />
+    </UnitTest>
+    <UnitTest name="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksRejectWrongObservation(fault: &quot;ContinuedAfterSetupFailure&quot;)" storage="f:\github\mcpserver\.worktrees\fedph0-task005-impl-20261119\tests\build.tests\bin\debug\net10.0\build.tests.dll" id="c4d322d4-74ca-4e90-fefd-1495c9d1ce96">
+      <Execution id="9db52cff-5c75-4053-8c02-58aadecd4310" />
+      <TestMethod codeBase="F:\GitHub\McpServer\.worktrees\fedph0-task005-impl-20261119\tests\Build.Tests\bin\Debug\net10.0\Build.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests" name="IndependentScheduleMocksRejectWrongObservation" />
+    </UnitTest>
+    <UnitTest name="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksRejectWrongObservation(fault: &quot;CleanupMissing&quot;)" storage="f:\github\mcpserver\.worktrees\fedph0-task005-impl-20261119\tests\build.tests\bin\debug\net10.0\build.tests.dll" id="5c6a9b55-777c-8732-d966-ad1ca0a307a0">
+      <Execution id="8c1b02aa-7fef-420f-b83a-e66e2c2b021a" />
+      <TestMethod codeBase="F:\GitHub\McpServer\.worktrees\fedph0-task005-impl-20261119\tests\Build.Tests\bin\Debug\net10.0\Build.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests" name="IndependentScheduleMocksRejectWrongObservation" />
+    </UnitTest>
+    <UnitTest name="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksRejectWrongObservation(fault: &quot;WrongSelectors&quot;)" storage="f:\github\mcpserver\.worktrees\fedph0-task005-impl-20261119\tests\build.tests\bin\debug\net10.0\build.tests.dll" id="4864ae7a-f56a-54f6-4cd8-7ad9b20c1cda">
+      <Execution id="96fe4ac4-8ec0-45bd-9c28-bc0937c263ed" />
+      <TestMethod codeBase="F:\GitHub\McpServer\.worktrees\fedph0-task005-impl-20261119\tests\Build.Tests\bin\Debug\net10.0\Build.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests" name="IndependentScheduleMocksRejectWrongObservation" />
+    </UnitTest>
+    <UnitTest name="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksPass(outcome: &quot;SetupFailure&quot;)" storage="f:\github\mcpserver\.worktrees\fedph0-task005-impl-20261119\tests\build.tests\bin\debug\net10.0\build.tests.dll" id="9833d715-f2ed-1325-3d81-c3940e457f51">
+      <Execution id="00f960eb-fb7f-4fc2-ae23-b1845355f074" />
+      <TestMethod codeBase="F:\GitHub\McpServer\.worktrees\fedph0-task005-impl-20261119\tests\Build.Tests\bin\Debug\net10.0\Build.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests" name="IndependentScheduleMocksPass" />
+    </UnitTest>
+    <UnitTest name="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksRejectWrongObservation(fault: &quot;NestedNuke&quot;)" storage="f:\github\mcpserver\.worktrees\fedph0-task005-impl-20261119\tests\build.tests\bin\debug\net10.0\build.tests.dll" id="72bb4a3f-239b-4687-2a23-ff2beda14f01">
+      <Execution id="49101bef-f7af-4759-a35a-3b2243310ac9" />
+      <TestMethod codeBase="F:\GitHub\McpServer\.worktrees\fedph0-task005-impl-20261119\tests\Build.Tests\bin\Debug\net10.0\Build.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests" name="IndependentScheduleMocksRejectWrongObservation" />
+    </UnitTest>
+    <UnitTest name="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksPass(outcome: &quot;TestFailure&quot;)" storage="f:\github\mcpserver\.worktrees\fedph0-task005-impl-20261119\tests\build.tests\bin\debug\net10.0\build.tests.dll" id="d4b9c58c-3e0a-4515-a853-93f3c933fb5f">
+      <Execution id="004f169a-efe8-4812-be67-b9c87cec2601" />
+      <TestMethod codeBase="F:\GitHub\McpServer\.worktrees\fedph0-task005-impl-20261119\tests\Build.Tests\bin\Debug\net10.0\Build.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests" name="IndependentScheduleMocksPass" />
+    </UnitTest>
+    <UnitTest name="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests.IndependentScheduleMocksPass(outcome: &quot;Success&quot;)" storage="f:\github\mcpserver\.worktrees\fedph0-task005-impl-20261119\tests\build.tests\bin\debug\net10.0\build.tests.dll" id="661899d4-5010-0b0f-f160-f8b5fb8a9b43">
+      <Execution id="44cb4cf5-7cee-4cdb-8425-258defeb84d6" />
+      <TestMethod codeBase="F:\GitHub\McpServer\.worktrees\fedph0-task005-impl-20261119\tests\Build.Tests\bin\Debug\net10.0\Build.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="NukeBuild.Tests.Phase0IdentityLinuxTargetPlanTests" name="IndependentScheduleMocksPass" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="72bb4a3f-239b-4687-2a23-ff2beda14f01" executionId="49101bef-f7af-4759-a35a-3b2243310ac9" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="4867dcdc-52a6-d4dc-0480-6257db70b883" executionId="ff3f4732-d18e-4063-a292-815bc23ccdf3" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="5c6a9b55-777c-8732-d966-ad1ca0a307a0" executionId="8c1b02aa-7fef-420f-b83a-e66e2c2b021a" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d4b9c58c-3e0a-4515-a853-93f3c933fb5f" executionId="004f169a-efe8-4812-be67-b9c87cec2601" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="c4d322d4-74ca-4e90-fefd-1495c9d1ce96" executionId="9db52cff-5c75-4053-8c02-58aadecd4310" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="4864ae7a-f56a-54f6-4cd8-7ad9b20c1cda" executionId="96fe4ac4-8ec0-45bd-9c28-bc0937c263ed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="953e54e0-c5fd-2de1-27d3-2a6b142097e3" executionId="fe885fb8-b990-4079-bc25-8b45e98368eb" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="9833d715-f2ed-1325-3d81-c3940e457f51" executionId="00f960eb-fb7f-4fc2-ae23-b1845355f074" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="661899d4-5010-0b0f-f160-f8b5fb8a9b43" executionId="44cb4cf5-7cee-4cdb-8425-258defeb84d6" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Completed">
+    <Counters total="9" executed="9" passed="9" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.5+1b188a7b0a (64-bit .NET 10.0.15)&#xD;
+[xUnit.net 00:00:00.20]   Discovering: Build.Tests&#xD;
+[xUnit.net 00:00:00.60]   Discovered:  Build.Tests&#xD;
+[xUnit.net 00:00:00.81]   Starting:    Build.Tests&#xD;
+[xUnit.net 00:00:00.93]   Finished:    Build.Tests (ID = '1927e7e7df22686fccada3cd5488ad50695dcee2da755d1c8a1d5271e2c645ac')&#xD;
+</StdOut>
+    </Output>
+  </ResultSummary>
+</TestRun>
