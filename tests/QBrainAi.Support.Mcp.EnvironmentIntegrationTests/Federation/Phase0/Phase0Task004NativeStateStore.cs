@@ -33,8 +33,9 @@ internal sealed class Phase0Task004NativeStateStore
         var registry = instance.Parent;
         var port = owner.GetProperty("port").GetInt32();
         var schema = owner.GetProperty("schema").GetInt32();
+        ValidateOwnershipSchema(schema);
         if (ownershipFile.Name != "ownership.json" || registry?.Name != "dolt-test-instances"
-            || registry.Parent?.Name != "TestResults" || schema is not (1 or 2)
+            || registry.Parent?.Name != "TestResults"
             || owner.GetProperty("state").GetString() != "Ready" || !owner.GetProperty("published").GetBoolean()
             || owner.GetProperty("runId").GetString() != instance.Name || port is < 1024 or > 65535
             || !SamePath(owner.GetProperty("root").GetString(), instance.FullName))
@@ -56,11 +57,7 @@ internal sealed class Phase0Task004NativeStateStore
         if (schema == 2)
         {
             using var binary = File.OpenRead(executable!);
-            var observedHash = Convert.ToHexString(SHA256.HashData(binary));
-            if (owner.GetProperty("binarySha256").GetString() != observedHash)
-            {
-                throw new InvalidOperationException("The live Dolt executable checksum differs from the published ownership record.");
-            }
+            ValidateOwnershipExecutableChecksum(owner.GetProperty("binarySha256").GetString(), binary);
         }
 
         _dolt = new MySqlConnectionStringBuilder
@@ -73,6 +70,29 @@ internal sealed class Phase0Task004NativeStateStore
             ConnectionTimeout = 5
         };
         _controlRoot = Directory.CreateTempSubdirectory("qbrain-task004-");
+    }
+
+    /// <summary>Checks the exact published receipt schemas supported by the Task004 fixture consumer.</summary>
+    /// <param name="schema">The public Nuke ownership receipt schema number.</param>
+    /// <exception cref="InvalidOperationException">The receipt version has no supported validation contract.</exception>
+    private static void ValidateOwnershipSchema(int schema)
+    {
+        if (schema is not (1 or 2))
+        {
+            throw new InvalidOperationException("The supplied Dolt ownership schema is unsupported.");
+        }
+    }
+
+    /// <summary>Compares the schema 2 runtime checksum with the bytes of the live executable.</summary>
+    /// <param name="expectedHash">The published checksum for the running Dolt image.</param>
+    /// <param name="binary">The open executable stream.</param>
+    /// <exception cref="InvalidOperationException">The checksum is missing or differs from the executable.</exception>
+    private static void ValidateOwnershipExecutableChecksum(string? expectedHash, Stream binary)
+    {
+        if (expectedHash != Convert.ToHexString(SHA256.HashData(binary)))
+        {
+            throw new InvalidOperationException("The live Dolt executable checksum differs from the published ownership record.");
+        }
     }
 
     /// <summary>Gets the retained run directory for the file-backed control databases.</summary>
