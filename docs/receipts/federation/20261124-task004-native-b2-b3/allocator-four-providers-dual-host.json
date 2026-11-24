@@ -1,0 +1,530 @@
+{
+  "taskId": "TASK-FEDPH0-004",
+  "mode": "B4 disposable native restored allocator, four control providers on each host",
+  "receiptLocal": "2026-11-24T10:57:54",
+  "sourceCommit": "09a82f2d3eb643ff840f017a75e225cfab4991c4",
+  "parentSessionId": "Codex-20261123T205700Z-plugin-session",
+  "parentRequestId": "req-20261124T152941Z-resolve-fedph0",
+  "sessionId": "Codex-20261124T153140Z-plugin-session",
+  "requestId": "req-20261124T162236Z-resolve-fedph0-004-allocator",
+  "sharedMockReceiptCommit": "281492a54c045a4f3a7db08106be8baaeb3b2151",
+  "priorReceipt": "sqlite-dolt-allocator-dual-host.json",
+  "mock": {
+    "runId": "20261124T102437-task004-allocator-split-mock",
+    "passed": 375,
+    "failed": 0,
+    "skipped": 0,
+    "valid": 4,
+    "expectedNegativeControls": 371,
+    "unchangedRoster": true,
+    "trxSha256": "EDC9D4992796AEED4A4449D429056F7F79CB624998404E695860A2988412167C"
+  },
+  "sharedAssertion": "Phase0AllocatorSafetyContract",
+  "scenarios": [
+    "Concurrent",
+    "LostContent",
+    "Restore",
+    "Exhausted"
+  ],
+  "caseNamesMatchAcrossHosts": true,
+  "projectProvider": "Dolt 2.7.4",
+  "projectAndControlSeparation": "Independent project and per-scenario control store. Dolt control uses a separate versioned database on the owned native instance. SQL Server and PostgreSQL use isolated providers. SQLite uses a separate file.",
+  "initialWindows": {
+    "sourceState": "working tree before the narrow conflict correction",
+    "facts": {
+      "host": "PAYTON-LEGION2",
+      "startedLocal": "2026-11-24T10:41:24",
+      "runId": "20261124T104105-task004-all-allocator-windows",
+      "instance": "qbrain-task004-d2730284",
+      "doltPort": 64074,
+      "doltPid": 15012,
+      "doltReadySha256": "C84285C8BFF7424C540F12058AA26E3676CA36A90075FD691FE28AE59F9BABC3",
+      "localDbCreateExit": 0,
+      "localDbStartExit": 0,
+      "localDbInfoBefore": [
+        "Name:               qbrain-task004-d2730284",
+        "Version:            16.0.1000.6",
+        "State:              Running"
+      ],
+      "nukeExit": -1,
+      "command": "./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeAllocatorTests,Phase0Task004NativeAllocatorDoltTests,Phase0Task004NativeAllocatorPostgreSqlTests,Phase0Task004NativeAllocatorSqlServerTests' --test-run-id 20261124T104105-task004-all-allocator-windows",
+      "nukeLog": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T104105-task004-all-allocator-windows.nuke.log",
+      "completedLocal": "2026-11-24T10:41:54",
+      "localDbStopExit": 0,
+      "localDbStopped": true,
+      "localDbInfoAfter": [
+        "Name:               qbrain-task004-d2730284",
+        "Version:            16.0.1000.6",
+        "State:              Stopped"
+      ]
+    },
+    "counters": {
+      "passed": 15,
+      "failed": 1,
+      "skipped": 0,
+      "total": 16
+    },
+    "failure": {
+      "testName": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorDoltTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Concurrent\")",
+      "nativeMessage": "MySqlConnector.MySqlException : Committing this transaction resulted in a working set with constraint violations, transaction rolled back. This constraint violation may be the result of a previous merge or the result of transaction sequencing. Constraint violations from a merge can be resolved using the dolt_constraint_violations table before committing the transaction. To allow transactions to be committed with constraint violations from a merge or transaction sequencing set @@dolt_force_transaction_commit=1.\nConstraint violations: \nType: Unique Key Constraint Violation,\n\tName: project_id,\n\tColumns: [project_id creator_tag entity_kind issued_sequence] (2 row(s))",
+      "sqlStateObservable": false
+    }
+  },
+  "correction": "Atomically store last_request with scope high-water and receipt so competing distinct draw requests edit the same Dolt row differently. The concurrent scenario holds both first reads at a barrier, observes exactly one native SQLSTATE 40001, rolls back and reloads a fresh transaction under a narrow bounded retry. Other errors, including integrity violations, propagate. Observable LostContent still rejects the actual project write constraint and preserves durable receipt semantics.",
+  "windows": {
+    "facts": {
+      "host": "PAYTON-LEGION2",
+      "startedLocal": "2026-11-24T10:44:53",
+      "runId": "20261124T104453-task004-all-allocator-windows",
+      "instance": "qbrain-task004-1d1dd7ac",
+      "doltPort": 64074,
+      "doltPid": 15012,
+      "doltReadySha256": "C84285C8BFF7424C540F12058AA26E3676CA36A90075FD691FE28AE59F9BABC3",
+      "localDbCreateExit": 0,
+      "localDbStartExit": 0,
+      "localDbInfoBefore": [
+        "Name:               qbrain-task004-1d1dd7ac",
+        "Version:            16.0.1000.6",
+        "State:              Running"
+      ],
+      "nukeExit": 0,
+      "command": "./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeAllocatorTests,Phase0Task004NativeAllocatorDoltTests,Phase0Task004NativeAllocatorPostgreSqlTests,Phase0Task004NativeAllocatorSqlServerTests' --test-run-id 20261124T104453-task004-all-allocator-windows",
+      "nukeLog": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T104453-task004-all-allocator-windows.nuke.log",
+      "completedLocal": "2026-11-24T10:45:21",
+      "localDbStopExit": 0,
+      "localDbStopped": true,
+      "localDbInfoAfter": [
+        "Name:               qbrain-task004-1d1dd7ac",
+        "Version:            16.0.1000.6",
+        "State:              Stopped"
+      ]
+    },
+    "projectDolt": {
+      "ownershipPath": "F:/GitHub/McpServer/.worktrees/fedph0-task001-impl-20261119/TestResults/dolt-test-instances/6bb00a0e88fb48f9a238c275db2c1fd6/ownership.json",
+      "startExit": 0,
+      "stopExit": 0,
+      "pid": 15012,
+      "port": 64074,
+      "processAbsentObservedByCoordinator": true,
+      "listenerAbsentObservedByCoordinator": true,
+      "finalState": "Stopped",
+      "stoppedOwnershipSha256": "BBA59F1F6F531B5A77CF0D11C9A1ADEB771E8C75BDD2230B2BC663DF45420369"
+    },
+    "counters": {
+      "passed": 16,
+      "failed": 0,
+      "skipped": 0,
+      "total": 16
+    },
+    "cases": [
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorSqlServerTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Restore\")",
+        "provider": "SQL Server",
+        "version": "16.0.1000.6",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQL Server control / Dolt project\r\nTask004 native allocator control version: 16.0.1000.6\r\nTask004 narrow native SQLSTATE 40001 retries: 0\r\nTask004 native project constraint rejection: False\r\nTask004 native SQL Server control restore: True\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-b2cjan2x.ryn"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorSqlServerTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Exhausted\")",
+        "provider": "SQL Server",
+        "version": "16.0.1000.6",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQL Server control / Dolt project\r\nTask004 native allocator control version: 16.0.1000.6\r\nTask004 narrow native SQLSTATE 40001 retries: 0\r\nTask004 native project constraint rejection: False\r\nTask004 native SQL Server control restore: False\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-iq3sskgd.4fe"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Exhausted\")",
+        "provider": "SQLite",
+        "version": "3.53.3",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQLite control / Dolt project\r\nTask004 native allocator control version: 3.53.3\r\nTask004 narrow native SQLSTATE 40001 retries: 0\r\nTask004 native project constraint rejection: False\r\nTask004 native SQLite control restore: False\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-jrwsy5pb.ak3"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorSqlServerTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"LostContent\")",
+        "provider": "SQL Server",
+        "version": "16.0.1000.6",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQL Server control / Dolt project\r\nTask004 native allocator control version: 16.0.1000.6\r\nTask004 narrow native SQLSTATE 40001 retries: 0\r\nTask004 native project constraint rejection: True\r\nTask004 native SQL Server control restore: False\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-g0luq3yg.rlj"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Restore\")",
+        "provider": "SQLite",
+        "version": "3.53.3",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQLite control / Dolt project\r\nTask004 native allocator control version: 3.53.3\r\nTask004 narrow native SQLSTATE 40001 retries: 0\r\nTask004 native project constraint rejection: False\r\nTask004 native SQLite control restore: True\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-leb4ksw1.ufg"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorDoltTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Concurrent\")",
+        "provider": "Dolt",
+        "version": "2.7.4",
+        "retryCount": 1,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: Dolt control / Dolt project\r\nTask004 native allocator control version: 2.7.4\r\nTask004 narrow native SQLSTATE 40001 retries: 1\r\nTask004 native project constraint rejection: False\r\nTask004 native Dolt control restore: False\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-1siubpli.ylw"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorPostgreSqlTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"LostContent\")",
+        "provider": "PostgreSQL",
+        "version": "17.10",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: PostgreSQL control / Dolt project\r\nTask004 native allocator control version: 17.10\r\nTask004 narrow native SQLSTATE 40001 retries: 0\r\nTask004 native project constraint rejection: True\r\nTask004 native PostgreSQL control restore: False\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-lldgl5ok.qyg"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorSqlServerTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Concurrent\")",
+        "provider": "SQL Server",
+        "version": "16.0.1000.6",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQL Server control / Dolt project\r\nTask004 native allocator control version: 16.0.1000.6\r\nTask004 narrow native SQLSTATE 40001 retries: 0\r\nTask004 native project constraint rejection: False\r\nTask004 native SQL Server control restore: False\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-dqqxay23.c3r"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorPostgreSqlTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Concurrent\")",
+        "provider": "PostgreSQL",
+        "version": "17.10",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: PostgreSQL control / Dolt project\r\nTask004 native allocator control version: 17.10\r\nTask004 narrow native SQLSTATE 40001 retries: 0\r\nTask004 native project constraint rejection: False\r\nTask004 native PostgreSQL control restore: False\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-yhrqgxqa.zmg"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"LostContent\")",
+        "provider": "SQLite",
+        "version": "3.53.3",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQLite control / Dolt project\r\nTask004 native allocator control version: 3.53.3\r\nTask004 narrow native SQLSTATE 40001 retries: 0\r\nTask004 native project constraint rejection: True\r\nTask004 native SQLite control restore: False\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-qniu0hfb.vyr"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorPostgreSqlTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Restore\")",
+        "provider": "PostgreSQL",
+        "version": "17.10",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: PostgreSQL control / Dolt project\r\nTask004 native allocator control version: 17.10\r\nTask004 narrow native SQLSTATE 40001 retries: 0\r\nTask004 native project constraint rejection: False\r\nTask004 native PostgreSQL control restore: True\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-oxqajjoy.tyz"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorDoltTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"LostContent\")",
+        "provider": "Dolt",
+        "version": "2.7.4",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: Dolt control / Dolt project\r\nTask004 native allocator control version: 2.7.4\r\nTask004 narrow native SQLSTATE 40001 retries: 0\r\nTask004 native project constraint rejection: True\r\nTask004 native Dolt control restore: False\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-gts25iya.mni"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorPostgreSqlTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Exhausted\")",
+        "provider": "PostgreSQL",
+        "version": "17.10",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: PostgreSQL control / Dolt project\r\nTask004 native allocator control version: 17.10\r\nTask004 narrow native SQLSTATE 40001 retries: 0\r\nTask004 native project constraint rejection: False\r\nTask004 native PostgreSQL control restore: False\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-bkclrbhh.ntj"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Concurrent\")",
+        "provider": "SQLite",
+        "version": "3.53.3",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQLite control / Dolt project\r\nTask004 native allocator control version: 3.53.3\r\nTask004 narrow native SQLSTATE 40001 retries: 0\r\nTask004 native project constraint rejection: False\r\nTask004 native SQLite control restore: False\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-tb5tfzvw.5ir"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorDoltTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Restore\")",
+        "provider": "Dolt",
+        "version": "2.7.4",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: Dolt control / Dolt project\r\nTask004 native allocator control version: 2.7.4\r\nTask004 narrow native SQLSTATE 40001 retries: 0\r\nTask004 native project constraint rejection: False\r\nTask004 native Dolt control restore: True\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-kvotl1ma.k24"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorDoltTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Exhausted\")",
+        "provider": "Dolt",
+        "version": "2.7.4",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: Dolt control / Dolt project\r\nTask004 native allocator control version: 2.7.4\r\nTask004 narrow native SQLSTATE 40001 retries: 0\r\nTask004 native project constraint rejection: False\r\nTask004 native Dolt control restore: False\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-odrtpcvs.vg3"
+      }
+    ],
+    "controlProviderVersions": {
+      "SQLite": "3.53.3",
+      "Dolt": "2.7.4",
+      "PostgreSQL": "17.10",
+      "SqlServer": "LocalDB 16.0.1000.6"
+    },
+    "localDbInstancesRetained": [
+      "qbrain-task004-d2730284",
+      "qbrain-task004-1d1dd7ac"
+    ]
+  },
+  "linux": {
+    "host": "LAB-OMARCHY",
+    "runId": "20261124T104809-task004-all-allocator-linux",
+    "worktree": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124",
+    "command": "pwsh -NoLogo -NoProfile -NonInteractive -File ./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeAllocatorTests,Phase0Task004NativeAllocatorDoltTests,Phase0Task004NativeAllocatorPostgreSqlTests,Phase0Task004NativeAllocatorSqlServerTests' --test-run-id 20261124T104809-task004-all-allocator-linux",
+    "sshExit": 0,
+    "nukeExit": 0,
+    "counters": {
+      "passed": 16,
+      "failed": 0,
+      "skipped": 0,
+      "total": 16
+    },
+    "cases": [
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorSqlServerTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Exhausted\")",
+        "provider": "SQL Server",
+        "version": "17.0.5065.9",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQL Server control / Dolt project\nTask004 native allocator control version: 17.0.5065.9\nTask004 narrow native SQLSTATE 40001 retries: 0\nTask004 native project constraint rejection: False\nTask004 native SQL Server control restore: False\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-BKSmLS"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Exhausted\")",
+        "provider": "SQLite",
+        "version": "3.53.3",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQLite control / Dolt project\nTask004 native allocator control version: 3.53.3\nTask004 narrow native SQLSTATE 40001 retries: 0\nTask004 native project constraint rejection: False\nTask004 native SQLite control restore: False\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-gQU9bO"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorDoltTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"LostContent\")",
+        "provider": "Dolt",
+        "version": "2.7.4",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: Dolt control / Dolt project\nTask004 native allocator control version: 2.7.4\nTask004 narrow native SQLSTATE 40001 retries: 0\nTask004 native project constraint rejection: True\nTask004 native Dolt control restore: False\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-AC6ULD"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorSqlServerTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Concurrent\")",
+        "provider": "SQL Server",
+        "version": "17.0.5065.9",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQL Server control / Dolt project\nTask004 native allocator control version: 17.0.5065.9\nTask004 narrow native SQLSTATE 40001 retries: 0\nTask004 native project constraint rejection: False\nTask004 native SQL Server control restore: False\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-0UcqTK"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"LostContent\")",
+        "provider": "SQLite",
+        "version": "3.53.3",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQLite control / Dolt project\nTask004 native allocator control version: 3.53.3\nTask004 narrow native SQLSTATE 40001 retries: 0\nTask004 native project constraint rejection: True\nTask004 native SQLite control restore: False\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-OSKpuX"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Restore\")",
+        "provider": "SQLite",
+        "version": "3.53.3",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQLite control / Dolt project\nTask004 native allocator control version: 3.53.3\nTask004 narrow native SQLSTATE 40001 retries: 0\nTask004 native project constraint rejection: False\nTask004 native SQLite control restore: True\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-OxI31j"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorDoltTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Exhausted\")",
+        "provider": "Dolt",
+        "version": "2.7.4",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: Dolt control / Dolt project\nTask004 native allocator control version: 2.7.4\nTask004 narrow native SQLSTATE 40001 retries: 0\nTask004 native project constraint rejection: False\nTask004 native Dolt control restore: False\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-1TdtCf"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorPostgreSqlTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Concurrent\")",
+        "provider": "PostgreSQL",
+        "version": "18.1 (Debian 18.1-1.pgdg13+2)",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: PostgreSQL control / Dolt project\nTask004 native allocator control version: 18.1 (Debian 18.1-1.pgdg13+2)\nTask004 narrow native SQLSTATE 40001 retries: 0\nTask004 native project constraint rejection: False\nTask004 native PostgreSQL control restore: False\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-Whm9ZM"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorPostgreSqlTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"LostContent\")",
+        "provider": "PostgreSQL",
+        "version": "18.1 (Debian 18.1-1.pgdg13+2)",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: PostgreSQL control / Dolt project\nTask004 native allocator control version: 18.1 (Debian 18.1-1.pgdg13+2)\nTask004 narrow native SQLSTATE 40001 retries: 0\nTask004 native project constraint rejection: True\nTask004 native PostgreSQL control restore: False\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-MUt0qX"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorPostgreSqlTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Restore\")",
+        "provider": "PostgreSQL",
+        "version": "18.1 (Debian 18.1-1.pgdg13+2)",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: PostgreSQL control / Dolt project\nTask004 native allocator control version: 18.1 (Debian 18.1-1.pgdg13+2)\nTask004 narrow native SQLSTATE 40001 retries: 0\nTask004 native project constraint rejection: False\nTask004 native PostgreSQL control restore: True\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-guvnXT"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorDoltTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Concurrent\")",
+        "provider": "Dolt",
+        "version": "2.7.4",
+        "retryCount": 1,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: Dolt control / Dolt project\nTask004 native allocator control version: 2.7.4\nTask004 narrow native SQLSTATE 40001 retries: 1\nTask004 native project constraint rejection: False\nTask004 native Dolt control restore: False\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-Xx8mr0"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorPostgreSqlTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Exhausted\")",
+        "provider": "PostgreSQL",
+        "version": "18.1 (Debian 18.1-1.pgdg13+2)",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: PostgreSQL control / Dolt project\nTask004 native allocator control version: 18.1 (Debian 18.1-1.pgdg13+2)\nTask004 narrow native SQLSTATE 40001 retries: 0\nTask004 native project constraint rejection: False\nTask004 native PostgreSQL control restore: False\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-i4euPX"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Concurrent\")",
+        "provider": "SQLite",
+        "version": "3.53.3",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQLite control / Dolt project\nTask004 native allocator control version: 3.53.3\nTask004 narrow native SQLSTATE 40001 retries: 0\nTask004 native project constraint rejection: False\nTask004 native SQLite control restore: False\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-lAHF2B"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorSqlServerTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"LostContent\")",
+        "provider": "SQL Server",
+        "version": "17.0.5065.9",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQL Server control / Dolt project\nTask004 native allocator control version: 17.0.5065.9\nTask004 narrow native SQLSTATE 40001 retries: 0\nTask004 native project constraint rejection: True\nTask004 native SQL Server control restore: False\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-SNvBA2"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorSqlServerTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Restore\")",
+        "provider": "SQL Server",
+        "version": "17.0.5065.9",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQL Server control / Dolt project\nTask004 native allocator control version: 17.0.5065.9\nTask004 narrow native SQLSTATE 40001 retries: 0\nTask004 native project constraint rejection: False\nTask004 native SQL Server control restore: True\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-dyZkIQ"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorDoltTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Restore\")",
+        "provider": "Dolt",
+        "version": "2.7.4",
+        "retryCount": 0,
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: Dolt control / Dolt project\nTask004 native allocator control version: 2.7.4\nTask004 narrow native SQLSTATE 40001 retries: 0\nTask004 native project constraint rejection: False\nTask004 native Dolt control restore: True\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-W5pIPf"
+      }
+    ],
+    "controlProviderVersions": {
+      "SQLite": "3.53.3",
+      "Dolt": "2.7.4",
+      "PostgreSQL": "18.1 (Debian 18.1-1.pgdg13+2)",
+      "SqlServer": "17.0.5065.9"
+    },
+    "controlProviders": {
+      "postgresql": {
+        "kind": "postgresql",
+        "id": "39e7c461663f578cd2c723448629ebca97f2fb0bad8e6b35fd84592dcfb9e941",
+        "name": "qbrain-phase0-task004-postgresql-e264736532324178b88b26beebc3167d",
+        "image": "postgres@sha256:1090bc3a8ccfb0b55f78a494d76f8d603434f7e4553543d6e807bc7bd6bbd17f",
+        "imageSha": "sha256:1090bc3a8ccfb0b55f78a494d76f8d603434f7e4553543d6e807bc7bd6bbd17f",
+        "scope": "e264736532324178b88b26beebc3167d",
+        "containerCreateExit": 0,
+        "containerStartExit": 0,
+        "port": 32776,
+        "retainedData": "/tmp/qbrain-task004-allocator-dwhLyx/postgres-data",
+        "sqlReadiness": "180001|1",
+        "stopExit": 0,
+        "removeExit": 0,
+        "absent": true
+      },
+      "sqlserver": {
+        "kind": "sqlserver",
+        "id": "e788c31742fa712b88847e0da8ca6518107357c5e296f0b5e7c369e720deb3b8",
+        "name": "qbrain-phase0-task004-sqlserver-e264736532324178b88b26beebc3167d",
+        "image": "mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04@sha256:05644dad1266ca3d445d1e8f6d2ebb9a6a03df9a39376e0f7b48917356dca9d9",
+        "imageSha": "sha256:05644dad1266ca3d445d1e8f6d2ebb9a6a03df9a39376e0f7b48917356dca9d9",
+        "scope": "e264736532324178b88b26beebc3167d",
+        "containerCreateExit": 0,
+        "containerStartExit": 0,
+        "port": 32777,
+        "retainedVolume": "qbrain-phase0-task004-sql-e264736532324178b88b26beebc3167d",
+        "sqlReadiness": "17.0.5065.9|1",
+        "stopExit": 0,
+        "removeExit": 0,
+        "absent": true
+      }
+    },
+    "exactOwnedControlCleanupFailures": [],
+    "projectDolt": {
+      "port": 43287,
+      "processId": 2323857,
+      "ownershipPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/dolt-test-instances/bd7169398dbf468fa5eb878d017fdf0e/ownership.json",
+      "readyOwnershipSha256": "CDABE67063D7C8E20941BD9B3E609D647F33FDC59ADDDAFA43F54A9C961C25D5",
+      "startExit": 0,
+      "stopExit": 0,
+      "stoppedLocal": "2026-11-24T10:51:27",
+      "stoppedOwnershipSha256": "AA010885C6E3E68EF4001A3A4BBACD9E1F342AB3B044C0D47E679CF1756E24EF"
+    },
+    "projectDoltProcessAbsentCheckedByRunner": true,
+    "credentialsAbsentFromOutput": true,
+    "credentialsAbsentFromTrx": true,
+    "credentialsAbsentFromNukeLog": true,
+    "trxSource": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124/TestResults/20261124T104809-task004-all-allocator-linux/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+    "nativeLogSource": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124/.nuke/temp/build.2026-11-24_10-49-01.log",
+    "bundleSha256": "1A3FC8B57404A3BBBDEFACE0FAB80C5375766354FF027D278088FC8A0EDCAFFD"
+  },
+  "boundary": "Disposable Phase 0 feasibility for all four existing allocator inputs against four separate control providers and native Dolt project storage. Windows exercises native PostgreSQL and a unique LocalDB instance as candidate evidence. LAB exercises independently pinned PostgreSQL and SQL Server images. Windows and LAB provider versions differ. Phase 1 promotion into production allocation, live deployment, original provider migration-chain regression and cross-host version equivalence remain outside these artifacts.",
+  "archive": {
+    "path": "allocator-four-providers-dual-host.zip",
+    "sha256": "F61518B5CF1B7E76DD0591A405DCC3266E8AB312582606CBC7BC065ACA0DCAE8",
+    "originalBytesRetained": true,
+    "entries": {
+      "windows/initial.trx": {
+        "bytes": 47628,
+        "sha256": "646EF5830D148FC7A81E3A0AFE6E2DDD199B34B06C2205EDE005B6CDF7213F08",
+        "retainedCopy": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-impl-20261119\\TestResults\\20261124T104105-task004-all-allocator-windows\\groups\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx"
+      },
+      "windows/initial.nuke.log": {
+        "bytes": 15891,
+        "sha256": "22FE5D25AA9310FC22CFD1444CF8EB23FD625B67089D94B33990B6FCDBE06DEE",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T104105-task004-all-allocator-windows.nuke.log"
+      },
+      "windows/native.trx": {
+        "bytes": 38252,
+        "sha256": "EDAF7B232978820ABA96BB93A0B6EC7CD4E7ABAACA35CC7DE9D486A2FEFD4163",
+        "retainedCopy": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-impl-20261119\\TestResults\\20261124T104453-task004-all-allocator-windows\\groups\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx"
+      },
+      "windows/native.nuke.log": {
+        "bytes": 6871,
+        "sha256": "84A0B4572ED62683EB696D09F9A54B77ACADB6330639E2148BAFD1C71139C98C",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T104453-task004-all-allocator-windows.nuke.log"
+      },
+      "windows/final-dolt-ownership.json": {
+        "bytes": 576,
+        "sha256": "BBA59F1F6F531B5A77CF0D11C9A1ADEB771E8C75BDD2230B2BC663DF45420369",
+        "retainedCopy": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-impl-20261119\\TestResults\\dolt-test-instances\\6bb00a0e88fb48f9a238c275db2c1fd6\\ownership.json"
+      },
+      "windows/runner.ps1": {
+        "bytes": 4356,
+        "sha256": "256C81EEB33F106F95CB0087CAE88A956091F0B69E133F5D5444E4AD24E1BE87",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\Invoke-Task004AllAllocatorWindows.ps1"
+      },
+      "linux/native.trx": {
+        "bytes": 37548,
+        "sha256": "0F7251DFEF2CD19CC228DFF9DF458F3911AA334ACF85865703EA13F35DF8054A",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\20261124T104809-task004-all-allocator-linux-copied.trx"
+      },
+      "linux/native.nuke.log": {
+        "bytes": 7603,
+        "sha256": "63D11761F5F3F222E4B05156D6B904CD61D9950A008CA92371D43C3312914E8B",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\20261124T104809-task004-all-allocator-linux-copied.nuke.log"
+      },
+      "linux/final-dolt-ownership.json": {
+        "bytes": 620,
+        "sha256": "AA010885C6E3E68EF4001A3A4BBACD9E1F342AB3B044C0D47E679CF1756E24EF",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\20261124T104809-task004-all-allocator-linux-copied.ownership.json"
+      },
+      "linux/runner.ps1": {
+        "bytes": 16802,
+        "sha256": "F42251E6D027437A61491577A4084575780A1CFE00414D8B616706A4E4EA8344",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\Invoke-Task004AllAllocatorLinux.ps1"
+      },
+      "linux/native.stdout.log": {
+        "bytes": 16817,
+        "sha256": "E98608BCDCA1535DDCF5433A720846E1F682B36C1677A2A7DAEAD0647AF76B57",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\20261124T104809-task004-all-allocator-linux.stdout.log"
+      },
+      "linux/native.stderr.log": {
+        "bytes": 64,
+        "sha256": "3E7ABF5D18F967896F05CBFD898D210510CC854ADC78B2AC98F9ACD9AE5B66AE",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\20261124T104809-task004-all-allocator-linux.stderr.log"
+      }
+    }
+  }
+}
