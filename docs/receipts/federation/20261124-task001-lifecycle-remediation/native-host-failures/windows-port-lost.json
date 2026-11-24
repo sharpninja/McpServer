@@ -1,0 +1,153 @@
+{
+  "host": "PAYTON-LEGION2",
+  "time": "2026-11-24T14:23:17",
+  "command": {
+    "exit": -1,
+    "root": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354",
+    "name": "failure-port-lost",
+    "elapsed": {
+      "Ticks": 136234020,
+      "Days": 0,
+      "Hours": 0,
+      "Milliseconds": 623,
+      "Microseconds": 402,
+      "Nanoseconds": 0,
+      "Minutes": 0,
+      "Seconds": 13,
+      "TotalDays": 0.0001576782638888889,
+      "TotalHours": 0.0037842783333333335,
+      "TotalMilliseconds": 13623.402,
+      "TotalMicroseconds": 13623402.0,
+      "TotalNanoseconds": 13623402000.0,
+      "TotalMinutes": 0.2270567,
+      "TotalSeconds": 13.623402
+    },
+    "count": 0,
+    "line": "",
+    "started": "2026-11-24T14:23:02.1029417-06:00",
+    "ended": "2026-11-24T14:23:15.7274221-06:00",
+    "invocationPid": 40508
+  },
+  "observation": {
+    "exitCode": -1,
+    "reason": "port-lost",
+    "attempts": 3,
+    "readyRecordPublished": false,
+    "activeOwnedProcesses": [],
+    "retainedLogs": true,
+    "siblingSqlResult": 1,
+    "retainedData": true,
+    "terminalFailed": true,
+    "resultCount": 0,
+    "elapsed": "00:00:13.6234020",
+    "foreignProcessAlive": true
+  },
+  "actions": [
+    {
+      "runId": "52cd816976a546d2a714362861ff12c7",
+      "port": 53386,
+      "controllerPid": 41156,
+      "operation": "bind",
+      "time": "2026-11-24T14:23:07.0283568-06:00"
+    },
+    {
+      "runId": "9d5d81cd041840558c2d5f9526f3b07b",
+      "port": 53389,
+      "controllerPid": 41156,
+      "operation": "bind",
+      "time": "2026-11-24T14:23:09.7798535-06:00"
+    },
+    {
+      "runId": "09a5ce1113d44a51a6357693c254a5f5",
+      "port": 53393,
+      "controllerPid": 41156,
+      "operation": "bind",
+      "time": "2026-11-24T14:23:11.9945826-06:00"
+    }
+  ],
+  "foreignListenersAfter": [
+    {
+      "port": 53386,
+      "stillOwnedByController": true
+    },
+    {
+      "port": 53389,
+      "stillOwnedByController": true
+    },
+    {
+      "port": 53393,
+      "stillOwnedByController": true
+    }
+  ],
+  "attempts": [
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "09a5ce1113d44a51a6357693c254a5f5",
+        "root": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354\\TestResults\\dolt-test-instances\\09a5ce1113d44a51a6357693c254a5f5",
+        "processId": 38444,
+        "port": 53393,
+        "binary": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354\\TestResults\\dolt-test-instances\\runtime\\dolt-windows-amd64\\bin\\dolt.exe",
+        "binarySha256": "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A",
+        "birth": 639311485936143963,
+        "owner": "S-1-5-21-3617676308-3098392272-2605596663-1001",
+        "invocation": "1e04aeb88b874f4096ca65865fda9fab",
+        "callerId": 2336,
+        "callerBirth": 639311485845472804,
+        "attempt": 3,
+        "failure": "port-lost",
+        "error": "Port 53393 is not exclusively owned by the expected Dolt loopback process."
+      },
+      "log": "Starting server with Config HP=\"127.0.0.1:53393\"|T=\"28800000\"|R=\"false\"|L=\"info\"\nPort 53393 already in use.\n",
+      "workerExit": "Dolt child exited with code 1."
+    },
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "52cd816976a546d2a714362861ff12c7",
+        "root": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354\\TestResults\\dolt-test-instances\\52cd816976a546d2a714362861ff12c7",
+        "processId": 8832,
+        "port": 53386,
+        "binary": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354\\TestResults\\dolt-test-instances\\runtime\\dolt-windows-amd64\\bin\\dolt.exe",
+        "binarySha256": "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A",
+        "birth": 639311485887212955,
+        "owner": "S-1-5-21-3617676308-3098392272-2605596663-1001",
+        "invocation": "1e04aeb88b874f4096ca65865fda9fab",
+        "callerId": 2336,
+        "callerBirth": 639311485845472804,
+        "attempt": 1,
+        "failure": "port-lost",
+        "error": "Port 53386 is not exclusively owned by the expected Dolt loopback process."
+      },
+      "log": "Starting server with Config HP=\"127.0.0.1:53386\"|T=\"28800000\"|R=\"false\"|L=\"info\"\nPort 53386 already in use.\n",
+      "workerExit": "Dolt child exited with code 1."
+    },
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "9d5d81cd041840558c2d5f9526f3b07b",
+        "root": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354\\TestResults\\dolt-test-instances\\9d5d81cd041840558c2d5f9526f3b07b",
+        "processId": 5624,
+        "port": 53389,
+        "binary": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354\\TestResults\\dolt-test-instances\\runtime\\dolt-windows-amd64\\bin\\dolt.exe",
+        "binarySha256": "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A",
+        "birth": 639311485917087626,
+        "owner": "S-1-5-21-3617676308-3098392272-2605596663-1001",
+        "invocation": "1e04aeb88b874f4096ca65865fda9fab",
+        "callerId": 2336,
+        "callerBirth": 639311485845472804,
+        "attempt": 2,
+        "failure": "port-lost",
+        "error": "Port 53389 is not exclusively owned by the expected Dolt loopback process."
+      },
+      "log": "Starting server with Config HP=\"127.0.0.1:53389\"|T=\"28800000\"|R=\"false\"|L=\"info\"\nPort 53389 already in use.\n",
+      "workerExit": null
+    }
+  ]
+}

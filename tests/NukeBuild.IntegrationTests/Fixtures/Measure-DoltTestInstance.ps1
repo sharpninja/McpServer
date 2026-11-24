@@ -197,14 +197,49 @@ function Test-NativeDoltBoundSocket {
     } catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException],[IO.IOException] { return $false }
 }
 
+
+function Invoke-NativeDoltWindowsDisturbance {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([object]$Run,[object]$Worker,[string]$Reason,[Collections.Generic.List[IDisposable]]$Holds)
+
+    if (-not $PSCmdlet.ShouldProcess($Run.root,'exercise the exact Windows Dolt child in its disposable job')) { return }
+    $identifier=[int]$Worker.processId
+    if ($Reason -ceq 'sql-timeout' -and
+        -not [DoltTestInstanceWindowsFaultController]::OwnsListener($Run.port,$identifier)) { return }
+    $process=Get-Process -Id $identifier -ErrorAction Ignore
+    if (-not $process) { return }
+    $job=$null
+    try {
+        if ($process.HasExited -or $process.SafeHandle.IsInvalid -or
+            $process.StartTime.ToUniversalTime().Ticks -ne $Worker.processBirth -or
+            $process.MainModule.FileName -ine $Run.binary -or
+            [DoltTestInstanceWindowsFaultController]::GetOwner($process.SafeHandle) -cne $Run.owner) { return }
+        $job=[DoltTestNativeContainment]::FindJob((Get-DoltJobName -RunId $Run.runId))
+        if (-not $job -or -not [DoltTestNativeContainment]::Contains($job,$process.SafeHandle)) { return }
+        if ($Reason -ceq 'sql-timeout') {
+            $hold=[DoltTestInstanceWindowsFaultController]::Hold($process)
+            $Holds.Add($hold)
+            $operation='suspend-threads'
+        } else {
+            $process.Kill()
+            $operation='terminate-owned-handle'
+        }
+        return [ordered]@{runId=$Run.runId;port=$Run.port;processId=$identifier;birth=$Worker.processBirth;operation=$operation;time=(Get-Date -Format o)}
+    } finally {
+        if ($job) { $job.Dispose() }
+        $process.Dispose()
+    }
+}
+
 function Invoke-NativeDoltDisturbance {
     [CmdletBinding(SupportsShouldProcess)]
-    param([object]$Run,[string]$Reason,[Collections.Generic.List[Net.Sockets.TcpListener]]$Listeners)
+    param([object]$Run,[string]$Reason,[Collections.Generic.List[Net.Sockets.TcpListener]]$Listeners,[Collections.Generic.List[IDisposable]]$Holds)
 
     if (-not $PSCmdlet.ShouldProcess($Run.root,'exercise a real ordinary-user startup failure for this disposable test')) { return }
     if($Reason -ceq 'port-lost'){
         try {
             $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$Run.port)
+            if($IsWindows){$listener.Server.ExclusiveAddressUse=$true}
             $listener.Start()
             $Listeners.Add($listener)
             return [ordered]@{runId=$Run.runId;port=$Run.port;controllerPid=$PID;operation='bind';time=(Get-Date -Format o)}
@@ -213,8 +248,9 @@ function Invoke-NativeDoltDisturbance {
 
     $authority=Join-Path $Run.root 'worker.json'
     if (-not (Test-Path -LiteralPath $authority)){return}
-    $worker=Get-Content -Raw -LiteralPath $authority | ConvertFrom-Json
+    $worker=Read-DoltRunState -Path $authority
     if (-not $worker.processId){return}
+    if ($IsWindows){ return Invoke-NativeDoltWindowsDisturbance -Run $Run -Worker $worker -Reason $Reason -Holds $Holds }
     $processId=[int]$worker.processId
     $native=[DoltTestNativeContainment]::OpenPid($processId,0)
     if($native -lt 0){return}
@@ -234,10 +270,14 @@ function Invoke-NativeDoltDisturbance {
 function Invoke-NativeDoltFailureBinding {
     [CmdletBinding(SupportsShouldProcess)]
     param([string[]]$FixtureRoots,[string[]]$Baseline,[string]$Reason)
-    if(-not $IsLinux){throw 'This native failure controller uses verified Linux process descriptors.'}
+    if(-not $IsLinux -and -not $IsWindows){throw 'No native failure control is available on this host.'}
     if(-not $PSCmdlet.ShouldProcess($FixtureRoots[0],"observe exact $Reason failure through public Nuke")){return}
     . (Join-Path $RepositoryRoot 'tools/powershell/federation/DoltTestInstanceProcess.ps1')
     Initialize-DoltContainment
+    if ($IsWindows) {
+        Add-Type -Path (Join-Path $PSScriptRoot 'DoltTestInstanceWindowsFaultController.cs') -CompilerOptions '/nullable:enable'
+    }
+    $holds=[Collections.Generic.List[IDisposable]]::new()
     $listeners=[Collections.Generic.List[Net.Sockets.TcpListener]]::new()
     $actions=[ordered]@{}
     try {
@@ -248,7 +288,7 @@ function Invoke-NativeDoltFailureBinding {
         while(-not $invocation.process.HasExited -and $invocation.watch.Elapsed.TotalSeconds -lt 120){
             foreach($run in @(Get-NativeDoltRecord -Root $FixtureRoots[0] | Where-Object {$_.state -ceq 'Starting' -and $_.runId -notin $Baseline})){
                 if($actions.Contains($run.runId)){continue}
-                $effect=Invoke-NativeDoltDisturbance -Run $run -Reason $Reason -Listeners $listeners
+                $effect=Invoke-NativeDoltDisturbance -Run $run -Reason $Reason -Listeners $listeners -Holds $holds
                 if($effect){$actions[$run.runId]=$effect}
             }
             Start-Sleep -Milliseconds 5
@@ -269,6 +309,7 @@ function Invoke-NativeDoltFailureBinding {
             })}
         [IO.File]::WriteAllText((Join-Path $EvidenceRoot 'native-failure.json'),($summary | ConvertTo-Json -Depth 10))
     } finally {
+        foreach($hold in $holds){$hold.Dispose()}
         foreach($listener in $listeners){$listener.Stop()}
         foreach ($root in $FixtureRoots) {
             foreach ($owned in @(Get-NativeDoltRecord -Root $root | Where-Object { $_.state -eq 'Ready' -and $_.runId -notin $Baseline })) {

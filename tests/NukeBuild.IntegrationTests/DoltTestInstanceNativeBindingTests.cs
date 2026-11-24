@@ -44,18 +44,18 @@ public sealed class DoltTestInstanceNativeBindingTests
     }
 
 
-    /// <summary>Checks real Linux startup failures through the unmodified public target.</summary>
+    /// <summary>Checks real host startup failures through the unmodified public target.</summary>
     [Theory]
-    [Trait("Platform", "Linux")]
-    [InlineData("port-lost", "bind")]
-    [InlineData("process-exited", "SIGKILL")]
-    [InlineData("sql-timeout", "SIGSTOP")]
-    public async Task PublicTargetCleansUpNativeFailedStartUsingSharedAssertion(string reason, string operation)
+
+    [InlineData("port-lost")]
+    [InlineData("process-exited")]
+    [InlineData("sql-timeout")]
+    public async Task PublicTargetCleansUpNativeFailedStartUsingSharedAssertion(string reason)
     {
         var root = FindRepositoryRoot();
         var evidence = Path.Combine(root, "TestResults", "dolt-native-binding-" + Guid.NewGuid().ToString("N"));
         var script = Path.Combine(root, "tests", "NukeBuild.IntegrationTests", "Fixtures", "Measure-DoltTestInstance.ps1");
-        var invocation = new ProcessStartInfo("pwsh") { WorkingDirectory = root };
+        var invocation = new ProcessStartInfo(OperatingSystem.IsWindows() ? "pwsh.exe" : "pwsh") { WorkingDirectory = root };
         foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-File", script,
                      "-RepositoryRoot", root, "-EvidenceRoot", evidence, "-Failure", reason })
             invocation.ArgumentList.Add(argument);
@@ -76,8 +76,16 @@ public sealed class DoltTestInstanceNativeBindingTests
         Assert.Equal(3, measured.Attempts.Length);
         Assert.All(measured.Attempts, attempt => Assert.Equal(reason, attempt.Run.Failure));
         if (reason == "process-exited")
-            Assert.All(measured.Attempts, attempt => Assert.Contains("exited with code 137", attempt.WorkerExit));
+            Assert.All(measured.Attempts, attempt => Assert.Matches(
+                OperatingSystem.IsWindows() ? @"exited with code (?:-?[1-9]d*)" : @"exited with code 137",
+                attempt.WorkerExit));
         Assert.Equal(3, measured.Actions.Select(x => x.RunId).Distinct().Count());
+        var operation = reason switch
+        {
+            "port-lost" => "bind",
+            "process-exited" => OperatingSystem.IsWindows() ? "terminate-owned-handle" : "SIGKILL",
+            _ => OperatingSystem.IsWindows() ? "suspend-threads" : "SIGSTOP",
+        };
         Assert.All(measured.Actions, action => Assert.Equal(operation, action.Operation));
         if (reason == "port-lost")
         {
