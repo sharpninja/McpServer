@@ -1,0 +1,1 @@
+The process cannot access the file 'F:\GitHub\McpServer\.worktrees\fedph0-task001-impl-20261119\.nuke\temp\build.log' because it is being used by another process.

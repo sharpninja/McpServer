@@ -1,0 +1,18 @@
+{
+  "host": "LAB-OMARCHY",
+  "time": "2026-11-24T07:56:02",
+  "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-native-20261124T075516",
+  "start": {
+    "port": 44257,
+    "processId": 1880831
+  },
+  "stop": {
+    "port": 44257,
+    "processId": 1880831
+  },
+  "artifact": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-native-20261124T075516/TestResults/dolt-test-instances/runtime/7c8dc97f28884083b029607a7f2de749/dolt-linux-amd64/bin/dolt",
+  "artifactSha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+  "listener": "LISTEN 0      4096   127.0.0.1:44257 0.0.0.0:* users:((\"dolt\",pid=1880831,fd=8))",
+  "remainingProcess": false,
+  "remainingListener": false
+}
