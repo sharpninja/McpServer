@@ -80,3 +80,25 @@ public sealed class Phase0Task004NativeReferenceTests(ITestOutputHelper output)
         Phase0ReferenceManifestContract.AssertComplete(new Phase0Task004NativeFixture(stores));
     }
 }
+
+/// <summary>Runs the eight selected background writers through actual hosted operational storage.</summary>
+/// <remarks>2026-11-24: TASK-FEDPH0-004 B2; FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch;
+/// TR-MCP-FEDERATION-011; TEST-MCP-232. The independent readers observe the Dolt main/working/staged roots
+/// and the unversioned editing lease and durable operational rows.</remarks>
+[Trait("Category", "Integration")]
+public sealed class Phase0Task004NativeOperationalTests(ITestOutputHelper output)
+{
+    /// <summary>Checks every selected hosted operation persists separately while the real Dolt branch remains clean.</summary>
+    [Fact]
+    public void HostedOperationalWritesLeaveVersionedMainClean()
+    {
+        var ownership = Environment.GetEnvironmentVariable(Phase0Task004NativeStateStore.OwnershipVariable);
+        Assert.False(string.IsNullOrWhiteSpace(ownership), "Start and supply the run-owned Task004 Dolt test instance first.");
+        var stores = new Phase0Task004NativeStateStore(ownership);
+        using var probe = new Phase0Task004OperationalProbe(stores);
+        Phase0IdentityIsolationContract.AssertBackgroundIsolation(probe);
+        output.WriteLine("Task004 retained control store directory: " + stores.ControlRoot);
+        output.WriteLine("Task004 clean Dolt working/staged root hashes: " + probe.ReadWorkingSetFingerprint());
+        output.WriteLine("Task004 independently reread operational rows: " + probe.ReadOperationalRows().Count);
+    }
+}
