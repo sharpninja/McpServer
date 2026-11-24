@@ -132,6 +132,34 @@ function Get-NativeDoltTree {
     return [int[]]$ids
 }
 
+# 2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.
+# Measures the published child and its supervisor against the exact fixture job.
+function Get-NativeDoltWindowsJobObservation {
+    param([object]$Run)
+
+    $toolDirectory = Join-Path $PSScriptRoot '../../../tools/powershell/federation'
+    . (Join-Path $toolDirectory 'DoltTestInstanceProcess.ps1')
+    Initialize-DoltContainment
+    $worker = Get-Content -Raw -LiteralPath (Join-Path $Run.root 'worker.json') | ConvertFrom-Json
+    $job = $supervisor = $child = $null
+    try {
+        $job = [DoltTestNativeContainment]::FindJob((Get-DoltJobName -RunId $Run.runId))
+        if (-not $job) { return }
+        $supervisor = Get-Process -Id $worker.id -ErrorAction Ignore
+        $child = Get-Process -Id $Run.processId -ErrorAction Ignore
+        [ordered]@{
+            supervisorIsMember = $supervisor -and $supervisor.StartTime.ToUniversalTime().Ticks -eq $worker.birth -and
+                [DoltTestNativeContainment]::Contains($job,$supervisor.SafeHandle)
+            doltIsMember = $child -and $child.StartTime.ToUniversalTime().Ticks -eq $Run.birth -and
+                [DoltTestNativeContainment]::Contains($job,$child.SafeHandle)
+        }
+    } finally {
+        if ($child) { $child.Dispose() }
+        if ($supervisor) { $supervisor.Dispose() }
+        if ($job) { $job.Dispose() }
+    }
+}
+
 function Get-NativeDoltStartObservation {
     param([object]$Command,[object]$Run,[bool]$HasService)
     $listeners=@(Get-NativeDoltListener -Port $Run.port)
@@ -140,7 +168,8 @@ function Get-NativeDoltStartObservation {
         listenerOwners=@($listeners.pid);sqlResult=(Get-NativeDoltSql -Run $Run)
         usedElevation=if($IsWindows){([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)}else{(Get-NativeDoltOwner -Identifier $Run.processId) -match '(^|:)0(:|$)'}
         createdService=$HasService;resultCount=$Command.count;actualOwner=(Get-NativeDoltOwner -Identifier $Run.processId)
-        expectedOwner=(Get-NativeDoltOwner -Identifier $PID);result=$Command.line}
+        expectedOwner=(Get-NativeDoltOwner -Identifier $PID);result=$Command.line
+        windowsJob=if($IsWindows){Get-NativeDoltWindowsJobObservation -Run $Run}}
 }
 
 function Get-NativeDoltStopObservation {

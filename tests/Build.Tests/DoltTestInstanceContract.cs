@@ -16,7 +16,11 @@ internal static class DoltTestInstanceContract
     /// <summary>A public start result paired with separately measured process, listener, owner and SQL state.</summary>
     internal sealed record StartObservation(int ExitCode, int Port, int ProcessId, string Root, string Address,
         int[] ListenerOwners, int SqlResult, bool UsedElevation, bool CreatedService, int ResultCount,
-        string ActualOwner, string ExpectedOwner, string Result);
+        string ActualOwner, string ExpectedOwner, string Result, WindowsJobObservation? WindowsJob = null);
+
+    /// <summary>Separately queried membership in the run-specific Windows Job Object.</summary>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance: require containment of both published Dolt and supervisor.</remarks>
+    internal sealed record WindowsJobObservation(bool SupervisorIsMember, bool DoltIsMember);
 
     /// <summary>The selected tree, independent post-stop process state and the surviving sibling.</summary>
     internal sealed record StopObservation(int ExitCode, int SelectedProcessId, int[] OwnedBefore, int[] ExitedProcessIds,
@@ -41,7 +45,7 @@ internal static class DoltTestInstanceContract
         int ResultCount, TimeSpan Elapsed, bool ForeignProcessAlive);
 
     /// <summary>Checks both public results against the measured ownership, listener and SQL observations.</summary>
-    internal static void AssertStarts(StartObservation first, StartObservation second)
+    internal static void AssertStarts(StartObservation first, StartObservation second, bool windows)
     {
         Assert.NotEqual(first.Port, second.Port);
         Assert.NotEqual(first.ProcessId, second.ProcessId);
@@ -58,6 +62,12 @@ internal static class DoltTestInstanceContract
             Assert.False(item.CreatedService);
             Assert.NotEmpty(item.ExpectedOwner);
             Assert.Equal(item.ExpectedOwner, item.ActualOwner);
+            if (windows)
+            {
+                Assert.NotNull(item.WindowsJob);
+                Assert.True(item.WindowsJob.SupervisorIsMember, $"The recorded supervisor is outside the run job for {item.Root}.");
+                Assert.True(item.WindowsJob.DoltIsMember, $"Dolt PID {item.ProcessId} is outside the run job for {item.Root}.");
+            }
             Assert.Equal(1, item.ResultCount);
             using var document = JsonDocument.Parse(item.Result);
             var result = document.RootElement;

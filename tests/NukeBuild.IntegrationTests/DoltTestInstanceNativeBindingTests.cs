@@ -36,7 +36,7 @@ public sealed class DoltTestInstanceNativeBindingTests
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.NotNull(observations);
         Assert.Equal(2, observations.Starts.Length);
-        AssertStarts(observations.Starts[0], observations.Starts[1]);
+        AssertStarts(observations.Starts[0], observations.Starts[1], OperatingSystem.IsWindows());
         Assert.Collection(observations.Stops, AssertStop, AssertStop);
         Assert.Collection(observations.Rejects, x => AssertRejected(x, "foreign-worktree"),
             x => AssertRejected(x, "port-recycled"));

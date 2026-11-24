@@ -19,7 +19,7 @@ public sealed class DoltTestInstanceContractTests
     {
         var fixture = new ScriptedRunner();
         var pair = fixture.ConcurrentStarts();
-        AssertStarts(pair.First, pair.Second);
+        AssertStarts(pair.First, pair.Second, windows: false);
     }
 
     [Theory]
@@ -52,7 +52,25 @@ public sealed class DoltTestInstanceContractTests
             "wrong-owner" => pair.Second with { ActualOwner = "another-user" },
             _ => throw new ArgumentOutOfRangeException(nameof(fault)),
         };
-        Assert.ThrowsAny<XunitException>(() => AssertStarts(pair.First, second));
+        Assert.ThrowsAny<XunitException>(() => AssertStarts(pair.First, second, windows: false));
+    }
+
+    /// <summary>Proves the shared contract rejects missing Windows containment evidence and either missing member.</summary>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.</remarks>
+    [Fact]
+    public void WindowsStartupRequiresBothMembersInTheRunJob()
+    {
+        var pair = new ScriptedRunner().ConcurrentStarts();
+        var membership = new WindowsJobObservation(true, true);
+        var first = pair.First with { WindowsJob = membership };
+        var second = pair.Second with { WindowsJob = membership };
+
+        AssertStarts(first, second, windows: true);
+        Assert.ThrowsAny<XunitException>(() => AssertStarts(first, pair.Second, windows: true));
+        Assert.ThrowsAny<XunitException>(() => AssertStarts(first,
+            second with { WindowsJob = membership with { SupervisorIsMember = false } }, windows: true));
+        Assert.ThrowsAny<XunitException>(() => AssertStarts(first,
+            second with { WindowsJob = membership with { DoltIsMember = false } }, windows: true));
     }
 
     [Theory]
