@@ -1,20 +1,13 @@
 namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 
-/// <summary>Gateway publication result shared with the linked platform contract inside the integration assembly.</summary>
-/// <param name="Status">HTTP outcome.</param>
-/// <param name="Code">Stable refusal code.</param>
-/// <remarks>
-/// 2026-11-19: TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish;
-/// TR-MCP-FEDERATION-012; TEST-MCP-233. This preserves the existing test DTO without linking unrelated lifecycle assertions.
-/// </remarks>
-internal sealed record Phase0IdentityPublishReply(int Status, string? Code);
-
 /// <summary>Binds the unchanged identity-platform contract to an actual Duende 7.4 issuer and EF stores.</summary>
 /// <remarks>
 /// <list type="table">
 /// <listheader><term>Date</term><description>Requirements; acceptance criterion; change and reason</description></listheader>
 /// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish;
 /// TR-MCP-FEDERATION-012; TEST-MCP-233: bound issuance, introspection, restart and revocation to the native fixture.</description></item>
+/// <item><term>2026-11-24</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: use the shared publication reply linked by Task004.</description></item>
 /// </list>
 /// </remarks>
 internal sealed class Phase0IdentityPlatformNativeAdapter : IPhase0IdentityPlatformProbe, IDisposable
