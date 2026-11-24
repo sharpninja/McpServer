@@ -275,6 +275,7 @@
   <ItemGroup>
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityIsolationContract.cs"
              Link="Shared/Federation/Phase0/Phase0IdentityIsolationContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0AllocatorSafetyContract.cs" Link="Shared/Federation/Phase0/Phase0AllocatorSafetyContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0AutomaticWriterContract.cs"
              Link="Shared/Federation/Phase0/Phase0AutomaticWriterContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0ReferenceManifestContract.cs"
