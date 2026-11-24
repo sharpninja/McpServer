@@ -12,6 +12,9 @@ Owns one disposable Dolt fixture from launch through cleanup.
 2026-11-24, TR-MCP-FEDERATION-013 and TEST-MCP-234. Establishes process containment
 before the pinned child starts. The caller uses a staged receipt; an unconfirmed
 or cancelled start expires independently of the calling Nuke or PowerShell.
+2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and
+ac-DoltTestInstanceStartupCleansUp. Verify membership of the pinned Windows child
+in this run's job before reporting its PID. Clean up the unpublished child if assignment fails.
 #>
 
 Set-StrictMode -Version Latest
@@ -80,6 +83,18 @@ try {
     }
     $child = [Diagnostics.Process]::Start($launch)
     if (-not $child) { throw 'The supervisor could not launch the pinned Dolt child.' }
+    if ($IsWindows) {
+        try { [DoltTestNativeContainment]::EnsureChildMembership($job,$child.SafeHandle) }
+        catch {
+            if (-not $child.HasExited) {
+                $child.Kill($true)
+                if (-not $child.WaitForExit(5000)) {
+                    throw [InvalidOperationException]::new('Unable to clean up the unpublished Dolt child after job enrollment failed.', $_.Exception)
+                }
+            }
+            throw
+        }
+    }
     $observed.processId = $child.Id
     $observed.processBirth = Get-DoltProcessBirth -Instance $child
     Save-DoltRunState -Path $readyPath -Value $observed

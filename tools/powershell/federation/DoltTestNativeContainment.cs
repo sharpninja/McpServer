@@ -66,6 +66,22 @@ public static class DoltTestNativeContainment
         return result;
     }
 
+    /// <summary>Verifies that the exact Dolt child started by this supervisor belongs to its run job.</summary>
+    /// <param name="job">The job created and held by the current run supervisor.</param>
+    /// <param name="process">The handle returned by launching the pinned Dolt executable.</param>
+    /// <exception cref="Win32Exception">Windows could not query or assign job membership.</exception>
+    /// <exception cref="InvalidOperationException">Windows did not confirm the child's membership after assignment.</exception>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013 and TEST-MCP-234, ac-StartIsolatedDoltTestInstance: confirm containment before publishing startup.</remarks>
+    public static void EnsureChildMembership(SafeFileHandle job, SafeProcessHandle process)
+    {
+        if (Contains(job, process))
+            return;
+        if (!AssignProcessToJobObject(job, process))
+            throw new Win32Exception(Marshal.GetLastPInvokeError(), "Could not assign the new Dolt fixture to its run job.");
+        if (!Contains(job, process))
+            throw new InvalidOperationException("Windows did not confirm the new Dolt fixture in its run job.");
+    }
+
     /// <summary>Terminates every member of this specific kernel job.</summary>
     public static void EndJob(SafeFileHandle job)
     {
@@ -149,6 +165,9 @@ public static class DoltTestNativeContainment
 
     [DllImport("kernel32", SetLastError = true)]
     private static extern bool AssignProcessToJobObject(SafeFileHandle job, IntPtr process);
+
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool AssignProcessToJobObject(SafeFileHandle job, SafeProcessHandle process);
 
     [DllImport("kernel32")]
     private static extern IntPtr GetCurrentProcess();
