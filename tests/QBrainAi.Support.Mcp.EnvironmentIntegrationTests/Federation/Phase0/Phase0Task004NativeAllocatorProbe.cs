@@ -1,14 +1,18 @@
+using System.Data;
 using System.Data.Common;
+using Microsoft.Data.SqlClient;
+using Npgsql;
 using Microsoft.Data.Sqlite;
 using MySqlConnector;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
-/// <summary>Runs the Phase 0 allocator safety contracts against independent, run-owned Dolt and SQLite stores.</summary>
+/// <summary>Runs the Phase 0 allocator safety contracts against a run-owned Dolt project and an independent native control provider.</summary>
 /// <remarks>2026-11-24: TASK-FEDPH0-004 B4; FR-MCP-182 ac-TwoNodesCreateDistinctIds and ac-LegacyIdsRemainValid;
-/// TR-MCP-FEDERATION-009; TEST-MCP-230. The allocator and storage schema are disposable test fixtures.</remarks>
-internal sealed class Phase0Task004NativeAllocatorProbe(Phase0Task004NativeStateStore stores) : IPhase0AllocatorSafetyProbe, IDisposable
+/// TR-MCP-FEDERATION-009; TEST-MCP-230. Reuses the exact mock-proven cases across native control providers.</remarks>
+internal sealed class Phase0Task004NativeAllocatorProbe(
+    Phase0Task004NativeStateStore stores, Phase0Task004AllocatorControl controlStore) : IPhase0AllocatorSafetyProbe, IDisposable
 {
     private const string ProjectStore = "allocator";
     private const string ControlStore = "alloccontrol";
@@ -18,6 +22,13 @@ internal sealed class Phase0Task004NativeAllocatorProbe(Phase0Task004NativeState
     private readonly Phase0Task004NativeGrammar _grammar = new(["EXEC-TODO"]);
     private Barrier? _concurrentRequests;
     private string? _projectRoot;
+    private int _retryableDoltConflicts;
+
+    /// <summary>Gets the control engine's independently queried runtime version.</summary>
+    internal string ControlVersion => controlStore.ReadVersion(ControlStore);
+
+    /// <summary>Gets the native Dolt 40001 transaction conflicts retried by this case.</summary>
+    internal int RetryableDoltConflicts => Volatile.Read(ref _retryableDoltConflicts);
 
     /// <summary>Gets the number of independent database reopen checkpoints.</summary>
     internal int Reopens { get; private set; }
@@ -25,7 +36,7 @@ internal sealed class Phase0Task004NativeAllocatorProbe(Phase0Task004NativeState
     /// <summary>Gets whether the native project database rejected the test insert with its own constraint.</summary>
     internal bool ProjectConstraintRejected { get; private set; }
 
-    /// <summary>Gets whether the live control file was initialized by restoring the independently seeded SQLite snapshot.</summary>
+    /// <summary>Gets whether the live control was initialized by restoring the independently seeded provider snapshot.</summary>
     internal bool RestoredFromBackup { get; private set; }
 
     /// <inheritdoc />
@@ -62,16 +73,22 @@ internal sealed class Phase0Task004NativeAllocatorProbe(Phase0Task004NativeState
             _projectRoot = ProjectRoot(project, "HEAD");
         }
 
-        using var control = stores.OpenLocal(ControlStore, create: true);
         if (scenario == "Restore")
         {
-            using var backup = stores.OpenLocal("allocbackup", create: true);
-            SeedControl(backup, 42, safe: false);
-            backup.BackupDatabase(control);
+            const string backupStore = "allocbackup";
+            controlStore.Create(backupStore);
+            using (var backup = controlStore.Open(backupStore))
+            {
+                SeedControl(backup, 42, safe: false);
+            }
+
+            controlStore.Restore(backupStore, ControlStore);
             RestoredFromBackup = true;
         }
         else
         {
+            controlStore.Create(ControlStore);
+            using var control = controlStore.Open(ControlStore);
             SeedControl(control, scenario == "Exhausted" ? long.MaxValue : 42, safe: true);
         }
 
@@ -85,7 +102,7 @@ internal sealed class Phase0Task004NativeAllocatorProbe(Phase0Task004NativeState
     public Task<Phase0SafetyReply?> ExecuteAsync(Phase0SafetyCommand command)
         => Task.Run<Phase0SafetyReply?>(() =>
         {
-            using var control = stores.OpenLocal(ControlStore);
+            using var control = controlStore.Open(ControlStore);
             if (_concurrentRequests is { } concurrent && !concurrent.SignalAndWait(TimeSpan.FromSeconds(15)))
             {
                 throw new TimeoutException("Task004 allocator requests did not reach the native transaction boundary together.");
@@ -105,8 +122,8 @@ internal sealed class Phase0Task004NativeAllocatorProbe(Phase0Task004NativeState
     /// <inheritdoc />
     public Phase0SafetyState ReadState()
     {
-        using var control = stores.OpenLocal(ControlStore);
-        using var snapshot = control.BeginTransaction(deferred: true);
+        using var control = controlStore.Open(ControlStore);
+        using var snapshot = BeginRead(control);
         var counters = Read(snapshot, "SELECT project_id,creator_tag,entity_kind,high_water FROM allocator_counter",
             row => new Phase0SafetyCounter(row.GetString(0), row.GetString(1), row.GetString(2), row.GetInt64(3)));
         var receipts = Read(snapshot, "SELECT request_id,project_id,creator_tag,entity_kind,issued_sequence,canonical_id FROM allocator_receipt",
@@ -147,41 +164,72 @@ internal sealed class Phase0Task004NativeAllocatorProbe(Phase0Task004NativeState
     public void Dispose() => _concurrentRequests?.Dispose();
 
     /// <summary>Creates the durable scoped counter and request receipt schema, with no coupling to Dolt.</summary>
-    private static void SeedControl(SqliteConnection connection, long initial, bool safe)
+    private static void SeedControl(DbConnection connection, long initial, bool safe)
     {
-        using var transaction = connection.BeginTransaction(deferred: false);
+        using var transaction = BeginWrite(connection);
         Execute(transaction, """
             CREATE TABLE allocator_counter (
-                project_id TEXT NOT NULL, creator_tag TEXT NOT NULL, entity_kind TEXT NOT NULL,
-                high_water INTEGER NOT NULL CHECK (high_water >= 0), authority INTEGER NOT NULL CHECK (authority IN (0,1)),
+                project_id VARCHAR(32) NOT NULL, creator_tag VARCHAR(2) NOT NULL, entity_kind VARCHAR(32) NOT NULL,
+                high_water BIGINT NOT NULL CHECK (high_water >= 0), authority INT NOT NULL CHECK (authority IN (0,1)),
+                last_request VARCHAR(64),
                 PRIMARY KEY (project_id,creator_tag,entity_kind)
             )
             """);
         Execute(transaction, """
             CREATE TABLE allocator_receipt (
-                project_id TEXT NOT NULL, creator_tag TEXT NOT NULL, entity_kind TEXT NOT NULL, request_id TEXT NOT NULL,
-                issued_sequence INTEGER NOT NULL, canonical_id TEXT NOT NULL,
+                project_id VARCHAR(32) NOT NULL, creator_tag VARCHAR(2) NOT NULL, entity_kind VARCHAR(32) NOT NULL, request_id VARCHAR(64) NOT NULL,
+                issued_sequence BIGINT NOT NULL, canonical_id VARCHAR(96) NOT NULL,
                 PRIMARY KEY (project_id,creator_tag,entity_kind,request_id),
                 UNIQUE (project_id,creator_tag,entity_kind,issued_sequence),
                 FOREIGN KEY (project_id,creator_tag,entity_kind) REFERENCES allocator_counter(project_id,creator_tag,entity_kind)
             )
             """);
-        Execute(transaction, "INSERT INTO allocator_counter VALUES (@p0,@p1,@p2,@p3,@p4)", Project, OldTag, Kind, initial, safe ? 1 : 0);
-        Execute(transaction, "INSERT INTO allocator_counter VALUES (@p0,@p1,@p2,9,1)", "Other", OldTag, Kind);
+        Execute(transaction, "INSERT INTO allocator_counter (project_id,creator_tag,entity_kind,high_water,authority) VALUES (@p0,@p1,@p2,@p3,@p4)", Project, OldTag, Kind, initial, safe ? 1 : 0);
+        Execute(transaction, "INSERT INTO allocator_counter (project_id,creator_tag,entity_kind,high_water,authority) VALUES (@p0,@p1,@p2,9,1)", "Other", OldTag, Kind);
         transaction.Commit();
     }
 
-    /// <summary>Issues or replays a receipt in a single native SQLite transaction with writer serialization.</summary>
-    private Phase0SafetyReply Allocate(SqliteConnection connection, Phase0SafetyCommand input)
+    /// <summary>Issues or replays within a native transaction, retrying only recognized allocation conflicts.</summary>
+    private Phase0SafetyReply Allocate(DbConnection connection, Phase0SafetyCommand input)
     {
-        using var transaction = connection.BeginTransaction(deferred: false);
+        const int attemptLimit = 4;
+        for (var attempt = 1; attempt <= attemptLimit; attempt++)
+        {
+            try
+            {
+                if (TryAllocate(connection, input, firstAttempt: attempt == 1) is { } reply)
+                {
+                    return reply;
+                }
+            }
+            catch (MySqlException failure) when (attempt < attemptLimit && failure.SqlState == "40001")
+            {
+                // Dolt detects optimistic write conflicts at commit.
+                // https://www.dolthub.com/docs/concepts/dolt/sql/transaction/
+                Interlocked.Increment(ref _retryableDoltConflicts);
+            }
+        }
+
+        throw new InvalidOperationException("The bounded native allocation retries did not obtain the counter.");
+    }
+
+    /// <summary>Checks the counter and commits the increment and receipt together on one provider connection.</summary>
+    private Phase0SafetyReply? TryAllocate(DbConnection connection, Phase0SafetyCommand input, bool firstAttempt)
+    {
+        using var transaction = BeginWrite(connection);
+        var highWater = ReadCounter(transaction, input);
+        if (firstAttempt && connection is MySqlConnection && _concurrentRequests is { } concurrent
+            && !concurrent.SignalAndWait(TimeSpan.FromSeconds(15)))
+        {
+            throw new TimeoutException("Both Dolt allocations must reach the same initial native counter snapshot.");
+        }
+
         if (FindReceipt(transaction, input) is { } prior)
         {
             transaction.Commit();
             return new Phase0SafetyReply("Issued", prior);
         }
 
-        var highWater = ReadCounter(transaction, input);
         if (highWater is null || highWater.Value == long.MaxValue)
         {
             transaction.Commit();
@@ -191,13 +239,14 @@ internal sealed class Phase0Task004NativeAllocatorProbe(Phase0Task004NativeState
         var next = checked(highWater.Value + 1);
         var id = _grammar.Format("EXEC-TODO", input.Tag, next)
             ?? throw new InvalidOperationException("The Task004 allocator could not format the issued identity.");
+        // Keep the winning request on the same row so equal candidate increments from different requests conflict in Dolt.
         var affected = Execute(transaction, """
-            UPDATE allocator_counter SET high_water=@p3
+            UPDATE allocator_counter SET high_water=@p3,last_request=@p5
             WHERE project_id=@p0 AND creator_tag=@p1 AND entity_kind=@p2 AND authority=1 AND high_water=@p4
-            """, input.Project, input.Tag, input.Kind, next, highWater.Value);
+            """, input.Project, input.Tag, input.Kind, next, highWater.Value, input.RequestId);
         if (affected != 1)
         {
-            throw new InvalidOperationException("The checked Task004 allocation did not update exactly one durable counter.");
+            return null;
         }
 
         Execute(transaction, "INSERT INTO allocator_receipt VALUES (@p0,@p1,@p2,@p3,@p4,@p5)",
@@ -207,16 +256,16 @@ internal sealed class Phase0Task004NativeAllocatorProbe(Phase0Task004NativeState
     }
 
     /// <summary>Discards an issuance reply only after the native allocation transaction succeeds.</summary>
-    private Phase0SafetyReply LoseReplyAfterCommit(SqliteConnection connection, Phase0SafetyCommand input)
+    private Phase0SafetyReply LoseReplyAfterCommit(DbConnection connection, Phase0SafetyCommand input)
     {
         Assert.Equal("Issued", Allocate(connection, input).Outcome);
         return new Phase0SafetyReply("ReplyLost", null);
     }
 
     /// <summary>Attempts a real independent Dolt write that violates a unique domain key after allocation is durable.</summary>
-    private Phase0SafetyReply RejectProjectContent(SqliteConnection control, Phase0SafetyCommand input)
+    private Phase0SafetyReply RejectProjectContent(DbConnection control, Phase0SafetyCommand input)
     {
-        using var snapshot = control.BeginTransaction(deferred: true);
+        using var snapshot = BeginRead(control);
         var saved = FindReceipt(snapshot, input) ?? throw new InvalidOperationException("A failed project write must have a durable allocation first.");
         snapshot.Commit();
 
@@ -240,7 +289,7 @@ internal sealed class Phase0Task004NativeAllocatorProbe(Phase0Task004NativeState
     }
 
     /// <summary>Checks independently recorded recovery evidence before enabling the quarantined old tag.</summary>
-    private Phase0SafetyReply EstablishHighWater(SqliteConnection connection, Phase0SafetyCommand input)
+    private Phase0SafetyReply EstablishHighWater(DbConnection connection, Phase0SafetyCommand input)
     {
         using var project = stores.OpenDolt(ProjectStore);
         using var evidence = Phase0Task004NativeStateStore.Command(project, """
@@ -252,7 +301,7 @@ internal sealed class Phase0Task004NativeAllocatorProbe(Phase0Task004NativeState
             return new Phase0SafetyReply("Refused", null);
         }
 
-        using var transaction = connection.BeginTransaction(deferred: false);
+        using var transaction = BeginWrite(connection);
         var updated = Execute(transaction, """
             UPDATE allocator_counter SET high_water=@p3,authority=1
             WHERE project_id=@p0 AND creator_tag=@p1 AND entity_kind=@p2 AND high_water<=@p3 AND authority=0
@@ -262,28 +311,37 @@ internal sealed class Phase0Task004NativeAllocatorProbe(Phase0Task004NativeState
     }
 
     /// <summary>Atomically enrolls a new fixture scope without resetting a previous allocator row.</summary>
-    private static Phase0SafetyReply Enroll(SqliteConnection connection, Phase0SafetyCommand input)
+    private static Phase0SafetyReply Enroll(DbConnection connection, Phase0SafetyCommand input)
     {
-        using var transaction = connection.BeginTransaction(deferred: false);
+        using var transaction = BeginWrite(connection);
         var inserted = Execute(transaction, """
-            INSERT INTO allocator_counter VALUES (@p0,@p1,@p2,0,1)
-            ON CONFLICT(project_id,creator_tag,entity_kind) DO NOTHING
+            INSERT INTO allocator_counter (project_id,creator_tag,entity_kind,high_water,authority)
+            SELECT @p0,@p1,@p2,0,1 WHERE NOT EXISTS (
+                SELECT 1 FROM allocator_counter WHERE project_id=@p0 AND creator_tag=@p1 AND entity_kind=@p2
+            )
             """, input.Project, input.Tag, input.Kind);
         transaction.Commit();
         return new Phase0SafetyReply(inserted == 1 ? "Applied" : "Refused", null);
     }
 
     /// <summary>Reads the stable native counter only when its issuer is authoritative.</summary>
-    private static long? ReadCounter(SqliteTransaction transaction, Phase0SafetyCommand input)
+    private static long? ReadCounter(DbTransaction transaction, Phase0SafetyCommand input)
     {
-        using var command = Command(transaction, """
-            SELECT high_water FROM allocator_counter WHERE project_id=@p0 AND creator_tag=@p1 AND entity_kind=@p2 AND authority=1
-            """, input.Project, input.Tag, input.Kind);
-        return command.ExecuteScalar() as long?;
+        const string columns = "SELECT high_water,authority FROM allocator_counter ";
+        const string selector = "WHERE project_id=@p0 AND creator_tag=@p1 AND entity_kind=@p2";
+        var sql = transaction.Connection switch
+        {
+            SqlConnection => columns + "WITH (UPDLOCK,HOLDLOCK) " + selector,
+            NpgsqlConnection => columns + selector + " FOR UPDATE",
+            _ => columns + selector
+        };
+        using var command = Command(transaction, sql, input.Project, input.Tag, input.Kind);
+        using var row = command.ExecuteReader();
+        return row.Read() && Convert.ToInt32(row.GetValue(1), System.Globalization.CultureInfo.InvariantCulture) == 1 ? row.GetInt64(0) : null;
     }
 
     /// <summary>Reads a prior durable receipt by the complete project, creator, kind and request key.</summary>
-    private static Phase0SafetyAllocation? FindReceipt(SqliteTransaction transaction, Phase0SafetyCommand input)
+    private static Phase0SafetyAllocation? FindReceipt(DbTransaction transaction, Phase0SafetyCommand input)
     {
         using var command = Command(transaction, """
             SELECT request_id,project_id,creator_tag,entity_kind,issued_sequence,canonical_id FROM allocator_receipt
@@ -298,7 +356,7 @@ internal sealed class Phase0Task004NativeAllocatorProbe(Phase0Task004NativeState
         => new(row.GetString(0), row.GetString(1), row.GetString(2), row.GetString(3), row.GetInt64(4), row.GetString(5));
 
     /// <summary>Opens and materializes a native snapshot query within the caller's transaction.</summary>
-    private static List<T> Read<T>(SqliteTransaction transaction, string sql, Func<DbDataReader, T> map)
+    private static List<T> Read<T>(DbTransaction transaction, string sql, Func<DbDataReader, T> map)
     {
         using var command = Command(transaction, sql);
         using var reader = command.ExecuteReader();
@@ -318,15 +376,28 @@ internal sealed class Phase0Task004NativeAllocatorProbe(Phase0Task004NativeState
         return Assert.IsType<string>(command.ExecuteScalar());
     }
 
+    /// <summary>Starts the provider's native writer transaction. SQLite acquires its own file writer lock.</summary>
+    private static DbTransaction BeginWrite(DbConnection connection) => connection is SqliteConnection sqlite
+        ? sqlite.BeginTransaction(deferred: false)
+        : connection.BeginTransaction();
+
+    /// <summary>Starts an independent read transaction after each checkpoint.</summary>
+    private static DbTransaction BeginRead(DbConnection connection) => connection switch
+    {
+        SqliteConnection sqlite => sqlite.BeginTransaction(deferred: true),
+        NpgsqlConnection or SqlConnection => connection.BeginTransaction(IsolationLevel.Serializable),
+        _ => connection.BeginTransaction()
+    };
+
     /// <summary>Executes a parameterized statement in the caller's native transaction.</summary>
-    private static int Execute(SqliteTransaction transaction, string sql, params object?[] values)
+    private static int Execute(DbTransaction transaction, string sql, params object?[] values)
     {
         using var command = Command(transaction, sql, values);
         return command.ExecuteNonQuery();
     }
 
     /// <summary>Creates a parameterized command that cannot escape the supplied control connection and transaction.</summary>
-    private static DbCommand Command(SqliteTransaction transaction, string sql, params object?[] values)
+    private static DbCommand Command(DbTransaction transaction, string sql, params object?[] values)
     {
         var command = Phase0Task004NativeStateStore.Command(transaction.Connection!, sql, values);
         command.Transaction = transaction;
