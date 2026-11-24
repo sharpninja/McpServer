@@ -50,7 +50,10 @@ public sealed class Phase0B1FourProviderRuntimeTests(ITestOutputHelper output)
 }
 
 /// <summary>Opens run-provisioned loopback fixtures and measures engine versions using read-only SQL.</summary>
-/// <remarks>2026-11-24: TASK-FEDPH0-001 B1, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
+/// <remarks>
+/// 2026-11-24: TASK-FEDPH0-001 B1, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+/// Linux uses a run-specific container account. The Windows native loopback fixture uses its local root account.
+/// </remarks>
 internal static class Phase0B1NativeRuntimeProbe
 {
     /// <summary>Reads engine and connection identity and evaluates an independent scalar query.</summary>
@@ -82,7 +85,8 @@ internal static class Phase0B1NativeRuntimeProbe
         {
             Server = "127.0.0.1",
             Port = (uint)ReadPort("MCP_PHASE0_B1_DOLT_PORT"),
-            UserID = "root",
+            UserID = OperatingSystem.IsLinux() ? ReadInput("MCP_PHASE0_B1_DOLT_USER") : "root",
+            Password = OperatingSystem.IsLinux() ? ReadInput("MCP_PHASE0_B1_DOLT_PASSWORD") : string.Empty,
             Pooling = false,
             SslMode = MySqlSslMode.None,
             ConnectionTimeout = 5,
