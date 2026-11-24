@@ -7,9 +7,11 @@ param([Parameter(Mandatory)][string]$RepositoryRoot,[Parameter(Mandatory)][strin
 Measures real public Nuke fixture results against independent process and SQL observations.
 .DESCRIPTION
 2026-11-24, TR-MCP-FEDERATION-013 and TEST-MCP-234. Feeds the same contract shared by scripted tests.
+2026-11-24, ac-DoltTestInstanceStartupCleansUp. Share read-only journal handles with the atomic writer during native failure observations.
 #>
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '../../../tools/powershell/federation/DoltTestInstanceProcess.ps1')
 
 function Start-NativeDoltCommand {
     [CmdletBinding(SupportsShouldProcess)]
@@ -64,7 +66,7 @@ function Get-NativeDoltRecord {
     if (-not (Test-Path -LiteralPath $registry -PathType Container)) { return }
     foreach ($folder in Get-ChildItem -LiteralPath $registry -Directory) {
         $receipt=Join-Path $folder.FullName 'ownership.json'
-        if (Test-Path -LiteralPath $receipt -PathType Leaf) { Get-Content -Raw -LiteralPath $receipt | ConvertFrom-Json }
+        if (Test-Path -LiteralPath $receipt -PathType Leaf) { Read-DoltRunState -Path $receipt }
     }
 }
 
@@ -110,7 +112,7 @@ function Get-NativeDoltSql {
 
 function Get-NativeDoltTree {
     param([object]$Run)
-    $worker=(Get-Content -Raw -LiteralPath (Join-Path $Run.root 'worker.json') | ConvertFrom-Json).id
+    $worker=(Read-DoltRunState -Path (Join-Path $Run.root 'worker.json')).id
     $ids=[Collections.Generic.HashSet[int]]::new()
     [void]$ids.Add($worker)
     [void]$ids.Add($Run.processId)
@@ -137,10 +139,8 @@ function Get-NativeDoltTree {
 function Get-NativeDoltWindowsJobObservation {
     param([object]$Run)
 
-    $toolDirectory = Join-Path $PSScriptRoot '../../../tools/powershell/federation'
-    . (Join-Path $toolDirectory 'DoltTestInstanceProcess.ps1')
     Initialize-DoltContainment
-    $worker = Get-Content -Raw -LiteralPath (Join-Path $Run.root 'worker.json') | ConvertFrom-Json
+    $worker = Read-DoltRunState -Path (Join-Path $Run.root 'worker.json')
     $job = $supervisor = $child = $null
     try {
         $job = [DoltTestNativeContainment]::FindJob((Get-DoltJobName -RunId $Run.runId))
@@ -193,7 +193,7 @@ function Get-NativeDoltFailureObservation {
         if ($row.processId -and (Get-Process -Id $row.processId -ErrorAction Ignore)) { $row.processId }
         $authorityPath=Join-Path $row.root 'worker.json'
         if (Test-Path -LiteralPath $authorityPath) {
-            $supervisor=(Get-Content -Raw -LiteralPath $authorityPath | ConvertFrom-Json).id
+            $supervisor=(Read-DoltRunState -Path $authorityPath).id
             if (Get-Process -Id $supervisor -ErrorAction Ignore) { $supervisor }
         }
     })
@@ -301,7 +301,6 @@ function Invoke-NativeDoltFailureBinding {
     param([string[]]$FixtureRoots,[string[]]$Baseline,[string]$Reason)
     if(-not $IsLinux -and -not $IsWindows){throw 'No native failure control is available on this host.'}
     if(-not $PSCmdlet.ShouldProcess($FixtureRoots[0],"observe exact $Reason failure through public Nuke")){return}
-    . (Join-Path $RepositoryRoot 'tools/powershell/federation/DoltTestInstanceProcess.ps1')
     Initialize-DoltContainment
     if ($IsWindows) {
         Add-Type -Path (Join-Path $PSScriptRoot 'DoltTestInstanceWindowsFaultController.cs') -CompilerOptions '/nullable:enable'
