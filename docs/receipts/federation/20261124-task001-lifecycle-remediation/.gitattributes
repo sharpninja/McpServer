@@ -1,0 +1,2 @@
+*.trx -text !eol
+*.log -text !eol

@@ -1,7 +1,7 @@
 using System;
-using System.Text.Json;
 using Xunit;
 using Xunit.Sdk;
+using static NukeBuild.Tests.DoltTestInstanceContract;
 
 namespace NukeBuild.Tests;
 
@@ -9,6 +9,7 @@ namespace NukeBuild.Tests;
 /// <remarks>
 /// 2026-11-24, TR-MCP-FEDERATION-013 and TEST-MCP-234;
 /// ac-StartIsolatedDoltTestInstance, ac-StopOwnedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.
+/// Remediation, 2026-11-24: F01, F03-F05 and U02-U04 share observation checks with the native fixture.
 /// The mock gate proves that the assertions distinguish an isolated instance from wrong or incomplete observations.
 /// </remarks>
 public sealed class DoltTestInstanceContractTests
@@ -31,6 +32,8 @@ public sealed class DoltTestInstanceContractTests
     [InlineData("process-id-json-type")]
     [InlineData("admin")]
     [InlineData("service")]
+    [InlineData("multiple-results")]
+    [InlineData("wrong-owner")]
     public void StartAssertionsRejectInvalidObservations(string fault)
     {
         var pair = new ScriptedRunner().ConcurrentStarts();
@@ -45,6 +48,8 @@ public sealed class DoltTestInstanceContractTests
             "process-id-json-type" => pair.Second with { Result = """{"port":53101,"processId":"1602"}""" },
             "admin" => pair.Second with { UsedElevation = true },
             "service" => pair.Second with { CreatedService = true },
+            "multiple-results" => pair.Second with { ResultCount = 2 },
+            "wrong-owner" => pair.Second with { ActualOwner = "another-user" },
             _ => throw new ArgumentOutOfRangeException(nameof(fault)),
         };
         Assert.ThrowsAny<XunitException>(() => AssertStarts(pair.First, second));
@@ -65,16 +70,18 @@ public sealed class DoltTestInstanceContractTests
     [InlineData("sibling")]
     [InlineData("root")]
     [InlineData("logs")]
+    [InlineData("descendant")]
     public void StopAssertionsRejectCollateralChangesAndIncompleteCleanup(string fault)
     {
         var stop = new ScriptedRunner().Stop(52761, null);
         var corrupted = fault switch
         {
-            "wrong-process" => stop with { KilledProcessIds = [1602] },
+            "wrong-process" => stop with { ExitedProcessIds = [1602] },
             "listener" => stop with { SelectedListenerGone = false },
             "sibling" => stop with { SiblingSqlResult = 0 },
             "root" => stop with { RetainedData = false },
             "logs" => stop with { RetainedLogs = false },
+            "descendant" => stop with { AliveOwnedAfter = [1603] },
             _ => throw new ArgumentOutOfRangeException(nameof(fault)),
         };
         Assert.ThrowsAny<XunitException>(() => AssertStop(corrupted));
@@ -90,11 +97,14 @@ public sealed class DoltTestInstanceContractTests
     [InlineData("root-mismatch")]
     [InlineData("foreign-listener")]
     [InlineData("ambiguous-record")]
+    [InlineData("other-owner")]
+    [InlineData("foreign-worktree")]
     public void RejectedStopNeverTerminatesAProcess(string fault)
     {
         var observed = new ScriptedRunner().RejectStop(fault);
         AssertRejected(observed, fault);
-        Assert.ThrowsAny<XunitException>(() => AssertRejected(observed with { KilledProcessIds = [42] }, fault));
+        Assert.ThrowsAny<XunitException>(() => AssertRejected(observed with { ExitedProtectedIds = [42] }, fault));
+        Assert.ThrowsAny<XunitException>(() => AssertRejected(observed with { ResultCount = 1 }, fault));
         Assert.ThrowsAny<XunitException>(() => AssertRejected(observed with { ExitCode = 0 }, fault));
     }
 
@@ -102,6 +112,11 @@ public sealed class DoltTestInstanceContractTests
     [InlineData("port-lost")]
     [InlineData("sql-timeout")]
     [InlineData("process-exited")]
+    [InlineData("result-write")]
+    [InlineData("invalid-result")]
+    [InlineData("interrupted-start")]
+    [InlineData("owner-observation")]
+    [InlineData("output-deadline")]
     public void FailedStartupCleansUpAndPreservesSiblingAndEvidence(string reason)
     {
         var observed = new ScriptedRunner().FailedStart(reason);
@@ -111,62 +126,10 @@ public sealed class DoltTestInstanceContractTests
         Assert.ThrowsAny<XunitException>(() => AssertFailedStart(observed with { RetainedLogs = false }, reason));
         Assert.ThrowsAny<XunitException>(() => AssertFailedStart(observed with { SiblingSqlResult = 0 }, reason));
         Assert.ThrowsAny<XunitException>(() => AssertFailedStart(observed with { Attempts = 4 }, reason));
-    }
-
-    /// <summary>Checks the caller-visible result alongside separately observed identity, listener and SQL state.</summary>
-    private static void AssertStarts(StartObservation first, StartObservation second)
-    {
-        Assert.NotEqual(first.Port, second.Port);
-        Assert.NotEqual(first.ProcessId, second.ProcessId);
-        Assert.NotEqual(first.Root, second.Root);
-        foreach (var item in new[] { first, second })
-        {
-            Assert.Equal(0, item.ExitCode);
-            Assert.InRange(item.Port, 1024, 65535);
-            Assert.True(item.ProcessId > 0);
-            Assert.Equal("127.0.0.1", item.Address);
-            Assert.Equal([item.ProcessId], item.ListenerOwners);
-            Assert.Equal(1, item.SqlResult);
-            Assert.False(item.UsedElevation);
-            Assert.False(item.CreatedService);
-            using var document = JsonDocument.Parse(item.Result);
-            var result = document.RootElement;
-            Assert.Equal(JsonValueKind.Number, result.GetProperty("port").ValueKind);
-            Assert.Equal(JsonValueKind.Number, result.GetProperty("processId").ValueKind);
-            Assert.Equal(item.Port, result.GetProperty("port").GetInt32());
-            Assert.Equal(item.ProcessId, result.GetProperty("processId").GetInt32());
-        }
-    }
-
-    /// <summary>Checks the observed owned stop and the unaffected sibling.</summary>
-    private static void AssertStop(StopObservation actual)
-    {
-        Assert.Equal(0, actual.ExitCode);
-        Assert.Equal([1601], actual.KilledProcessIds);
-        Assert.True(actual.SelectedListenerGone);
-        Assert.Equal(1, actual.SiblingSqlResult);
-        Assert.True(actual.RetainedData);
-        Assert.True(actual.RetainedLogs);
-    }
-
-    /// <summary>Checks that every rejected stop performs zero destructive calls.</summary>
-    private static void AssertRejected(RejectedStopObservation actual, string reason)
-    {
-        Assert.NotEqual(0, actual.ExitCode);
-        Assert.Equal(reason, actual.Reason);
-        Assert.Empty(actual.KilledProcessIds);
-    }
-
-    /// <summary>Checks bounded failure and absence of newly owned work after a failed start.</summary>
-    private static void AssertFailedStart(FailedStartObservation actual, string reason)
-    {
-        Assert.NotEqual(0, actual.ExitCode);
-        Assert.Equal(reason, actual.Reason);
-        Assert.InRange(actual.Attempts, 1, 3);
-        Assert.False(actual.ReadyRecordPublished);
-        Assert.Empty(actual.ActiveOwnedProcesses);
-        Assert.True(actual.RetainedLogs);
-        Assert.Equal(1, actual.SiblingSqlResult);
+        Assert.ThrowsAny<XunitException>(() => AssertFailedStart(observed with { ResultCount = 1 }, reason));
+        Assert.ThrowsAny<XunitException>(() => AssertFailedStart(observed with { Elapsed = TimeSpan.FromMinutes(5) }, reason));
+        Assert.ThrowsAny<XunitException>(() => AssertFailedStart(observed with { TerminalFailed = false }, reason));
+        Assert.ThrowsAny<XunitException>(() => AssertFailedStart(observed with { ForeignProcessAlive = false }, reason));
     }
 
     /// <summary>Independent scripted observations for the pre-implementation mock gate.</summary>
@@ -174,36 +137,22 @@ public sealed class DoltTestInstanceContractTests
     {
         /// <summary>Two isolated starts that deliberately overlap in lifetime.</summary>
         public (StartObservation First, StartObservation Second) ConcurrentStarts() =>
-            (new(0, 52761, 1601, "test-root/a", "127.0.0.1", [1601], 1, false, false, """{"port":52761,"processId":1601}"""),
-             new(0, 53101, 1602, "test-root/b", "127.0.0.1", [1602], 1, false, false, """{"port":53101,"processId":1602}"""));
+            (new(0, 52761, 1601, "test-root/a", "127.0.0.1", [1601], 1, false, false, 1, "ordinary-user", "ordinary-user", """{"port":52761,"processId":1601}"""),
+             new(0, 53101, 1602, "test-root/b", "127.0.0.1", [1602], 1, false, false, 1, "ordinary-user", "ordinary-user", """{"port":53101,"processId":1602}"""));
 
         /// <summary>Simulates two public teardown selectors resolving the same owned process.</summary>
         public StopObservation Stop(int? port, int? processId)
         {
             Assert.True((port == 52761 && processId is null) || (port is null && processId == 1601));
-            return new(0, [1601], true, 1, true, true);
+            return new(0, 1601, [1601, 1603], [1601, 1603], [], true, 1, true, true);
         }
 
         /// <summary>Simulates a known fail-closed outcome without mutating any process.</summary>
-        public RejectedStopObservation RejectStop(string reason) => new(1, reason, []);
+        public RejectedStopObservation RejectStop(string reason) => new(1, reason, 0, [42], [], true);
 
         /// <summary>Simulates exhausted start attempts and distinct post-failure resource observations.</summary>
         public FailedStartObservation FailedStart(string reason) =>
-            new(1, reason, reason == "port-lost" ? 3 : 1, false, [], true, 1);
+            new(1, reason, reason == "port-lost" ? 3 : 1, false, [], true, 1,
+                true, true, 0, TimeSpan.FromSeconds(12), true);
     }
-
-    /// <summary>A start result paired with independent system observations.</summary>
-    private sealed record StartObservation(int ExitCode, int Port, int ProcessId, string Root, string Address,
-        int[] ListenerOwners, int SqlResult, bool UsedElevation, bool CreatedService, string Result);
-
-    /// <summary>System observations made after teardown.</summary>
-    private sealed record StopObservation(int ExitCode, int[] KilledProcessIds, bool SelectedListenerGone,
-        int SiblingSqlResult, bool RetainedData, bool RetainedLogs);
-
-    /// <summary>Fail-closed teardown with independently observed kill calls.</summary>
-    private sealed record RejectedStopObservation(int ExitCode, string Reason, int[] KilledProcessIds);
-
-    /// <summary>Bounded startup failure and its post-cleanup observations.</summary>
-    private sealed record FailedStartObservation(int ExitCode, string Reason, int Attempts, bool ReadyRecordPublished,
-        int[] ActiveOwnedProcesses, bool RetainedLogs, int SiblingSqlResult);
 }

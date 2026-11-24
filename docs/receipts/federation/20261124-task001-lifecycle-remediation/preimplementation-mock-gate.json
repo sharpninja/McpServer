@@ -1,0 +1,44 @@
+{
+  "task": "TASK-FEDPH0-001",
+  "base": "552e282240d99b90dd767c87e881a635148c572f",
+  "windowsHost": "PAYTON-LEGION2",
+  "worktree": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-remediation-20261124T132546",
+  "parentSession": "Codex-20261123T205700Z-plugin-session",
+  "parentRequest": "req-20261124T192429Z-prompt-851e",
+  "session": "Codex-20261124T192626Z-plugin-session",
+  "request": "req-20261124T192627Z-task001-lifecycle-remediation",
+  "firstRemediationTestEdit": "2026-11-24T13:32:55",
+  "command": "./build.ps1 TestGroups --test-groups Build.Tests:DoltTestInstanceContractTests --test-run-id t001-life-hv-mock-20261124T133310",
+  "runId": "t001-life-hv-mock-20261124T133310",
+  "firstRun": "2026-11-24T13:33:21.8076481-06:00",
+  "finished": "2026-11-24T13:33:23.3825382-06:00",
+  "acceptanceCriteria": [
+    "ac-StartIsolatedDoltTestInstance",
+    "ac-StopOwnedDoltTestInstance",
+    "ac-DoltTestInstanceStartupCleansUp"
+  ],
+  "sources": [
+    {
+      "Path": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-remediation-20261124T132546\\tests\\Build.Tests\\DoltTestInstanceContract.cs",
+      "Hash": "14E9BF5775FE755C3607DC97E7989952269912C8DDD7573FA943D33115A322CC"
+    },
+    {
+      "Path": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-remediation-20261124T132546\\tests\\Build.Tests\\DoltTestInstanceContractTests.cs",
+      "Hash": "AACC407C53F412F9B3C849A9E44D93120CB192E5816801ADC9B4F5FA591803C3"
+    },
+    {
+      "Path": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-remediation-20261124T132546\\tests\\NukeBuild.IntegrationTests\\NukeBuild.IntegrationTests.csproj",
+      "Hash": "94F6E1375B93449DC2D1D68EA681C6252E8577BD8CEA596B6AC0A749C28BE857"
+    }
+  ],
+  "originalTrx": "TestResults/t001-life-hv-mock-20261124T133310/groups/Build.Tests/Build.Tests.trx",
+  "receiptSha256": "8BF3F9FE0EDFCCBC24C9099ED4A4E25977D5EADFC8A47413E412E5BD29F45DEC",
+  "counts": {
+    "passed": 39,
+    "failed": 0,
+    "skipped": 0
+  },
+  "productFilesAtReviewedBase": true,
+  "reviewerVerdictSha256": "EE85AEE08796D2E38DA9A851EB4BB30E7548CA311D3702B29EB727EDE575533E",
+  "scope": "Current dispatch and mock chronology. Historical all-nine ready proof is outside this run. Native binding is a later gate."
+}
