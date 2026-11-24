@@ -1,0 +1,59 @@
+{
+  "task": "TASK-FEDPH0-001",
+  "host": "PAYTON-LEGION2",
+  "time": "2026-11-24T09:41:20",
+  "os": "Windows",
+  "scriptSha256": "C253BAAD0F07C6C5CE6A15231B787DC2EF2EF8C165B9CE1C69F82E4B6628E8F7",
+  "dockerDaemonExit": 1,
+  "dockerDaemonConnectionFailure": true,
+  "dockerServerOs": null,
+  "images": [
+    {
+      "provider": "dolt",
+      "image": "dolthub/dolt-sql-server@sha256:6a2834e5fefc48faaa67d9a5c2708d1476336a5741189da55ae1c3436cf1edc0",
+      "inspectExit": 1,
+      "metadata": [
+        ""
+      ]
+    },
+    {
+      "provider": "postgresql",
+      "image": "postgres@sha256:1090bc3a8ccfb0b55f78a494d76f8d603434f7e4553543d6e807bc7bd6bbd17f",
+      "inspectExit": 1,
+      "metadata": [
+        ""
+      ]
+    },
+    {
+      "provider": "sqlserver",
+      "image": "mcr.microsoft.com/mssql/server@sha256:05644dad1266ca3d445d1e8f6d2ebb9a6a03df9a39376e0f7b48917356dca9d9",
+      "inspectExit": 1,
+      "metadata": [
+        ""
+      ]
+    }
+  ],
+  "postgresBuilds": [
+    {
+      "command": "C:\\Program Files\\PostgreSQL\\17\\bin\\postgres.exe",
+      "exitCode": 0,
+      "version": [
+        "postgres (PostgreSQL) 17.10"
+      ]
+    }
+  ],
+  "localDb": {
+    "exitCode": 0,
+    "metadata": [
+      "Version:            16.0.1000.6",
+      "State:              Stopped"
+    ]
+  },
+  "sqliteCli": {
+    "sql": "SELECT sqlite_version();",
+    "exitCode": 0,
+    "result": [
+      "3.41.2"
+    ]
+  }
+}

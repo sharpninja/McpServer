@@ -1,0 +1,51 @@
+{
+  "task": "TASK-FEDPH0-001",
+  "host": "LAB-OMARCHY",
+  "time": "2026-11-24T09:56:36",
+  "sourceHead": "6b8df92fa8ad43448ed54c8f3c5429544ed11eef",
+  "probeSha256": "2EB35D83BAA0F3F558738B5BB0CE2B7440BAC40753C4A66A7A700E2CB634A6A3",
+  "runId": "20261124T0954-task001-b1-lab-postgres18-r2",
+  "group": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests:BugTriage139SixteenthPostgreSqlBoundaryTests",
+  "image": "postgres@sha256:1090bc3a8ccfb0b55f78a494d76f8d603434f7e4553543d6e807bc7bd6bbd17f",
+  "owner": "e0153da2cacb43f6a612d47a27278fed",
+  "container": "1c916999eee1971534fec4efd6aa1a822ab49b80a39843ec304b9255b1b426b7",
+  "loopbackPort": 32774,
+  "sqlVersionAndReadiness": "180001|1",
+  "nukeExit": 0,
+  "testCounters": {
+    "total": "3",
+    "executed": "3",
+    "passed": "3",
+    "failed": "0",
+    "notExecuted": "0"
+  },
+  "trx": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/20261124T0954-task001-b1-lab-postgres18-r2/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+  "trxSha256": "AA23503F120C069C13AAB3A62CBA5EDD6B20B376E9812C7129D23E9FFC516444",
+  "nativeFailure": null,
+  "sqlDiagnostic": {
+    "exitCode": 0,
+    "lineCount": 1,
+    "safeReadback": [
+      "180001|1"
+    ],
+    "connectionRefused": false,
+    "authenticationFailure": false,
+    "containerStopped": false,
+    "otherClientError": false
+  },
+  "runtimeDiagnostic": {
+    "state": [
+      "running 0"
+    ],
+    "logReportsReady": true,
+    "logReportsPermissionFailure": false,
+    "logReportsOldDatabase": false,
+    "logReportsAuthFailure": false,
+    "logReportsNetworkListener": true,
+    "logVersion": [
+      "18.1"
+    ]
+  },
+  "ownedContainerAbsent": true,
+  "retainedData": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/20261124T0954-task001-b1-lab-postgres18-r2/postgres-data"
+}

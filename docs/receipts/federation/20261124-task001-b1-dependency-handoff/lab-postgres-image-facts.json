@@ -1,0 +1,24 @@
+{
+  "host": "LAB-OMARCHY",
+  "imageFields": [
+    "PG_MAJOR=18",
+    "PGDATA=/var/lib/postgresql/18/docker"
+  ],
+  "imageVolumes": [
+    "{\"/var/lib/postgresql\":{}}"
+  ],
+  "imageEntrypoint": [
+    "[\"docker-entrypoint.sh\"] [\"postgres\"]"
+  ],
+  "dataRootMetadata": [
+    "775 1000:1000 directory"
+  ],
+  "dataMajorMetadata": [
+    "775 0:0 directory"
+  ],
+  "pgDataMetadata": [
+    "700 999:0 directory"
+  ],
+  "dataMajorRootExists": true,
+  "pgDataRootExists": true
+}

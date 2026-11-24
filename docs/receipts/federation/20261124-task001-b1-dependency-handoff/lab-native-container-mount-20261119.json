@@ -1,0 +1,80 @@
+{
+  "host": "LAB-OMARCHY",
+  "platform": "Linux",
+  "artifacts": [
+    {
+      "role": "ef-provider",
+      "version": "10.0.0-preview.1",
+      "sha256": "759151CE984842B3ACBB25E328F24B695A559164A011A2738383774DC029C7C5",
+      "license": "MIT",
+      "source": "https://api.nuget.org/v3-flatcontainer/microting.entityframeworkcore.mysql/10.0.0-preview.1/microting.entityframeworkcore.mysql.10.0.0-preview.1.nupkg"
+    },
+    {
+      "role": "mysql-driver",
+      "version": "2.6.2",
+      "sha256": "3D8758D29D2B19A5EFA9F78CFAC9CAE824A870AAF88E2E3ADC40BCE3CDDAC748",
+      "license": "MIT",
+      "source": "https://api.nuget.org/v3-flatcontainer/mysqlconnector/2.6.2/mysqlconnector.2.6.2.nupkg"
+    },
+    {
+      "role": "sqlite-package",
+      "version": "10.0.0",
+      "sha256": "A787E8342FE25835B0832133171755C9A360EB111EAD34C8A2EC64EE0D86D5D3",
+      "license": "MIT",
+      "source": "https://api.nuget.org/v3-flatcontainer/microsoft.data.sqlite/10.0.0/microsoft.data.sqlite.10.0.0.nupkg"
+    },
+    {
+      "role": "dolt-windows-zip",
+      "version": "2.7.4",
+      "sha256": "E23523E25F865EB7D8AA98BC5E318D377342172643DFDED0B5E8D6C30D0355BE",
+      "license": "Apache-2.0",
+      "source": "https://github.com/dolthub/dolt/releases/download/v2.7.4/dolt-windows-amd64.zip"
+    },
+    {
+      "role": "dolt-linux-image",
+      "version": "2.7.4",
+      "sha256": "6A2834E5FEFC48FAAA67D9A5C2708D1476336A5741189DA55AE1C3436CF1EDC0",
+      "license": "Apache-2.0",
+      "source": "docker.io/dolthub/dolt-sql-server:2.7.4"
+    },
+    {
+      "role": "postgresql-image",
+      "version": "18.1",
+      "sha256": "1090BC3A8CCFB0B55F78A494D76F8D603434F7E4553543D6E807BC7BD6BBD17F",
+      "license": "PostgreSQL",
+      "source": "docker.io/library/postgres:18.1"
+    },
+    {
+      "role": "sqlserver-image",
+      "version": "2025-CU11-ubuntu-24.04",
+      "sha256": "05644DAD1266CA3D445D1E8F6D2EBB9A6A03DF9A39376E0F7B48917356DCA9D9",
+      "license": "Microsoft SQL Server EULA",
+      "source": "mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04"
+    },
+    {
+      "role": "winsw",
+      "version": "2.12.0",
+      "sha256": "05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA",
+      "license": "MIT",
+      "source": "https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe"
+    }
+  ],
+  "fixtureVersions": {
+    "sqlite": "Microsoft.Data.Sqlite/10.0.0",
+    "postgresql": "postgres/18.1@sha256:1090bc3a8ccfb0b55f78a494d76f8d603434f7e4553543d6e807bc7bd6bbd17f",
+    "sqlserver": "mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04@sha256:05644dad1266ca3d445d1e8f6d2ebb9a6a03df9a39376e0f7b48917356dca9d9",
+    "dolt": "dolthub/dolt-sql-server:2.7.4@sha256:6a2834e5fefc48faaa67d9a5c2708d1476336a5741189da55ae1c3436cf1edc0"
+  },
+  "nativeFacts": {
+    "containerName": "qbrain-dolt-ph0-t001-lab-20261119t143347",
+    "containerTarget": "/var/lib/dolt",
+    "mountReadWrite": "true",
+    "loopbackOnly": "true",
+    "imageDigest": "sha256:6a2834e5fefc48faaa67d9a5c2708d1476336a5741189da55ae1c3436cf1edc0"
+  },
+  "retained": {
+    "containerId": "310ae3b9187fae574e00c2da3b42394cf4be467e507c09d8a5fbabd6646d656c",
+    "mountSource": "/home/sharpninja/github/McpServer/TestResults/t001-lab-20261119T143347/native/linux/dolt-data",
+    "hostPort": "32769"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "package": "Microting.EntityFrameworkCore.MySql",
+  "version": "10.0.0-preview.1",
+  "uri": "https://api.nuget.org/v3-flatcontainer/microting.entityframeworkcore.mysql/10.0.0-preview.1/microting.entityframeworkcore.mysql.10.0.0-preview.1.nupkg",
+  "bytes": 275842,
+  "sha256": "759151CE984842B3ACBB25E328F24B695A559164A011A2738383774DC029C7C5",
+  "license": "MIT",
+  "repository": "https://github.com/microting/Pomelo.EntityFrameworkCore.MySql",
+  "sourceCommit": "9bdd75c6b5b486c54b436faef5b4013eb30aeacc",
+  "groups": [
+    {
+      "target": "net10.0",
+      "dependencies": [
+        "Microsoft.EntityFrameworkCore.Relational [10.0.0, 10.0.999]",
+        "MySqlConnector 2.5.0"
+      ]
+    }
+  ],
+  "assemblies": [
+    "lib/net10.0/Pomelo.EntityFrameworkCore.MySql.dll"
+  ]
+}
