@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 [CmdletBinding(SupportsShouldProcess)]
-param([Parameter(Mandatory)][string]$RepositoryRoot,[Parameter(Mandatory)][string]$EvidenceRoot)
+param([Parameter(Mandatory)][string]$RepositoryRoot,[Parameter(Mandatory)][string]$EvidenceRoot,[ValidateSet("port-lost","process-exited","sql-timeout")][string]$Failure)
 
 <#
 .SYNOPSIS
@@ -157,6 +157,127 @@ function Get-NativeDoltStopObservation {
         retainedLogs=(Test-Path -LiteralPath (Join-Path $Run.root 'server.log') -PathType Leaf)}
 }
 
+
+function Get-NativeDoltFailureObservation {
+    param([object]$Command,[object[]]$Runs,[object]$Sibling)
+    $alive=@(foreach($row in $Runs) {
+        if ($row.processId -and (Get-Process -Id $row.processId -ErrorAction Ignore)) { $row.processId }
+        $authorityPath=Join-Path $row.root 'worker.json'
+        if (Test-Path -LiteralPath $authorityPath) {
+            $supervisor=(Get-Content -Raw -LiteralPath $authorityPath | ConvertFrom-Json).id
+            if (Get-Process -Id $supervisor -ErrorAction Ignore) { $supervisor }
+        }
+    })
+    [ordered]@{exitCode=$Command.exit;reason=($Runs.failure | Select-Object -Last 1);attempts=$Runs.Count
+        readyRecordPublished=@($Runs | Where-Object published).Count -gt 0;activeOwnedProcesses=$alive
+        retainedLogs=@($Runs | Where-Object {
+            (Test-Path -LiteralPath (Join-Path $_.root 'server.log')) -or
+            (Test-Path -LiteralPath (Join-Path $_.root 'worker-exit.txt')) -or
+            (Test-Path -LiteralPath (Join-Path $_.root 'worker-error.txt'))
+        }).Count -eq $Runs.Count
+        siblingSqlResult=(Get-NativeDoltSql -Run $Sibling)
+        retainedData=@($Runs | Where-Object { Test-Path -LiteralPath (Join-Path $_.root 'data') -PathType Container }).Count -eq $Runs.Count
+        terminalFailed=@($Runs | Where-Object state -EQ Failed).Count -eq $Runs.Count
+        resultCount=$Command.count;elapsed=$Command.elapsed.ToString('c');foreignProcessAlive=[bool](Get-Process -Id $Sibling.processId -ErrorAction Ignore)}
+}
+
+function Test-NativeDoltBoundSocket {
+    param([int]$ProcessId,[int]$Port)
+    try {
+        $address='0100007F:{0:X4}' -f $Port
+        $line=[IO.File]::ReadLines("/proc/$ProcessId/net/tcp") | Where-Object {$_ -match "^\s*\d+:\s+$address\s+\S+\s+0A\s"} | Select-Object -First 1
+        if (-not $line) {return $false}
+        $fields=$line.Trim() -split '\s+'
+        $target="socket:[$($fields[9])]"
+        foreach($fd in [IO.Directory]::EnumerateFileSystemEntries("/proc/$ProcessId/fd")){
+            $file=[IO.FileInfo]::new($fd)
+            if($file.LinkTarget -ceq $target){return $true}
+        }
+        return $false
+    } catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException],[IO.IOException] { return $false }
+}
+
+function Invoke-NativeDoltDisturbance {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([object]$Run,[string]$Reason,[Collections.Generic.List[Net.Sockets.TcpListener]]$Listeners)
+
+    if (-not $PSCmdlet.ShouldProcess($Run.root,'exercise a real ordinary-user startup failure for this disposable test')) { return }
+    if($Reason -ceq 'port-lost'){
+        try {
+            $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$Run.port)
+            $listener.Start()
+            $Listeners.Add($listener)
+            return [ordered]@{runId=$Run.runId;port=$Run.port;controllerPid=$PID;operation='bind';time=(Get-Date -Format o)}
+        } catch [Net.Sockets.SocketException] {return}
+    }
+
+    $authority=Join-Path $Run.root 'worker.json'
+    if (-not (Test-Path -LiteralPath $authority)){return}
+    $worker=Get-Content -Raw -LiteralPath $authority | ConvertFrom-Json
+    if (-not $worker.processId){return}
+    $processId=[int]$worker.processId
+    $native=[DoltTestNativeContainment]::OpenPid($processId,0)
+    if($native -lt 0){return}
+    $handle=[Microsoft.Win32.SafeHandles.SafeFileHandle]::new([IntPtr]$native,$true)
+    try {
+        $live=Get-DoltLinuxStat -Identifier $processId
+        if (-not $live -or $live.birth -ne $worker.processBirth -or $live.parent -ne $worker.id -or
+                $live.session -ne $worker.id -or $Run.owner -cne (Get-NativeDoltOwner -Identifier $processId)) {return}
+        if ([IO.FileInfo]::new("/proc/$processId/exe").LinkTarget -cne $Run.binary){return}
+        if($Reason -ceq 'sql-timeout' -and -not (Test-NativeDoltBoundSocket -ProcessId $processId -Port $Run.port)){return}
+        $signal=if($Reason -ceq 'sql-timeout'){19}else{9}
+        if ([DoltTestNativeContainment]::SignalPid($handle,$signal,[IntPtr]::Zero,0) -ne 0){return}
+        return [ordered]@{runId=$Run.runId;port=$Run.port;processId=$processId;birth=$live.birth;operation=if($signal -eq 19){'SIGSTOP'}else{'SIGKILL'};time=(Get-Date -Format o)}
+    } finally {$handle.Dispose()}
+}
+
+function Invoke-NativeDoltFailureBinding {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string[]]$FixtureRoots,[string[]]$Baseline,[string]$Reason)
+    if(-not $IsLinux){throw 'This native failure controller uses verified Linux process descriptors.'}
+    if(-not $PSCmdlet.ShouldProcess($FixtureRoots[0],"observe exact $Reason failure through public Nuke")){return}
+    . (Join-Path $RepositoryRoot 'tools/powershell/federation/DoltTestInstanceProcess.ps1')
+    Initialize-DoltContainment
+    $listeners=[Collections.Generic.List[Net.Sockets.TcpListener]]::new()
+    $actions=[ordered]@{}
+    try {
+        $command=Invoke-NativeDoltNuke -Root $FixtureRoots[1] -Label 'sibling-start' -Arguments 'StartDoltTestInstance'
+        $sibling=Get-NativeDoltRecord -Root $FixtureRoots[1] | Where-Object {$_.state -ceq 'Ready' -and $_.runId -notin $Baseline} | Select-Object -First 1
+        if($command.exit -ne 0 -or -not $sibling){throw 'The independent native failure sibling did not start.'}
+        $invocation=Start-NativeDoltCommand -Root $FixtureRoots[0] -Label "failure-$Reason" -Script (Join-Path $FixtureRoots[0] 'build.ps1') -Arguments 'StartDoltTestInstance'
+        while(-not $invocation.process.HasExited -and $invocation.watch.Elapsed.TotalSeconds -lt 120){
+            foreach($run in @(Get-NativeDoltRecord -Root $FixtureRoots[0] | Where-Object {$_.state -ceq 'Starting' -and $_.runId -notin $Baseline})){
+                if($actions.Contains($run.runId)){continue}
+                $effect=Invoke-NativeDoltDisturbance -Run $run -Reason $Reason -Listeners $listeners
+                if($effect){$actions[$run.runId]=$effect}
+            }
+            Start-Sleep -Milliseconds 5
+        }
+        $failed=Receive-NativeDoltCommand -Invocation $invocation
+        $runs=@(Get-NativeDoltRecord -Root $FixtureRoots[0] | Where-Object {$_.runId -notin $Baseline})
+        $observation=Get-NativeDoltFailureObservation -Command $failed -Runs $runs -Sibling $sibling
+        $foreignAfter=@(foreach($entry in $actions.Values){
+            if($Reason -ceq 'port-lost'){
+                [ordered]@{port=$entry.port;stillOwnedByController=@(Get-NativeDoltListener -Port $entry.port | Where-Object {$_.pid -eq $PID -and $_.address -ceq '127.0.0.1'}).Count -eq 1}
+            }
+        })
+        $summary=[ordered]@{host=[Environment]::MachineName;time=(Get-Date -Format s);command=$failed
+            observation=$observation;actions=@($actions.Values);foreignListenersAfter=$foreignAfter
+            attempts=@(foreach($run in $runs){
+                [ordered]@{run=$run;log=(Get-Content -LiteralPath (Join-Path $run.root 'server.log') -Raw -ErrorAction SilentlyContinue)
+                    workerExit=(Get-Content -LiteralPath (Join-Path $run.root 'worker-exit.txt') -Raw -ErrorAction SilentlyContinue)}
+            })}
+        [IO.File]::WriteAllText((Join-Path $EvidenceRoot 'native-failure.json'),($summary | ConvertTo-Json -Depth 10))
+    } finally {
+        foreach($listener in $listeners){$listener.Stop()}
+        foreach ($root in $FixtureRoots) {
+            foreach ($owned in @(Get-NativeDoltRecord -Root $root | Where-Object { $_.state -eq 'Ready' -and $_.runId -notin $Baseline })) {
+                & (Join-Path $root 'tools/powershell/federation/Invoke-DoltTestInstance.ps1') -Operation Stop -RepositoryRoot $root -ProcessId $owned.processId
+            }
+        }
+    }
+}
+
 $repo=(Resolve-Path -LiteralPath $RepositoryRoot).ProviderPath
 $evidence=[IO.Path]::GetFullPath($EvidenceRoot)
 if (-not $evidence.StartsWith((Join-Path $repo 'TestResults')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::Ordinal) -or
@@ -197,6 +318,7 @@ $roots=if ($envPair[0]) {
 }
 if ($roots[0] -ceq $roots[1]) { throw 'The two native Nuke invocations need separate roots.' }
 $before=@(foreach ($fixtureRoot in $roots) { Get-NativeDoltRecord -Root $fixtureRoot | ForEach-Object runId })
+if($Failure){ Invoke-NativeDoltFailureBinding -FixtureRoots $roots -Baseline $before -Reason $Failure; return }
 $first=$second=$null
 $foreignListener=$null
 try {
@@ -221,21 +343,7 @@ try {
         -Arguments @('-Operation','Start','-RepositoryRoot',$roots[0],'-ResultPath',$evidence)
     $failed=Receive-NativeDoltCommand -Invocation $failedInvocation
     $newRuns=@(Get-NativeDoltRecord -Root $roots[0] | Where-Object { $_.runId -notin $failedBefore })
-    $alive=@(foreach($row in $newRuns) {
-        if ($row.processId -and (Get-Process -Id $row.processId -ErrorAction Ignore)) { $row.processId }
-        $authorityPath=Join-Path $row.root 'worker.json'
-        if (Test-Path -LiteralPath $authorityPath) {
-            $supervisor=(Get-Content -Raw -LiteralPath $authorityPath | ConvertFrom-Json).id
-            if (Get-Process -Id $supervisor -ErrorAction Ignore) { $supervisor }
-        }
-    })
-    $observedFailure=[ordered]@{exitCode=$failed.exit;reason=($newRuns.failure | Select-Object -Last 1);attempts=$newRuns.Count
-        readyRecordPublished=@($newRuns | Where-Object published).Count -gt 0;activeOwnedProcesses=$alive
-        retainedLogs=@($newRuns | Where-Object { Test-Path -LiteralPath (Join-Path $_.root 'server.log') }).Count -eq $newRuns.Count
-        siblingSqlResult=(Get-NativeDoltSql -Run $second)
-        retainedData=@($newRuns | Where-Object { Test-Path -LiteralPath (Join-Path $_.root 'data') -PathType Container }).Count -eq $newRuns.Count
-        terminalFailed=@($newRuns | Where-Object state -EQ Failed).Count -eq $newRuns.Count
-        resultCount=$failed.count;elapsed=$failed.elapsed.ToString('c');foreignProcessAlive=[bool](Get-Process -Id $second.processId -ErrorAction Ignore)}
+    $observedFailure=Get-NativeDoltFailureObservation -Command $failed -Runs $newRuns -Sibling $second
 
     $stopA=Invoke-NativeDoltNuke -Root $roots[0] -Label 'stop-a-port' -Arguments @('StopDoltTestInstance','--dolt-test-port',"$($first.port)")
     $observedStopA=Get-NativeDoltStopObservation -Command $stopA -Run $first -Before $beforeA -Sibling $second

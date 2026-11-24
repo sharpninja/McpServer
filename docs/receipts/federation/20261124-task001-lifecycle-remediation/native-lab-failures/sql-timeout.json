@@ -1,0 +1,143 @@
+{
+  "host": "LAB-OMARCHY",
+  "time": "2026-11-24T14:09:26",
+  "command": {
+    "exit": 255,
+    "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824",
+    "name": "failure-sql-timeout",
+    "elapsed": {
+      "Ticks": 316525315,
+      "Days": 0,
+      "Hours": 0,
+      "Milliseconds": 652,
+      "Microseconds": 531,
+      "Nanoseconds": 500,
+      "Minutes": 0,
+      "Seconds": 31,
+      "TotalDays": 0.00036634874421296297,
+      "TotalHours": 0.00879236986111111,
+      "TotalMilliseconds": 31652.5315,
+      "TotalMicroseconds": 31652531.5,
+      "TotalNanoseconds": 31652531500.0,
+      "TotalMinutes": 0.5275421916666667,
+      "TotalSeconds": 31.6525315
+    },
+    "count": 0,
+    "line": "",
+    "started": "2026-11-24T14:08:54.8812009-06:00",
+    "ended": "2026-11-24T14:09:26.5346232-06:00",
+    "invocationPid": 2995663
+  },
+  "observation": {
+    "exitCode": 255,
+    "reason": "sql-timeout",
+    "attempts": 3,
+    "readyRecordPublished": false,
+    "activeOwnedProcesses": [],
+    "retainedLogs": true,
+    "siblingSqlResult": 1,
+    "retainedData": true,
+    "terminalFailed": true,
+    "resultCount": 0,
+    "elapsed": "00:00:31.6525315",
+    "foreignProcessAlive": true
+  },
+  "actions": [
+    {
+      "runId": "f1ccf8e2d9c9482fb99207a7ebde22d4",
+      "port": 45399,
+      "processId": 2996104,
+      "birth": 7752708,
+      "operation": "SIGSTOP",
+      "time": "2026-11-24T14:09:03.7487851-06:00"
+    },
+    {
+      "runId": "9e8c29e8e875432f8d520022e7e759b5",
+      "port": 43289,
+      "processId": 2996730,
+      "birth": 7753437,
+      "operation": "SIGSTOP",
+      "time": "2026-11-24T14:09:11.0297911-06:00"
+    },
+    {
+      "runId": "d0cbeb89b5034716b4fcf6b6a0143457",
+      "port": 33251,
+      "processId": 2997225,
+      "birth": 7754192,
+      "operation": "SIGSTOP",
+      "time": "2026-11-24T14:09:18.5613811-06:00"
+    }
+  ],
+  "foreignListenersAfter": [],
+  "attempts": [
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "9e8c29e8e875432f8d520022e7e759b5",
+        "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824/TestResults/dolt-test-instances/9e8c29e8e875432f8d520022e7e759b5",
+        "processId": 2996730,
+        "port": 43289,
+        "binary": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824/TestResults/dolt-test-instances/runtime/7b20f3a8ec8544d2ba24cb2f9919b015/dolt-linux-amd64/bin/dolt",
+        "binarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+        "birth": 7753437,
+        "owner": "1000:1000:1000:1000",
+        "invocation": "89671f9b97194b23ab581b0dcae759e8",
+        "callerId": 2995857,
+        "callerBirth": 7752208,
+        "attempt": 2,
+        "failure": "sql-timeout",
+        "error": "Dolt SQL readiness exceeded five seconds."
+      },
+      "log": "Starting server with Config HP=\"127.0.0.1:43289\"|T=\"28800000\"|R=\"false\"|L=\"info\"|S=\"dolt.sock\"\ntime=\"2026-11-24T14:09:11-06:00\" level=info msg=\"Creating root@localhost superuser\"\ntime=\"2026-11-24T14:09:11-06:00\" level=info msg=\"Server ready. Accepting connections.\"\ntime=\"2026-11-24T14:09:11-06:00\" level=warning msg=\"secure_file_priv is set to \\\"\\\", which is insecure.\"\ntime=\"2026-11-24T14:09:11-06:00\" level=warning msg=\"Any user with GRANT FILE privileges will be able to read any file which the sql-server process can read.\"\ntime=\"2026-11-24T14:09:11-06:00\" level=warning msg=\"Please consider restarting the server with secure_file_priv set to a safe (or non-existent) directory.\"\n",
+      "workerExit": null
+    },
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "d0cbeb89b5034716b4fcf6b6a0143457",
+        "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824/TestResults/dolt-test-instances/d0cbeb89b5034716b4fcf6b6a0143457",
+        "processId": 2997225,
+        "port": 33251,
+        "binary": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824/TestResults/dolt-test-instances/runtime/7b20f3a8ec8544d2ba24cb2f9919b015/dolt-linux-amd64/bin/dolt",
+        "binarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+        "birth": 7754192,
+        "owner": "1000:1000:1000:1000",
+        "invocation": "89671f9b97194b23ab581b0dcae759e8",
+        "callerId": 2995857,
+        "callerBirth": 7752208,
+        "attempt": 3,
+        "failure": "sql-timeout",
+        "error": "Dolt SQL readiness exceeded five seconds."
+      },
+      "log": "Starting server with Config HP=\"127.0.0.1:33251\"|T=\"28800000\"|R=\"false\"|L=\"info\"|S=\"dolt.sock\"\ntime=\"2026-11-24T14:09:18-06:00\" level=info msg=\"Creating root@localhost superuser\"\ntime=\"2026-11-24T14:09:18-06:00\" level=info msg=\"Server ready. Accepting connections.\"\ntime=\"2026-11-24T14:09:18-06:00\" level=warning msg=\"secure_file_priv is set to \\\"\\\", which is insecure.\"\ntime=\"2026-11-24T14:09:18-06:00\" level=warning msg=\"Any user with GRANT FILE privileges will be able to read any file which the sql-server process can read.\"\ntime=\"2026-11-24T14:09:18-06:00\" level=warning msg=\"Please consider restarting the server with secure_file_priv set to a safe (or non-existent) directory.\"\n",
+      "workerExit": null
+    },
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "f1ccf8e2d9c9482fb99207a7ebde22d4",
+        "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824/TestResults/dolt-test-instances/f1ccf8e2d9c9482fb99207a7ebde22d4",
+        "processId": 2996104,
+        "port": 45399,
+        "binary": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824/TestResults/dolt-test-instances/runtime/7b20f3a8ec8544d2ba24cb2f9919b015/dolt-linux-amd64/bin/dolt",
+        "binarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+        "birth": 7752708,
+        "owner": "1000:1000:1000:1000",
+        "invocation": "89671f9b97194b23ab581b0dcae759e8",
+        "callerId": 2995857,
+        "callerBirth": 7752208,
+        "attempt": 1,
+        "failure": "sql-timeout",
+        "error": "Dolt SQL readiness exceeded five seconds."
+      },
+      "log": "Starting server with Config HP=\"127.0.0.1:45399\"|T=\"28800000\"|R=\"false\"|L=\"info\"|S=\"dolt.sock\"\ntime=\"2026-11-24T14:09:03-06:00\" level=info msg=\"Creating root@localhost superuser\"\ntime=\"2026-11-24T14:09:03-06:00\" level=info msg=\"Server ready. Accepting connections.\"\ntime=\"2026-11-24T14:09:03-06:00\" level=warning msg=\"secure_file_priv is set to \\\"\\\", which is insecure.\"\ntime=\"2026-11-24T14:09:03-06:00\" level=warning msg=\"Any user with GRANT FILE privileges will be able to read any file which the sql-server process can read.\"\ntime=\"2026-11-24T14:09:03-06:00\" level=warning msg=\"Please consider restarting the server with secure_file_priv set to a safe (or non-existent) directory.\"\n",
+      "workerExit": null
+    }
+  ]
+}

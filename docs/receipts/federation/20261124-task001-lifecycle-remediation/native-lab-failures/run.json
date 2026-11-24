@@ -1,0 +1,115 @@
+{
+  "host": "LAB-OMARCHY",
+  "localTime": "2026-11-24T14:12:28",
+  "runId": "t001-hv-native-20261124T140808",
+  "priorCandidate": "a8f619ac1bfa9dcd0b4cf26ed03fe53fb6218ce0",
+  "mockCheckpoint": "92ca83d0c4c0ba95a4bb9cba68ff57c3545e0b84",
+  "exactCommand": "./build.ps1 TestGroups --test-groups Build.Tests:DoltTestInstanceContractTests NukeBuild.IntegrationTests:DoltTestInstanceNativeBindingTests --test-run-id t001-hv-native-20261124T140808",
+  "testCounts": {
+    "focusedPassed": 39,
+    "skipped": 0,
+    "nativePassed": 4,
+    "failed": 0
+  },
+  "sessionId": "Codex-20261124T192626Z-plugin-session",
+  "requestId": "req-20261124T192627Z-task001-lifecycle-remediation",
+  "parentSessionId": "Codex-20261123T205700Z-plugin-session",
+  "parentRequestId": "req-20261124T192429Z-prompt-851e",
+  "scope": "Existing TASK-FEDPH0-001 lifecycle criteria: public native start, stop, and failed start cleanup",
+  "originalHostProof": {
+    "usedElevation": false,
+    "usedService": false,
+    "separateWorktrees": true,
+    "controller": "Independent loopback listener and birth/owner/session/image-verified stable Linux process descriptors",
+    "rawEvidence": {
+      "port-lost": {
+        "source": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/dolt-native-binding-229cec0c00084097ae55cd941c30eb40/native-failure.json",
+        "elapsed": "00:00:16.8287640",
+        "exit": 255,
+        "attempts": 3,
+        "selectors": [
+          43711,
+          41519,
+          36785
+        ],
+        "allAttemptReasons": [
+          "port-lost",
+          "port-lost",
+          "port-lost"
+        ]
+      },
+      "sql-timeout": {
+        "source": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/dolt-native-binding-3e1d1a01e7df4d5b96af85981e452ace/native-failure.json",
+        "elapsed": "00:00:31.6525315",
+        "exit": 255,
+        "attempts": 3,
+        "selectors": [
+          45399,
+          43289,
+          33251
+        ],
+        "allAttemptReasons": [
+          "sql-timeout",
+          "sql-timeout",
+          "sql-timeout"
+        ]
+      },
+      "process-exited": {
+        "source": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/dolt-native-binding-c1d7eb9d04d6472ebfbc047a0ec93818/native-failure.json",
+        "elapsed": "00:00:19.8146355",
+        "exit": 255,
+        "attempts": 3,
+        "selectors": [
+          34303,
+          37323,
+          40255
+        ],
+        "allAttemptReasons": [
+          "process-exited",
+          "process-exited",
+          "process-exited"
+        ]
+      },
+      "positive": [
+        "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824",
+        "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140825"
+      ]
+    }
+  },
+  "bdpv4": {
+    "mockGateFinished": "2026-11-24T13:33:23.3825382-06:00",
+    "firstTestEdit": "2026-11-24T13:32:55",
+    "mockTrx": "docs/receipts/federation/20261124-task001-lifecycle-remediation/preimplementation-mocks.trx",
+    "originalU01": "No contemporaneous amended definition fingerprint, all-nine readiness before historical implementation, or historical dispatch/first edit proof was established by this remediation.",
+    "firstProductEdit": "2026-11-24T13:35:57"
+  },
+  "verifiedSourceHashes": {
+    "tools/powershell/federation/Invoke-DoltTestInstance.ps1": "FCC38434D3FF5459D17B53A2BED6A8284CEE7DC4E418ADA7ABCFCCF9DFD97710",
+    "tests/NukeBuild.IntegrationTests/DoltTestInstanceNativeBindingTests.cs": "C544C98E8D7248D7C55B281955A38685BB8F999E80A403C62191AE3B1E449906",
+    "tests/NukeBuild.IntegrationTests/Fixtures/Measure-DoltTestInstance.ps1": "647CAAC0B1284322F04A0F9C2639F570F4C2ACB5BCF6EDCE33B5682717D8BD70"
+  },
+  "receiptHashes": {
+    "lab-build-contract.trx": "92D1A36CA882278A258BDCD33D8B1C066B307F79DB6A0016DEA0A94A856C558D",
+    "lab-native-binding.trx": "FEF6847112272E4C61B8F4B821447D9DB21C60794587D140D41384AE0264C1E9",
+    "lab-testgroups.log": "E916FEF08F771CA145E01F60C1FEB7C4D6B00C380FB87B1987A8AB24B152EBD0",
+    "previous-native-binding.trx": "69DF53144BA42E6836EAA52915BD09B16E4D7C2A50CDA2F70713B2E1AA1C78A9",
+    "previous-bind-race-native-binding.trx": "FD2FF972D18317E7093C24EA77E0780BC0871AA290D9B44517AA8297E764BA82",
+    "port-lost.json": "BF018AA060F1E8E963E02210F7DAE9E25EE12603924B8D3E87F18C166B24B47E",
+    "port-lost.stdout.log": "C50242898654E8805D5BDD1704573C798693E2EE1CF3C40FE61EB4FB8B930CFF",
+    "port-lost.stderr.log": "37ABD5401E91BBE264EB826C48CA7ACB2BF1C27C6049C7AA23BF13313F36D196",
+    "sql-timeout.json": "20494D6137DEB5DE95C3E0EFB7E8B3B5236B43C0BDCEB950C5BA741050DF190F",
+    "sql-timeout.stdout.log": "6AC869C9EE3CDA4621DB1D3679523AE8C0B67F6FCD04DDE6776AF3D7CEBAB95E",
+    "sql-timeout.stderr.log": "37ABD5401E91BBE264EB826C48CA7ACB2BF1C27C6049C7AA23BF13313F36D196",
+    "process-exited.json": "D360CCC58C33B6078FB96C452FACA2711283FA5B2F42C95F35A2AFD99DEF265E",
+    "process-exited.stdout.log": "51DCC62518DD6CB08B143397CB5B6CA7A3AE4A4F68B8E5A7EC31525FFC5D0F62",
+    "process-exited.stderr.log": "37ABD5401E91BBE264EB826C48CA7ACB2BF1C27C6049C7AA23BF13313F36D196",
+    "native-observations.json": "FDD0E94A26B06C80FDD731054661DF2599982B51068349755824CD625F37325F"
+  },
+  "pending": [
+    "Native Windows exact-source lane pending at the LAB receipt cutoff",
+    "Actual OS PID recycling; live recycled port is covered on LAB",
+    "Crash exactly between durable Ready and public stdout; the receipt preserves owned selectors for recovery",
+    "Native inherited SQL output stream and loss of an OS process observation; bounded implementation, mock coverage and named host proof still distinct",
+    "Full phase suite and independent hostile validation"
+  ]
+}

@@ -43,6 +43,69 @@ public sealed class DoltTestInstanceNativeBindingTests
         AssertFailedStart(observations.Failed, "result-write");
     }
 
+
+    /// <summary>Checks real Linux startup failures through the unmodified public target.</summary>
+    [Theory]
+    [Trait("Platform", "Linux")]
+    [InlineData("port-lost", "bind")]
+    [InlineData("process-exited", "SIGKILL")]
+    [InlineData("sql-timeout", "SIGSTOP")]
+    public async Task PublicTargetCleansUpNativeFailedStartUsingSharedAssertion(string reason, string operation)
+    {
+        var root = FindRepositoryRoot();
+        var evidence = Path.Combine(root, "TestResults", "dolt-native-binding-" + Guid.NewGuid().ToString("N"));
+        var script = Path.Combine(root, "tests", "NukeBuild.IntegrationTests", "Fixtures", "Measure-DoltTestInstance.ps1");
+        var invocation = new ProcessStartInfo("pwsh") { WorkingDirectory = root };
+        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-File", script,
+                     "-RepositoryRoot", root, "-EvidenceRoot", evidence, "-Failure", reason })
+            invocation.ArgumentList.Add(argument);
+
+        var execution = await BoundedProcess.RunAsync(invocation, TimeSpan.FromMinutes(8),
+            TestContext.Current.CancellationToken);
+        Assert.True(execution.ExitCode == 0,
+            $"Native Dolt failure observations did not finish. Evidence {evidence}. {execution.Stdout}{execution.Stderr}");
+        var receipt = Path.Combine(evidence, "native-failure.json");
+        var measured = JsonSerializer.Deserialize<NativeFailure>(File.ReadAllText(receipt),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.NotNull(measured);
+        Assert.True(measured.Observation.Reason == reason,
+            $"Actual controlled cause was {measured.Observation.Reason}. Evidence {receipt}.");
+        AssertFailedStart(measured.Observation, reason);
+        Assert.Equal(3, measured.Observation.Attempts);
+        Assert.Equal(3, measured.Actions.Length);
+        Assert.Equal(3, measured.Attempts.Length);
+        Assert.All(measured.Attempts, attempt => Assert.Equal(reason, attempt.Run.Failure));
+        if (reason == "process-exited")
+            Assert.All(measured.Attempts, attempt => Assert.Contains("exited with code 137", attempt.WorkerExit));
+        Assert.Equal(3, measured.Actions.Select(x => x.RunId).Distinct().Count());
+        Assert.All(measured.Actions, action => Assert.Equal(operation, action.Operation));
+        if (reason == "port-lost")
+        {
+            Assert.Equal(3, measured.ForeignListenersAfter.Length);
+            Assert.All(measured.ForeignListenersAfter, listener => Assert.True(listener.StillOwnedByController));
+        }
+        else if (reason == "sql-timeout")
+        {
+            Assert.InRange(measured.Observation.Elapsed, TimeSpan.FromSeconds(15), TimeSpan.FromMinutes(3));
+        }
+    }
+
+    /// <summary>Retains the real signals or independent loopback binds paired to measured test observations.</summary>
+    private sealed record NativeFailure(FailedStartObservation Observation, NativeAction[] Actions,
+        NativeForeignListener[] ForeignListenersAfter, NativeAttempt[] Attempts);
+
+    /// <summary>Checks every terminal startup attempt and its independent early-exit diagnostic.</summary>
+    private sealed record NativeAttempt(NativeRun Run, string WorkerExit);
+
+    /// <summary>The observed terminal reason recorded by the runner for one attempt.</summary>
+    private sealed record NativeRun(string Failure);
+
+    /// <summary>Pairs a controller operation to one independently observed startup attempt.</summary>
+    private sealed record NativeAction(string RunId, string Operation);
+
+    /// <summary>Checks that failed startup never stops the unrelated listener claiming its port.</summary>
+    private sealed record NativeForeignListener(bool StillOwnedByController);
+
     /// <summary>Finds the actual checkout, including tests run from redirected SDK artifacts.</summary>
     private static string FindRepositoryRoot()
     {

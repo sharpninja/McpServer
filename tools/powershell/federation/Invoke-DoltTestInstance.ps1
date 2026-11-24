@@ -183,10 +183,10 @@ function Invoke-DoltReadiness {
         if (-not $client.WaitForExit(5000)) {
             $client.Kill($true)
             if (-not $client.WaitForExit(5000)) { throw 'Dolt SQL probe cleanup did not finish.' }
-            throw 'Dolt SQL readiness exceeded five seconds.'
+            throw [TimeoutException]::new('Dolt SQL readiness exceeded five seconds.')
         }
         if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout,$stderr),2000)) {
-            throw 'Dolt SQL output-deadline: probe output did not close within two seconds.'
+            throw [TimeoutException]::new('Dolt SQL output-deadline: probe output did not close within two seconds.')
         }
         if ($client.ExitCode -ne 0) { throw "Dolt SQL readiness exited $($client.ExitCode): $($stderr.GetAwaiter().GetResult())" }
         if ($stdout.GetAwaiter().GetResult().Trim() -cnotmatch '^ready\r?\n1$') { throw 'Dolt SQL readiness returned an unexpected result.' }
@@ -272,7 +272,16 @@ function Stop-DoltAuthority {
     param([System.Collections.IDictionary]$Record,[Diagnostics.Process]$LaunchedWorker)
 
     if (-not $PSCmdlet.ShouldProcess($Record.root,'stop the verified Dolt supervisor and its process tree')) { return }
-    $authority = Get-DoltWorkerRecord -Root $Record.root
+    $authority = $null
+    $stopRequest = Join-Path $Record.root 'stop.request'
+    if ($LaunchedWorker) {
+        # The launch handle and journal identify this run even when its later observation is unreadable.
+        [IO.File]::WriteAllText($stopRequest,'stop')
+        try { $authority = Get-DoltWorkerRecord -Root $Record.root }
+        catch { Write-Verbose "Dolt supervisor observation was unavailable: $($_.Exception.Message)" }
+    } else {
+        $authority = Get-DoltWorkerRecord -Root $Record.root
+    }
     $worker = if ($LaunchedWorker) { $LaunchedWorker } elseif ($authority) {
         Get-Process -Id $authority.id -ErrorAction Ignore
     }
@@ -289,7 +298,7 @@ function Stop-DoltAuthority {
                 }
             }
         }
-        [IO.File]::WriteAllText((Join-Path $Record.root 'stop.request'),'stop')
+        if (-not $LaunchedWorker) { [IO.File]::WriteAllText($stopRequest,'stop') }
 
         if ($job) {
             [DoltTestNativeContainment]::EndJob($job)
@@ -302,7 +311,8 @@ function Stop-DoltAuthority {
         if ($worker -and -not $worker.HasExited -and -not $worker.WaitForExit(8000)) {
             throw 'Dolt supervisor did not complete owned cleanup within eight seconds.'
         }
-        if ($IsLinux -and $authority -and @(Get-DoltGroupMember -GroupId $authority.id).Count) {
+        $groupId = if ($LaunchedWorker) { $LaunchedWorker.Id } elseif ($authority) { $authority.id }
+        if ($IsLinux -and $groupId -and @(Get-DoltGroupMember -GroupId $groupId).Count) {
             throw 'The selected Dolt session still has live members.'
         }
     } finally {
@@ -311,7 +321,7 @@ function Stop-DoltAuthority {
     }
 
     $childId = if ($authority) { $authority.processId } else { $Record.processId }
-    if ($childId -and @(Get-DoltListener -LocalPort $Record.port).Where({ $_.processId -eq $childId }).Count) {
+    if (-not $LaunchedWorker -and $childId -and @(Get-DoltListener -LocalPort $Record.port).Where({ $_.processId -eq $childId }).Count) {
         throw 'The selected Dolt child still owns its listener.'
     }
 }
@@ -436,7 +446,7 @@ function Start-DoltOwnedProcess {
                     -not (Test-DoltProcess -Record $record -Instance $instance)) {
                 throw 'The exact Dolt child did not acquire its loopback listener.'
             }
-            $phase = 'sql-timeout'
+            $phase = 'sql-readiness'
             Invoke-DoltReadiness -Binary $Artifact.path -Root $root -LocalPort $candidate
             $phase = 'owner-observation'
             if (-not (Test-DoltListener -LocalPort $candidate -Identifier $instance.Id) -or
@@ -454,6 +464,22 @@ function Start-DoltOwnedProcess {
             return
         } catch {
             $detail = $_.Exception.Message
+            if ($phase -ceq 'sql-readiness' -and $_.Exception -is [TimeoutException]) {
+                $phase = 'sql-timeout'
+            }
+            if ($phase -ceq 'process-exited') {
+                try {
+                    $foreignListener = @(Get-DoltListener -LocalPort $candidate).Where({
+                        $_.address -cne '127.0.0.1' -or $_.processId -ne $record.processId
+                    })
+                    if ($foreignListener.Count) {
+                        $phase = 'port-lost'
+                        $detail = "Dolt exited while a different process owned loopback port $candidate."
+                    }
+                } catch {
+                    Write-Verbose "Dolt post-exit listener observation was unavailable: $($_.Exception.Message)"
+                }
+            }
             try { Stop-DoltAuthority -Record $record -LaunchedWorker $worker }
             catch {
                 $record.failure = $phase
