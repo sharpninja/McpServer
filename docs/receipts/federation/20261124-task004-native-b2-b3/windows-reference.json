@@ -1,0 +1,71 @@
+{
+  "taskId": "TASK-FEDPH0-004",
+  "mode": "B2/B3 portable reference feasibility fixture",
+  "localCompleted": "2026-11-24T09:49:12",
+  "host": "PAYTON-LEGION2",
+  "sessionId": "Codex-20261124T153140Z-plugin-session",
+  "requestId": "req-20261124T153300Z-resolve-fedph0-004",
+  "sourceBase": "ba2af315b63a7b3b04c6f22ae4ae4dc8c343e8a4",
+  "sourcePins": {
+    "Phase0Task004NativeBindingTests.cs": {
+      "rawSha256": "7E12D4FCE6DB32C3AFADA00771614F69FFFDB0A0120AE33639A2A9EADA4C939D",
+      "lfSha256": "55AC3DF9E73D75BBBE739AB6526C72C58E4AE9AAE6DF5F01F4527BDEC6FEA220"
+    },
+    "Phase0Task004NativeFixture.cs": {
+      "rawSha256": "D36852898E3941D001849431F64AA6AF637D0ECD121AC186039FF716EE06E7C8",
+      "lfSha256": "EB41E473AFC1F1C3021F909DDA05D49CDD68DB25D58532E5FD46D1185CE26DCB"
+    },
+    "Phase0Task004NativeStateStore.cs": {
+      "rawSha256": "13401D82B66407D99C1D3784865C8E40E8D327A52399520E3D3740F46B68F811",
+      "lfSha256": "6AB7C9F81D3A2BFB84FCB81E8F943758171CEF6D99B6AB0A82633EF0EC7E04EA"
+    }
+  },
+  "test": {
+    "passed": 1,
+    "actualResultRows": 1,
+    "runId": "fedph0-task004-routed-20261124T094112",
+    "skipped": 0,
+    "command": "./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeReferenceTests' --test-run-id fedph0-task004-routed-20261124T094112",
+    "assertedProjectGraph": {
+      "observations": [
+        "before mapping",
+        "after mapping",
+        "after reopen"
+      ],
+      "optionalNullCases": 6,
+      "allCases": 258,
+      "entityDefinitions": 88,
+      "relationshipDefinitions": 126,
+      "activeRefCases": 252,
+      "propertyDefinitions": 1079
+    },
+    "failed": 0,
+    "nukeExit": 0
+  },
+  "dolt": {
+    "stopVerifiedByParent": true,
+    "processId": 24652,
+    "port": 64345,
+    "version": "2.7.4",
+    "readyOwnershipSha256": "51B1832B91F1FE44567F425CD95C2A766C09879DCCCE7593F91BCC886C5FDA32",
+    "stoppedOwnershipSha256": "08B5F938536F95512E4972C0CFEF2D5B67AE30A0CF0811136ACE3093CF915D39"
+  },
+  "stores": {
+    "projectProvider": "Dolt",
+    "sourceProvider": "file SQLite",
+    "retainedControlRoot": "C:/Users/kingd/AppData/Local/Temp/qbrain-task004-0wi05wvc.ynw",
+    "nonVersionedProvider": "file SQLite",
+    "reopenedConnectionPooling": false
+  },
+  "copy": {
+    "readbackMatchesOriginal": true,
+    "path": "windows-reference-trx-and-nuke.zip",
+    "evidence": {
+      "build.2026-11-24_09-48-55.log": "1C034FA18BA38B63E7583D7E6A2AD26136BCCC864CF094EF70519F9E38220709",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx": "D77A5FD328018D1480E8C67041A71DC34EFD369A7404E6528D72A8489FFE6321"
+    },
+    "sha256": "35A35934E6F08DABAB16C2D618598E1FB92B630B2A6D4A61D309B6491B79FBC5",
+    "originalsRetained": true
+  },
+  "limits": "Uses test-owned relational feasibility schema and immutable pinned design inputs. Product contexts, additive provider migration chains, and hosted automatic writers are not adjudicated by this case."
+}

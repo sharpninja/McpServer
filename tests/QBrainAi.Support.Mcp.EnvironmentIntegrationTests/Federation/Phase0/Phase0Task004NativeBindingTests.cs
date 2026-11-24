@@ -62,3 +62,21 @@ public sealed class Phase0Task004NativeBindingTests
         public IReadOnlyList<string>? Sort(IReadOnlyList<string> identities) => _grammar.Sort(identities);
     }
 }
+
+/// <summary>Proves the complete Task004 mapped reference graph against run-owned native stores.</summary>
+/// <remarks>2026-11-24: TASK-FEDPH0-004 B2/B3; FR-MCP-182 ac-LegacyIdsRemainValid and FR-MCP-184
+/// ac-BackgroundWritersDoNotDirtyVersionedBranch; TR-MCP-FEDERATION-009/011; TEST-MCP-230/232.</remarks>
+[Trait("Category", "Integration")]
+public sealed class Phase0Task004NativeReferenceTests(ITestOutputHelper output)
+{
+    /// <summary>Runs all 258 original/translated reference observations using the pinned contract and fresh readers.</summary>
+    [Fact]
+    public void ReviewedGraphSurvivesNativeStoreReopen()
+    {
+        var ownership = Environment.GetEnvironmentVariable(Phase0Task004NativeStateStore.OwnershipVariable);
+        Assert.False(string.IsNullOrWhiteSpace(ownership), "Start and supply the run-owned Task004 Dolt test instance first.");
+        var stores = new Phase0Task004NativeStateStore(ownership);
+        output.WriteLine("Task004 retained control store directory: " + stores.ControlRoot);
+        Phase0ReferenceManifestContract.AssertComplete(new Phase0Task004NativeFixture(stores));
+    }
+}
