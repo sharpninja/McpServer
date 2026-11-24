@@ -86,3 +86,58 @@ internal static class Phase0B1EvidenceContract
         Assert.Equal(expected.OrderBy(pair => pair.Key, StringComparer.Ordinal), observed.OrderBy(pair => pair.Key, StringComparer.Ordinal));
     }
 }
+
+
+/// <summary>Observed Dolt image, bind mount, SQL state, and identity from one disposable container.</summary>
+/// <param name="ContainerId">Full container ID read from Docker.</param>
+/// <param name="ImageDigest">Immutable digest read from the running container.</param>
+/// <param name="MountSource">Physical host path reported by Docker.</param>
+/// <param name="MountTarget">Container path reported by Docker.</param>
+/// <param name="ReadWrite">Whether Docker reports a read/write bind.</param>
+/// <param name="ListenerIp">Host address of the single published SQL port.</param>
+/// <param name="ListenerPort">Host port of the SQL listener.</param>
+/// <param name="Head">Exact HEAD queried over SQL.</param>
+/// <param name="Marker">Committed marker value queried over SQL.</param>
+/// <remarks>2026-11-24: TASK-FEDPH0-001 B1; FR-MCP-186 ac-FourProvidersResolve; TR-MCP-FEDERATION-013; TEST-MCP-234.</remarks>
+internal sealed record Phase0DoltMountWitness(
+    string ContainerId, string ImageDigest, string MountSource, string MountTarget, bool ReadWrite,
+    string ListenerIp, int ListenerPort, string Head, int Marker);
+
+/// <summary>Verifies the Linux B1 fixture retains committed history across replacement of its run-owned container.</summary>
+/// <remarks>2026-11-24: TASK-FEDPH0-001 B1; FR-MCP-186 ac-FourProvidersResolve; TR-MCP-FEDERATION-013; TEST-MCP-234.
+/// The same assertions evaluate scripted observations before binding to Docker and SQL in the integration suite.</remarks>
+internal static class Phase0DoltMountReplacementContract
+{
+    /// <summary>Verifies the new instance reads the same committed row and head from the exact owned bind.</summary>
+    /// <param name="expectedImageDigest">Approved immutable image digest.</param>
+    /// <param name="expectedMountSource">Physical data path allocated by the caller before launch.</param>
+    /// <param name="expectedMarker">Known marker value supplied by the caller before writing.</param>
+    /// <param name="committedHead">Hash returned by the original SQL commit operation.</param>
+    /// <param name="original">Observed initial container state after commit.</param>
+    /// <param name="replacement">Observed replacement after the original was removed.</param>
+    /// <param name="originalAbsentDuringReplacement">Exact-ID readback confirmed the original was absent before replacement.</param>
+    /// <param name="remainingOwnedContainers">Count from the Docker run-label readback after teardown.</param>
+    internal static void AssertRetainedCommit(
+        string expectedImageDigest, string expectedMountSource, int expectedMarker, string committedHead,
+        Phase0DoltMountWitness original, Phase0DoltMountWitness replacement,
+        bool originalAbsentDuringReplacement, int remainingOwnedContainers)
+    {
+        Assert.True(originalAbsentDuringReplacement);
+        Assert.NotEqual(original.ContainerId, replacement.ContainerId);
+        Assert.Matches("^[0-9a-v]{32}$", committedHead);
+        foreach (var observed in new[] { original, replacement })
+        {
+            Assert.Matches("^[0-9a-f]{64}$", observed.ContainerId);
+            Assert.Equal(expectedImageDigest, observed.ImageDigest);
+            Assert.Equal(expectedMountSource, observed.MountSource);
+            Assert.Equal("/var/lib/dolt", observed.MountTarget);
+            Assert.True(observed.ReadWrite);
+            Assert.Equal("127.0.0.1", observed.ListenerIp);
+            Assert.InRange(observed.ListenerPort, 1, 65535);
+            Assert.Equal(committedHead, observed.Head);
+            Assert.Equal(expectedMarker, observed.Marker);
+        }
+
+        Assert.Equal(0, remainingOwnedContainers);
+    }
+}
