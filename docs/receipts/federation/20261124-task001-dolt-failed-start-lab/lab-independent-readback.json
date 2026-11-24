@@ -1,0 +1,139 @@
+{
+  "host": "LAB-OMARCHY",
+  "checkedUtc": "2026-11-24T16:37:43.7791896+00:00",
+  "physicalRoot": "/tmp/fedph0-task001-controlled-lab-20261124T163340",
+  "outsideReadinessIdentical": true,
+  "failed": 3,
+  "statuses": [
+    {
+      "root": "/tmp/fedph0-task001-controlled-lab-20261124T163340/repo/TestResults/dolt-test-instances/4094580479304745b7a815f5c32c4691",
+      "prefix": "failed-2285224",
+      "pid": 2285224,
+      "port": 44485,
+      "state": "Failed",
+      "published": false,
+      "processAbsent": true,
+      "listenerCount": 0,
+      "dataRetained": true,
+      "serverLogRetained": true
+    },
+    {
+      "root": "/tmp/fedph0-task001-controlled-lab-20261124T163340/repo/TestResults/dolt-test-instances/66f8479d784946cea8f4c47d95999a60",
+      "prefix": "sibling",
+      "pid": 2285020,
+      "port": 40713,
+      "state": "Stopped",
+      "published": true,
+      "processAbsent": true,
+      "listenerCount": 0,
+      "dataRetained": true,
+      "serverLogRetained": true
+    },
+    {
+      "root": "/tmp/fedph0-task001-controlled-lab-20261124T163340/repo/TestResults/dolt-test-instances/b4bb47cd6e2f44b68f06f830de36046b",
+      "prefix": "failed-2285127",
+      "pid": 2285127,
+      "port": 35851,
+      "state": "Failed",
+      "published": false,
+      "processAbsent": true,
+      "listenerCount": 0,
+      "dataRetained": true,
+      "serverLogRetained": true
+    },
+    {
+      "root": "/tmp/fedph0-task001-controlled-lab-20261124T163340/repo/TestResults/dolt-test-instances/fadf5cbb729947bdbf2e7137f1148722",
+      "prefix": "failed-2285297",
+      "pid": 2285297,
+      "port": 38301,
+      "state": "Failed",
+      "published": false,
+      "processAbsent": true,
+      "listenerCount": 0,
+      "dataRetained": true,
+      "serverLogRetained": true
+    }
+  ],
+  "archives": [
+    {
+      "name": "failed-start-summary.json",
+      "sha256": "FFCFD624A2CBFDF802E3E58E22BB109E8733F098C4C9FFF79C19EF7E6F866989",
+      "bytes": 3520
+    },
+    {
+      "name": "sibling-start.json",
+      "sha256": "6C1ADA5ED49208761DFF99276C0C310CBEE757BEBED19EA2CF566F8BE80F68F4",
+      "bytes": 34
+    },
+    {
+      "name": "sibling-stop.json",
+      "sha256": "6C1ADA5ED49208761DFF99276C0C310CBEE757BEBED19EA2CF566F8BE80F68F4",
+      "bytes": 34
+    },
+    {
+      "name": "readiness-transformation.diff",
+      "sha256": "50D3A89843C1A97D4D925198E8A33F3E0F26FE6FB9D25A4DA2E0A5B22FF1051D",
+      "bytes": 2580
+    },
+    {
+      "name": "negative-runner.log.txt",
+      "sha256": "0163F7B03F50E6E617DF1146A209A09E8CFE0CC779FC710203CB88266401EE59",
+      "bytes": 752
+    },
+    {
+      "name": "failed-2285224-ownership.json",
+      "sha256": "2F146D75376A34D4257A1492D49AC6EB433EEC0AB8898D3EEFCDF2810103D6BF",
+      "bytes": 744
+    },
+    {
+      "name": "failed-2285224-server.log.txt",
+      "sha256": "8E24FEA51073FAA026F1DCA043F5784C9233863055C7D9C223AAA7878789CA05",
+      "bytes": 1067
+    },
+    {
+      "name": "failed-2285224-pre-readiness.json",
+      "sha256": "3B78CB3D7CC79C7AC69CA2D79C25904DA31AB93549BBF1FF7A2224777A7CE747",
+      "bytes": 391
+    },
+    {
+      "name": "sibling-ownership.json",
+      "sha256": "968725C599636E78F6AB31DDE96B781B244F7AA01804BC645D81AC68F9434A9E",
+      "bytes": 558
+    },
+    {
+      "name": "sibling-server.log.txt",
+      "sha256": "21E92611FAAA94C804A8EBBD03EE513D36C6C12D60F20DCD08344C8D15285E95",
+      "bytes": 1451
+    },
+    {
+      "name": "failed-2285127-ownership.json",
+      "sha256": "4C95526D13151C562812F433991CCA934FD22BE4BF9ACC63B5ED6A9AB105A1C9",
+      "bytes": 744
+    },
+    {
+      "name": "failed-2285127-server.log.txt",
+      "sha256": "4E51C489856133BAC6D94CF7035E72F269018E331BFFD3444BA26205E626A367",
+      "bytes": 1067
+    },
+    {
+      "name": "failed-2285127-pre-readiness.json",
+      "sha256": "16EC4A0054C5C4EE49672D32526F9A2627C65D75F493BDE8B0CF3D0A7A5755BD",
+      "bytes": 391
+    },
+    {
+      "name": "failed-2285297-ownership.json",
+      "sha256": "50CDE5F617D59463CA135444C39F3FB8E48818F71B25E52529005988B6432F7B",
+      "bytes": 744
+    },
+    {
+      "name": "failed-2285297-server.log.txt",
+      "sha256": "E8EAFCDF1C68ADF86BF79B775988EC2E4661C20F3D74F8844572173E89D00BAB",
+      "bytes": 1067
+    },
+    {
+      "name": "failed-2285297-pre-readiness.json",
+      "sha256": "817A6C793C8575E771C44A48004431083970D86875006CF23BBE19D5E90B98CC",
+      "bytes": 391
+    }
+  ]
+}
