@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using MySqlConnector;
@@ -20,6 +21,8 @@ internal sealed class Phase0Task004NativeStateStore
     private readonly string _runPrefix = "task004_" + Guid.NewGuid().ToString("N");
 
     /// <summary>Verifies the runner's live ownership record before opening any native server connection.</summary>
+    /// <remarks>2026-11-24: TEST-MCP-230; accepts the public Nuke runner's current schema 2 record,
+    /// preserving schema 1 and verifying the new runtime checksum against the live executable.</remarks>
     /// <param name="ownershipPath">The ownership.json path created by the run-owned start target.</param>
     internal Phase0Task004NativeStateStore(string ownershipPath)
     {
@@ -29,8 +32,9 @@ internal sealed class Phase0Task004NativeStateStore
         var instance = ownershipFile.Directory ?? throw new InvalidOperationException("Missing Dolt fixture directory.");
         var registry = instance.Parent;
         var port = owner.GetProperty("port").GetInt32();
+        var schema = owner.GetProperty("schema").GetInt32();
         if (ownershipFile.Name != "ownership.json" || registry?.Name != "dolt-test-instances"
-            || registry.Parent?.Name != "TestResults" || owner.GetProperty("schema").GetInt32() != 1
+            || registry.Parent?.Name != "TestResults" || schema is not (1 or 2)
             || owner.GetProperty("state").GetString() != "Ready" || !owner.GetProperty("published").GetBoolean()
             || owner.GetProperty("runId").GetString() != instance.Name || port is < 1024 or > 65535
             || !SamePath(owner.GetProperty("root").GetString(), instance.FullName))
@@ -47,6 +51,16 @@ internal sealed class Phase0Task004NativeStateStore
             || executable?.StartsWith(runtime, comparison) != true)
         {
             throw new InvalidOperationException("The local Dolt test process has changed since Nuke published its ownership record.");
+        }
+
+        if (schema == 2)
+        {
+            using var binary = File.OpenRead(executable!);
+            var observedHash = Convert.ToHexString(SHA256.HashData(binary));
+            if (owner.GetProperty("binarySha256").GetString() != observedHash)
+            {
+                throw new InvalidOperationException("The live Dolt executable checksum differs from the published ownership record.");
+            }
         }
 
         _dolt = new MySqlConnectionStringBuilder
