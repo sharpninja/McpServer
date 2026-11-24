@@ -98,6 +98,10 @@
     <PackageVersion Include="Duende.IdentityServer" Version="7.4.7" />
     <PackageVersion Include="Duende.IdentityServer.AspNetIdentity" Version="7.4.6" />
     <PackageVersion Include="Duende.IdentityServer.EntityFramework" Version="7.4.6" />
+    <!-- 2026-11-19, TASK-FEDPH0-005; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012;
+         TEST-MCP-233: use the secure MIT MySqlConnector 2.6.2 patch within the provider's >=2.5.0 range for
+         the disposable native Dolt permission binding; versions below 2.6.1 are affected by GHSA-473q-m89c-ghf8. -->
+    <PackageVersion Include="MySqlConnector" Version="2.6.2" />
     <PackageVersion Include="Terminal.Gui" Version="2.0.0" />
     <PackageVersion Include="Nuke.Common" Version="9.0.4" />
     <PackageVersion Include="Microsoft.VSSDK.BuildTools" Version="17.14.2120" />

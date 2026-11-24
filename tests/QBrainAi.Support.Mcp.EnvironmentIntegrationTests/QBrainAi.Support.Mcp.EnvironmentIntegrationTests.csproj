@@ -37,10 +37,29 @@
          Roslyn for UnitSuitePlatformScannerTests (slice S6). -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
+    <!-- 2026-11-19, TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish and ac-LocalAppUserCannotPush;
+         TR-MCP-FEDERATION-012; TEST-MCP-233: bind the existing contracts to the exact restored Duende 7.4 EF stores,
+         three SQL Server identity contexts with test-owned migrations and the secure MySqlConnector 2.6.2 Dolt SQL
+         channel selected within the provider's >=2.5.0 range. EF Design is private tooling used only to scaffold the
+         test-owned context-specific migration histories. -->
+    <PackageReference Include="Duende.IdentityServer" />
+    <PackageReference Include="Duende.IdentityServer.AspNetIdentity" />
+    <PackageReference Include="Duende.IdentityServer.EntityFramework" />
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <PackageReference Include="MySqlConnector" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <PackageReference Include="coverlet.collector" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 2026-11-19, TASK-FEDPH0-005 B5; real in-process Kestrel/IdentityServer binding, not a production host change. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\QBrainAi.Support.Mcp\QBrainAi.Support.Mcp.csproj" />
@@ -206,6 +225,12 @@
   <ItemGroup>
     <Compile Include="..\QBrainAi.Support.Mcp.Tests\Federation\Phase0\Phase0B1EvidenceContract.cs" Link="Shared\Federation\Phase0\Phase0B1EvidenceContract.cs" />
     <Compile Include="..\QBrainAi.Support.Mcp.Tests\Federation\Phase0\Phase0HostLifecycleContract.cs" Link="Shared\Federation\Phase0\Phase0HostLifecycleContract.cs" />
+    <!-- 2026-11-19, TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish and ac-LocalAppUserCannotPush;
+         TR-MCP-FEDERATION-012; TEST-MCP-233: same-source native binding of all four approved identity contracts. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityPlatformContract.cs" Link="Shared/Federation/Phase0/Phase0IdentityPlatformContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityManagementContract.cs" Link="Shared/Federation/Phase0/Phase0IdentityManagementContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityAdmissionContract.cs" Link="Shared/Federation/Phase0/Phase0IdentityAdmissionContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0WorkerPermissionContract.cs" Link="Shared/Federation/Phase0/Phase0WorkerPermissionContract.cs" />
   </ItemGroup>
   <!-- 2026-11-07, TEST-MCP-USECASE-019-AC005; TR-MCP-NUKE-019 AC-7: the Agent Help fixtures that BugTriage139FifteenthHarnessTests
        reads beside the test assembly, linked from QBrainAi.Support.Mcp.Tests (slice S8), whose unit cases read them too. -->
