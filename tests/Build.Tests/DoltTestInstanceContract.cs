@@ -23,9 +23,13 @@ internal static class DoltTestInstanceContract
         int[] AliveOwnedAfter, bool SelectedListenerGone, int SiblingSqlResult, bool RetainedData, bool RetainedLogs);
 
     /// <summary>Windows teardown when the recorded supervisor and its named job have disappeared.</summary>
-    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance: independently observe the remaining fixture before stop and read its terminal receipt after stop.</remarks>
+    /// <remarks>
+    /// 2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance: independently observe the remaining fixture before recovery and read its terminal receipt after stop.
+    /// 2026-11-24, F04 follow-up: distinguish one public stop from a failed attempt followed by a second invocation.
+    /// </remarks>
     internal sealed record DetachedWindowsStopObservation(bool SupervisorPresent, bool JobPresent, bool CreationTimeMatches,
-        bool OwnerMatches, bool PinnedImageMatches, bool LoopbackListenerMatches, bool StoppedReceipt, StopObservation Teardown);
+        bool OwnerMatches, bool PinnedImageMatches, bool LoopbackListenerMatches, bool StoppedReceipt,
+        int PublicStopCalls, StopObservation Teardown);
 
     /// <summary>Invalid selector classification and distinct foreign resource observations.</summary>
     internal sealed record RejectedStopObservation(int ExitCode, string Reason, int ResultCount, int[] ProtectedBefore,
@@ -89,6 +93,7 @@ internal static class DoltTestInstanceContract
         Assert.True(actual.PinnedImageMatches);
         Assert.True(actual.LoopbackListenerMatches);
         Assert.True(actual.StoppedReceipt);
+        Assert.Equal(1, actual.PublicStopCalls);
         AssertStop(actual.Teardown);
     }
 

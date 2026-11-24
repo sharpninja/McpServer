@@ -107,6 +107,7 @@ public sealed class DoltTestInstanceContractTests
     [InlineData("image-mismatch")]
     [InlineData("foreign-listener")]
     [InlineData("receipt-not-stopped")]
+    [InlineData("separate-retry-required")]
     [InlineData("descendant-still-alive")]
     public void DetachedWindowsStopAssertionsRejectInvalidObservations(string fault)
     {
@@ -120,6 +121,7 @@ public sealed class DoltTestInstanceContractTests
             "image-mismatch" => observation with { PinnedImageMatches = false },
             "foreign-listener" => observation with { LoopbackListenerMatches = false },
             "receipt-not-stopped" => observation with { StoppedReceipt = false },
+            "separate-retry-required" => observation with { PublicStopCalls = 2 },
             "descendant-still-alive" => observation with { Teardown = observation.Teardown with { AliveOwnedAfter = [1603] } },
             _ => throw new ArgumentOutOfRangeException(nameof(fault)),
         };
@@ -190,7 +192,7 @@ public sealed class DoltTestInstanceContractTests
         /// <param name="byPort">True selects the same fixture by its port.</param>
         /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance.</remarks>
         public DetachedWindowsStopObservation StopAfterSupervisorExit(bool byPort) =>
-            new(false, false, true, true, true, true, true, Stop(byPort ? 52761 : null, byPort ? null : 1601));
+            new(false, false, true, true, true, true, true, 1, Stop(byPort ? 52761 : null, byPort ? null : 1601));
 
         /// <summary>Simulates a known fail-closed outcome without mutating any process.</summary>
         public RejectedStopObservation RejectStop(string reason) => new(1, reason, 0, [42], [], true);
