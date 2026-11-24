@@ -9,12 +9,17 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 /// <summary>Creates and rereads a TODO on each independent native project and control pair.</summary>
 /// <remarks>2026-11-24: TASK-FEDPH0-004 B4, FR-MCP-182 ac-TwoNodesCreateDistinctIds,
 /// TR-MCP-FEDERATION-009 and TEST-MCP-230. Uses the accepted disposable grammar and ingests both
-/// independently observed rows into a third versioned database for the existing reconciliation oracle.</remarks>
-internal sealed class Phase0Task004NativeDistinctCreators(Phase0Task004NativeStateStore stores) : IPhase0IdentityProbe
+/// independently observed rows into a third versioned database for the existing reconciliation oracle.
+/// 2026-11-24: The same allocation and reopen checks run on all four native control providers.</remarks>
+internal sealed class Phase0Task004NativeDistinctCreators(
+    Phase0Task004NativeStateStore stores, Phase0Task004AllocatorControl control) : IPhase0IdentityProbe
 {
     private const string Destination = "reconciled";
     private readonly Phase0Task004NativeGrammar _grammar = new(["EXEC-TODO"]);
     private readonly Dictionary<string, string> _sourceHeads = new(StringComparer.Ordinal);
+
+    /// <summary>Gets the runtime version through an independently reopened control connection.</summary>
+    internal string ControlVersion => control.ReadVersion("controlleft");
 
     /// <inheritdoc />
     public void Prepare()
@@ -22,10 +27,11 @@ internal sealed class Phase0Task004NativeDistinctCreators(Phase0Task004NativeSta
         PrepareProject("nodeleft");
         PrepareProject("noderight");
         PrepareProject(Destination);
-        foreach (var control in new[] { "controlleft", "controlright" })
+        foreach (var name in new[] { "controlleft", "controlright" })
         {
-            using var connection = stores.OpenLocal(control, create: true);
-            Execute(connection, "CREATE TABLE todo_allocator (scope TEXT PRIMARY KEY, high_water INTEGER NOT NULL)");
+            control.Create(name);
+            using var connection = control.Open(name);
+            Execute(connection, "CREATE TABLE todo_allocator (allocation_scope VARCHAR(16) PRIMARY KEY, high_water BIGINT NOT NULL)");
             Execute(connection, "INSERT INTO todo_allocator VALUES ('TODO', 0)");
         }
     }
@@ -33,7 +39,7 @@ internal sealed class Phase0Task004NativeDistinctCreators(Phase0Task004NativeSta
     /// <inheritdoc />
     public Phase0IdentityRow? CreateTodo(string origin, string title)
     {
-        var (project, control) = origin switch
+        var (project, controlName) = origin switch
         {
             "LA" => ("nodeleft", "controlleft"),
             "LG" => ("noderight", "controlright"),
@@ -41,12 +47,16 @@ internal sealed class Phase0Task004NativeDistinctCreators(Phase0Task004NativeSta
         };
 
         long sequence;
-        using (var connection = stores.OpenLocal(control))
+        using (var connection = control.Open(controlName))
         using (var transaction = connection.BeginTransaction())
-        using (var draw = Command(connection, "UPDATE todo_allocator SET high_water = high_water + 1 WHERE scope = 'TODO' RETURNING high_water"))
         {
+            using var draw = Command(connection, "UPDATE todo_allocator SET high_water = high_water + 1 WHERE allocation_scope = 'TODO'");
             draw.Transaction = transaction;
-            sequence = draw.ExecuteScalar() is long allocated
+            Assert.Equal(1, draw.ExecuteNonQuery());
+
+            using var read = Command(connection, "SELECT high_water FROM todo_allocator WHERE allocation_scope = 'TODO'");
+            read.Transaction = transaction;
+            sequence = read.ExecuteScalar() is long allocated
                 ? allocated : throw new InvalidOperationException("The durable node allocator returned no sequence.");
             transaction.Commit();
         }
@@ -103,15 +113,15 @@ internal sealed class Phase0Task004NativeDistinctCreators(Phase0Task004NativeSta
         return ReadRows(destination);
     }
 
-    /// <summary>Confirms both control files and their high-water marks survive an independent reopen.</summary>
+    /// <summary>Confirms two separate control databases retain their high-water marks after independent reopen.</summary>
     internal void AssertIndependentControls()
     {
-        using var left = stores.OpenLocal("controlleft");
-        using var right = stores.OpenLocal("controlright");
-        Assert.NotEqual(left.DataSource, right.DataSource);
+        using var left = control.Open("controlleft");
+        using var right = control.Open("controlright");
+        Assert.NotEqual((left.DataSource, left.Database), (right.DataSource, right.Database));
         foreach (var connection in new[] { left, right })
         {
-            using var command = Command(connection, "SELECT high_water FROM todo_allocator WHERE scope = 'TODO'");
+            using var command = Command(connection, "SELECT high_water FROM todo_allocator WHERE allocation_scope = 'TODO'");
             Assert.Equal(1L, command.ExecuteScalar());
         }
     }
@@ -157,12 +167,19 @@ internal sealed class Phase0Task004NativeDistinctCreators(Phase0Task004NativeSta
 /// <summary>Resolves permanent native Dolt aliases while reopening original history bytes in a separate local store.</summary>
 /// <remarks>2026-11-24: TASK-FEDPH0-004 B4, FR-MCP-182 ac-LegacyIdsRemainValid, TR-MCP-FEDERATION-009
 /// and TEST-MCP-230. Native foreign keys stop at each store boundary. The application resolves the historical
-/// locators with their exact project, origin, kind and original string bytes.</remarks>
-internal sealed class Phase0Task004NativeLegacyAliases(Phase0Task004NativeStateStore stores) : IPhase0LegacyAliasProbe
+/// locators with their exact project, origin, kind and original string bytes.
+/// 2026-11-24: Preserves identical history bytes and scoped locators across all four native control providers.</remarks>
+internal sealed class Phase0Task004NativeLegacyAliases(
+    Phase0Task004NativeStateStore stores,
+    Phase0Task004AllocatorControl control,
+    Phase0Task004AllocatorProvider provider) : IPhase0LegacyAliasProbe
 {
     private const string Aliases = "legacyaliases";
     private const string History = "legacyhistory";
     private static readonly UTF8Encoding Utf8 = new(false, true);
+
+    /// <summary>Gets the runtime version through an independently reopened history connection.</summary>
+    internal string ControlVersion => control.ReadVersion(History);
 
     /// <summary>Gets the number of native persisted locators checked during the latest history read.</summary>
     internal int ValidatedHistoryLocators { get; private set; }
@@ -215,16 +232,26 @@ internal sealed class Phase0Task004NativeLegacyAliases(Phase0Task004NativeStateS
             Execute(project, "CALL DOLT_COMMIT('-A', '-m', 'Import scoped Task004 aliases')");
         }
 
-        using var local = stores.OpenLocal(History, create: true);
-        Execute(local, "CREATE TABLE history (history_kind TEXT PRIMARY KEY, body BLOB NOT NULL)");
-        Execute(local, """
+        var (bodyType, keyType) = provider switch
+        {
+            Phase0Task004AllocatorProvider.Sqlite => ("BLOB", "BLOB"),
+            Phase0Task004AllocatorProvider.Dolt => ("LONGBLOB", "VARBINARY(256)"),
+            Phase0Task004AllocatorProvider.PostgreSql => ("BYTEA", "BYTEA"),
+            Phase0Task004AllocatorProvider.SqlServer => ("VARBINARY(MAX)", "VARBINARY(256)"),
+            _ => throw new ArgumentOutOfRangeException(nameof(provider))
+        };
+        control.Create(History);
+        using var local = control.Open(History);
+        Execute(local, $"CREATE TABLE history (history_kind VARCHAR(32) PRIMARY KEY, body {bodyType} NOT NULL)");
+        Execute(local, $"""
             CREATE TABLE locator (
-                history_kind TEXT NOT NULL REFERENCES history(history_kind),
-                project_id TEXT NOT NULL,
-                origin_tag TEXT NOT NULL,
-                entity_kind TEXT NOT NULL,
-                legacy_id BLOB NOT NULL,
-                PRIMARY KEY (history_kind, project_id, origin_tag, entity_kind, legacy_id))
+                history_kind VARCHAR(32) NOT NULL,
+                project_id VARCHAR(64) NOT NULL,
+                origin_tag VARCHAR(64) NOT NULL,
+                entity_kind VARCHAR(64) NOT NULL,
+                legacy_id {keyType} NOT NULL,
+                PRIMARY KEY (history_kind, project_id, origin_tag, entity_kind, legacy_id),
+                FOREIGN KEY (history_kind) REFERENCES history(history_kind))
             """);
         using var historyTransaction = local.BeginTransaction();
         foreach (var (kind, body) in history)
@@ -265,7 +292,7 @@ internal sealed class Phase0Task004NativeLegacyAliases(Phase0Task004NativeStateS
     /// <inheritdoc />
     public IReadOnlyDictionary<string, string> ReadHistory()
     {
-        using var local = stores.OpenLocal(History);
+        using var local = control.Open(History);
         var history = new Dictionary<string, string>(StringComparer.Ordinal);
         using (var query = Command(local, "SELECT history_kind, body FROM history"))
         using (var reader = query.ExecuteReader())
@@ -297,7 +324,7 @@ internal sealed class Phase0Task004NativeLegacyAliases(Phase0Task004NativeStateS
     public void Reopen()
     {
         using var project = stores.OpenDolt(Aliases);
-        using var local = stores.OpenLocal(History);
+        using var local = control.Open(History);
         using var aliases = Command(project, "SELECT COUNT(*) FROM legacy_alias");
         using var history = Command(local, "SELECT COUNT(*) FROM history");
         Assert.Equal(2, Convert.ToInt32(aliases.ExecuteScalar(), CultureInfo.InvariantCulture));

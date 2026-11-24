@@ -32,8 +32,13 @@ internal sealed partial class Phase0Task004AllocatorControl
     private readonly string _prefix = "task004_" + Guid.NewGuid().ToString("N") + "_";
 
     /// <summary>Verifies the supplied disposable server version before permitting any test database creation.</summary>
+    /// <remarks>2026-11-24: TEST-MCP-230 native distinct-creator and legacy-preservation lanes can supply their exact runtime pin.</remarks>
+    /// <param name="stores">The owned project and local-store fixture.</param>
+    /// <param name="provider">The native control provider.</param>
+    /// <param name="postgresConnection">The explicit disposable PostgreSQL server connection.</param>
+    /// <param name="expectedServerVersion">An exact external server version for this lane, using the numeric form for PostgreSQL.</param>
     internal Phase0Task004AllocatorControl(Phase0Task004NativeStateStore stores,
-        Phase0Task004AllocatorProvider provider, string? postgresConnection = null)
+        Phase0Task004AllocatorProvider provider, string? postgresConnection = null, string? expectedServerVersion = null)
     {
         _stores = stores;
         _provider = provider;
@@ -75,16 +80,21 @@ internal sealed partial class Phase0Task004AllocatorControl
         using var admin = OpenServer(null);
         if (_provider == Phase0Task004AllocatorProvider.PostgreSql)
         {
-            var expected = OperatingSystem.IsWindows() ? "170010" : "180001";
+            var expected = expectedServerVersion ?? (OperatingSystem.IsWindows() ? "170010" : "180001");
             Assert.Equal(expected, Scalar(admin, "SHOW server_version_num"));
-        }
-        else if (OperatingSystem.IsWindows())
-        {
-            Assert.Equal("16.0.1000.6", Scalar(admin, "SELECT CONVERT(varchar(32), SERVERPROPERTY('ProductVersion'))"));
         }
         else
         {
-            Assert.StartsWith("17.", Scalar(admin, "SELECT CONVERT(varchar(32), SERVERPROPERTY('ProductVersion'))"));
+            var actual = Scalar(admin, "SELECT CONVERT(varchar(32), SERVERPROPERTY('ProductVersion'))");
+            var expected = expectedServerVersion ?? (OperatingSystem.IsWindows() ? "16.0.1000.6" : null);
+            if (expected is null)
+            {
+                Assert.StartsWith("17.", actual);
+            }
+            else
+            {
+                Assert.Equal(expected, actual);
+            }
         }
     }
 
