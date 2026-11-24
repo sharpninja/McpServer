@@ -1,0 +1,19 @@
+# Task 001 controlled Windows Dolt failed-start evidence
+
+The ordinary-user probe on PAYTON-LEGION2 exercised the unchanged Dolt 2.7.4 process launch, ownership checks, bounded retry, failed-start cleanup and retention routines. The three candidate processes reached an exclusively owned loopback listener before the readiness operation. The audit turn is `120405` in `Codex-20261124T161709Z-fedph0-task001-failed-start`.
+
+## Test scope
+
+The harness ran through the isolated PowerShell.MCP Windows console. Its child used the same installed PowerShell 7.6.9 executable from `$PSHOME`. All registry, runtime, data and log writes were under a fresh C: user temp directory. The F: warm cache supplied only the read-only, checksum-verified archive and executable. The integrated runner SHA-256 was `D9723562C5EBFC47D14409F05AD72E7134BD097797D730A57B7ACD0952481986`.
+
+The [transformation ZIP](readiness-transformation.zip) contains the original `readiness-transformation.diff` at SHA-256 `31C78F85F51B5E4B30639E7B19E4B5EC06EB29A3640C16A09368D055FAB24DF7`. This unified patch changes only the disposable copy's `Invoke-DoltReadiness` function. Its added observer reads the live pinned process, start identity, current owner, command line and exclusive loopback listener. It changes the normal readiness query to the intentionally malformed `SELECT AS ready`. The real Dolt CLI reports a syntax error and exits 1. Independent AST comparison verified identical source before and after that function. The public Nuke start target and an unmodified SQL-readiness negative are outside this probe. The normal sibling uses the unmodified runner for both start and stop.
+
+The original runner, harness and generated copy passed static parsing and PSScriptAnalyzer with zero Warning or Error findings. Harness WhatIf left its output root absent. Both runner variants then passed WhatIf in the disposable directory before any native fixture starts and wrote neither a lock nor a result.
+
+## Live readback
+
+- The first wrapper run failed before invoking the controlled runner because shell discovery returned two `pwsh.exe` paths. Its unmodified sibling was PID 32960 on port 53120. The wrapper's finally block used the unmodified stop and readback found the Stopped record with neither process nor listener. The retry used the exact executable from `$PSHOME` and a fresh registry. [First wrapper readback](attempt1-wrapper-readback.json)
+- Three controlled starts reached the readiness seam with PIDs 13324, 38988 and 40992 on ports 53161, 53168 and 53173, respectively. The launcher returned exit 1 after exactly three attempts and wrote no result. Every attempt retained the Failed, unpublished ownership receipt, data directory and nonempty server log. Post-run readback found none of the three PIDs or listeners. [Summary](failed-start-summary.json) · [Runner output](negative-runner.log.txt)
+- The sibling PID 41860 on port 53154 kept the same start identity and loopback listener. Real Dolt queries returned `sibling_proof,1` before and after the failure. The unmodified stop returned the same selector, and final readback found no remaining sibling PID or listener. [Start](sibling-start.json) · [Stop](sibling-stop.json) · [Retained ownership](sibling-ownership.json)
+
+The successful originals and retained data are in `C:/Users/kingd/AppData/Local/Temp/fedph0-task001-failed-start-20261124T161709-r2`. The first wrapper's separate originals are in the same path without `-r2`. The local evidence harness is `C:/Users/kingd/AppData/Local/Temp/Test-Task001DoltFailedStart-20261124T161709-v3.ps1`, SHA-256 `ADDA975FF3CE5BBA8C745FB63254EFA1D4AB4EC4F4EAB33EDC67F61760B5861A`. The [byte hashes](SHA256SUMS.txt) cover the archived raw artifacts. This run leaves actual PID reuse, other failed-start triggers, and the independent Task 001 completion review open.

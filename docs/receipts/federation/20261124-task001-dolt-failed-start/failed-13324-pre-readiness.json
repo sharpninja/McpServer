@@ -1,0 +1,12 @@
+{
+  "observedUtc": "2026-11-24T16:21:09.9648764+00:00",
+  "runId": "f311957028604745a93234da0f949f90",
+  "processId": 13324,
+  "birth": 639311340681233112,
+  "port": 53161,
+  "listener": "127.0.0.1",
+  "binarySha256": "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A",
+  "sameProcessPathOwnerBirthArguments": true,
+  "exclusiveListenerOwned": true,
+  "syntheticInput": "SELECT AS ready"
+}

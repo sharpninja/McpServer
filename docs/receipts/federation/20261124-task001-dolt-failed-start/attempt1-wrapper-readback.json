@@ -1,0 +1,15 @@
+{
+  "host": "PAYTON-LEGION2",
+  "fixtureRoot": "C:/Users/kingd/AppData/Local/Temp/fedph0-task001-failed-start-20261124T161709",
+  "bothRunnerWhatIfPassed": true,
+  "wrapperError": "Multiple Get-Command pwsh application results were combined into one invalid executable path.",
+  "controlledRunnerInvoked": false,
+  "sibling": {
+    "processId": 32960,
+    "port": 53120,
+    "state": "Stopped",
+    "processPresent": false,
+    "listenerCount": 0
+  },
+  "recovery": "Pin the executing PowerShell installation's pwsh.exe and use a fresh C temp registry."
+}
