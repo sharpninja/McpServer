@@ -49,34 +49,90 @@ partial class Build
     private void RunDoltTestInstance(string operation)
     {
         var script = RootDirectory / "tools" / "powershell" / "federation" / "Invoke-DoltTestInstance.ps1";
-        var starting = operation == "Start";
-        var invocation = starting ? Guid.NewGuid().ToString("N") : null;
+        var invocation = operation == "Start" ? Guid.NewGuid().ToString("N") : null;
         var resultPath = Path.GetTempFileName();
-        try
-        {
-            InvokeDoltTestRunner(script, operation, resultPath, invocation, 180_000);
-            var result = ReadDoltTestResult(resultPath);
-            if (starting)
-                InvokeDoltTestRunner(script, "Confirm", resultPath, invocation, 30_000);
 
-            Console.WriteLine(JsonSerializer.Serialize(result));
-            Console.Out.Flush();
-        }
-        catch (Exception failure) when (starting)
+        RunDoltResultHandoff(operation, resultPath, invocation,
+            (runnerOperation, runnerPath, runnerInvocation, timeout) =>
+                InvokeDoltTestRunner(script, runnerOperation, runnerPath, runnerInvocation, timeout),
+            ReadDoltTestResult, File.Delete, static result =>
+            {
+                Console.WriteLine(JsonSerializer.Serialize(result));
+                Console.Out.Flush();
+            });
+    }
+
+    /// <summary>Orders private Dolt result cleanup and public selector publication.</summary>
+    /// <param name="operation">The public Start or Stop operation.</param>
+    /// <param name="resultPath">The private temporary result file for this call.</param>
+    /// <param name="invocation">The exact startup invocation, or null for Stop.</param>
+    /// <param name="run">Invokes an operation against the existing Dolt runner.</param>
+    /// <param name="readResult">Reads and validates the private selectors.</param>
+    /// <param name="deleteResult">Deletes the private result file.</param>
+    /// <param name="publish">Writes the validated selectors to the caller.</param>
+    /// <exception cref="AggregateException">Start failed and one or more cleanup operations also failed.</exception>
+    /// <remarks>
+    /// 2026-11-24, FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234,
+    /// ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.
+    /// Delete the private Start result before publishing. Preserve the primary failure and any
+    /// ordered compensation failures. Stop keeps its direct result handoff and final file cleanup.
+    /// </remarks>
+    internal static void RunDoltResultHandoff(string operation, string resultPath, string? invocation,
+        Action<string, string?, string?, int> run, Func<string, JsonElement> readResult, Action<string> deleteResult,
+        Action<JsonElement> publish)
+    {
+        if (operation == "Stop")
         {
             try
             {
-                InvokeDoltTestRunner(script, "Abandon", null, invocation, 30_000);
+                run(operation, resultPath, invocation, 180_000);
+                publish(readResult(resultPath));
             }
-            catch (Exception cleanupFailure)
+            finally
             {
-                throw new AggregateException($"Dolt startup and cleanup failed for invocation {invocation}. Check its retained run receipts.", failure, cleanupFailure);
+                deleteResult(resultPath);
             }
-            throw;
+            return;
         }
-        finally
+
+        var deletionAttempted = false;
+        try
         {
-            File.Delete(resultPath);
+            run(operation, resultPath, invocation, 180_000);
+            var result = readResult(resultPath);
+            run("Confirm", resultPath, invocation, 30_000);
+
+            deletionAttempted = true;
+            deleteResult(resultPath);
+            publish(result);
+        }
+        catch (Exception failure)
+        {
+            var errors = new List<Exception> { failure };
+            try
+            {
+                run("Abandon", null, invocation, 30_000);
+            }
+            catch (Exception abandonFailure)
+            {
+                errors.Add(abandonFailure);
+            }
+
+            if (!deletionAttempted)
+            {
+                try
+                {
+                    deleteResult(resultPath);
+                }
+                catch (Exception deletionFailure)
+                {
+                    errors.Add(deletionFailure);
+                }
+            }
+
+            if (errors.Count > 1)
+                throw new AggregateException($"Dolt startup and cleanup failed for invocation {invocation}. Check its retained run receipts.", errors);
+            throw;
         }
     }
 
