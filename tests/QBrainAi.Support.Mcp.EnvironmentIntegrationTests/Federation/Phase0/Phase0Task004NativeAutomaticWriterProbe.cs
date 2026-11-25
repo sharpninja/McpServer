@@ -4,10 +4,14 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using QBrainAi.Support.Mcp.Models;
 using QBrainAi.Support.Mcp.Services;
+using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
@@ -16,6 +20,9 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 /// <remarks>2026-11-24: FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch and ac-SecondAgentLoggingNeedsNoLease,
 /// TR-MCP-FEDERATION-011, TEST-MCP-232. The handlers use fixture-owned inputs and physical stores. Every assertion is
 /// fed by separate durable readers and a receipt journal, without binding future production project routes.</remarks>
+/// <remarks>2026-11-24: FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch, TR-MCP-FEDERATION-011,
+/// TEST-MCP-232. The automatic session handler calls the session log service and independently reads its SQLite
+/// rows on a fresh connection for each observation.</remarks>
 internal sealed class Phase0Task004NativeAutomaticWriterProbe(Phase0Task004NativeStateStore stores) :
     IPhase0AutomaticWriterProbe, IDisposable
 {
@@ -23,6 +30,12 @@ internal sealed class Phase0Task004NativeAutomaticWriterProbe(Phase0Task004Nativ
     private const string Peer = "automaticpeer";
     private const string Unrelated = "automaticother";
     private const string Control = "autocontrol";
+    private const string CaptureStore = "autosession";
+    private const string CaptureKey = "Session/auto/Dialog";
+    private const string CaptureAgent = "Codex";
+    private const string CaptureSession = "Codex-20261117T080002Z-automatic-capture";
+    private const string CaptureRequest = "req-20261117T080002Z-automatic-capture";
+    private const string CaptureTimestamp = "2026-11-17T08:00:02Z";
     private const string Authored = "authored";
     private const string Ops = "operational";
     private const string Input = "input";
@@ -30,6 +43,7 @@ internal sealed class Phase0Task004NativeAutomaticWriterProbe(Phase0Task004Nativ
     private readonly string _graphInput = Path.Combine(stores.ControlRoot, "ingestion.json");
     private readonly string _betaWorkspace = Path.Combine(stores.ControlRoot, "Beta");
     private readonly string _unavailableProvider = Path.Combine(stores.ControlRoot, "offline-index-provider");
+    private readonly WorkspaceContext _captureWorkspace = new() { WorkspacePath = stores.ControlRoot };
     private string? _initialHead;
     private string? _initialWorking;
     private string? _initialProtected;
@@ -118,6 +132,7 @@ internal sealed class Phase0Task004NativeAutomaticWriterProbe(Phase0Task004Nativ
             _initialProtected = ReadProtected(control);
         }
 
+        PrepareCaptureStore();
         File.WriteAllText(_graphInput, JsonSerializer.Serialize(new RawIngestion("raw source", "raw chunk")));
         StartHost();
     }
@@ -140,7 +155,7 @@ internal sealed class Phase0Task004NativeAutomaticWriterProbe(Phase0Task004Nativ
         var control = new Cells(connection);
         var projectHead = Scalar(project, "SELECT DOLT_HASHOF('main')");
         var peerHead = Scalar(peer, "SELECT DOLT_HASHOF('main')");
-        var controlRoot = Digest(JsonSerializer.Serialize(control.Read(Ops)));
+        var controlRoot = Digest(JsonSerializer.Serialize(ReadOperational(control)));
         Assert.NotNull(projectHead);
         Assert.NotNull(peerHead);
         StartHost();
@@ -161,7 +176,7 @@ internal sealed class Phase0Task004NativeAutomaticWriterProbe(Phase0Task004Nativ
         var working = Scalar(projectConnection, "SELECT DOLT_HASHOF_DB('WORKING')")!;
         var staged = Scalar(projectConnection, "SELECT DOLT_HASHOF_DB('STAGED')")!;
         var actualProtected = ReadProtected(control);
-        var operational = control.Read(Ops);
+        var operational = ReadOperational(control);
         Alias(operational, "Node/H/LastSeen", control.Require(Input, "Heartbeat"), "fixture-time-2");
         Alias(operational, "Audit/E1/PayloadHash", Digest(control.Require(Input, "Audit")), "new-audit-hash");
         Alias(operational, "MemoryIndex/main/M1/Head", _initialHead, "C0");
@@ -241,7 +256,10 @@ internal sealed class Phase0Task004NativeAutomaticWriterProbe(Phase0Task004Nativ
         _host.StartAsync(deadline.Token).GetAwaiter().GetResult();
     }
 
-    /// <summary>Executes a named handler and commits its control effects and receipt in the same local transaction.</summary>
+    /// <summary>Executes a named handler, then commits the control effects and readback receipt.</summary>
+    /// <remarks>2026-11-24: FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch, TR-MCP-FEDERATION-011,
+    /// TEST-MCP-232. Session capture persists in its own SQLite store before the control receipt is written.</remarks>
+    /// <param name="kind">The existing shared fixture operation.</param>
     private void Dispatch(string kind)
     {
         using var local = stores.OpenLocal(Control);
@@ -256,7 +274,7 @@ internal sealed class Phase0Task004NativeAutomaticWriterProbe(Phase0Task004Nativ
                 control.Set(Ops, "Audit/E1/PayloadHash", Digest(control.Require(Input, "Audit")));
                 break;
             case "automatic-session":
-                control.Set(Ops, "Session/auto/Dialog", control.Require(Input, "Capture"));
+                CaptureSessionDialog(control.Require(Input, "Capture"));
                 break;
             case "requirements-read-empty":
                 Assert.Empty(control.Read("emptyrequirements"));
@@ -301,14 +319,104 @@ internal sealed class Phase0Task004NativeAutomaticWriterProbe(Phase0Task004Nativ
                 throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown Task004 automatic writer.");
         }
 
-        control.Receipt("dispatch", kind, JsonSerializer.Serialize(control.Read(Ops)));
+        control.Receipt("dispatch", kind, JsonSerializer.Serialize(ReadOperational(control)));
         transaction.Commit();
     }
 
-    /// <summary>Backfills absent fields from explicit legacy context attached to an existing captured session.</summary>
-    private static void Backfill(Cells control)
+    /// <summary>Creates the separate operational SQLite schema and opens the empty parent session.</summary>
+    /// <remarks>2026-11-24: FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch and TEST-MCP-232
+    /// use an independent fixture workspace and a parent with no existing turns.</remarks>
+    private void PrepareCaptureStore()
     {
-        control.Require(Ops, "Session/auto/Dialog");
+        using var connection = stores.OpenLocal(CaptureStore, create: true);
+        using var db = OpenCaptureContext(connection);
+        db.Database.EnsureCreated();
+        var service = new SessionLogService(db, NullLogger<SessionLogService>.Instance, workspaceContext: _captureWorkspace);
+        Assert.True(service.OpenSessionAsync(CaptureAgent, CaptureSession).GetAwaiter().GetResult());
+    }
+
+    /// <summary>Persists the fixture's capture payload through the existing session log service.</summary>
+    /// <remarks>2026-11-24: FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch and TEST-MCP-232
+    /// exercise the existing session writer without leasing or opening the authored database.</remarks>
+    /// <param name="content">The capture payload from the fixture input store.</param>
+    private void CaptureSessionDialog(string content)
+    {
+        using var connection = stores.OpenLocal(CaptureStore);
+        using var db = OpenCaptureContext(connection);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var service = new SessionLogService(db, NullLogger<SessionLogService>.Instance, workspaceContext: _captureWorkspace);
+        var turn = new UnifiedRequestEntryDto
+        {
+            RequestId = CaptureRequest,
+            Timestamp = CaptureTimestamp,
+            QueryText = "Capture the automatic session dialog",
+            Status = "in_progress",
+            PlanFile = SessionLogTurnContextValidator.NoneSentinel,
+            TodoId = SessionLogTurnContextValidator.NoneSentinel,
+            ProcessingDialog = [new ProcessingDialogItemDto
+            {
+                Timestamp = CaptureTimestamp,
+                Role = "model",
+                Category = "observation",
+                Content = content
+            }]
+        };
+        service.UpsertTurnAsync(CaptureAgent, CaptureSession, turn, deadline.Token).GetAwaiter().GetResult();
+    }
+
+    /// <summary>Creates a SQLite writer context for the owned fixture workspace.</summary>
+    /// <param name="connection">The caller-owned nonpooled connection.</param>
+    /// <returns>The caller-owned storage context.</returns>
+    private McpDbContext OpenCaptureContext(DbConnection connection) =>
+        new(new DbContextOptionsBuilder<McpDbContext>().UseSqlite(connection).Options, _captureWorkspace);
+
+    /// <summary>Combines fixture control rows with relational readback of the real capture.</summary>
+    /// <param name="control">The independently read fixture control cells.</param>
+    /// <returns>The exact operational projection for the shared isolation assertion.</returns>
+    private Dictionary<string, string?> ReadOperational(Cells control)
+    {
+        var operational = control.Read(Ops);
+        Assert.DoesNotContain(CaptureKey, operational.Keys);
+        if (ReadCaptureDialog() is { } captured)
+        {
+            operational.Add(CaptureKey, captured);
+        }
+
+        return operational;
+    }
+
+    /// <summary>Reopens SQLite and returns the single stored dialog with its exact session and turn identity.</summary>
+    /// <returns>The independently stored capture, or null before it is persisted.</returns>
+    private string? ReadCaptureDialog()
+    {
+        using var connection = stores.OpenLocal(CaptureStore);
+        using var command = Phase0Task004NativeStateStore.Command(connection, """
+            SELECT session.SourceType, session.SessionId, turn.RequestId, dialog.Content
+            FROM SessionLogProcessingDialogs dialog
+            JOIN SessionLogTurns turn ON turn.Id = dialog.SessionLogTurnId
+            JOIN SessionLogs session ON session.Id = turn.SessionLogId
+            """);
+        using var reader = command.ExecuteReader();
+        if (!reader.Read())
+        {
+            return null;
+        }
+
+        Assert.Equal(CaptureAgent, reader.GetString(0));
+        Assert.Equal(CaptureSession, reader.GetString(1));
+        Assert.Equal(CaptureRequest, reader.GetString(2));
+        var content = reader.GetString(3);
+        Assert.False(reader.Read(), "Expected exactly one stored automatic capture dialog.");
+        return content;
+    }
+
+    /// <summary>Backfills absent fields from explicit legacy context attached to an existing captured session.</summary>
+    /// <remarks>2026-11-24: FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch, TR-MCP-FEDERATION-011,
+    /// TEST-MCP-232. Its prerequisite is the persisted SQLite dialog.</remarks>
+    /// <param name="control">The fixture control cells holding legacy reference inputs.</param>
+    private void Backfill(Cells control)
+    {
+        Assert.NotNull(ReadCaptureDialog());
         if (control.Get(Ops, "Session/auto/PlanFile") is null)
         {
             var plan = SessionLogTurnContextValidator.NormalizePlanFile(control.Require(Input, "LegacyPlan"));
