@@ -219,4 +219,110 @@ internal static class DoltTestInstanceContract
         Assert.Equal(1, actual.SiblingSqlResult);
         Assert.True(actual.ForeignProcessAlive);
     }
+
+    /// <summary>Correlates a readiness request and observed reply with one verified run supervisor.</summary>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.</remarks>
+    internal sealed record ReadinessAuthority(string RunId, int WorkerId, long WorkerBirth);
+
+    /// <summary>Describes the test-owned observations of the ordinary query's typed worker response.</summary>
+    internal enum ReadinessReplyKind { Ready, QueryTimeout, OutputDeadline, Failed }
+
+    /// <summary>Records the reply identity, query disposition and whether the reply arrived within the controller's wait.</summary>
+    internal sealed record ReadinessReply(ReadinessAuthority Authority, ReadinessReplyKind Kind, bool WithinDeadline);
+
+    /// <summary>Records the ordered ownership checks, probe lifetime and public publication after dispatch.</summary>
+    internal sealed record ReadinessProbeObservation(ReadinessAuthority Launcher, bool ListenerVerifiedBeforeRequest,
+        bool ContainedAtLaunch, TimeSpan ReplyWaitLimit, bool LeaderExited, bool OutputDrained, ReadinessReply? Reply,
+        bool ReplyDeadlineExpired, bool ListenerAndProcessReverified, bool PublicationFollowedRecheck,
+        bool ReadyPublished, int PublicResultCount);
+
+    /// <summary>Measures the owned helpers before and after teardown, plus the recovery disposition.</summary>
+    internal sealed record ReadinessCleanupObservation(int[] OwnedHelpersBefore, int[] OwnedHelpersAfter,
+        bool AuthorityDrained, bool AnotherAttemptBegan, bool RecoverableUnpublished, string? PublicDiagnostic,
+        FailedStartObservation Startup);
+
+    /// <summary>Requires a ready result from the exact run authority before the normal public result is published.</summary>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.</remarks>
+    internal static void AssertReadyProbe(ReadinessProbeObservation observed, ReadinessAuthority expected)
+    {
+        AssertProbeDispatch(observed, expected);
+        Assert.True(HasUsableReadyReply(observed, expected));
+        Assert.True(observed.ListenerAndProcessReverified);
+        Assert.True(observed.PublicationFollowedRecheck);
+        Assert.True(observed.ReadyPublished);
+        Assert.Equal(1, observed.PublicResultCount);
+    }
+
+    /// <summary>Requires failed readiness to drain the owned authority and leave the sibling and failure evidence intact.</summary>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    internal static void AssertFailedProbeCleanup(ReadinessProbeObservation observed, ReadinessCleanupObservation cleanup,
+        ReadinessAuthority expected, string reason, int[] expectedHelpersBefore)
+    {
+        AssertRejectedProbe(observed, expected);
+        Assert.Equal(expectedHelpersBefore, cleanup.OwnedHelpersBefore);
+        Assert.True(cleanup.AuthorityDrained);
+        Assert.Empty(cleanup.OwnedHelpersAfter);
+        AssertFailedStart(cleanup.Startup, reason);
+    }
+
+    /// <summary>Measures the inherited-output deadline separately from the direct probe leader's exit.</summary>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    internal static void AssertOwnedProbeOutputDeadline(ReadinessProbeObservation observed)
+    {
+        Assert.True(observed.LeaderExited);
+        Assert.False(observed.OutputDrained);
+        Assert.Equal(ReadinessReplyKind.OutputDeadline, observed.Reply?.Kind);
+    }
+
+    /// <summary>Requires cleanup failure to preserve an unpublished, recoverable run when a known owned helper survives.</summary>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    internal static void AssertIncompleteProbeCleanup(ReadinessProbeObservation observed, ReadinessCleanupObservation cleanup,
+        ReadinessAuthority expected, int[] expectedSurvivors, string retainedRunRoot)
+    {
+        AssertRejectedProbe(observed, expected);
+        AssertOwnedProbeOutputDeadline(observed);
+        Assert.NotEmpty(expectedSurvivors);
+        Assert.All(expectedSurvivors, helper => Assert.Contains(helper, cleanup.OwnedHelpersBefore));
+        Assert.Equal(expectedSurvivors, cleanup.OwnedHelpersAfter);
+        Assert.All(expectedSurvivors, helper => Assert.Contains(helper, cleanup.Startup.ActiveOwnedProcesses));
+        Assert.False(cleanup.AuthorityDrained);
+        Assert.False(cleanup.AnotherAttemptBegan);
+        Assert.True(cleanup.RecoverableUnpublished);
+        Assert.False(cleanup.Startup.TerminalFailed);
+        Assert.False(cleanup.Startup.ReadyRecordPublished);
+        Assert.Equal(0, cleanup.Startup.ResultCount);
+        Assert.NotEqual(0, cleanup.Startup.ExitCode);
+        Assert.InRange(cleanup.Startup.Elapsed, TimeSpan.Zero, TimeSpan.FromMinutes(4));
+        Assert.True(cleanup.Startup.RetainedData);
+        Assert.True(cleanup.Startup.RetainedLogs);
+        Assert.Equal(1, cleanup.Startup.SiblingSqlResult);
+        Assert.True(cleanup.Startup.ForeignProcessAlive);
+        Assert.True(Path.IsPathFullyQualified(retainedRunRoot));
+        Assert.Equal($"Exact Dolt startup cleanup did not finish. See {retainedRunRoot}.", cleanup.PublicDiagnostic);
+    }
+
+    /// <summary>Requires a running, known authority to own the probe at launch after listener attribution.</summary>
+    private static void AssertProbeDispatch(ReadinessProbeObservation observed, ReadinessAuthority expected)
+    {
+        Assert.Equal(expected, observed.Launcher);
+        Assert.True(observed.ListenerVerifiedBeforeRequest);
+        Assert.True(observed.ContainedAtLaunch);
+        Assert.InRange(observed.ReplyWaitLimit, TimeSpan.FromMilliseconds(1), TimeSpan.FromSeconds(10));
+    }
+
+    /// <summary>Checks that no rejected query can publish a ready run or success result.</summary>
+    private static void AssertRejectedProbe(ReadinessProbeObservation observed, ReadinessAuthority expected)
+    {
+        AssertProbeDispatch(observed, expected);
+        Assert.False(HasUsableReadyReply(observed, expected));
+        if (observed.Reply is null || !observed.Reply.WithinDeadline)
+            Assert.True(observed.ReplyDeadlineExpired);
+        Assert.False(observed.ReadyPublished);
+        Assert.Equal(0, observed.PublicResultCount);
+    }
+
+    /// <summary>Rejects stale identity, expired replies, and reported success with output still open.</summary>
+    private static bool HasUsableReadyReply(ReadinessProbeObservation observed, ReadinessAuthority expected) =>
+        observed.Reply is { Kind: ReadinessReplyKind.Ready, WithinDeadline: true } reply &&
+        reply.Authority == expected && !observed.ReplyDeadlineExpired && observed.LeaderExited && observed.OutputDrained;
 }

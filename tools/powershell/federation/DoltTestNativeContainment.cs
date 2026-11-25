@@ -1,6 +1,8 @@
 using System;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 /// <summary>Run-owned OS process containment for the Dolt test fixture.</summary>
@@ -16,6 +18,208 @@ public static class DoltTestNativeContainment
     private const int JobExtendedLimitInformation = 9;
     private const int AlreadyExists = 183;
     private const int FileNotFound = 2;
+
+    private const uint HandleFlagInherit = 0x00000001;
+    private const uint StartfUseStdHandles = 0x00000100;
+    private const uint ExtendedStartupInfoPresent = 0x00080000;
+    private const uint CreateSuspended = 0x00000004;
+    private const uint CreateNoWindow = 0x08000000;
+    private const int ProcThreadAttributeHandleList = 0x00020002;
+    private const int ProcThreadAttributeJobList = 0x0002000D;
+    private const uint WaitSignaled = 0;
+    private const uint WaitTimedOut = 258;
+
+    /// <summary>Starts the pinned, fixed loopback SQL probe inside the existing supervisor job.</summary>
+    /// <param name="job">The already verified run-owned job held by its supervisor.</param>
+    /// <param name="binary">The checksum-verified, absolute Dolt executable path.</param>
+    /// <param name="root">The private working directory for this run.</param>
+    /// <param name="port">The locally allocated and listener-verified port.</param>
+    /// <returns>The exact process handle and two separately redirected output readers.</returns>
+    /// <exception cref="Win32Exception">Windows could not start the probe with atomic containment.</exception>
+    /// <remarks>
+    /// 2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    /// Use Microsoft UpdateProcThreadAttribute JOB_LIST for assignment during process creation
+    /// and HANDLE_LIST to permit only the three explicit standard handles. Confirm the returned
+    /// process belongs to that job before resuming its initial thread exactly once.
+    /// https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute
+    /// </remarks>
+    public static WindowsReadinessProbe StartWindowsReadinessProbe(SafeFileHandle job, string binary, string root, ushort port)
+    {
+        if (!Path.IsPathFullyQualified(binary) || binary.Contains('"') || port == 0)
+            throw new ArgumentException("Dolt readiness requires an absolute executable path and an allocated port.");
+
+        var inheritable = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>(), InheritHandle = true };
+        using var stdin = CreateFile("NUL", 0x80000000, 0x00000003, ref inheritable, 3, 0, IntPtr.Zero);
+        if (stdin.IsInvalid)
+            throw new Win32Exception();
+
+        StreamReader? stdoutReader = null;
+        StreamReader? stderrReader = null;
+        SafeProcessHandle? process = null;
+        try
+        {
+            using var stdout = OpenProbePipe(ref inheritable, out stdoutReader);
+            using var stderr = OpenProbePipe(ref inheritable, out stderrReader);
+            var size = IntPtr.Zero;
+            InitializeProcThreadAttributeList(IntPtr.Zero, 2, 0, ref size);
+            if (size == IntPtr.Zero)
+                throw new Win32Exception();
+
+            var attributes = Marshal.AllocHGlobal(size);
+            var values = IntPtr.Zero;
+            var initialized = false;
+            var heldJob = false;
+            try
+            {
+                initialized = InitializeProcThreadAttributeList(attributes, 2, 0, ref size);
+                if (!initialized)
+                    throw new Win32Exception();
+
+                values = Marshal.AllocHGlobal(4 * IntPtr.Size);
+                Marshal.WriteIntPtr(values, 0, stdin.DangerousGetHandle());
+                Marshal.WriteIntPtr(values, IntPtr.Size, stdout.DangerousGetHandle());
+                Marshal.WriteIntPtr(values, 2 * IntPtr.Size, stderr.DangerousGetHandle());
+                job.DangerousAddRef(ref heldJob);
+                var jobValue = IntPtr.Add(values, 3 * IntPtr.Size);
+                Marshal.WriteIntPtr(jobValue, job.DangerousGetHandle());
+                SetStartupAttribute(attributes, ProcThreadAttributeHandleList, values, 3 * IntPtr.Size);
+                SetStartupAttribute(attributes, ProcThreadAttributeJobList, jobValue, IntPtr.Size);
+
+                var startup = new StartupInfoEx
+                {
+                    Info = new StartupInfo
+                    {
+                        Size = Marshal.SizeOf<StartupInfoEx>(),
+                        Flags = StartfUseStdHandles,
+                        StandardInput = stdin.DangerousGetHandle(),
+                        StandardOutput = stdout.DangerousGetHandle(),
+                        StandardError = stderr.DangerousGetHandle()
+                    },
+                    AttributeList = attributes
+                };
+                var command = new StringBuilder(FormattableString.Invariant(
+                    $"\"{binary}\" --host 127.0.0.1 --port {port} --no-tls sql -q \"SELECT 1 AS ready\" -r csv"));
+                if (!CreateProcess(binary, command, IntPtr.Zero, IntPtr.Zero, true,
+                        ExtendedStartupInfoPresent | CreateNoWindow | CreateSuspended, IntPtr.Zero, root, ref startup, out var info))
+                    throw new Win32Exception();
+
+                using var thread = new SafeFileHandle(info.Thread, ownsHandle: true);
+                process = new SafeProcessHandle(info.Process, ownsHandle: true);
+                if (!Contains(job, process))
+                    throw new InvalidOperationException("Windows did not confirm the suspended SQL readiness probe in its run job.");
+                if (ResumeThread(thread) != 1)
+                    throw new InvalidOperationException("Windows did not resume the SQL readiness probe from exactly one suspension.");
+                return new WindowsReadinessProbe(process, info.ProcessId, stdoutReader, stderrReader);
+            }
+            finally
+            {
+                if (initialized)
+                    DeleteProcThreadAttributeList(attributes);
+                Marshal.FreeHGlobal(values);
+                Marshal.FreeHGlobal(attributes);
+                if (heldJob)
+                    job.DangerousRelease();
+            }
+        }
+        catch (Exception launchError)
+        {
+            try
+            {
+                if (process is not null && WaitForSingleObject(process, 0) != WaitSignaled)
+                {
+                    TerminateProcess(process, 1);
+                    if (WaitForSingleObject(process, 1000) != WaitSignaled)
+                        throw new InvalidOperationException("The exact unpublished SQL probe did not exit after Windows launch failed.", launchError);
+                }
+            }
+            finally
+            {
+                process?.Dispose();
+                stdoutReader?.Dispose();
+                stderrReader?.Dispose();
+            }
+            throw;
+        }
+    }
+
+    // The writer is returned for inheritance; parent read handles and other handles stay private.
+    private static SafeFileHandle OpenProbePipe(ref SecurityAttributes security, out StreamReader reader)
+    {
+        if (!CreatePipe(out var read, out var write, ref security, 0))
+            throw new Win32Exception();
+        try
+        {
+            if (!SetHandleInformation(read, HandleFlagInherit, 0))
+                throw new Win32Exception();
+            reader = new StreamReader(new FileStream(read, FileAccess.Read), Encoding.UTF8);
+            return write;
+        }
+        catch
+        {
+            read.Dispose();
+            write.Dispose();
+            throw;
+        }
+    }
+
+    private static void SetStartupAttribute(IntPtr list, int attribute, IntPtr value, int bytes)
+    {
+        if (!UpdateProcThreadAttribute(list, 0, new IntPtr(attribute), value, new IntPtr(bytes), IntPtr.Zero, IntPtr.Zero))
+            throw new Win32Exception();
+    }
+
+    /// <summary>Owns the exact Windows readiness process handle and the two redirected output streams.</summary>
+    public sealed class WindowsReadinessProbe : IDisposable
+    {
+        private readonly SafeProcessHandle process;
+
+        internal WindowsReadinessProbe(SafeProcessHandle process, uint processId, StreamReader standardOutput, StreamReader standardError)
+        {
+            this.process = process;
+            ProcessId = processId;
+            StandardOutput = standardOutput;
+            StandardError = standardError;
+        }
+
+        /// <summary>The exact process that passed job verification before it executed.</summary>
+        public uint ProcessId { get; }
+
+        /// <summary>Reads the probe's standard output.</summary>
+        public StreamReader StandardOutput { get; }
+
+        /// <summary>Reads the probe's standard error.</summary>
+        public StreamReader StandardError { get; }
+
+        /// <summary>Reads the probe's exit code after its exact process handle signals.</summary>
+        public int ExitCode
+        {
+            get
+            {
+                if (!GetExitCodeProcess(process, out var code))
+                    throw new Win32Exception();
+                return unchecked((int)code);
+            }
+        }
+
+        /// <summary>Waits up to the given milliseconds for the exact process to exit.</summary>
+        /// <param name="milliseconds">The finite query budget.</param>
+        /// <returns>Whether the exact process exited in time.</returns>
+        public bool WaitForExit(uint milliseconds)
+        {
+            var result = WaitForSingleObject(process, milliseconds);
+            if (result != WaitSignaled && result != WaitTimedOut)
+                throw new Win32Exception();
+            return result == WaitSignaled;
+        }
+
+        /// <summary>Closes the parent readers and process handle. The supervisor retains job cleanup authority.</summary>
+        public void Dispose()
+        {
+            StandardOutput.Dispose();
+            StandardError.Dispose();
+            process.Dispose();
+        }
+    }
 
     /// <summary>Creates one run-named job and enrolls its supervisor before the supervisor starts its child.</summary>
     public static SafeFileHandle EnrollSupervisor(string name)
@@ -115,6 +319,92 @@ public static class DoltTestNativeContainment
     /// <summary>Signals the exact Linux process referenced by this descriptor.</summary>
     [DllImport("libc", EntryPoint = "pidfd_send_signal", SetLastError = true)]
     public static extern int SignalPid(SafeFileHandle process, int signal, IntPtr info, uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SecurityAttributes
+    {
+        public int Length;
+        public IntPtr Descriptor;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool InheritHandle;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StartupInfo
+    {
+        public int Size;
+        public IntPtr Reserved;
+        public IntPtr Desktop;
+        public IntPtr Title;
+        public uint X;
+        public uint Y;
+        public uint XSize;
+        public uint YSize;
+        public uint XCountChars;
+        public uint YCountChars;
+        public uint FillAttribute;
+        public uint Flags;
+        public ushort ShowWindow;
+        public ushort ReservedLength;
+        public IntPtr ReservedBytes;
+        public IntPtr StandardInput;
+        public IntPtr StandardOutput;
+        public IntPtr StandardError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StartupInfoEx
+    {
+        public StartupInfo Info;
+        public IntPtr AttributeList;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInformation
+    {
+        public IntPtr Process;
+        public IntPtr Thread;
+        public uint ProcessId;
+        public uint ThreadId;
+    }
+
+    [DllImport("kernel32", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(string name, uint access, uint share, ref SecurityAttributes security,
+        uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool CreatePipe(out SafeFileHandle reader, out SafeFileHandle writer,
+        ref SecurityAttributes security, uint size);
+
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool SetHandleInformation(SafeFileHandle handle, uint mask, uint flags);
+
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool InitializeProcThreadAttributeList(IntPtr attributes, int count, uint flags, ref IntPtr size);
+
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool UpdateProcThreadAttribute(IntPtr attributes, uint flags, IntPtr attribute, IntPtr value,
+        IntPtr size, IntPtr previousValue, IntPtr returnedSize);
+
+    [DllImport("kernel32")]
+    private static extern void DeleteProcThreadAttributeList(IntPtr attributes);
+
+    [DllImport("kernel32", EntryPoint = "CreateProcessW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateProcess(string applicationName, StringBuilder commandLine,
+        IntPtr processSecurity, IntPtr threadSecurity, bool inheritHandles, uint flags, IntPtr environment,
+        string workingDirectory, ref StartupInfoEx startupInfo, out ProcessInformation processInformation);
+
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern uint WaitForSingleObject(SafeProcessHandle process, uint milliseconds);
+
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool GetExitCodeProcess(SafeProcessHandle process, out uint exitCode);
+
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern uint ResumeThread(SafeFileHandle thread);
+
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct ExtendedLimitInformation

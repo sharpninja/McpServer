@@ -19,6 +19,8 @@ ac-StartIsolatedDoltTestInstance, ac-StopOwnedDoltTestInstance, ac-DoltTestInsta
 Starts the checksum-pinned x64 Dolt 2.7.4 executable on a random loopback port.
 2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.
 Records the allocator's request and OS-bound endpoint in a private, optional ownership field.
+2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+Requests fixed readiness from the verified run supervisor and bounds the typed private reply wait.
 Serializes registry updates, retains terminal receipts, and verifies exact ownership before stop.
 Server data and logs stay in the run directory. The script never invokes SCM or elevation.
 #>
@@ -166,33 +168,39 @@ function Test-DoltProcess {
 }
 
 function Invoke-DoltReadiness {
-    param([string]$Binary, [string]$Root, [int]$LocalPort)
+    param([System.Collections.IDictionary]$Record,[System.Collections.IDictionary]$Authority,[Diagnostics.Process]$Worker)
 
-    $start = [Diagnostics.ProcessStartInfo]::new($Binary)
-    $start.WorkingDirectory = $Root
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    $start.Environment['DOLT_DISABLE_EVENT_FLUSH'] = '1'
-    foreach ($argument in @('--host','127.0.0.1','--port',"$LocalPort",'--no-tls','sql','-q','SELECT 1 AS ready','-r','csv')) {
-        [void]$start.ArgumentList.Add($argument)
+    $requestPath = Join-Path $Record.root 'readiness.request'
+    $replyPath = Join-Path $Record.root 'readiness-reply.json'
+    $limit = [TimeSpan]::FromSeconds(10)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    [IO.File]::WriteAllText($requestPath,'probe')
+    while ($clock.Elapsed -lt $limit) {
+        if ($Worker.HasExited) { throw 'Dolt supervisor exited during SQL readiness.' }
+        if ([IO.File]::Exists($replyPath)) {
+            $reply = Read-DoltRunState -Path $replyPath
+            if ($clock.Elapsed -ge $limit) { break }
+            if ($reply.status -isnot [string] -or $reply.runId -isnot [string] -or $reply.workerId -isnot [long] -or
+                    $reply.workerBirth -isnot [long] -or $reply.runId -cne $Record.runId -or
+                    $reply.workerId -ne $Authority.id -or $reply.workerBirth -ne $Authority.birth) {
+                throw 'Dolt SQL readiness reply did not come from the selected run supervisor.'
+            }
+            switch -CaseSensitive ($reply.status) {
+                'ready' {
+                    if ($IsWindows -and ($reply.windowsJobProbeId -isnot [long] -or $reply.windowsJobProbeId -le 0)) {
+                        throw 'Dolt SQL readiness did not confirm Windows job membership before execution.'
+                    }
+                    return
+                }
+                'query-timeout' { throw [TimeoutException]::new('Dolt SQL readiness exceeded five seconds.') }
+                'output-deadline' { throw [TimeoutException]::new('Dolt SQL output-deadline: probe output did not close within two seconds.') }
+                'failed' { throw "Dolt SQL readiness failed: $($reply.detail)" }
+                default { throw 'Dolt SQL readiness returned an unknown supervisor status.' }
+            }
+        }
+        Start-Sleep -Milliseconds 50
     }
-    $client = [Diagnostics.Process]::Start($start)
-    try {
-        $stdout = $client.StandardOutput.ReadToEndAsync()
-        $stderr = $client.StandardError.ReadToEndAsync()
-        if (-not $client.WaitForExit(5000)) {
-            $client.Kill($true)
-            if (-not $client.WaitForExit(5000)) { throw 'Dolt SQL probe cleanup did not finish.' }
-            throw [TimeoutException]::new('Dolt SQL readiness exceeded five seconds.')
-        }
-        if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout,$stderr),2000)) {
-            throw [TimeoutException]::new('Dolt SQL output-deadline: probe output did not close within two seconds.')
-        }
-        if ($client.ExitCode -ne 0) { throw "Dolt SQL readiness exited $($client.ExitCode): $($stderr.GetAwaiter().GetResult())" }
-        if ($stdout.GetAwaiter().GetResult().Trim() -cnotmatch '^ready\r?\n1$') { throw 'Dolt SQL readiness returned an unexpected result.' }
-    } finally { $client.Dispose() }
+    throw [TimeoutException]::new('Dolt SQL readiness did not receive a supervisor reply within ten seconds.')
 }
 
 function Stop-DoltLegacyProcess {
@@ -535,15 +543,17 @@ function Start-DoltOwnedProcess {
             } while ($clock.Elapsed.TotalSeconds -lt 10)
             $phase = 'owner-observation'
             if (-not (Test-DoltListener -LocalPort $candidate -Identifier $instance.Id) -or
-                    -not (Test-DoltProcess -Record $record -Instance $instance)) {
-                throw 'The exact Dolt child did not acquire its loopback listener.'
+                    -not (Test-DoltProcess -Record $record -Instance $instance) -or
+                    -not (Test-DoltWorker -Record $record -Authority $observed -Worker $worker)) {
+                throw 'The exact Dolt run did not acquire its loopback listener.'
             }
             $phase = 'sql-readiness'
-            Invoke-DoltReadiness -Binary $Artifact.path -Root $root -LocalPort $candidate
+            Invoke-DoltReadiness -Record $record -Authority $observed -Worker $worker
             $phase = 'owner-observation'
             if (-not (Test-DoltListener -LocalPort $candidate -Identifier $instance.Id) -or
-                    -not (Test-DoltProcess -Record $record -Instance $instance)) {
-                throw 'Dolt child ownership changed during SQL readiness.'
+                    -not (Test-DoltProcess -Record $record -Instance $instance) -or
+                    -not (Test-DoltWorker -Record $record -Authority $observed -Worker $worker)) {
+                throw 'Dolt run ownership changed during SQL readiness.'
             }
 
             $phase = 'result-write'

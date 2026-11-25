@@ -368,6 +368,146 @@ public sealed class DoltTestInstanceContractTests
     private static string ObserveBoundedFailureDiagnostic() =>
         "Dolt test startup failed after bounded retries. Retained logs are under " + Path.GetFullPath("./test-root/registry") + ".";
 
+
+    private static readonly ReadinessAuthority ExpectedProbeAuthority = new("ca978112ca1bbdcafac231b39a23dc4d", 1600, 155901L);
+    private static readonly string RetainedProbeRoot = Path.GetFullPath("test-root/registry/ca978112ca1bbdcafac231b39a23dc4d");
+
+    /// <summary>Accepts ordinary readiness only after the exact owned probe and final listener recheck.</summary>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.</remarks>
+    [Fact]
+    public void OwnedProbeCanPublishOneReadyResult() =>
+        AssertReadyProbe(new ScriptedRunner().ObserveReadinessProbe("ready"), ExpectedProbeAuthority);
+
+    /// <summary>Corrupts one readback at a time to prove it cannot authorize public readiness.</summary>
+    /// <param name="fault">A bad launch, reply, lifetime, or publication observation.</param>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.</remarks>
+    [Theory]
+    [InlineData("foreign-launcher")]
+    [InlineData("listener-not-verified")]
+    [InlineData("unowned-at-launch")]
+    [InlineData("unbounded-wait")]
+    [InlineData("wrong-run")]
+    [InlineData("wrong-worker")]
+    [InlineData("worker-birth-reused")]
+    [InlineData("late-reply")]
+    [InlineData("missing-reply")]
+    [InlineData("leader-running")]
+    [InlineData("output-held")]
+    [InlineData("recheck-missing")]
+    [InlineData("published-before-recheck")]
+    [InlineData("result-absent")]
+    [InlineData("duplicate-result")]
+    public void ReadinessPublicationRejectsInvalidEvidence(string fault)
+    {
+        var fixture = new ScriptedRunner();
+        var ready = fixture.ObserveReadinessProbe("ready");
+        var corrupted = fault switch
+        {
+            "foreign-launcher" => ready with { Launcher = new("other-run", 41, 124L) },
+            "listener-not-verified" => ready with { ListenerVerifiedBeforeRequest = false },
+            "unowned-at-launch" => ready with { ContainedAtLaunch = false },
+            "unbounded-wait" => ready with { ReplyWaitLimit = TimeSpan.MaxValue },
+            "wrong-run" or "wrong-worker" or "worker-birth-reused" or "late-reply" or "missing-reply" =>
+                ready with { Reply = fixture.ObserveReadinessProbe(fault).Reply },
+            "leader-running" => ready with { LeaderExited = false },
+            "output-held" => ready with { OutputDrained = false },
+            "recheck-missing" => ready with { ListenerAndProcessReverified = false },
+            "published-before-recheck" => ready with { PublicationFollowedRecheck = false },
+            "result-absent" => ready with { PublicResultCount = 0 },
+            "duplicate-result" => ready with { PublicResultCount = 2 },
+            _ => throw new ArgumentOutOfRangeException(nameof(fault)),
+        };
+        Assert.ThrowsAny<XunitException>(() => AssertReadyProbe(corrupted, ExpectedProbeAuthority));
+    }
+
+    /// <summary>Requires rejected probe replies and timeouts to drain the exact run and preserve the sibling.</summary>
+    /// <param name="scenario">The single fault observed by the scripted worker or controller.</param>
+    /// <param name="reason">The existing startup failure classification.</param>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    [Theory]
+    [InlineData("wrong-run", "sql-readiness")]
+    [InlineData("wrong-worker", "sql-readiness")]
+    [InlineData("worker-birth-reused", "sql-readiness")]
+    [InlineData("worker-failed", "sql-readiness")]
+    [InlineData("late-reply", "sql-timeout")]
+    [InlineData("missing-reply", "sql-timeout")]
+    [InlineData("query-timeout", "sql-timeout")]
+    [InlineData("output-held", "sql-timeout")]
+    public void RejectedProbeDrainsExactAuthorityAndPreservesSibling(string scenario, string reason)
+    {
+        var fixture = new ScriptedRunner();
+        var observed = fixture.ObserveReadinessProbe(scenario);
+        var cleanup = fixture.ObserveReadinessCleanup(scenario, reason, drainSucceeds: true);
+        int[] before = scenario switch { "output-held" => [1604], "query-timeout" => [1603], _ => [] };
+        if (scenario == "output-held")
+            AssertOwnedProbeOutputDeadline(observed);
+        else if (scenario == "query-timeout")
+        {
+            Assert.False(observed.LeaderExited);
+            Assert.Equal(ReadinessReplyKind.QueryTimeout, observed.Reply?.Kind);
+        }
+        AssertFailedProbeCleanup(observed, cleanup, ExpectedProbeAuthority, reason, before);
+    }
+
+    /// <summary>Proves terminal cleanup cannot be inferred merely from a direct probe leader's exit.</summary>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    [Fact]
+    public void OutputDeadlineCannotPassWithLiveOrUnmeasuredOwnedHelpers()
+    {
+        var fixture = new ScriptedRunner();
+        var observed = fixture.ObserveReadinessProbe("output-held");
+        var cleanup = fixture.ObserveReadinessCleanup("output-held", "sql-timeout", drainSucceeds: true);
+        AssertOwnedProbeOutputDeadline(observed);
+        Assert.ThrowsAny<XunitException>(() => AssertOwnedProbeOutputDeadline(observed with { LeaderExited = false }));
+        Assert.ThrowsAny<XunitException>(() => AssertOwnedProbeOutputDeadline(observed with { OutputDrained = true }));
+
+        var faults = new[]
+        {
+            cleanup with { OwnedHelpersBefore = [] },
+            cleanup with { OwnedHelpersAfter = [1604] },
+            cleanup with { AuthorityDrained = false },
+            cleanup with { Startup = cleanup.Startup with { ActiveOwnedProcesses = [1604] } },
+            cleanup with { Startup = cleanup.Startup with { SiblingSqlResult = 0 } },
+            cleanup with { Startup = cleanup.Startup with { ForeignProcessAlive = false } },
+        };
+        foreach (var fault in faults)
+            Assert.ThrowsAny<XunitException>(() =>
+                AssertFailedProbeCleanup(observed, fault, ExpectedProbeAuthority, "sql-timeout", [1604]));
+        Assert.ThrowsAny<XunitException>(() =>
+            AssertFailedProbeCleanup(observed with { PublicResultCount = 1 }, cleanup, ExpectedProbeAuthority, "sql-timeout", [1604]));
+
+        var absent = fixture.ObserveReadinessProbe("missing-reply") with { ReplyDeadlineExpired = false };
+        Assert.ThrowsAny<XunitException>(() =>
+            AssertFailedProbeCleanup(absent, fixture.ObserveReadinessCleanup("missing-reply", "sql-timeout", drainSucceeds: true),
+                ExpectedProbeAuthority, "sql-timeout", []));
+    }
+
+    /// <summary>Requires visible, recoverable failure if a known owned holder is still live after teardown.</summary>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    [Fact]
+    public void IncompleteOwnedDrainRemainsUnpublishedAndRecoverable()
+    {
+        var fixture = new ScriptedRunner();
+        var observed = fixture.ObserveReadinessProbe("output-held");
+        var retained = fixture.ObserveReadinessCleanup("output-held", "sql-timeout", drainSucceeds: false);
+        AssertIncompleteProbeCleanup(observed, retained, ExpectedProbeAuthority, [1604], RetainedProbeRoot);
+
+        var faults = new[]
+        {
+            retained with { OwnedHelpersAfter = [], Startup = retained.Startup with { ActiveOwnedProcesses = [] } },
+            retained with { Startup = retained.Startup with { ActiveOwnedProcesses = [] } },
+            retained with { AuthorityDrained = true },
+            retained with { AnotherAttemptBegan = true },
+            retained with { RecoverableUnpublished = false },
+            retained with { PublicDiagnostic = null },
+            retained with { Startup = retained.Startup with { TerminalFailed = true } },
+            retained with { Startup = retained.Startup with { SiblingSqlResult = 0 } },
+        };
+        foreach (var fault in faults)
+            Assert.ThrowsAny<XunitException>(() =>
+                AssertIncompleteProbeCleanup(observed, fault, ExpectedProbeAuthority, [1604], RetainedProbeRoot));
+    }
+
     /// <summary>Independent scripted observations for the pre-implementation mock gate.</summary>
     private sealed class ScriptedRunner
     {
@@ -396,5 +536,48 @@ public sealed class DoltTestInstanceContractTests
         public FailedStartObservation FailedStart(string reason) =>
             new(1, reason, reason == "port-lost" ? 3 : 1, false, [], true, 1,
                 true, true, 0, TimeSpan.FromSeconds(12), true);
+
+        /// <summary>Returns one deterministic worker/controller observation without launching a query or process.</summary>
+        /// <param name="scenario">The event staged at the simulated readiness seam.</param>
+        public ReadinessProbeObservation ObserveReadinessProbe(string scenario)
+        {
+            var authority = new ReadinessAuthority("ca978112ca1bbdcafac231b39a23dc4d", 1600, 155901L);
+            var verified = new ReadinessReply(authority, ReadinessReplyKind.Ready, WithinDeadline: true);
+            var reply = scenario switch
+            {
+                "ready" => verified,
+                "wrong-run" => verified with { Authority = authority with { RunId = "other-run" } },
+                "wrong-worker" => verified with { Authority = authority with { WorkerId = 1606 } },
+                "worker-birth-reused" => verified with { Authority = authority with { WorkerBirth = 155902L } },
+                "late-reply" => verified with { WithinDeadline = false },
+                "missing-reply" => null,
+                "query-timeout" => verified with { Kind = ReadinessReplyKind.QueryTimeout },
+                "output-held" => verified with { Kind = ReadinessReplyKind.OutputDeadline },
+                "worker-failed" => verified with { Kind = ReadinessReplyKind.Failed },
+                _ => throw new ArgumentOutOfRangeException(nameof(scenario)),
+            };
+            var ready = scenario == "ready";
+            return new(authority, ListenerVerifiedBeforeRequest: true, ContainedAtLaunch: true, ReplyWaitLimit: TimeSpan.FromSeconds(8),
+                LeaderExited: scenario != "query-timeout", OutputDrained: scenario is not ("query-timeout" or "output-held"), Reply: reply,
+                ReplyDeadlineExpired: scenario is "late-reply" or "missing-reply", ListenerAndProcessReverified: ready,
+                PublicationFollowedRecheck: ready, ReadyPublished: ready, PublicResultCount: ready ? 1 : 0);
+        }
+
+        /// <summary>Supplies independent before/after membership and terminal observations for the selected run.</summary>
+        /// <param name="scenario">The simulated source of the startup rejection.</param>
+        /// <param name="reason">The existing public-start failure classification.</param>
+        /// <param name="drainSucceeds">Whether the owned authority has actually drained.</param>
+        public ReadinessCleanupObservation ObserveReadinessCleanup(string scenario, string reason, bool drainSucceeds)
+        {
+            int[] ownedBefore = scenario switch { "output-held" => [1604], "query-timeout" => [1603], _ => [] };
+            if (drainSucceeds)
+                return new(ownedBefore, [], true, false, false, null, FailedStart(reason));
+
+            var knownSurvivor = new[] { 1604 };
+            var run = Path.GetFullPath("./test-root/registry/ca978112ca1bbdcafac231b39a23dc4d");
+            var failure = FailedStart(reason) with { TerminalFailed = false, ActiveOwnedProcesses = knownSurvivor };
+            return new(ownedBefore, knownSurvivor, false, false, true,
+                "Exact Dolt startup cleanup did not finish. See " + run + ".", failure);
+        }
     }
 }
