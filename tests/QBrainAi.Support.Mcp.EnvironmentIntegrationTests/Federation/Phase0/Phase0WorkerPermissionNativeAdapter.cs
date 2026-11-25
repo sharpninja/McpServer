@@ -66,6 +66,9 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// TR-MCP-FEDERATION-012; TEST-MCP-233: require registered routine, verified role connection and fixture data
 /// liveness, then classify the pinned SQL authorization response separately from pre-dispatch fixture policy.
 /// </description></item>
+/// <item><term>2026-11-24</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: observe physical public origin main separately from local SQL state,
+/// matching its freshly fetched committed hash and row to the independently seeded C0.</description></item>
 /// </list>
 /// The procedures expose only Task003's already-designed transfer seam effects. The existing fixture policy
 /// guards worker public and live ref requests before SQL dispatch.
@@ -79,6 +82,8 @@ internal sealed class Phase0WorkerPermissionNativeAdapter(Action<string> record)
     private readonly string ordinaryPassword = CreateSecret();
     private readonly string workerPassword = CreateSecret();
     private string? binaryPath;
+    private Phase0WorkerPublicSeed? publicSeed;
+    private int publicOriginRefresh;
     private Process? server;
     private (Phase0WorkerStartupDiagnostics Output, Stopwatch Elapsed) startup;
     private int port;
@@ -412,6 +417,8 @@ internal sealed class Phase0WorkerPermissionNativeAdapter(Action<string> record)
         var localRepository = Path.Combine(root, "phase0");
         var publicRemoteUrl = new Uri(Path.GetFullPath(Path.Combine(remoteRoot, "public-store"))).AbsoluteUri;
         var candidateRemoteUrl = new Uri(Path.GetFullPath(Path.Combine(remoteRoot, "candidate-store"))).AbsoluteUri;
+        var seed = ReadSingleDoltRow(binary, localRepository, "SELECT hash FROM dolt_branches WHERE name='main'");
+        publicSeed = new Phase0WorkerPublicSeed(publicRemoteUrl, seed.GetProperty("hash").GetString()!);
         RunDolt(binary, localRepository, ["remote", "add", "origin", publicRemoteUrl]);
         RunDolt(binary, localRepository, ["remote", "add", "candidate", candidateRemoteUrl]);
         RunDolt(binary, localRepository, ["push", "origin", "main"]);
@@ -505,6 +512,54 @@ internal sealed class Phase0WorkerPermissionNativeAdapter(Action<string> record)
         Assert.True(reader.Read());
         return new Phase0WorkerPermissionState(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
             reader.GetInt32(4), reader.GetInt32(5), reader.GetInt32(6), reader.GetInt32(7));
+    }
+
+    /// <inheritdoc />
+    public Phase0WorkerPublicSeed ReadPublicSeed() =>
+        publicSeed ?? throw new InvalidOperationException("The committed fixture public seed was not captured.");
+
+    /// <inheritdoc />
+    public Phase0WorkerPublicObservation ReadPublicOrigin()
+    {
+        if (binaryPath is null) throw new InvalidOperationException("The verified Dolt binary is unavailable.");
+        var observer = Path.Combine(remoteRoot, "public-work");
+        var origin = ReadSingleDoltRow(binaryPath, observer, "SELECT url FROM dolt_remotes WHERE name='origin'");
+        var observedUrl = origin.GetProperty("url").GetString();
+        Assert.True(Uri.TryCreate(observedUrl, UriKind.Absolute, out var store) &&
+            store.IsFile && store.AbsoluteUri == ReadPublicSeed().Store,
+            "The public observer origin must resolve to its run-owned public store.");
+
+        // An absent exact source ref makes fetch fail, even if the observer has an old tracking ref.
+        RunDolt(binaryPath, observer, ["fetch", "origin", "main"]);
+        var branch = ReadSingleDoltRow(binaryPath, observer,
+            "SELECT name, hash FROM dolt_remote_branches WHERE name='remotes/origin/main'");
+        var actualRef = branch.GetProperty("name").GetString()!;
+        var actualCommit = branch.GetProperty("hash").GetString()!;
+        Assert.Matches("\\A[0-9a-v]{32}\\z", actualCommit);
+        var state = ReadSingleDoltRow(binaryPath, observer,
+            $"SELECT public_head, published_objects FROM qbrain_state AS OF '{actualCommit}' WHERE id=1");
+        var publicHead = state.GetProperty("public_head").GetString();
+        var publishedValue = state.GetProperty("published_objects");
+        var publishedObjects = publishedValue.ValueKind == JsonValueKind.Number
+            ? publishedValue.GetInt32()
+            : int.Parse(publishedValue.GetString()!, System.Globalization.CultureInfo.InvariantCulture);
+        var observation = new Phase0WorkerPublicObservation(store!.AbsoluteUri, actualRef, ++publicOriginRefresh, true,
+            actualCommit, publicHead, publishedObjects);
+        record($"publicOriginRefresh={observation.Refresh} ref={actualRef} seedCommit={ReadPublicSeed().Commit} " +
+            $"observedCommit={actualCommit} publicHeadMatchesC0={publicHead == "C0"} publishedObjects={publishedObjects}");
+        return observation;
+    }
+
+    /// <summary>Reads exactly one JSON row through the pinned credential-free CLI in a run-owned repository.</summary>
+    /// <param name="binary">Checksum-pinned Dolt executable.</param>
+    /// <param name="repository">Existing disposable fixture repository.</param>
+    /// <param name="query">Fixed fixture metadata query, optionally using a validated commit hash.</param>
+    /// <returns>The single observed native row.</returns>
+    private static JsonElement ReadSingleDoltRow(string binary, string repository, string query)
+    {
+        var output = RunDoltCapture(binary, repository, ["sql", "-r", "json", "-q", query]);
+        using var document = JsonDocument.Parse(output);
+        return document.RootElement.GetProperty("rows").EnumerateArray().Single().Clone();
     }
 
     /// <summary>Fetches the private candidate remote into a separate observer and reads its actual main revision.</summary>

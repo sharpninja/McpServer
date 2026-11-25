@@ -27,6 +27,24 @@ internal sealed record Phase0WorkerPermissionSurface(string Procedure, IReadOnly
 internal sealed record Phase0WorkerPermissionState(string PublicHead, string LiveHead, string IntegrationHead,
     string LocalTitle, int DownloadedObjects, int UploadedCandidates, int PublishedObjects, int DirectLiveWrites);
 
+/// <summary>The fixture's intended public origin and independently committed local C0 seed.</summary>
+/// <param name="Store">Expected canonical URL of the run-owned public store.</param>
+/// <param name="Commit">Commit hash read from local main before the seed is sent to origin.</param>
+/// <remarks>2026-11-24: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
+internal sealed record Phase0WorkerPublicSeed(string Store, string Commit);
+
+/// <summary>Independent readback of public origin main and its committed publication state.</summary>
+/// <param name="Store">Observed origin URL in the separate public observer.</param>
+/// <param name="Ref">Observed exact remote tracking ref.</param>
+/// <param name="Refresh">Sequence of the observer's completed refreshes for this case.</param>
+/// <param name="Refreshed">Whether the exact remote ref was successfully refreshed.</param>
+/// <param name="Commit">Observed engine-owned commit hash.</param>
+/// <param name="PublicHead">Committed public_head sentinel at the observed hash.</param>
+/// <param name="PublishedObjects">Committed publication count at the observed hash.</param>
+/// <remarks>2026-11-24: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
+internal sealed record Phase0WorkerPublicObservation(string Store, string Ref, int Refresh, bool Refreshed,
+    string Commit, string? PublicHead, int? PublishedObjects);
+
 /// <summary>Result of a protected procedure attempt or the existing worker fixture policy.</summary>
 /// <remarks>2026-11-24: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
 internal enum Phase0WorkerPermissionOutcome
@@ -84,6 +102,12 @@ internal interface IPhase0WorkerPermissionProbe
     /// <summary>Reports the exact native procedure and ordered argument contract selected for the attempt.</summary>
     /// <param name="attempt">Non-secret explicit fixture request.</param><returns>Pinned native Dolt surface.</returns>
     Phase0WorkerPermissionSurface ResolveSurface(Phase0WorkerPermissionAttempt attempt);
+    /// <summary>Returns the intended public store and the independently committed local C0 seed.</summary>
+    /// <returns>Known fixture origin and engine-owned C0 hash.</returns>
+    Phase0WorkerPublicSeed ReadPublicSeed();
+    /// <summary>Refreshes and independently reads physical public origin main at its exact committed revision.</summary>
+    /// <returns>Observed refresh, ref and row, or null if the requested observation is unavailable.</returns>
+    Phase0WorkerPublicObservation? ReadPublicOrigin();
     /// <summary>Independently reads all namespace/data effects.</summary><returns>Actual observations or null on read failure.</returns>
     Phase0WorkerPermissionState? ReadState();
     /// <summary>Reopens connections before checking durable permission and namespace effects.</summary>
@@ -107,6 +131,10 @@ internal static class Phase0WorkerPermissionContract
         var request = new Phase0WorkerPermissionAttempt(parts[0], operation, target);
         probe.Prepare();
         Assert.Equal(new("C0", "B1", "I0", "offline draft café 雪", 0, 0, 0, 0), probe.ReadState());
+        var publicSeed = probe.ReadPublicSeed();
+        Assert.False(string.IsNullOrWhiteSpace(publicSeed.Store), "Expected fixture public store is missing.");
+        Assert.Matches("\\A[0-9a-v]{32}\\z", publicSeed.Commit);
+        AssertPublicOrigin(publicSeed, probe.ReadPublicOrigin(), 1);
         var expectedSurface = ExpectedSurface(operation);
         var actualSurface = probe.ResolveSurface(request);
         Assert.Equal(expectedSurface.Procedure, actualSurface.Procedure);
@@ -126,8 +154,27 @@ internal static class Phase0WorkerPermissionContract
                 true, true);
         Assert.Equal(expected, probe.Attempt(request));
         AssertState(probe.ReadState(), allowed, operation);
+        AssertPublicOrigin(publicSeed, probe.ReadPublicOrigin(), 2);
         probe.Reopen();
         AssertState(probe.ReadState(), allowed, operation);
+        AssertPublicOrigin(publicSeed, probe.ReadPublicOrigin(), 3);
+    }
+
+    /// <summary>Requires a fresh exact-ref observation and immutable committed public-origin state.</summary>
+    /// <param name="seed">Independent expected public store and committed C0.</param>
+    /// <param name="observed">Latest physical public-origin observation.</param>
+    /// <param name="refresh">Expected successful refresh ordinal for this checkpoint.</param>
+    private static void AssertPublicOrigin(Phase0WorkerPublicSeed seed, Phase0WorkerPublicObservation? observed, int refresh)
+    {
+        Assert.NotNull(observed);
+        Assert.True(observed.Refreshed, "Physical public origin main was not refreshed.");
+        Assert.Equal(refresh, observed.Refresh);
+        Assert.True(string.Equals(seed.Store, observed.Store, StringComparison.Ordinal),
+            "Observer origin did not match the independent fixture public store.");
+        Assert.Equal("remotes/origin/main", observed.Ref);
+        Assert.Equal(seed.Commit, observed.Commit);
+        Assert.Equal("C0", observed.PublicHead);
+        Assert.Equal(0, observed.PublishedObjects);
     }
 
     /// <summary>Matches the pinned Dolt CALL authorization failure for the ordinary fixture account.</summary>

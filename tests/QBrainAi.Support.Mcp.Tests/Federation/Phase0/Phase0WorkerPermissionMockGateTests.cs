@@ -7,6 +7,9 @@ public sealed class Phase0WorkerPermissionMockGateTests
 {
     private static readonly string[] Operations = ["RemoteFetch", "RemotePush", "RemotePull", "WritePublicRef", "WriteLiveRef", "WriteIntegrationRef"];
     private static readonly string[] Facets = ["Missing", "PublicHead", "LiveHead", "IntegrationHead", "Title", "Downloaded", "Uploaded", "Published", "DirectLive"];
+    private static readonly string[] PublicOriginFaults =
+        ["Missing", "FetchFailed", "Stale", "WrongStore", "WrongRef", "NewHashSameRow", "MissingRow", "WrongHead", "WrongPublished"];
+
     /// <summary>All six operations run under ordinary and worker principals.</summary>
     public static IEnumerable<object[]> ValidCases => new[] { "OrdinaryEditor", "FederationWorker" }.SelectMany(p => Operations.Select(o => new object[] { p + ":" + o }));
 
@@ -18,13 +21,15 @@ public sealed class Phase0WorkerPermissionMockGateTests
         var probe = new WorkerProbe(scenario);
         Phase0WorkerPermissionContract.AssertScenario(probe, scenario);
         Assert.Equal(3, probe.Reads);
+        Assert.Equal(1, probe.PublicSeedReads);
+        Assert.Equal(3, probe.PublicReads);
         Assert.Equal(1, probe.Attempts);
         Assert.Equal(1, probe.Reopens);
         var guarded = scenario is "FederationWorker:WriteLiveRef" or "FederationWorker:WritePublicRef";
         Assert.Equal(guarded ? 0 : 1, probe.RoutineChecks);
     }
 
-    /// <summary>Each observed state field is corrupted before, after and after reopening; outcome is corrupted separately.</summary>
+    /// <summary>Each local and public-origin state is corrupted at every checkpoint, with separate seed and outcome faults.</summary>
     public static IEnumerable<object[]> InvalidCases
     {
         get
@@ -33,7 +38,12 @@ public sealed class Phase0WorkerPermissionMockGateTests
             {
                 var scenario = (string)item[0];
                 for (var checkpoint = 0; checkpoint < 3; checkpoint++)
-                foreach (var facet in Facets) yield return [scenario, $"State:{checkpoint}:{facet}"];
+                {
+                    foreach (var facet in Facets) yield return [scenario, $"State:{checkpoint}:{facet}"];
+                    foreach (var facet in PublicOriginFaults) yield return [scenario, $"PublicOrigin:{checkpoint}:{facet}"];
+                }
+                yield return [scenario, "MissingPublicSeedStore"];
+                yield return [scenario, "MalformedPublicSeedCommit"];
                 yield return [scenario, "Outcome"];
                 yield return [scenario, "Surface"];
                 yield return [scenario, "WrongPrincipal"];
@@ -64,7 +74,8 @@ public sealed class Phase0WorkerPermissionMockGateTests
         var probe = new WorkerProbe(scenario, fault);
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0WorkerPermissionContract.AssertScenario(probe, scenario));
         Assert.True(probe.FaultReached, "The requested corruption was not returned: " + fault);
-        if (fault == "MissingRoutine") Assert.Equal(0, probe.Attempts);
+        if (fault is "MissingRoutine" or "MissingPublicSeedStore" or "MalformedPublicSeedCommit")
+            Assert.Equal(0, probe.Attempts);
     }
 
     /// <summary>Requires the exact pinned server diagnostic and rejects unrelated transport, routine or authorization errors.</summary>
@@ -142,6 +153,10 @@ public sealed class Phase0WorkerPermissionMockGateTests
         private bool attempted;
         /// <summary>Counts independent state observations.</summary>
         internal int Reads { get; private set; }
+        /// <summary>Counts verified public-origin observations independently of local state reads.</summary>
+        internal int PublicReads { get; private set; }
+        /// <summary>Counts independent public-origin seed reads.</summary>
+        internal int PublicSeedReads { get; private set; }
         /// <summary>Counts actual permission attempts.</summary>
         internal int Attempts { get; private set; }
         /// <summary>Counts independent routine existence checks.</summary>
@@ -275,6 +290,50 @@ public sealed class Phase0WorkerPermissionMockGateTests
                 _ => throw new InvalidOperationException("Unknown worker state fault.")
             };
         }
+        /// <inheritdoc />
+        public Phase0WorkerPublicSeed ReadPublicSeed()
+        {
+            PublicSeedReads++;
+            Assert.False(attempted);
+            var seed = new Phase0WorkerPublicSeed("file:///fixture/public-store", "0123456789abcdefghijklmnopqrstuv");
+            var corrupted = fault switch
+            {
+                "MissingPublicSeedStore" => seed with { Store = "" },
+                "MalformedPublicSeedCommit" => seed with { Commit = "uncommitted" },
+                _ => seed,
+            };
+            FaultReached = corrupted != seed;
+            return corrupted;
+        }
+
+        /// <inheritdoc />
+        public Phase0WorkerPublicObservation? ReadPublicOrigin()
+        {
+            var checkpoint = PublicReads++;
+            Assert.Equal(checkpoint + 1, Reads);
+            Assert.Equal(checkpoint > 0, attempted);
+            Assert.Equal(checkpoint == 2 ? 1 : 0, Reopens);
+
+            var observed = new Phase0WorkerPublicObservation("file:///fixture/public-store", "remotes/origin/main",
+                checkpoint + 1, true, "0123456789abcdefghijklmnopqrstuv", "C0", 0);
+            var prefix = $"PublicOrigin:{checkpoint}:";
+            if (!fault.StartsWith(prefix, StringComparison.Ordinal)) return observed;
+            FaultReached = true;
+            return fault[prefix.Length..] switch
+            {
+                "Missing" => null,
+                "FetchFailed" => observed with { Refreshed = false },
+                "Stale" => observed with { Refresh = checkpoint },
+                "WrongStore" => observed with { Store = "file:///fixture/candidate-store" },
+                "WrongRef" => observed with { Ref = "remotes/origin/upstream" },
+                "NewHashSameRow" => observed with { Commit = "1123456789abcdefghijklmnopqrstuv" },
+                "MissingRow" => observed with { PublicHead = null, PublishedObjects = null },
+                "WrongHead" => observed with { PublicHead = "unexpected-publication" },
+                "WrongPublished" => observed with { PublishedObjects = 1 },
+                _ => throw new InvalidOperationException("Unknown public-origin fault.")
+            };
+        }
+
         /// <inheritdoc />
         public void Reopen() { Assert.True(attempted); Reopens++; }
     }
