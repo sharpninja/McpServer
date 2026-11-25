@@ -161,6 +161,158 @@ public sealed class Phase0B1EvidenceMockGateTests
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0B1EvidenceContract.AssertEvidence(Policy(), probe));
     }
 
+    /// <summary>Accepts the current native Windows and pinned LAB inventory without requiring Task008 service evidence.</summary>
+    /// <remarks>2026-11-24, TASK-FEDPH0-001/008, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234. All policy and observation values are synthetic.</remarks>
+    [Fact]
+    public void CurrentTask001AcceptsRoutineWindowsAndPinnedLabEvidence()
+    {
+        var policy = CurrentTask001Policy();
+        var observation = new Phase0B1CapturedEvidenceProbe(() => System.Text.Json.JsonSerializer.Serialize(CurrentTask001Observations()));
+
+        Phase0B1EvidenceContract.AssertEvidence(policy, observation);
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0B1EvidenceContract.AssertEvidence(Policy(), observation));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0B1EvidenceContract.AssertEvidence(policy, new Probe(Observations)));
+    }
+
+    /// <summary>Enumerates the scoped native Windows facts and separately pinned LAB facts.</summary>
+    /// <remarks>2026-11-24, TASK-FEDPH0-001, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
+    public static IEnumerable<object[]> CurrentTask001NativeFactCases => CurrentTask001Policy()
+        .SelectMany(row => row.NativeFacts!.Keys.Select(key => new object[] { row.Host, key }));
+
+    /// <summary>Rejects omission or substitution of every current host fact through the capture reader.</summary>
+    /// <param name="host">Required host whose observation is altered.</param>
+    /// <param name="field">Independent observation to omit or substitute.</param>
+    /// <remarks>2026-11-24, TASK-FEDPH0-001, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
+    [Theory, MemberData(nameof(CurrentTask001NativeFactCases))]
+    public void CurrentTask001RejectsWrongNativeFacts(string host, string field)
+    {
+        foreach (var omit in new[] { true, false })
+        {
+            var rows = CurrentTask001Observations();
+            var index = Array.FindIndex(rows, row => row.Host == host);
+            var facts = rows[index].NativeFacts!.ToDictionary(pair => pair.Key, pair => pair.Value);
+            if (omit)
+                facts.Remove(field);
+            else
+                facts[field] = "foreign-evidence";
+
+            rows[index] = rows[index] with { NativeFacts = facts };
+            var probe = new Phase0B1CapturedEvidenceProbe(() => System.Text.Json.JsonSerializer.Serialize(rows));
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0B1EvidenceContract.AssertEvidence(CurrentTask001Policy(), probe));
+        }
+    }
+
+    /// <summary>Rejects omissions and unrelated artifact roles from the current capture stage.</summary>
+    /// <param name="fault">Artifact role substitution or policy mixing to corrupt.</param>
+    /// <remarks>2026-11-24, TASK-FEDPH0-001/008, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
+    [Theory]
+    [InlineData("missing-driver")]
+    [InlineData("wrong-driver-digest")]
+    [InlineData("extra-winsw")]
+    [InlineData("extra-windows-sql-image")]
+    [InlineData("extra-service-fact")]
+    public void CurrentTask001RejectsWrongStageEvidence(string fault)
+    {
+        var rows = CurrentTask001Observations();
+        var windows = rows[0];
+        var driver = windows.Artifacts!.Single(artifact => artifact.Role == "sqlserver-driver");
+        rows[0] = fault switch
+        {
+            "missing-driver" => windows with { Artifacts = windows.Artifacts!.Where(artifact => artifact != driver).ToArray() },
+            "wrong-driver-digest" => windows with
+            {
+                Artifacts = windows.Artifacts!.Select(artifact => artifact == driver
+                    ? artifact with { Sha256 = new string('0', 64) }
+                    : artifact).ToArray(),
+            },
+            "extra-winsw" => windows with { Artifacts = windows.Artifacts!.Append(driver with { Role = "winsw" }).ToArray() },
+            "extra-windows-sql-image" => windows with { Artifacts = windows.Artifacts!.Append(driver with { Role = "sqlserver-image" }).ToArray() },
+            "extra-service-fact" => windows with
+            {
+                NativeFacts = new Dictionary<string, string>(windows.NativeFacts!) { ["serviceName"] = "ScriptedScmFixture" },
+            },
+            _ => throw new ArgumentOutOfRangeException(nameof(fault)),
+        };
+
+        var probe = new Phase0B1CapturedEvidenceProbe(() => System.Text.Json.JsonSerializer.Serialize(rows));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0B1EvidenceContract.AssertEvidence(CurrentTask001Policy(), probe));
+    }
+
+    /// <summary>Defines a synthetic current-stage policy using the routine inventory schema, with LAB image pins.</summary>
+    /// <returns>Two independent host policy rows.</returns>
+    /// <remarks>2026-11-24, TASK-FEDPH0-001, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234. Engine-family eligibility is checked separately by Phase0B1RuntimeContract.</remarks>
+    private static Phase0B1HostEvidence[] CurrentTask001Policy()
+    {
+        (string Role, char Digest)[] artifactPolicy =
+        [
+            ("efcore", '1'), ("relational", '2'), ("provider", '3'), ("dolt-driver", '4'),
+            ("postgres-driver", '5'), ("sqlite-driver", '6'), ("sqlserver-driver", '7'), ("sqlite-native", '8'),
+        ];
+        var artifacts = artifactPolicy.Select(pin =>
+            new Phase0B1Artifact(pin.Role, "fixture-v2", new string(pin.Digest, 64), "fixture-license", "fixture-source/" + pin.Role))
+            .ToArray();
+        return
+        [
+            new("PAYTON-LEGION2", "Windows", artifacts, new Dictionary<string, string>
+            {
+                ["dolt"] = "2.7.4", ["postgresql"] = "180001", ["sqlite"] = "3.53.3", ["sqlserver"] = "17.0.4025.3",
+            }, new Dictionary<string, string>
+            {
+                ["ownedProcessesAndListenersAbsent"] = "true", ["localDbPrivateInstanceAbsent"] = "true",
+                ["doltExecutableSha256"] = new string('C', 64), ["postgresExecutableSha256"] = new string('D', 64),
+                ["localDbExecutableSha256"] = new string('E', 64),
+            }),
+            new("LAB-OMARCHY", "Linux", artifacts, new Dictionary<string, string>
+            {
+                ["dolt"] = "2.7.4", ["postgresql"] = "180001", ["sqlite"] = "3.53.3", ["sqlserver"] = "17.0.5065.9",
+            }, new Dictionary<string, string>
+            {
+                ["doltImage"] = "fixture-dolt@sha256:" + new string('1', 64), ["postgresImage"] = "fixture-pg@sha256:" + new string('2', 64),
+                ["sqlServerImage"] = "fixture-sql@sha256:" + new string('3', 64), ["mountTarget"] = "/var/lib/dolt",
+                ["mountReadWrite"] = "true", ["listener"] = "127.0.0.1", ["ownedContainersAfter"] = "0", ["replacementRetainedHistory"] = "true",
+            }),
+        ];
+    }
+
+    /// <summary>Builds independent routine mock readbacks without using any expected-policy object.</summary>
+    /// <returns>Scripted host observations suitable for serialized capture.</returns>
+    /// <remarks>2026-11-24, TASK-FEDPH0-001, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
+    private static Phase0B1HostEvidence[] CurrentTask001Observations()
+    {
+        (string Role, char Digest)[] artifactObservations =
+        [
+            ("sqlite-native", '8'), ("sqlite-driver", '6'), ("dolt-driver", '4'), ("sqlserver-driver", '7'),
+            ("provider", '3'), ("postgres-driver", '5'), ("relational", '2'), ("efcore", '1'),
+        ];
+        var artifacts = artifactObservations.Select(row =>
+            new Phase0B1Artifact(row.Role, "fixture-v2", new string(row.Digest, 64), "fixture-license", "fixture-source/" + row.Role))
+            .ToArray();
+        return
+        [
+            new("PAYTON-LEGION2", "Windows", artifacts, new Dictionary<string, string>
+            {
+                ["sqlite"] = "3.53.3", ["dolt"] = "2.7.4", ["sqlserver"] = "17.0.4025.3", ["postgresql"] = "180001",
+            }, new Dictionary<string, string>
+            {
+                ["postgresExecutableSha256"] = "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+                ["doltExecutableSha256"] = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+                ["localDbExecutableSha256"] = "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+                ["localDbPrivateInstanceAbsent"] = "true", ["ownedProcessesAndListenersAbsent"] = "true",
+            }),
+            new("LAB-OMARCHY", "Linux", artifacts, new Dictionary<string, string>
+            {
+                ["sqlite"] = "3.53.3", ["dolt"] = "2.7.4", ["sqlserver"] = "17.0.5065.9", ["postgresql"] = "180001",
+            }, new Dictionary<string, string>
+            {
+                ["ownedContainersAfter"] = "0", ["mountTarget"] = "/var/lib/dolt", ["replacementRetainedHistory"] = "true",
+                ["listener"] = "127.0.0.1", ["mountReadWrite"] = "true",
+                ["postgresImage"] = "fixture-pg@sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                ["sqlServerImage"] = "fixture-sql@sha256:3333333333333333333333333333333333333333333333333333333333333333",
+                ["doltImage"] = "fixture-dolt@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            }),
+        ];
+    }
+
     /// <summary>Creates an extra unexpected fact.</summary>
     private static Dictionary<string, string> Extra(IReadOnlyDictionary<string, string> source)
     { var copy = source.ToDictionary(pair => pair.Key, pair => pair.Value); copy.Add("extra", "unexpected"); return copy; }

@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using Xunit;
@@ -17,6 +18,75 @@ internal static class DoltTestInstanceContract
     internal sealed record StartObservation(int ExitCode, int Port, int ProcessId, string Root, string Address,
         int[] ListenerOwners, int SqlResult, bool UsedElevation, bool CreatedService, int ResultCount,
         string ActualOwner, string ExpectedOwner, string Result, WindowsJobObservation? WindowsJob = null);
+
+    /// <summary>Independent launch image and operating-system port-allocation observations.</summary>
+    /// <param name="ProcessId">PID whose running image was inspected.</param>
+    /// <param name="ImageSha256">SHA-256 of that executable's bytes.</param>
+    /// <param name="AllocationAddress">Local address used in the port allocator's bind request.</param>
+    /// <param name="RequestedPort">Port requested from the operating system.</param>
+    /// <param name="AssignedPort">Port returned by the operating system for that request.</param>
+    /// <param name="LaunchPort">Port in the subsequently launched Dolt command.</param>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance. This is a test-owned seam for Planning; native capture must supply these independent observations later.</remarks>
+    internal sealed record StartLaunchProvenance(int ProcessId, string? ImageSha256,
+        string? AllocationAddress, int? RequestedPort, int? AssignedPort, int? LaunchPort);
+
+    /// <summary>Correlates a public start with an independently measured image and OS-selected loopback port.</summary>
+    /// <param name="start">The start observation checked against the public result.</param>
+    /// <param name="provenance">Independent running-image and allocator observations.</param>
+    /// <param name="expectedSha256">The independently reviewed executable pin for this host.</param>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance. A listener alone does not identify how its port was chosen.</remarks>
+    internal static void AssertStartLaunchProvenance(StartObservation start, StartLaunchProvenance? provenance, string expectedSha256)
+    {
+        Assert.NotNull(provenance);
+        Assert.Equal(start.ProcessId, provenance.ProcessId);
+        Assert.Matches("^[0-9A-Fa-f]{64}$", expectedSha256);
+        Assert.Equal(expectedSha256, provenance.ImageSha256, ignoreCase: true);
+        Assert.Equal("127.0.0.1", provenance.AllocationAddress);
+        Assert.Equal(0, provenance.RequestedPort);
+        Assert.Equal(start.Port, provenance.AssignedPort);
+        Assert.Equal(start.Port, provenance.LaunchPort);
+    }
+
+    /// <summary>Independent physical directory readback for a successfully started Dolt PID.</summary>
+    /// <param name="ProcessId">PID whose data directory was inspected.</param>
+    /// <param name="Exists">Whether the observed path is an existing data directory.</param>
+    /// <param name="ResolvedPath">Physical path after resolving directory aliases.</param>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.</remarks>
+    internal sealed record StartDataDirectoryObservation(int ProcessId, bool Exists, string? ResolvedPath);
+
+    /// <summary>Checks both independently observed physical data roots against their owned runs.</summary>
+    /// <param name="first">First public start observation.</param>
+    /// <param name="firstDirectory">First live instance's independently observed data directory.</param>
+    /// <param name="second">Second public start observation.</param>
+    /// <param name="secondDirectory">Second live instance's independently observed data directory.</param>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.</remarks>
+    internal static void AssertStartDataDirectories(StartObservation first, StartDataDirectoryObservation? firstDirectory,
+        StartObservation second, StartDataDirectoryObservation? secondDirectory)
+    {
+        var firstPath = AssertOwnedDataDirectory(first, firstDirectory);
+        var secondPath = AssertOwnedDataDirectory(second, secondDirectory);
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        Assert.NotEqual(firstPath, secondPath, comparer);
+    }
+
+    /// <summary>Requires the started process to use the physical data directory belonging to its owned run.</summary>
+    /// <param name="start">Start observation carrying the run's recorded root.</param>
+    /// <param name="directory">Readback obtained from the physical directory used by that process.</param>
+    /// <returns>The independently observed physical data directory for comparison against siblings.</returns>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.</remarks>
+    private static string AssertOwnedDataDirectory(StartObservation start, StartDataDirectoryObservation? directory)
+    {
+        Assert.NotNull(directory);
+        Assert.Equal(start.ProcessId, directory.ProcessId);
+        Assert.True(directory.Exists);
+        Assert.False(string.IsNullOrWhiteSpace(start.Root));
+        var resolved = Assert.IsType<string>(directory.ResolvedPath);
+        Assert.True(Path.IsPathFullyQualified(resolved));
+        var observed = Path.GetFullPath(resolved);
+        var expected = Path.GetFullPath(Path.Combine(start.Root, "data"));
+        Assert.Equal(expected, observed, ignoreCase: OperatingSystem.IsWindows());
+        return observed;
+    }
 
     /// <summary>Separately queried membership in the run-specific Windows Job Object.</summary>
     /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance: require containment of both published Dolt and supervisor.</remarks>
@@ -116,6 +186,21 @@ internal static class DoltTestInstanceContract
         Assert.NotEmpty(actual.ProtectedBefore);
         Assert.Empty(actual.ExitedProtectedIds);
         Assert.True(actual.SiblingStillReady);
+    }
+
+    /// <summary>Checks the terminal public diagnostic for the bounded-retry failure class.</summary>
+    /// <param name="failure">Independent terminal run and cleanup observations.</param>
+    /// <param name="reason">Expected per-run failure classification for the controlled case.</param>
+    /// <param name="publicDiagnostic">Rendered terminal diagnostic from the runner after stripping host framing.</param>
+    /// <param name="retainedRegistryRoot">The independently located retained evidence registry.</param>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp. Verifies the existing bounded-retry diagnostic at Invoke-DoltTestInstance.ps1, Start-DoltOwnedProcess, including the retained path without additional failure detail.</remarks>
+    internal static void AssertBoundedFailureDiagnostic(FailedStartObservation failure, string reason,
+        string? publicDiagnostic, string retainedRegistryRoot)
+    {
+        AssertFailedStart(failure, reason);
+        Assert.Contains(reason, new[] { "port-lost", "process-exited", "sql-timeout" });
+        Assert.True(Path.IsPathFullyQualified(retainedRegistryRoot));
+        Assert.Equal($"Dolt test startup failed after bounded retries. Retained logs are under {retainedRegistryRoot}.", publicDiagnostic);
     }
 
     /// <summary>Checks a bounded failed start and the independently measured absence of leftover owned resources.</summary>

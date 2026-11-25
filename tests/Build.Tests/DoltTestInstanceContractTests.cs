@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using Xunit;
 using Xunit.Sdk;
 using static NukeBuild.Tests.DoltTestInstanceContract;
@@ -190,6 +191,182 @@ public sealed class DoltTestInstanceContractTests
         Assert.ThrowsAny<XunitException>(() => AssertFailedStart(observed with { TerminalFailed = false }, reason));
         Assert.ThrowsAny<XunitException>(() => AssertFailedStart(observed with { ForeignProcessAlive = false }, reason));
     }
+
+    /// <summary>Correlates both successful starts with the independently witnessed image and allocation on each host.</summary>
+    /// <param name="windows">Selects the Windows or LAB executable pin and fixture.</param>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.</remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StartsMatchPinnedImageAndOperatingSystemAllocation(bool windows)
+    {
+        var pair = new ScriptedRunner().ConcurrentStarts();
+        var observations = ObserveLaunches(windows);
+        var job = windows ? new WindowsJobObservation(true, true) : null;
+        var first = pair.First with { WindowsJob = job };
+        var second = pair.Second with { WindowsJob = job };
+
+        AssertStarts(first, second, windows);
+        AssertStartLaunchProvenance(first, observations.First, ExpectedImagePin(windows));
+        AssertStartLaunchProvenance(second, observations.Second, ExpectedImagePin(windows));
+    }
+
+    /// <summary>Rejects absent, substituted or inconsistent launch evidence for either platform.</summary>
+    /// <param name="fault">One independently observed field to corrupt.</param>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.</remarks>
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("other-process")]
+    [InlineData("missing-digest")]
+    [InlineData("wrong-digest")]
+    [InlineData("non-loopback-allocation")]
+    [InlineData("missing-request")]
+    [InlineData("fixed-port")]
+    [InlineData("missing-assignment")]
+    [InlineData("different-assignment")]
+    [InlineData("missing-launch-port")]
+    [InlineData("different-launch-port")]
+    public void StartProvenanceRejectsWrongImageAndAllocationWitnesses(string fault)
+    {
+        var start = new ScriptedRunner().ConcurrentStarts().First;
+        foreach (var windows in new[] { true, false })
+        {
+            var actual = ObserveLaunches(windows).First;
+            var corrupted = fault switch
+            {
+                "absent" => null,
+                "other-process" => actual with { ProcessId = 1602 },
+                "missing-digest" => actual with { ImageSha256 = null },
+                "wrong-digest" => actual with { ImageSha256 = ObserveLaunches(!windows).First.ImageSha256 },
+                "non-loopback-allocation" => actual with { AllocationAddress = "0.0.0.0" },
+                "missing-request" => actual with { RequestedPort = null },
+                "fixed-port" => actual with { RequestedPort = 52761 },
+                "missing-assignment" => actual with { AssignedPort = null },
+                "different-assignment" => actual with { AssignedPort = 53101 },
+                "missing-launch-port" => actual with { LaunchPort = null },
+                "different-launch-port" => actual with { LaunchPort = 53101 },
+                _ => throw new ArgumentOutOfRangeException(nameof(fault)),
+            };
+
+            Assert.ThrowsAny<XunitException>(() => AssertStartLaunchProvenance(start, corrupted, ExpectedImagePin(windows)));
+        }
+    }
+
+    /// <summary>Returns a synthetic policy pin independent of the scripted launch observations.</summary>
+    /// <param name="windows">Whether to use the Windows policy pin.</param>
+    /// <returns>Independent synthetic pin for the selected host.</returns>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.</remarks>
+    private static string ExpectedImagePin(bool windows) => new(windows ? 'A' : 'B', 64);
+
+    /// <summary>Returns scripted image and allocation observations independent of the policy and public results.</summary>
+    /// <param name="windows">Whether to use the Windows scripted image fixture.</param>
+    /// <returns>Two independent launch observations.</returns>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.</remarks>
+    private static (StartLaunchProvenance First, StartLaunchProvenance Second) ObserveLaunches(bool windows)
+    {
+        var observedDigest = windows
+            ? "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            : "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        return (new(1601, observedDigest, "127.0.0.1", 0, 52761, 52761),
+            new(1602, observedDigest, "127.0.0.1", 0, 53101, 53101));
+    }
+
+    /// <summary>Requires both live instances to have independently observed run-owned data directories.</summary>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.</remarks>
+    [Fact]
+    public void ConcurrentStartsRetainTheirOwnedPhysicalDataDirectories()
+    {
+        var starts = new ScriptedRunner().ConcurrentStarts();
+        var directories = ObserveDataDirectories();
+
+        AssertStarts(starts.First, starts.Second, windows: false);
+        AssertStartDataDirectories(starts.First, directories.First, starts.Second, directories.Second);
+    }
+
+    /// <summary>Rejects a missing directory, unrelated process or a path shared by multiple starts.</summary>
+    /// <param name="fault">One false observation or canonical directory alias.</param>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.</remarks>
+    [Theory]
+    [InlineData("absent-observation")]
+    [InlineData("absent-directory")]
+    [InlineData("absent-path")]
+    [InlineData("other-process")]
+    [InlineData("foreign-directory")]
+    [InlineData("sibling-directory")]
+    [InlineData("canonical-alias")]
+    public void StartDataDirectoryAssertionsRejectMissingForeignOrAliasedEvidence(string fault)
+    {
+        var starts = new ScriptedRunner().ConcurrentStarts();
+        var directories = ObserveDataDirectories();
+        var second = fault == "canonical-alias" ? starts.Second with { Root = "test-root/a/." } : starts.Second;
+        var observed = fault switch
+        {
+            "absent-observation" => null,
+            "absent-directory" => directories.Second with { Exists = false },
+            "absent-path" => directories.Second with { ResolvedPath = null },
+            "other-process" => directories.Second with { ProcessId = 42 },
+            "foreign-directory" => directories.Second with { ResolvedPath = Path.GetFullPath("test-root/foreign/data") },
+            "sibling-directory" or "canonical-alias" => directories.Second with { ResolvedPath = directories.First.ResolvedPath },
+            _ => throw new ArgumentOutOfRangeException(nameof(fault)),
+        };
+
+        Assert.ThrowsAny<XunitException>(() => AssertStartDataDirectories(starts.First, directories.First, second, observed));
+    }
+
+    /// <summary>Returns scripted physical directory observations independent of the run receipt objects.</summary>
+    /// <returns>The two observed data paths and their running process identities.</returns>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.</remarks>
+    private static (StartDataDirectoryObservation First, StartDataDirectoryObservation Second) ObserveDataDirectories() =>
+        (new(1601, true, Path.GetFullPath("./test-root/a/data")),
+         new(1602, true, Path.GetFullPath("./test-root/b/data")));
+
+    /// <summary>Requires the safe bounded-retry diagnostic and independent retained evidence for each approved failure.</summary>
+    /// <param name="reason">Expected failure from the three bounded startup scenarios.</param>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    [Theory]
+    [InlineData("port-lost")]
+    [InlineData("process-exited")]
+    [InlineData("sql-timeout")]
+    public void BoundedStartupFailureReportsItsRetainedEvidence(string reason)
+    {
+        var observation = new ScriptedRunner().FailedStart(reason);
+        AssertBoundedFailureDiagnostic(observation, reason, ObserveBoundedFailureDiagnostic(), Path.GetFullPath("test-root/registry"));
+    }
+
+    /// <summary>Discriminates an absent, misleading or unsafe public terminal diagnostic.</summary>
+    /// <param name="fault">One missing field or deliberate corruption of the terminal diagnostic.</param>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("blank")]
+    [InlineData("different-class")]
+    [InlineData("missing-retained-location")]
+    [InlineData("foreign-retained-location")]
+    [InlineData("untrusted-detail")]
+    public void BoundedStartupFailureRejectsMissingUnsafeOrUnrelatedDiagnostics(string fault)
+    {
+        var observation = new ScriptedRunner().FailedStart("sql-timeout");
+        var diagnostic = fault switch
+        {
+            "absent" => null,
+            "blank" => " ",
+            "different-class" => "Dolt result handoff failed. See " + Path.GetFullPath("test-root/registry") + ".",
+            "missing-retained-location" => "Dolt test startup failed after bounded retries.",
+            "foreign-retained-location" => "Dolt test startup failed after bounded retries. Retained logs are under "
+                + Path.GetFullPath("test-root/foreign") + ".",
+            "untrusted-detail" => ObserveBoundedFailureDiagnostic() + "\nUntrusted fixture marker: example-only.",
+            _ => throw new ArgumentOutOfRangeException(nameof(fault)),
+        };
+
+        Assert.ThrowsAny<XunitException>(() =>
+            AssertBoundedFailureDiagnostic(observation, "sql-timeout", diagnostic, Path.GetFullPath("test-root/registry")));
+    }
+
+    /// <summary>Returns scripted public diagnostic text independently of assertion inputs.</summary>
+    /// <returns>The normalized existing runner error pointing at the scripted retained registry.</returns>
+    /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    private static string ObserveBoundedFailureDiagnostic() =>
+        "Dolt test startup failed after bounded retries. Retained logs are under " + Path.GetFullPath("./test-root/registry") + ".";
 
     /// <summary>Independent scripted observations for the pre-implementation mock gate.</summary>
     private sealed class ScriptedRunner
