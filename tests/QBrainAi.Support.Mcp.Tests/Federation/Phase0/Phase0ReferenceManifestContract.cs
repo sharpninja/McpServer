@@ -56,6 +56,34 @@ internal static class Phase0ReferenceManifestContract
         AssertObservation(frozen["after"]!, probe.ReadReferences());
     }
 
+    /// <summary>Requires the first cross-store reference to reject a reviewed parent from another project.</summary>
+    /// <remarks>2026-11-24: TASK-FEDPH0-004 B3; FR-MCP-182 ac-LegacyIdsRemainValid;
+    /// TR-MCP-FEDERATION-009/011; TEST-MCP-230/232. Reopen the stores to prove the attempted mapping had no effect.</remarks>
+    /// <param name="probe">The mock or native reference-mapping boundary.</param>
+    internal static void AssertWrongProjectRejected(IPhase0ReferenceManifestProbe probe)
+    {
+        const string edgeId = """baseline-ef-model.json/ActorEntity/["WorkspaceId"]/WorkspaceEntity/["WorkspaceId"]/LA/linked""";
+        var frozen = Fixture();
+        var source = frozen["source"]!.DeepClone().AsObject();
+        var parents = frozen["parents"]!.DeepClone().AsArray();
+        Assert.Equal(edgeId, Text(source["references"]![0]!, "edge"));
+        Assert.Equal(edgeId, Text(parents[0]!, "edge"));
+        var reviewedParent = parents[0]!["parent"]!.AsObject();
+        Assert.Equal("Atlas", Text(reviewedParent, "projectId"));
+        reviewedParent["projectId"] = "OtherProject";
+
+        probe.Prepare(source, parents);
+        AssertObservation(frozen["manifest"]!, probe.ReadManifest());
+        AssertObservation(frozen["before"]!, probe.ReadReferences());
+
+        var failure = Assert.Throws<InvalidOperationException>(probe.ApplyReviewedMapping);
+        Assert.Equal("The reviewed parent's keys or scope do not match the source reference.", failure.Message);
+
+        probe.Reopen();
+        AssertObservation(frozen["manifest"]!, probe.ReadManifest());
+        AssertObservation(frozen["before"]!, probe.ReadReferences());
+    }
+
     /// <summary>Checks exact values, types, explicit nulls, object membership and ordered column vectors.</summary>
     /// <param name="expected">Independent frozen projection.</param><param name="observed">Independent read.</param>
     internal static void AssertObservation(JsonNode expected, JsonNode? observed)
