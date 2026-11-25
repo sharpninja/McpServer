@@ -18,7 +18,7 @@ public sealed class Phase0IdentityNativeBindingTests
         "Rotate", "RotateDenied", "StoreUnavailable", "ProvisionOwner", "ProvisionDenied",
     ];
     private static readonly string[] Actions = ["read", "publish", "control", "audit", "enroll"];
-    private static readonly string[] Conditions = ["None", "Issuer", "Audience", "Client", "Owner", "Scope", "Membership", "Branch", "Expired"];
+    private static readonly string[] Conditions = ["None", "Issuer", "Audience", "Client", "Owner", "Scope", "Membership", "Branch", "Revoked"];
 
     /// <summary>Retains both approved disabled-client status variants while the native server returns its actual one.</summary>
     public static IEnumerable<object[]> PlatformCases => new[] { 400, 401 }.Select(x => new object[] { x });
@@ -54,6 +54,20 @@ public sealed class Phase0IdentityNativeBindingTests
     {
         using var adapter = new Phase0IdentityAdmissionNativeAdapter();
         Phase0IdentityAdmissionContract.AssertScenario(adapter, action, condition);
+    }
+
+    /// <summary>Lists every authorized action for native expiry of the same retained reference token.</summary>
+    /// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, Task 005 expiry amendment.</remarks>
+    public static IEnumerable<object[]> ExpiryCases => Actions.Select(action => new object[] { action });
+
+    /// <summary>Binds the same mock-proven expiry assertion to one real issued grant and three native introspection requests.</summary>
+    /// <param name="action">Canonical requested action.</param>
+    /// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, Task 005 expiry amendment.</remarks>
+    [Theory, MemberData(nameof(ExpiryCases))]
+    public void NativeReferenceTokenExpiryFollowsIssuerBoundary(string action)
+    {
+        using var adapter = new Phase0IdentityAdmissionNativeAdapter();
+        Phase0IdentityAdmissionContract.AssertReferenceTokenExpiry(adapter, action);
     }
 }
 

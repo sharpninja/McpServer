@@ -28,8 +28,46 @@ internal interface IPhase0IdentityAdmissionProbe
     Phase0IdentityAdmission? Admit(string action);
 }
 
+/// <summary>Safe fields from the actual introspection protocol response for one reference-token expiry attempt.</summary>
+/// <param name="Status">Provider HTTP status.</param>
+/// <param name="Active">Provider activity flag.</param>
+/// <param name="Issuer">Returned issuer claim, absent from an inactive response.</param>
+/// <param name="IssuedAt">Returned issuance NumericDate when present.</param>
+/// <param name="ExpiresAt">Returned expiry NumericDate when present.</param>
+/// <param name="ActiveFlagOnly">Whether the response contains only the active property.</param>
+/// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, Task 005 expiry amendment. Keep absent protocol fields observable.</remarks>
+internal sealed record Phase0IdentityExpiryIntrospection(
+    int Status, bool Active, string? Issuer, long? IssuedAt, long? ExpiresAt, bool ActiveFlagOnly);
+
+/// <summary>Separate issuer-clock, provider activity and admission observations for one expiry attempt.</summary>
+/// <param name="Admission">Gateway outcome plus the trusted original grant claims captured while it was active.</param>
+/// <param name="IssuerClock">Precise current issuer time observed independently of introspection.</param>
+/// <param name="Introspection">Safe fields from the actual current provider response.</param>
+/// <param name="OriginalGrantPresent">Whether the originally issued reference grant was still present immediately before the request.</param>
+/// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, Task 005 expiry amendment. Keep raw protocol fields and frozen original claims distinct.</remarks>
+internal sealed record Phase0IdentityExpiryObservation(
+    Phase0IdentityAdmission? Admission, DateTimeOffset IssuerClock, Phase0IdentityExpiryIntrospection? Introspection,
+    bool OriginalGrantPresent);
+
+/// <summary>Advances the same prepared reference grant through the pinned provider's expiry boundary.</summary>
+/// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, Task 005 expiry amendment. The same fixture keeps the original handle for all three admissions.</remarks>
+internal interface IPhase0IdentityExpiryAdmissionProbe : IPhase0IdentityAdmissionProbe
+{
+    /// <summary>Advances the issuer clock without reissuing or revoking the prepared reference grant.</summary>
+    /// <param name="instant">Exact UTC instant requested before the next admission.</param>
+    void AdvanceIssuerClock(DateTimeOffset instant);
+
+    /// <summary>Reads the preserved grant and runs one admission with fresh introspection at the current issuer time.</summary>
+    /// <param name="action">Requested canonical action.</param>
+    /// <returns>Separate grant, time, provider and gateway observations, or null on failed observation.</returns>
+    Phase0IdentityExpiryObservation? AdmitAtIssuerClock(string action);
+}
+
 /// <summary>Same assertions bind correct/incorrect mock observations now and the actual protected gateway later.</summary>
-/// <remarks>2026-11-19: B5; FR-MCP-185; TR-MCP-FEDERATION-012; TEST-MCP-233. Admission alone never publishes data.</remarks>
+/// <remarks>
+/// 2026-11-19: B5; FR-MCP-185; TR-MCP-FEDERATION-012; TEST-MCP-233. Admission alone never publishes data.
+/// 2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, Task 005 expiry amendment. Check strict-after expiry using the same claim and decision assertions as other admissions.
+/// </remarks>
 internal static class Phase0IdentityAdmissionContract
 {
     /// <summary>Checks all identity inputs independently of the resulting allow/deny envelope and frozen project state.</summary>
@@ -38,8 +76,53 @@ internal static class Phase0IdentityAdmissionContract
     internal static void AssertScenario(IPhase0IdentityAdmissionProbe probe, string action, string condition)
     {
         probe.Prepare(action, condition);
-        Assert.Equal(("C0", "offline draft café 雪", 0), probe.ReadState());
-        var result = probe.Admit(action);
+        AssertContentState(probe);
+        var invalidToken = condition is "Issuer" or "Audience" or "Client" or "Revoked";
+        var status = condition == "None" ? 200 : invalidToken ? 401 : 403;
+        var code = condition == "None" ? "" : invalidToken ? "invalid_token" : "unauthorized_project";
+        AssertAdmission(probe.Admit(action), action, condition, 1050, status, code);
+        AssertContentState(probe);
+    }
+
+    /// <summary>Checks one otherwise authorized grant a tick before, at, and a tick after its advertised expiry.</summary>
+    /// <param name="probe">Scripted fixture or later native binding retaining the original reference grant.</param>
+    /// <param name="action">Canonical requested action.</param>
+    /// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, Task 005 expiry amendment. Reuse the grant and assert precise clock, provider activity, admission and publication independently.</remarks>
+    internal static void AssertReferenceTokenExpiry(IPhase0IdentityExpiryAdmissionProbe probe, string action)
+    {
+        probe.Prepare(action, "None");
+        AssertContentState(probe);
+
+        var expiry = DateTimeOffset.FromUnixTimeSeconds(1300);
+        AssertExpiryAttempt(probe, action, expiry.AddTicks(-1), true, 200, "");
+        AssertExpiryAttempt(probe, action, expiry, true, 200, "");
+        AssertExpiryAttempt(probe, action, expiry.AddTicks(1), false, 401, "invalid_token");
+    }
+
+    /// <summary>Checks one precise step of the amended Task 005 expiry boundary, including the original grant before provider validation.</summary>
+    private static void AssertExpiryAttempt(IPhase0IdentityExpiryAdmissionProbe probe, string action,
+        DateTimeOffset instant, bool active, int status, string code)
+    {
+        probe.AdvanceIssuerClock(instant);
+        var observation = probe.AdmitAtIssuerClock(action);
+        Assert.NotNull(observation);
+        Assert.Equal(instant, observation.IssuerClock);
+        Assert.True(observation.OriginalGrantPresent);
+        var introspection = observation.Introspection;
+        Assert.NotNull(introspection);
+        Assert.Equal(200, introspection.Status);
+        Assert.Equal(active, introspection.Active);
+        Assert.Equal(!active, introspection.ActiveFlagOnly);
+        Assert.Equal(active ? "https://issuer.fixture.test" : null, introspection.Issuer);
+        Assert.Equal(active ? 1000L : (long?)null, introspection.IssuedAt);
+        Assert.Equal(active ? 1300L : (long?)null, introspection.ExpiresAt);
+        AssertAdmission(observation.Admission, action, "None", instant.ToUnixTimeSeconds(), status, code);
+        AssertContentState(probe);
+    }
+
+    /// <summary>Checks all safe claim, authorization, timing and decision fields shared by B5 admission scenarios.</summary>
+    private static void AssertAdmission(Phase0IdentityAdmission? result, string action, string condition, long now, int status, string code)
+    {
         Assert.NotNull(result);
         Assert.Equal(condition == "Issuer" ? "https://untrusted.fixture.test" : "https://issuer.fixture.test", result.Issuer);
         Assert.Equal(condition == "Audience" ? "other-audience" : "qbrain-federation", result.Audience);
@@ -50,10 +133,12 @@ internal static class Phase0IdentityAdmissionContract
         Assert.Equal(condition != "Branch", result.BranchAllowed);
         Assert.Equal(1000, result.IssuedAt);
         Assert.Equal(1300, result.ExpiresAt);
-        Assert.Equal(condition == "Expired" ? 1300 : 1050, result.Now);
-        var invalidToken = condition is "Issuer" or "Audience" or "Client" or "Expired";
-        Assert.Equal(condition == "None" ? 200 : invalidToken ? 401 : 403, result.Status);
-        Assert.Equal(condition == "None" ? "" : invalidToken ? "invalid_token" : "unauthorized_project", result.Code);
-        Assert.Equal(("C0", "offline draft café 雪", 0), probe.ReadState());
+        Assert.Equal(now, result.Now);
+        Assert.Equal(status, result.Status);
+        Assert.Equal(code, result.Code);
     }
+
+    /// <summary>Independently checks the public head, retained draft and publication count after B5 admission attempts.</summary>
+    private static void AssertContentState(IPhase0IdentityAdmissionProbe probe) =>
+        Assert.Equal(("C0", "offline draft café 雪", 0), probe.ReadState());
 }

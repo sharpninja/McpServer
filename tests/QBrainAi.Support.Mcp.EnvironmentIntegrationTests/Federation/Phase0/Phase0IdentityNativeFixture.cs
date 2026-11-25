@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using Duende.IdentityServer;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Mappers;
 using Duende.IdentityServer.Models;
@@ -74,6 +75,7 @@ internal sealed class Phase0IdentityNativeFixture : IDisposable
     private const string NodeBClientId = "fed.node.B";
     private const string NodeBOwner = "owner-B";
     private readonly Phase0IdentityFixturePlan plan;
+    private readonly IClock? referenceTokenClock;
     private readonly string serverConnection;
     private readonly string configurationDatabase;
     private readonly string operationalDatabase;
@@ -91,9 +93,12 @@ internal sealed class Phase0IdentityNativeFixture : IDisposable
 
     /// <summary>Creates one run-scoped fixture and starts the native IdentityServer host.</summary>
     /// <param name="plan">Non-secret client, claim and entitlement configuration.</param>
-    internal Phase0IdentityNativeFixture(Phase0IdentityFixturePlan plan)
+    /// <param name="referenceTokenClock">Optional Duende clock for the isolated reference-token boundary diagnostic.</param>
+    /// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, exact expiry fixture boundary. Supply the provider's clock only for the diagnostic.</remarks>
+    internal Phase0IdentityNativeFixture(Phase0IdentityFixturePlan plan, IClock? referenceTokenClock = null)
     {
         this.plan = plan;
+        this.referenceTokenClock = referenceTokenClock;
         var runId = Guid.NewGuid().ToString("N");
         serverConnection = BuildAdminConnection(SqlServerTestConnection.Server);
         configurationDatabase = "QBrainFedPh0_Configuration_" + runId;
@@ -176,8 +181,16 @@ internal sealed class Phase0IdentityNativeFixture : IDisposable
     /// <summary>Introspects the privately retained reference handle through the actual protocol endpoint.</summary>
     /// <param name="alias">Safe A or B fixture alias.</param>
     /// <returns>Safe claim and activity observations.</returns>
-    internal Phase0NodeIntrospection Introspect(string alias)
+    internal Phase0NodeIntrospection Introspect(string alias) => Introspect(alias, out _);
+
+    /// <summary>Introspects the genuine reference handle and records the safe raw protocol fields alongside the existing claim observation.</summary>
+    /// <param name="alias">Safe A or B fixture alias.</param>
+    /// <param name="protocol">Observed response fields, or null when no request could be made for the alias.</param>
+    /// <returns>Safe claim and activity observations.</returns>
+    /// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, Task 005 expiry amendment. Observe returned fields even when inactive and preserve their absence.</remarks>
+    internal Phase0NodeIntrospection Introspect(string alias, out Phase0IdentityExpiryIntrospection? protocol)
     {
+        protocol = null;
         if (!tokens.TryGetValue(alias, out var token))
         {
             return new Phase0NodeIntrospection(200, false, null, null, null, null, []);
@@ -199,16 +212,27 @@ internal sealed class Phase0IdentityNativeFixture : IDisposable
         }
 
         using var body = JsonDocument.Parse(responseText);
-        var active = body.RootElement.TryGetProperty("active", out var activeElement) && activeElement.GetBoolean();
+        var root = body.RootElement;
+        var hasActivity = root.TryGetProperty("active", out var activeElement);
+        var active = hasActivity && activeElement.GetBoolean();
+        protocol = new Phase0IdentityExpiryIntrospection((int)response.StatusCode, active, ReadString(root, "iss"),
+            ReadIntrospectionNumericDate(root, "iat"), ReadIntrospectionNumericDate(root, "exp"),
+            hasActivity && root.EnumerateObject().Count() == 1);
         if (!active)
         {
             return new Phase0NodeIntrospection((int)response.StatusCode, false, null, null, null, null, []);
         }
 
-        return new Phase0NodeIntrospection((int)response.StatusCode, true,
-            ReadString(body.RootElement, "client_id"), ReadAudience(body.RootElement),
-            ReadString(body.RootElement, "project"), ReadString(body.RootElement, "owner"), ReadScopes(body.RootElement));
+        return new Phase0NodeIntrospection((int)response.StatusCode, true, ReadString(root, "client_id"), ReadAudience(root),
+            ReadString(root, "project"), ReadString(root, "owner"), ReadScopes(root));
     }
+
+    /// <summary>Reads one optional integer-valued NumericDate from an introspection response.</summary>
+    /// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, exact expiry fixture boundary. Observe timestamps without filling in absent claims.</remarks>
+    private static long? ReadIntrospectionNumericDate(JsonElement body, string name) =>
+        body.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var seconds)
+            ? seconds
+            : null;
 
     /// <summary>Restarts the issuer while retaining databases, signing material, credentials and captured reference handles.</summary>
     internal void Restart()
@@ -344,31 +368,42 @@ internal sealed class Phase0IdentityNativeFixture : IDisposable
         return Applied();
     }
 
-    /// <summary>Reads current authorization and token timing observations for one gateway admission attempt.</summary>
-    internal Phase0IdentityAdmission ReadAdmission(string action, string condition, Phase0NodeIntrospection captured)
+    /// <summary>Builds the disposable gateway admission observation from current authorization and separately captured token fields.</summary>
+    /// <param name="action">Requested canonical action.</param>
+    /// <param name="current">Current activity from the real introspection endpoint.</param>
+    /// <param name="captured">Claim observations from the original reference grant while active.</param>
+    /// <param name="originalProtocol">Issuer and timing observed at the original active introspection.</param>
+    /// <param name="now">Independently observed issuer clock for the current request.</param>
+    /// <returns>Safe gateway outcome plus the original grant metadata, including during denial.</returns>
+    /// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, Task 005 expiry amendment. Admission follows the provider's activity, and originally observed claims remain separate from the current response.</remarks>
+    internal Phase0IdentityAdmission ReadAdmission(string action, Phase0NodeIntrospection current,
+        Phase0NodeIntrospection captured, Phase0IdentityExpiryIntrospection originalProtocol, DateTimeOffset now)
     {
-        var current = Introspect("A");
         var protectedState = ReadProtectedState();
         var invalidToken = !current.Active || captured.Audience != "qbrain-federation" ||
-            captured.ClientId != "fed.node.A" || plan.Issuer != "https://issuer.fixture.test";
+            captured.ClientId != "fed.node.A" || originalProtocol.Issuer != "https://issuer.fixture.test";
         var expectedScope = "fed.project.Atlas." + action;
         var authorized = captured.Owner == "owner-A" && captured.Scopes is not null &&
             captured.Scopes.SequenceEqual([expectedScope], StringComparer.Ordinal) &&
             protectedState.Member && protectedState.BranchAllowed;
-        return new Phase0IdentityAdmission(plan.Issuer, captured.Audience, captured.ClientId, captured.Owner, captured.Scopes,
-            protectedState.Member, protectedState.BranchAllowed, 1000, 1300,
-            condition == "Expired" ? 1300 : 1050,
+        return new Phase0IdentityAdmission(originalProtocol.Issuer, captured.Audience, captured.ClientId, captured.Owner, captured.Scopes,
+            protectedState.Member, protectedState.BranchAllowed,
+            originalProtocol.IssuedAt ?? throw new InvalidOperationException("Original introspection omitted iat."),
+            originalProtocol.ExpiresAt ?? throw new InvalidOperationException("Original introspection omitted exp."),
+            now.ToUnixTimeSeconds(),
             invalidToken ? 401 : authorized ? 200 : 403,
             invalidToken ? "invalid_token" : authorized ? "" : "unauthorized_project");
     }
 
-    /// <summary>Removes the captured node A grant to create an actual inactive-token expiry boundary.</summary>
-    internal void ExpireNodeAToken()
+    /// <summary>Independently looks up the original opaque handle in the real durable reference-token store.</summary>
+    /// <param name="alias">Safe alias for the original privately retained handle.</param>
+    /// <returns>Whether the original grant is still present before the protocol request can validate its lifetime.</returns>
+    /// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, Task 005 expiry amendment. Use the same handle and the real store lookup while leaving the grant untouched.</remarks>
+    internal bool HasStoredReferenceGrant(string alias)
     {
         using var scope = RequiredApplication.Services.CreateScope();
-        var operational = scope.ServiceProvider.GetRequiredService<PersistedGrantDbContext>();
-        operational.PersistedGrants.RemoveRange(operational.PersistedGrants.Where(x => x.ClientId == plan.NodeAClientId));
-        operational.SaveChanges();
+        var store = scope.ServiceProvider.GetRequiredService<IReferenceTokenStore>();
+        return store.GetReferenceTokenAsync(tokens[alias]).GetAwaiter().GetResult() is not null;
     }
 
     /// <summary>Returns immutable public and local test state observed from the protected fixture store.</summary>
@@ -414,6 +449,7 @@ internal sealed class Phase0IdentityNativeFixture : IDisposable
                 database, operationalConnection, Phase0IdentitySqlServerLayout.OperationalHistory))
             .AddAspNetIdentity<McpUser>();
         identity.AddSigningCredential(signingCertificate);
+        if (referenceTokenClock is not null) builder.Services.AddSingleton(referenceTokenClock);
         application = builder.Build();
         application.UseIdentityServer();
         EnsureStores();
@@ -778,6 +814,19 @@ internal sealed class Phase0IdentityNativeFixture : IDisposable
 
     /// <summary>Creates a high-entropy private fixture credential.</summary>
     private static string CreateSecret() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
+    /// <summary>Supplies an independently controlled timestamp to IdentityServer without changing the host clock.</summary>
+    /// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, Task 005 expiry amendment.</remarks>
+    internal sealed class ReferenceTokenClock(DateTimeOffset start) : IClock
+    {
+        private long utcTicks = start.UtcTicks;
+
+        /// <inheritdoc />
+        public DateTimeOffset UtcNow => new(Interlocked.Read(ref utcTicks), TimeSpan.Zero);
+
+        /// <summary>Sets the exact UTC instant for the next endpoint request.</summary>
+        internal void Set(DateTimeOffset instant) => Interlocked.Exchange(ref utcTicks, instant.UtcTicks);
+    }
 
     /// <summary>Tracks old/current/new raw credentials only inside fixture memory.</summary>
     private sealed class NodeCredentialSlots

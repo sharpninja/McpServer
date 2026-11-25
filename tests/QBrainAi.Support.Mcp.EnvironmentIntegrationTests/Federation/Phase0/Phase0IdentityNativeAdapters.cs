@@ -103,18 +103,21 @@ internal sealed class Phase0IdentityManagementNativeAdapter : IPhase0IdentityMan
 /// <remarks>
 /// 2026-11-19: TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish and ac-LocalAppUserCannotPush;
 /// TR-MCP-FEDERATION-012; TEST-MCP-233: added native gateway admission binding without publishing data.
+/// 2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, Task 005 expiry amendment.
+/// Advance the issuer clock with the original opaque grant and observe actual introspection and current authorization.
 /// </remarks>
-internal sealed class Phase0IdentityAdmissionNativeAdapter : IPhase0IdentityAdmissionProbe, IDisposable
+internal sealed class Phase0IdentityAdmissionNativeAdapter : IPhase0IdentityExpiryAdmissionProbe, IDisposable
 {
+    private readonly Phase0IdentityNativeFixture.ReferenceTokenClock clock = new(DateTimeOffset.FromUnixTimeSeconds(1000));
     private Phase0IdentityNativeFixture? fixture;
     private Phase0NodeIntrospection? captured;
-    private string? condition;
+    private Phase0IdentityExpiryIntrospection? originalProtocol;
 
     /// <inheritdoc />
     public void Prepare(string action, string condition)
     {
         fixture?.Dispose();
-        this.condition = condition;
+        clock.Set(DateTimeOffset.FromUnixTimeSeconds(1000));
         var issuer = condition == "Issuer" ? "https://untrusted.fixture.test" : "https://issuer.fixture.test";
         var audience = condition == "Audience" ? "other-audience" : "qbrain-federation";
         var clientId = condition == "Client" ? "shared-client" : "fed.node.A";
@@ -122,21 +125,44 @@ internal sealed class Phase0IdentityAdmissionNativeAdapter : IPhase0IdentityAdmi
         var project = condition == "Scope" ? "SecretProject" : "Atlas";
         fixture = new Phase0IdentityNativeFixture(new Phase0IdentityFixturePlan(
             issuer, audience, project, action, clientId, owner, true,
-            condition != "Membership", condition != "Branch"));
+            condition != "Membership", condition != "Branch"), clock);
         var issued = fixture.Issue("A");
         Assert.Equal(200, issued.Status);
-        captured = fixture.Introspect("A");
+        Assert.Equal("Reference", issued.AccessTokenType);
+        clock.Set(DateTimeOffset.FromUnixTimeSeconds(1050));
+        captured = fixture.Introspect("A", out originalProtocol);
         Assert.True(captured.Active);
-        if (condition == "Expired") fixture.ExpireNodeAToken();
+        Assert.NotNull(originalProtocol);
+        if (condition == "Revoked") fixture.RevokeNodeA();
     }
 
     /// <inheritdoc />
     public (string Head, string Draft, int Objects)? ReadState() => RequiredFixture.ReadContentState();
 
     /// <inheritdoc />
-    public Phase0IdentityAdmission Admit(string action) =>
-        RequiredFixture.ReadAdmission(action, condition ?? throw new InvalidOperationException("Admission condition was not prepared."),
-            captured ?? throw new InvalidOperationException("Issued claims were not captured."));
+    public Phase0IdentityAdmission Admit(string action) => ReadAdmission(action, clock.UtcNow, out _);
+
+    /// <inheritdoc />
+    public void AdvanceIssuerClock(DateTimeOffset instant) => clock.Set(instant);
+
+    /// <inheritdoc />
+    public Phase0IdentityExpiryObservation AdmitAtIssuerClock(string action)
+    {
+        var retained = RequiredFixture.HasStoredReferenceGrant("A");
+        var now = clock.UtcNow;
+        var admission = ReadAdmission(action, now, out var protocol);
+        return new Phase0IdentityExpiryObservation(admission, now, protocol, retained);
+    }
+
+    /// <summary>Reads current introspection once and preserves the separate original token observation for admission.</summary>
+    /// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, Task 005 expiry amendment.</remarks>
+    private Phase0IdentityAdmission ReadAdmission(string action, DateTimeOffset now, out Phase0IdentityExpiryIntrospection? protocol)
+    {
+        var current = RequiredFixture.Introspect("A", out protocol);
+        return RequiredFixture.ReadAdmission(action, current,
+            captured ?? throw new InvalidOperationException("Issued claims were not captured."),
+            originalProtocol ?? throw new InvalidOperationException("Original introspection was not captured."), now);
+    }
 
     /// <summary>Releases the isolated issuer and protected stores.</summary>
     public void Dispose() => fixture?.Dispose();
