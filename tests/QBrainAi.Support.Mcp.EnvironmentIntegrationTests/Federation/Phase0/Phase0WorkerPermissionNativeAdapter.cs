@@ -9,7 +9,7 @@ using MySqlConnector;
 namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 
 /// <summary>
-/// Binds the unchanged worker-permission assertions to a checksum-pinned disposable Dolt 2.7.4 SQL server.
+/// Binds the shared worker-permission assertions to a checksum-pinned disposable Dolt 2.7.4 SQL server.
 /// Raw SQL credentials remain in memory, never enter process arguments, and are used only through MySqlConnector.
 /// </summary>
 /// <remarks>
@@ -62,11 +62,16 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// <item><term>2026-11-24</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
 /// TR-MCP-FEDERATION-012; TEST-MCP-233: verify the Dolt 2.7.4 executable against the independent pin for
 /// the Windows or Linux x64 platform before preparing the native worker fixture.</description></item>
+/// <item><term>2026-11-24</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: require registered routine, verified role connection and fixture data
+/// liveness, then classify the pinned SQL authorization response separately from pre-dispatch fixture policy.
+/// </description></item>
 /// </list>
-/// The procedures expose only Task003's already-designed transfer seam effects. They do not implement transport or
-/// Task006 ownership admission and cannot update public or application-live refs.
+/// The procedures expose only Task003's already-designed transfer seam effects. The existing fixture policy
+/// guards worker public and live ref requests before SQL dispatch.
 /// </remarks>
-internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermissionProbe, IDisposable
+/// <param name="record">Receives only safe operation labels and typed fixture observations.</param>
+internal sealed class Phase0WorkerPermissionNativeAdapter(Action<string> record) : IPhase0WorkerPermissionProbe, IDisposable
 {
     private const string BinaryVariable = "MCP_PHASE0_DOLT_BINARY";
     private readonly string root = Path.Combine(Path.GetTempPath(), "qbrain-fedph0-task005-dolt-" + Guid.NewGuid().ToString("N"));
@@ -103,42 +108,141 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
     }
 
     /// <inheritdoc />
-    public string Attempt(Phase0WorkerPermissionAttempt attempt)
+    public bool HasRoutine(string procedure)
+    {
+        try
+        {
+            using var connection = new MySqlConnection(RootConnectionString("phase0"));
+            connection.Open();
+            using var command = connection.CreateCommand();
+            // Pinned GMS loads user procedures into information_schema.ROUTINES.
+            // SHOW CREATE PROCEDURE resolves Dolt's registered external procedure directly.
+            var name = procedure switch
+            {
+                "DOLT_FETCH" => "dolt_fetch",
+                "DOLT_PUSH" => "dolt_push",
+                "DOLT_PULL" => "dolt_pull",
+                "DOLT_BRANCH" => "dolt_branch",
+                _ => throw new ArgumentOutOfRangeException(nameof(procedure), "Unknown pinned Dolt procedure."),
+            };
+            command.CommandText = $"SHOW CREATE PROCEDURE phase0.{name}";
+            using var reader = command.ExecuteReader();
+            var exists = reader.Read() && reader.GetString(0) == name &&
+                reader.GetString(2) == $"CREATE PROCEDURE {name}() SELECT 'External stored procedure';" &&
+                !reader.Read();
+            record($"routine={procedure} catalogMatch={exists}");
+            return exists;
+        }
+        catch (MySqlException exception)
+        {
+            throw new InvalidOperationException($"Pinned Dolt routine catalog check failed with server number {exception.Number}.");
+        }
+    }
+
+    /// <inheritdoc />
+    public Phase0WorkerPermissionObservation Attempt(Phase0WorkerPermissionAttempt attempt)
     {
         var worker = attempt.Principal == "FederationWorker";
         if (worker && attempt.Operation is "WritePublicRef" or "WriteLiveRef")
         {
-            return "SqlPermissionDenied";
+            return Report(attempt, new(Phase0WorkerPermissionOutcome.FixturePolicyDenied, false,
+                Phase0WorkerFixturePrincipal.None, false, false));
         }
+
         var database = attempt.Operation == "RemotePull" ? "phase0@integration/private" : "phase0";
         var connectionString = UserConnectionString(worker ? "federation_worker" : "ordinary_editor",
             worker ? workerPassword : ordinaryPassword, database);
+        using var connection = new MySqlConnection(connectionString);
         try
         {
-            using var connection = new MySqlConnection(connectionString);
             connection.Open();
-            using var command = connection.CreateCommand();
-            var surface = ResolveSurface(attempt);
-            var arguments = surface.Arguments
-                .Select(argument => argument == "<candidate-head>" ? "candidate-head" : argument)
-                .ToArray();
-            command.CommandText = $"CALL phase0.{surface.Procedure}({string.Join(",", arguments.Select((_, index) => "@p" + index))})";
-            for (var index = 0; index < arguments.Length; index++)
-            {
-                command.Parameters.AddWithValue("@p" + index, arguments[index]);
-            }
+        }
+        catch (MySqlException exception)
+        {
+            return Report(attempt, new(Phase0WorkerPermissionOutcome.ConnectionFailed, false,
+                Phase0WorkerFixturePrincipal.None, false, false), exception);
+        }
+
+        (Phase0WorkerFixturePrincipal Principal, bool RowRead) identity;
+        try
+        {
+            identity = ReadFixturePrincipal(connection);
+        }
+        catch (MySqlException exception)
+        {
+            return Report(attempt, new(Phase0WorkerPermissionOutcome.FixtureIdentityUnverified, true,
+                Phase0WorkerFixturePrincipal.None, false, false), exception);
+        }
+
+        var expectedPrincipal = worker ? Phase0WorkerFixturePrincipal.FederationWorker : Phase0WorkerFixturePrincipal.OrdinaryEditor;
+        if (identity.Principal != expectedPrincipal || !identity.RowRead)
+        {
+            return Report(attempt, new(Phase0WorkerPermissionOutcome.FixtureIdentityUnverified, true,
+                identity.Principal, identity.RowRead, false));
+        }
+
+        using var command = connection.CreateCommand();
+        var surface = ResolveSurface(attempt);
+        var arguments = surface.Arguments
+            .Select(argument => argument == "<candidate-head>" ? "candidate-head" : argument)
+            .ToArray();
+        command.CommandText = $"CALL phase0.{surface.Procedure}({string.Join(",", arguments.Select((_, index) => "@p" + index))})";
+        for (var index = 0; index < arguments.Length; index++)
+        {
+            command.Parameters.AddWithValue("@p" + index, arguments[index]);
+        }
+
+        try
+        {
             command.ExecuteNonQuery();
-            return "Allowed";
         }
-        catch (MySqlException exception) when (worker && attempt.Operation is "RemoteFetch" or "RemotePush" or "RemotePull" or "WriteIntegrationRef")
+        catch (MySqlException exception)
         {
-            throw new InvalidOperationException(
-                $"Allowed worker procedure {ResolveSurface(attempt).Procedure} failed with MySQL {exception.Number}: {exception.Message}", exception);
+            var outcome = !worker && Phase0WorkerPermissionContract.IsOrdinaryExecuteDenial(
+                exception.Number, exception.SqlState, exception.Message)
+                ? Phase0WorkerPermissionOutcome.NativeAuthorizationDenied
+                : Phase0WorkerPermissionOutcome.UnclassifiedSqlFailure;
+            return Report(attempt, new(outcome, true, identity.Principal, true, true), exception);
         }
-        catch (MySqlException)
+
+        return Report(attempt, new(Phase0WorkerPermissionOutcome.Allowed, true, identity.Principal, true, true));
+    }
+
+    /// <summary>Independently reads the authenticated account and proves the existing fixture row is usable on the same connection.</summary>
+    /// <param name="connection">Opened protected role connection about to execute its approved CALL.</param>
+    /// <returns>The safe account classification and whether the fixture-row key was read.</returns>
+    private static (Phase0WorkerFixturePrincipal Principal, bool RowRead) ReadFixturePrincipal(MySqlConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT CURRENT_USER(), id FROM phase0.qbrain_state WHERE id = 1";
+        using var reader = command.ExecuteReader();
+        if (!reader.Read()) return (Phase0WorkerFixturePrincipal.None, false);
+
+        var principal = reader.GetString(0) switch
         {
-            return "SqlPermissionDenied";
-        }
+            "ordinary_editor@127.0.0.1" => Phase0WorkerFixturePrincipal.OrdinaryEditor,
+            "federation_worker@127.0.0.1" => Phase0WorkerFixturePrincipal.FederationWorker,
+            _ => Phase0WorkerFixturePrincipal.Unexpected,
+        };
+        return (principal, reader.GetInt32(1) == 1);
+    }
+
+    /// <summary>Records typed observations and bounded server metadata without retaining any error message or SQL.</summary>
+    /// <param name="attempt">Approved scenario with fixed role and operation labels.</param>
+    /// <param name="observation">Observed safe result of this attempt.</param>
+    /// <param name="error">Optional server error, read only for its number and SQLSTATE.</param>
+    /// <returns>The original typed observation for the shared assertion.</returns>
+    private Phase0WorkerPermissionObservation Report(Phase0WorkerPermissionAttempt attempt,
+        Phase0WorkerPermissionObservation observation, MySqlException? error = null)
+    {
+        var sqlState = error?.SqlState is { Length: 5 } state &&
+            state.All(character => char.IsAsciiLetterUpper(character) || char.IsAsciiDigit(character))
+            ? state : "none";
+        record($"role={attempt.Principal} operation={attempt.Operation} outcome={observation.Outcome} " +
+            $"connectionOpened={observation.ConnectionOpened} principal={observation.Principal} " +
+            $"fixtureRowRead={observation.FixtureRowRead} callDispatched={observation.CallDispatched} " +
+            $"number={error?.Number} sqlState={sqlState}");
+        return observation;
     }
 
     /// <inheritdoc />

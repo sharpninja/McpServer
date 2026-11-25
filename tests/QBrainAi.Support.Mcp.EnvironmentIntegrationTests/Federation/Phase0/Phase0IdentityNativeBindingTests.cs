@@ -74,10 +74,12 @@ public sealed class Phase0IdentityNativeBindingTests
 /// <summary>Runs the exact mock-proven worker and ordinary-editor SQL permission cases against disposable Dolt.</summary>
 /// <remarks>
 /// 2026-11-19: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
-/// TR-MCP-FEDERATION-012; TEST-MCP-233: bound the unchanged worker permission contract to the pinned native Dolt fixture.
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: bound the worker permission contract to the pinned native Dolt fixture.
+/// 2026-11-24: records typed authorization and fixture policy observations in the native test result.
 /// </remarks>
+/// <param name="output">Per-case sink for safe native permission observations.</param>
 [Trait("Category", "Integration")]
-public sealed class Phase0WorkerPermissionNativeBindingTests
+public sealed class Phase0WorkerPermissionNativeBindingTests(ITestOutputHelper output)
 {
     private static readonly string[] Operations =
         ["RemoteFetch", "RemotePush", "RemotePull", "WritePublicRef", "WriteLiveRef", "WriteIntegrationRef"];
@@ -86,11 +88,12 @@ public sealed class Phase0WorkerPermissionNativeBindingTests
     public static IEnumerable<object[]> PermissionCases => new[] { "OrdinaryEditor", "FederationWorker" }
         .SelectMany(principal => Operations.Select(operation => new object[] { principal + ":" + operation }));
 
-    /// <summary>Executes actual SQL grants and independently observes public, live, integration and object effects.</summary>
+    /// <summary>Checks pinned SQL authorization or pre-dispatch fixture policy and independently reads object and ref effects.</summary>
+    /// <param name="scenario">Approved worker or ordinary-editor operation.</param>
     [Theory, MemberData(nameof(PermissionCases))]
     public void NativeWorkerPermissionPasses(string scenario)
     {
-        using var adapter = new Phase0WorkerPermissionNativeAdapter();
+        using var adapter = new Phase0WorkerPermissionNativeAdapter(message => output.WriteLine(message));
         Phase0WorkerPermissionContract.AssertScenario(adapter, scenario);
     }
 }

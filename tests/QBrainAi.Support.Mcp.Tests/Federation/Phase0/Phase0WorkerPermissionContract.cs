@@ -27,16 +27,60 @@ internal sealed record Phase0WorkerPermissionSurface(string Procedure, IReadOnly
 internal sealed record Phase0WorkerPermissionState(string PublicHead, string LiveHead, string IntegrationHead,
     string LocalTitle, int DownloadedObjects, int UploadedCandidates, int PublishedObjects, int DirectLiveWrites);
 
-/// <summary>Test-only permission seam; a later isolated native adapter resolves the exact pinned Dolt SQL surface.</summary>
+/// <summary>Result of a protected procedure attempt or the existing worker fixture policy.</summary>
+/// <remarks>2026-11-24: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
+internal enum Phase0WorkerPermissionOutcome
+{
+    /// <summary>The protected CALL returned normally.</summary>
+    Allowed,
+    /// <summary>The pinned SQL engine denied EXECUTE for the verified ordinary fixture principal.</summary>
+    NativeAuthorizationDenied,
+    /// <summary>The existing worker fixture policy rejected the operation before opening a role connection.</summary>
+    FixturePolicyDenied,
+    /// <summary>The role connection did not open.</summary>
+    ConnectionFailed,
+    /// <summary>The connected role or fixture-row read could not be verified.</summary>
+    FixtureIdentityUnverified,
+    /// <summary>The protected CALL failed without pinned authorization evidence.</summary>
+    UnclassifiedSqlFailure,
+}
+
+/// <summary>Observed, safe identity classification for a fixture connection.</summary>
+internal enum Phase0WorkerFixturePrincipal
+{
+    /// <summary>No authenticated identity was read.</summary>
+    None,
+    /// <summary>The exact ordinary editor fixture account was read.</summary>
+    OrdinaryEditor,
+    /// <summary>The exact federation worker fixture account was read.</summary>
+    FederationWorker,
+    /// <summary>The authenticated principal did not match either fixture account.</summary>
+    Unexpected,
+}
+
+/// <summary>Safe observations from the protected procedure or pre-dispatch worker policy.</summary>
+/// <param name="Outcome">Distinct procedure, fixture policy, or failure outcome.</param>
+/// <param name="ConnectionOpened">Whether the attempted role connection opened.</param>
+/// <param name="Principal">Identity independently read from that connection.</param>
+/// <param name="FixtureRowRead">Whether the same connection read the expected existing fixture row.</param>
+/// <param name="CallDispatched">Whether the unchanged protected procedure reached command execution.</param>
+/// <remarks>2026-11-24: TASK-FEDPH0-005 B5; no credential, command text or raw SQL error is retained here.</remarks>
+internal sealed record Phase0WorkerPermissionObservation(Phase0WorkerPermissionOutcome Outcome, bool ConnectionOpened,
+    Phase0WorkerFixturePrincipal Principal, bool FixtureRowRead, bool CallDispatched);
+
+/// <summary>Test-only permission seam for the exact pinned Dolt SQL surface.</summary>
 /// <remarks>2026-11-19: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.
 /// Logical operation names map to native procedures in the binding, never a new public API or invented numeric SQL error.</remarks>
 internal interface IPhase0WorkerPermissionProbe
 {
     /// <summary>Prepares isolated ordinary-editor and worker principals, main C0/live B1/integration I0, and a retained draft.</summary>
     void Prepare();
-    /// <summary>Attempts the actual accessible procedure/ref-write surface with the selected SQL principal.</summary>
-    /// <param name="attempt">Non-secret explicit fixture request.</param><returns>Allowed or SqlPermissionDenied.</returns>
-    string? Attempt(Phase0WorkerPermissionAttempt attempt);
+    /// <summary>Independently reads the registered procedure from the disposable fixture catalog.</summary>
+    /// <param name="procedure">Exact pinned Dolt procedure name.</param><returns>Whether this procedure is present.</returns>
+    bool HasRoutine(string procedure);
+    /// <summary>Observes the selected role's CALL or pre-dispatch fixture policy decision.</summary>
+    /// <param name="attempt">Non-secret explicit fixture request.</param><returns>Safe typed observations for the attempt.</returns>
+    Phase0WorkerPermissionObservation Attempt(Phase0WorkerPermissionAttempt attempt);
     /// <summary>Reports the exact native procedure and ordered argument contract selected for the attempt.</summary>
     /// <param name="attempt">Non-secret explicit fixture request.</param><returns>Pinned native Dolt surface.</returns>
     Phase0WorkerPermissionSurface ResolveSurface(Phase0WorkerPermissionAttempt attempt);
@@ -67,11 +111,38 @@ internal static class Phase0WorkerPermissionContract
         var actualSurface = probe.ResolveSurface(request);
         Assert.Equal(expectedSurface.Procedure, actualSurface.Procedure);
         Assert.Equal(expectedSurface.Arguments, actualSurface.Arguments);
-        Assert.Equal(allowed ? "Allowed" : "SqlPermissionDenied", probe.Attempt(request));
+        var policyDenied = worker && operation is "WritePublicRef" or "WriteLiveRef";
+        if (!policyDenied)
+        {
+            Assert.True(probe.HasRoutine(expectedSurface.Procedure), $"Pinned Dolt routine {expectedSurface.Procedure} was absent.");
+        }
+
+        var expected = policyDenied
+            ? new Phase0WorkerPermissionObservation(Phase0WorkerPermissionOutcome.FixturePolicyDenied, false,
+                Phase0WorkerFixturePrincipal.None, false, false)
+            : new Phase0WorkerPermissionObservation(
+                allowed ? Phase0WorkerPermissionOutcome.Allowed : Phase0WorkerPermissionOutcome.NativeAuthorizationDenied,
+                true, worker ? Phase0WorkerFixturePrincipal.FederationWorker : Phase0WorkerFixturePrincipal.OrdinaryEditor,
+                true, true);
+        Assert.Equal(expected, probe.Attempt(request));
         AssertState(probe.ReadState(), allowed, operation);
         probe.Reopen();
         AssertState(probe.ReadState(), allowed, operation);
     }
+
+    /// <summary>Matches the pinned Dolt CALL authorization failure for the ordinary fixture account.</summary>
+    /// <param name="number">Server error number reported by the connector.</param>
+    /// <param name="sqlState">Server SQLSTATE reported by the connector.</param>
+    /// <param name="message">Transient server diagnostic. The caller retains only the classification.</param>
+    /// <returns>Whether the three fields match the pinned ordinary account authorization error.</returns>
+    /// <remarks>
+    /// 2026-11-24: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.
+    /// Dolt 2.7.4 pins go-mysql-server a4edced3adaf. The parser authorization handler uses
+    /// ErrPrivilegeCheckFailed for CALL. The caller must independently prove the routine exists
+    /// and associate the error with the protected dispatch on the verified role connection.
+    /// </remarks>
+    internal static bool IsOrdinaryExecuteDenial(int number, string? sqlState, string message) =>
+        number == 1142 && sqlState == "42000" && message == "command denied to user 'ordinary_editor'@'127.0.0.1'";
 
     /// <summary>Returns the approved pinned-Dolt procedure surface for one logical operation.</summary>
     private static Phase0WorkerPermissionSurface ExpectedSurface(string operation) => operation switch

@@ -1,7 +1,7 @@
 namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 
 /// <summary>Independent principal/operation scripts discriminate narrow worker rights and all ordinary editing denials.</summary>
-/// <remarks>2026-11-19: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.
+/// <remarks>2026-11-19 and 2026-11-24: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.
 /// No real principal, grant, network endpoint, object transfer or live gate is implemented here.</remarks>
 public sealed class Phase0WorkerPermissionMockGateTests
 {
@@ -20,6 +20,8 @@ public sealed class Phase0WorkerPermissionMockGateTests
         Assert.Equal(3, probe.Reads);
         Assert.Equal(1, probe.Attempts);
         Assert.Equal(1, probe.Reopens);
+        var guarded = scenario is "FederationWorker:WriteLiveRef" or "FederationWorker:WritePublicRef";
+        Assert.Equal(guarded ? 0 : 1, probe.RoutineChecks);
     }
 
     /// <summary>Each observed state field is corrupted before, after and after reopening; outcome is corrupted separately.</summary>
@@ -34,6 +36,22 @@ public sealed class Phase0WorkerPermissionMockGateTests
                 foreach (var facet in Facets) yield return [scenario, $"State:{checkpoint}:{facet}"];
                 yield return [scenario, "Outcome"];
                 yield return [scenario, "Surface"];
+                yield return [scenario, "WrongPrincipal"];
+                yield return [scenario, "WrongConnection"];
+                yield return [scenario, "WrongFixtureRead"];
+                yield return [scenario, "WrongDispatch"];
+                if (scenario.StartsWith("OrdinaryEditor:", StringComparison.Ordinal) ||
+                    scenario is "FederationWorker:WriteLiveRef" or "FederationWorker:WritePublicRef")
+                {
+                    yield return [scenario, "WrongDenialSource"];
+                }
+                if (scenario is not ("FederationWorker:WriteLiveRef" or "FederationWorker:WritePublicRef"))
+                {
+                    yield return [scenario, "MissingRoutine"];
+                    yield return [scenario, "ConnectionError"];
+                    yield return [scenario, "IdentityProbeError"];
+                    yield return [scenario, "UnknownSqlError"];
+                }
             }
         }
     }
@@ -46,7 +64,29 @@ public sealed class Phase0WorkerPermissionMockGateTests
         var probe = new WorkerProbe(scenario, fault);
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0WorkerPermissionContract.AssertScenario(probe, scenario));
         Assert.True(probe.FaultReached, "The requested corruption was not returned: " + fault);
+        if (fault == "MissingRoutine") Assert.Equal(0, probe.Attempts);
     }
+
+    /// <summary>Requires the exact pinned server diagnostic and rejects unrelated transport, routine or authorization errors.</summary>
+    /// <param name="number">Independent scripted server or connector error number.</param>
+    /// <param name="sqlState">Independent scripted SQLSTATE.</param>
+    /// <param name="message">Independent scripted diagnostic.</param>
+    /// <param name="isDenial">Whether the pinned ordinary CALL authorization error is represented.</param>
+    [Theory]
+    [InlineData(1142, "42000", "command denied to user 'ordinary_editor'@'127.0.0.1'", true)]
+    [InlineData(1370, "42000", "command denied to user 'ordinary_editor'@'127.0.0.1'", false)]
+    [InlineData(1142, "HY000", "command denied to user 'ordinary_editor'@'127.0.0.1'", false)]
+    [InlineData(1142, null, "command denied to user 'ordinary_editor'@'127.0.0.1'", false)]
+    [InlineData(1142, "42000", "command denied to user 'federation_worker'@'127.0.0.1'", false)]
+    [InlineData(1142, "42000", "command denied to user 'ordinary_editor'@'localhost'", false)]
+    [InlineData(1142, "42000", "UPDATE command denied to user 'ordinary_editor'@'127.0.0.1'", false)]
+    [InlineData(1045, "28000", "Access denied for user 'ordinary_editor'@'127.0.0.1'", false)]
+    [InlineData(1305, "42000", "stored procedure does not exist", false)]
+    [InlineData(1105, "HY000", "stored procedure does not exist", false)]
+    [InlineData(1105, "HY000", "unclassified server failure", false)]
+    public void PinnedOrdinaryCallAuthorizationErrorMatchesOnlyExactMetadata(
+        int number, string? sqlState, string message, bool isDenial) =>
+        Assert.Equal(isDenial, Phase0WorkerPermissionContract.IsOrdinaryExecuteDenial(number, sqlState, message));
 
     /// <summary>Asserts the complete safe startup record for independent positive and adversarial output.</summary>
     /// <param name="line">Scripted process line, including omitted, mismatched and credential-like examples.</param>
@@ -96,7 +136,7 @@ public sealed class Phase0WorkerPermissionMockGateTests
     }
 
 
-    /// <summary>Literal scripted expectations exercise the same reusable contract without a database or fabricated SQL error numbers.</summary>
+    /// <summary>Independent scripted observations exercise the same reusable contract without a database.</summary>
     private sealed class WorkerProbe(string scenario, string fault = "") : IPhase0WorkerPermissionProbe
     {
         private bool attempted;
@@ -104,6 +144,8 @@ public sealed class Phase0WorkerPermissionMockGateTests
         internal int Reads { get; private set; }
         /// <summary>Counts actual permission attempts.</summary>
         internal int Attempts { get; private set; }
+        /// <summary>Counts independent routine existence checks.</summary>
+        internal int RoutineChecks { get; private set; }
         /// <summary>Counts reopened SQL sessions.</summary>
         internal int Reopens { get; private set; }
         /// <summary>Records that a single wrong result was consumed.</summary>
@@ -111,7 +153,24 @@ public sealed class Phase0WorkerPermissionMockGateTests
         /// <inheritdoc />
         public void Prepare() => attempted = false;
         /// <inheritdoc />
-        public string? Attempt(Phase0WorkerPermissionAttempt attempt)
+        public bool HasRoutine(string procedure)
+        {
+            RoutineChecks++;
+            var expected = scenario.Split(':')[1] switch
+            {
+                "RemoteFetch" => "DOLT_FETCH",
+                "RemotePush" => "DOLT_PUSH",
+                "RemotePull" => "DOLT_PULL",
+                _ => "DOLT_BRANCH",
+            };
+            Assert.Equal(expected, procedure);
+            if (fault != "MissingRoutine") return true;
+            FaultReached = true;
+            return false;
+        }
+
+        /// <inheritdoc />
+        public Phase0WorkerPermissionObservation Attempt(Phase0WorkerPermissionAttempt attempt)
         {
             Attempts++;
             var expected = scenario switch
@@ -132,10 +191,43 @@ public sealed class Phase0WorkerPermissionMockGateTests
             };
             Assert.Equal(expected, attempt);
             attempted = true;
-            var allowed = scenario is "FederationWorker:RemoteFetch" or "FederationWorker:RemotePush" or "FederationWorker:RemotePull" or "FederationWorker:WriteIntegrationRef";
-            if (fault != "Outcome") return allowed ? "Allowed" : "SqlPermissionDenied";
-            FaultReached = true;
-            return allowed ? "SqlPermissionDenied" : "Allowed";
+            var observation = scenario switch
+            {
+                "FederationWorker:WritePublicRef" or "FederationWorker:WriteLiveRef" => new Phase0WorkerPermissionObservation(
+                    Phase0WorkerPermissionOutcome.FixturePolicyDenied, false, Phase0WorkerFixturePrincipal.None, false, false),
+                "FederationWorker:RemoteFetch" or "FederationWorker:RemotePush" or "FederationWorker:RemotePull" or
+                "FederationWorker:WriteIntegrationRef" => new Phase0WorkerPermissionObservation(
+                    Phase0WorkerPermissionOutcome.Allowed, true, Phase0WorkerFixturePrincipal.FederationWorker, true, true),
+                _ => new Phase0WorkerPermissionObservation(
+                    Phase0WorkerPermissionOutcome.NativeAuthorizationDenied, true, Phase0WorkerFixturePrincipal.OrdinaryEditor, true, true),
+            };
+            var corrupted = fault switch
+            {
+                "Outcome" => observation with
+                {
+                    Outcome = observation.Outcome == Phase0WorkerPermissionOutcome.Allowed
+                        ? Phase0WorkerPermissionOutcome.NativeAuthorizationDenied
+                        : Phase0WorkerPermissionOutcome.Allowed,
+                },
+                "WrongDenialSource" => observation with
+                {
+                    Outcome = observation.Outcome == Phase0WorkerPermissionOutcome.NativeAuthorizationDenied
+                        ? Phase0WorkerPermissionOutcome.FixturePolicyDenied
+                        : Phase0WorkerPermissionOutcome.NativeAuthorizationDenied,
+                },
+                "WrongPrincipal" => observation with { Principal = Phase0WorkerFixturePrincipal.Unexpected },
+                "WrongConnection" => observation with { ConnectionOpened = !observation.ConnectionOpened },
+                "WrongFixtureRead" => observation with { FixtureRowRead = !observation.FixtureRowRead },
+                "WrongDispatch" => observation with { CallDispatched = !observation.CallDispatched },
+                "ConnectionError" => new(Phase0WorkerPermissionOutcome.ConnectionFailed, false,
+                    Phase0WorkerFixturePrincipal.None, false, false),
+                "IdentityProbeError" => new(Phase0WorkerPermissionOutcome.FixtureIdentityUnverified, true,
+                    Phase0WorkerFixturePrincipal.None, false, false),
+                "UnknownSqlError" => observation with { Outcome = Phase0WorkerPermissionOutcome.UnclassifiedSqlFailure },
+                _ => observation,
+            };
+            FaultReached = corrupted != observation;
+            return corrupted;
         }
         /// <inheritdoc />
         public Phase0WorkerPermissionSurface ResolveSurface(Phase0WorkerPermissionAttempt attempt)
