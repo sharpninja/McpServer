@@ -75,6 +75,7 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
     private readonly string workerPassword = CreateSecret();
     private string? binaryPath;
     private Process? server;
+    private (Phase0WorkerStartupDiagnostics Output, Stopwatch Elapsed) startup;
     private int port;
     private bool prepared;
     private bool disposed;
@@ -204,8 +205,12 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
     /// <summary>Starts the loopback-only SQL server without placing database credentials in arguments or environment.</summary>
     private void StartServer(string binary)
     {
+        var output = new Phase0WorkerStartupDiagnostics(port);
+        var elapsed = Stopwatch.StartNew();
         server = StartDrainedProcess(CreateProcess(binary,
-            ["sql-server", "--host", "127.0.0.1", "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture), "--data-dir", root]));
+            ["sql-server", "--host", "127.0.0.1", "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture), "--data-dir", root]),
+            output.Observe);
+        startup = (output, elapsed);
     }
 
     /// <summary>Stops the disposable SQL server and proves finite termination before repository access or cleanup.</summary>
@@ -231,7 +236,11 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
         Exception? last = null;
         for (var attempt = 0; attempt < 200; attempt++)
         {
-            if (server is { HasExited: true }) throw new InvalidOperationException("Dolt SQL server exited with code " + server.ExitCode);
+            if (server is { HasExited: true } stopped)
+            {
+                throw new InvalidOperationException(
+                    $"Dolt SQL server exited with code {stopped.ExitCode}. {DescribeStartup(stopped)}");
+            }
             try
             {
                 using var connection = new MySqlConnection(RootConnectionString());
@@ -244,8 +253,14 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
                 Thread.Sleep(25);
             }
         }
-        throw new InvalidOperationException("Dolt SQL server did not accept loopback connections.", last);
+        throw new InvalidOperationException(
+            $"Dolt SQL server did not accept loopback connections. {DescribeStartup(server!)}", last);
     }
+
+    /// <summary>Reads the owned child and formats the bounded startup evidence at failure time.</summary>
+    /// <param name="child">The run-owned Dolt server process being checked for readiness.</param>
+    private string DescribeStartup(Process child) =>
+        startup.Output.Describe(startup.Elapsed.ElapsedMilliseconds, child.Id, child.HasExited);
 
     /// <summary>Creates SQL principals, native branch fixtures and narrow worker-only native procedure grants.</summary>
     private void CreatePermissionModel()
@@ -423,13 +438,15 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
         return start;
     }
 
-    /// <summary>Starts a redirected child and continuously discards both streams so the child cannot block on full pipes.</summary>
-    private static Process StartDrainedProcess(ProcessStartInfo startInfo)
+    /// <summary>Starts a redirected child and continuously drains both streams without returning raw output.</summary>
+    /// <param name="startInfo">Run-owned process configuration.</param>
+    /// <param name="observeStartup">Optional classifier that retains only a fixed startup signal.</param>
+    private static Process StartDrainedProcess(ProcessStartInfo startInfo, Action<string?>? observeStartup = null)
     {
         var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Dolt child process did not start.");
-        process.OutputDataReceived += static (_, _) => { };
-        process.ErrorDataReceived += static (_, _) => { };
+        process.OutputDataReceived += (_, args) => observeStartup?.Invoke(args.Data);
+        process.ErrorDataReceived += (_, args) => observeStartup?.Invoke(args.Data);
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         return process;

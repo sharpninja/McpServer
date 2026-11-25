@@ -48,6 +48,54 @@ public sealed class Phase0WorkerPermissionMockGateTests
         Assert.True(probe.FaultReached, "The requested corruption was not returned: " + fault);
     }
 
+    /// <summary>Asserts the complete safe startup record for independent positive and adversarial output.</summary>
+    /// <param name="line">Scripted process line, including omitted, mismatched and credential-like examples.</param>
+    /// <param name="exited">Scripted process state.</param>
+    /// <param name="expected">Exact contract-derived output with no original process text.</param>
+    [Theory]
+    [InlineData(null, false, "elapsedMs=5319 pid=7421 process=Running configuredPort=39143 startup=NoOutput")]
+    [InlineData("", false, "elapsedMs=5319 pid=7421 process=Running configuredPort=39143 startup=NoOutput")]
+    [InlineData("Starting server with Config HP=\"127.0.0.1:39143\"|L=\"info\"", false, "elapsedMs=5319 pid=7421 process=Running configuredPort=39143 startup=ConfiguredEndpointReported")]
+    [InlineData("Starting server with Config HP=\"127.0.0.1:39144\"|L=\"info\"", false, "elapsedMs=5319 pid=7421 process=Running configuredPort=39143 startup=UnclassifiedOutput")]
+    [InlineData("Starting server with Config HP=\"0.0.0.0:39143\"|L=\"info\"", false, "elapsedMs=5319 pid=7421 process=Running configuredPort=39143 startup=UnclassifiedOutput")]
+    [InlineData("Port 39143 already in use.", true, "elapsedMs=5319 pid=7421 process=Exited configuredPort=39143 startup=ConfiguredPortInUse")]
+    [InlineData("Port 39144 already in use.", false, "elapsedMs=5319 pid=7421 process=Running configuredPort=39143 startup=UnclassifiedOutput")]
+    [InlineData("SELECT 'Port 39143 already in use.' AS fixture_secret_value", false, "elapsedMs=5319 pid=7421 process=Running configuredPort=39143 startup=UnclassifiedOutput")]
+    [InlineData("Startup diagnostic contains fixture-secret-value", true, "elapsedMs=5319 pid=7421 process=Exited configuredPort=39143 startup=UnclassifiedOutput")]
+    public void StartupDiagnosticUsesOnlyOwnedFacts(string? line, bool exited, string expected)
+    {
+        var diagnostic = new Phase0WorkerStartupDiagnostics(39143);
+        diagnostic.Observe(line);
+
+        Assert.Equal(expected, diagnostic.Describe(5319, 7421, exited));
+    }
+
+    /// <summary>Rejects otherwise matching banners beyond the startup line classification bound.</summary>
+    [Fact]
+    public void OversizedStartupLineCannotSupplyAnEndpointSignal()
+    {
+        var diagnostic = new Phase0WorkerStartupDiagnostics(39143);
+        diagnostic.Observe("Starting server with Config HP=\"127.0.0.1:39143\"|" + new string('x', 300));
+
+        Assert.Equal("elapsedMs=12 pid=91 process=Running configuredPort=39143 startup=UnclassifiedOutput",
+            diagnostic.Describe(12, 91, false));
+    }
+
+    /// <summary>Requires the stronger owned-port conflict to survive later weak or blank callbacks.</summary>
+    [Fact]
+    public void PortConflictStaysClassifiedAfterLaterOutput()
+    {
+        var diagnostic = new Phase0WorkerStartupDiagnostics(50219);
+        diagnostic.Observe("Starting server with Config HP=\"127.0.0.1:50219\"|L=\"info\"");
+        diagnostic.Observe("Port 50219 already in use.");
+        diagnostic.Observe("later fixture-secret-value");
+        diagnostic.Observe(null);
+
+        Assert.Equal("elapsedMs=61 pid=116 process=Exited configuredPort=50219 startup=ConfiguredPortInUse",
+            diagnostic.Describe(61, 116, true));
+    }
+
+
     /// <summary>Literal scripted expectations exercise the same reusable contract without a database or fabricated SQL error numbers.</summary>
     private sealed class WorkerProbe(string scenario, string fault = "") : IPhase0WorkerPermissionProbe
     {

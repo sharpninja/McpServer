@@ -125,3 +125,56 @@ internal static class Phase0DoltBinaryPin
         Assert.Equal(expectedSha256, observedSha256);
     }
 }
+
+/// <summary>Reduces bounded Dolt startup output to fixed, credential-free diagnostic classes.</summary>
+/// <param name="configuredPort">Run-owned loopback port passed to the child process.</param>
+/// <remarks>TASK-FEDPH0-005 B5. A configuration banner describes the requested endpoint only.</remarks>
+internal sealed class Phase0WorkerStartupDiagnostics(int configuredPort)
+{
+    private const int MaximumLineLength = 256;
+    private readonly Lock sync = new();
+    private readonly string configuredEndpoint = FormattableString.Invariant($"Starting server with Config HP=\"127.0.0.1:{configuredPort}\"|");
+    private readonly string configuredPortConflict = FormattableString.Invariant($"Port {configuredPort} already in use.");
+    private StartupSignal strongestSignal;
+
+    /// <summary>Classifies one pre-readiness line without keeping the original text.</summary>
+    /// <param name="line">Redirected process line or end-of-stream sentinel.</param>
+    internal void Observe(string? line)
+    {
+        if (string.IsNullOrEmpty(line)) return;
+
+        var signal = line switch
+        {
+            _ when line.Length > MaximumLineLength => StartupSignal.UnclassifiedOutput,
+            _ when line.Equals(configuredPortConflict, StringComparison.Ordinal) => StartupSignal.ConfiguredPortInUse,
+            _ when line.StartsWith(configuredEndpoint, StringComparison.Ordinal) => StartupSignal.ConfiguredEndpointReported,
+            _ => StartupSignal.UnclassifiedOutput
+        };
+        lock (sync)
+        {
+            if (signal > strongestSignal) strongestSignal = signal;
+        }
+    }
+
+    /// <summary>Formats only the observed process facts and the fixed startup classification.</summary>
+    /// <param name="elapsedMilliseconds">Monotonic time spent starting and waiting for the child.</param>
+    /// <param name="processId">ID from the run-owned child process.</param>
+    /// <param name="exited">Whether the owned process had exited at the final observation.</param>
+    internal string Describe(long elapsedMilliseconds, int processId, bool exited)
+    {
+        lock (sync)
+        {
+            return FormattableString.Invariant(
+                $"elapsedMs={elapsedMilliseconds} pid={processId} process={(exited ? "Exited" : "Running")} configuredPort={configuredPort} startup={strongestSignal}");
+        }
+    }
+
+    /// <summary>Allow-listed startup observations in increasing diagnostic priority.</summary>
+    private enum StartupSignal
+    {
+        NoOutput,
+        UnclassifiedOutput,
+        ConfiguredEndpointReported,
+        ConfiguredPortInUse
+    }
+}
