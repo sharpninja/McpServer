@@ -17,6 +17,8 @@ Starts or stops one repository-owned, ordinary-user Dolt SQL test process.
 2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234;
 ac-StartIsolatedDoltTestInstance, ac-StopOwnedDoltTestInstance, ac-DoltTestInstanceStartupCleansUp.
 Starts the checksum-pinned x64 Dolt 2.7.4 executable on a random loopback port.
+2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.
+Records the allocator's request and OS-bound endpoint in a private, optional ownership field.
 Serializes registry updates, retains terminal receipts, and verifies exact ownership before stop.
 Server data and logs stay in the run directory. The script never invokes SCM or elevation.
 #>
@@ -464,10 +466,16 @@ function Start-DoltOwnedProcess {
         [string]$Invocation,[int]$CallerId,[long]$CallerBirth,[string]$Owner,[string]$PrivateResult,[bool]$AwaitConfirmation)
 
     for ($attempt = 1; $attempt -le 3; $attempt++) {
-        $reservation = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+        $requestedEndpoint = [Net.IPEndPoint]::new([Net.IPAddress]::Loopback,0)
+        $reservation = [Net.Sockets.TcpListener]::new($requestedEndpoint)
+        $requestedPort = $requestedEndpoint.Port
         try {
             $reservation.Start()
-            $candidate = ([Net.IPEndPoint]$reservation.LocalEndpoint).Port
+            $boundEndpoint = [Net.IPEndPoint]$reservation.LocalEndpoint
+            $candidate = $boundEndpoint.Port
+            $allocation = [ordered]@{
+                address=$boundEndpoint.Address.ToString(); requestedPort=$requestedPort; assignedPort=$boundEndpoint.Port
+            }
         } finally { $reservation.Stop() }
         if ($History.Where({ $_.published -and $_.port -eq $candidate }).Count) { continue }
 
@@ -479,6 +487,7 @@ function Start-DoltOwnedProcess {
             schema=2; state='Starting'; published=$false; runId=$runId; root=$root; processId=0; port=$candidate
             binary=$Artifact.path; binarySha256=$Artifact.sha256; birth=0; owner=$Owner
             invocation=$Invocation; callerId=$CallerId; callerBirth=$CallerBirth; attempt=$attempt
+            allocation=$allocation
         }
         Save-DoltReceipt -Root $root -Receipt $record
         $worker = $instance = $null

@@ -10,6 +10,8 @@ namespace NukeBuild.IntegrationTests;
 /// 2026-11-24, TR-MCP-FEDERATION-013 and TEST-MCP-234.
 /// ac-StartIsolatedDoltTestInstance, ac-StopOwnedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.
 /// F01/F03-F05 remediation: the native adapter keeps the raw commands and observations for independent review.
+/// 2026-11-24, TR-MCP-FEDERATION-013 and TEST-MCP-234.
+/// Bind native start provenance, physical data directories and ordinary bounded diagnostics to the shared assertions.
 /// </remarks>
 [Trait("Category", "Integration")]
 public sealed class DoltTestInstanceNativeBindingTests
@@ -37,6 +39,15 @@ public sealed class DoltTestInstanceNativeBindingTests
         Assert.NotNull(observations);
         Assert.Equal(2, observations.Starts.Length);
         AssertStarts(observations.Starts[0], observations.Starts[1], OperatingSystem.IsWindows());
+        // Dolt 2.7.4 executable hashes from the Task001 B1 dependency handoff, pinned independently of the run journal.
+        var expectedImagePin = OperatingSystem.IsWindows()
+            ? "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A"
+            : "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4";
+        Assert.Collection(observations.Launches,
+            first => AssertStartLaunchProvenance(observations.Starts[0], first.Provenance, expectedImagePin),
+            second => AssertStartLaunchProvenance(observations.Starts[1], second.Provenance, expectedImagePin));
+        AssertStartDataDirectories(observations.Starts[0], observations.Launches[0].DataDirectory,
+            observations.Starts[1], observations.Launches[1].DataDirectory);
         Assert.Collection(observations.Stops, AssertStop, AssertStop);
         Assert.Collection(observations.Rejects, x => AssertRejected(x, "foreign-worktree"),
             x => AssertRejected(x, "port-recycled"));
@@ -70,7 +81,7 @@ public sealed class DoltTestInstanceNativeBindingTests
         Assert.NotNull(measured);
         Assert.True(measured.Observation.Reason == reason,
             $"Actual controlled cause was {measured.Observation.Reason}. Evidence {receipt}.");
-        AssertFailedStart(measured.Observation, reason);
+        AssertBoundedFailureDiagnostic(measured.Observation, reason, measured.PublicDiagnostic, measured.RetainedRegistryRoot);
         Assert.Equal(3, measured.Observation.Attempts);
         Assert.Equal(3, measured.Actions.Length);
         Assert.Equal(3, measured.Attempts.Length);
@@ -100,7 +111,8 @@ public sealed class DoltTestInstanceNativeBindingTests
 
     /// <summary>Retains the real signals or independent loopback binds paired to measured test observations.</summary>
     private sealed record NativeFailure(FailedStartObservation Observation, NativeAction[] Actions,
-        NativeForeignListener[] ForeignListenersAfter, NativeAttempt[] Attempts);
+        NativeForeignListener[] ForeignListenersAfter, NativeAttempt[] Attempts, string? PublicDiagnostic,
+        string RetainedRegistryRoot);
 
     /// <summary>Checks every terminal startup attempt and its independent early-exit diagnostic.</summary>
     private sealed record NativeAttempt(NativeRun Run, string WorkerExit);
@@ -132,6 +144,9 @@ public sealed class DoltTestInstanceNativeBindingTests
     }
 
     /// <summary>Groups measured values read by the assertions already exercised against scripted inputs.</summary>
-    private sealed record NativeObservations(StartObservation[] Starts, StopObservation[] Stops,
+    private sealed record NativeObservations(StartObservation[] Starts, NativeLaunch[] Launches, StopObservation[] Stops,
         RejectedStopObservation[] Rejects, FailedStartObservation Failed);
+
+    /// <summary>Pairs the exact running image and allocator observations with the physical data directory for one live PID.</summary>
+    private sealed record NativeLaunch(StartLaunchProvenance Provenance, StartDataDirectoryObservation DataDirectory);
 }

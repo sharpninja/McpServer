@@ -8,6 +8,9 @@ Measures real public Nuke fixture results against independent process and SQL ob
 .DESCRIPTION
 2026-11-24, TR-MCP-FEDERATION-013 and TEST-MCP-234. Feeds the same contract shared by scripted tests.
 2026-11-24, ac-DoltTestInstanceStartupCleansUp. Share read-only journal handles with the atomic writer during native failure observations.
+2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.
+Correlates the live image, arguments, physical data root, and OS-assigned reservation with each public start.
+Retains ordinary bounded failure diagnostics from the actual command's error stream for shared assertions.
 #>
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -172,6 +175,76 @@ function Get-NativeDoltStartObservation {
         windowsJob=if($IsWindows){Get-NativeDoltWindowsJobObservation -Run $Run}}
 }
 
+function Get-NativeDoltLaunchObservation {
+    param([object]$Run)
+
+    $identifier = [int]$Run.processId
+    $process = Get-Process -Id $identifier
+    try {
+        $birth = Get-DoltProcessBirth -Instance $process
+        if ($birth -ne $Run.birth -or $process.HasExited) { throw "Dolt process $identifier changed before observation." }
+        if ($IsWindows) {
+            $live = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$identifier"
+            if (-not $live -or -not $live.ExecutablePath -or $live.ExecutablePath -ne $process.Path) {
+                throw "Could not identify the live Dolt image for $identifier."
+            }
+            # The runner quotes the absolute data path. Match the live Windows argument tail, including paths with spaces.
+            $tail = [regex]::Match($live.CommandLine, ' --host 127\.0\.0\.1 --port (?<port>[0-9]+) --data-dir "(?<data>[^"\r\n]+)"\z')
+            if (-not $tail.Success) { throw "Could not identify the live Dolt launch arguments for $identifier." }
+            $launchPort = [int]$tail.Groups['port'].Value
+            $dataPath = $tail.Groups['data'].Value
+            $imagePath = $live.ExecutablePath
+            $imageReadPath = $imagePath
+        } else {
+            $imageReadPath = "/proc/$identifier/exe"
+            $imagePath = [IO.File]::ResolveLinkTarget($imageReadPath,$true).FullName
+            $actual = [IO.File]::ReadAllText("/proc/$identifier/cmdline").TrimEnd([char]0) -split '\x00'
+            $portIndex = [array]::IndexOf($actual,'--port')
+            $directoryIndex = [array]::IndexOf($actual,'--data-dir')
+            if ($portIndex -lt 0 -or $directoryIndex -lt 0 -or $actual.Count -le ([Math]::Max($portIndex,$directoryIndex) + 1)) {
+                throw "Could not identify the live Dolt launch arguments for $identifier."
+            }
+            $launchPort = [int]$actual[$portIndex+1]
+            $dataPath = $actual[$directoryIndex+1]
+            if ([IO.Directory]::ResolveLinkTarget("/proc/$identifier/cwd",$true).FullName -cne $dataPath) {
+                throw "Dolt process $identifier has a different physical working directory."
+            }
+        }
+
+        if (-not [IO.Path]::IsPathFullyQualified($dataPath)) { throw "Dolt process $identifier has no absolute data directory." }
+        $directory = Get-Item -LiteralPath $dataPath
+        for ($component = $directory; $component; $component = $component.Parent) {
+            if ($component -isnot [IO.DirectoryInfo] -or ($component.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Dolt process $identifier has a linked or invalid data directory."
+            }
+        }
+        $imageHash = (Get-FileHash -LiteralPath $imageReadPath -Algorithm SHA256).Hash
+        if ($process.HasExited -or (Get-DoltProcessBirth -Instance $process) -ne $birth) {
+            throw "Dolt process $identifier changed during observation."
+        }
+
+        $allocation = $Run.allocation
+        if (-not $allocation) { throw "Dolt process $identifier has no recorded allocation observation." }
+        [ordered]@{
+            provenance=[ordered]@{processId=$identifier;imageSha256=$imageHash;allocationAddress=$allocation.address
+                requestedPort=$allocation.requestedPort;assignedPort=$allocation.assignedPort;launchPort=$launchPort}
+            dataDirectory=[ordered]@{processId=$identifier;exists=$directory.Exists;resolvedPath=$directory.FullName}
+            imagePath=$imagePath;observedBirth=$birth
+        }
+    } finally { $process.Dispose() }
+}
+
+function Get-NativeDoltPublicDiagnostic {
+    param([string]$Path)
+
+    $stderr = [regex]::Replace([IO.File]::ReadAllText($Path),'\x1b\[[0-9;]*m','')
+    # Host framing may wrap the rendered exception message. The preceding source excerpt has a numbered prefix.
+    $messages = [regex]::Matches($stderr,'(?m)^[ \t]*\| (Dolt test startup failed after bounded retries\.[^\r\n]*(?:\r?\n[ \t]*\| [^\r\n]*)*)')
+    if ($messages.Count -eq 1) {
+        return [regex]::Replace($messages[0].Groups[1].Value,'\r?\n[ \t]*\| ',' ')
+    }
+}
+
 function Get-NativeDoltStopObservation {
     param([object]$Command,[object]$Run,[int[]]$Before,[object]$Sibling)
     if ($Command.exit -eq 0 -and ($Command.count -ne 1 -or
@@ -329,8 +402,11 @@ function Invoke-NativeDoltFailureBinding {
                 [ordered]@{port=$entry.port;stillOwnedByController=@(Get-NativeDoltListener -Port $entry.port | Where-Object {$_.pid -eq $PID -and $_.address -ceq '127.0.0.1'}).Count -eq 1}
             }
         })
+        $registryRoot = (Get-Item -LiteralPath (Join-Path $FixtureRoots[0] 'TestResults/dolt-test-instances')).FullName
+        $diagnostic = Get-NativeDoltPublicDiagnostic -Path (Join-Path $EvidenceRoot "$($failed.name).stderr.log")
         $summary=[ordered]@{host=[Environment]::MachineName;time=(Get-Date -Format s);command=$failed
-            observation=$observation;actions=@($actions.Values);foreignListenersAfter=$foreignAfter
+            observation=$observation;publicDiagnostic=$diagnostic;retainedRegistryRoot=$registryRoot
+            actions=@($actions.Values);foreignListenersAfter=$foreignAfter
             attempts=@(foreach($run in $runs){
                 [ordered]@{run=$run;log=(Get-Content -LiteralPath (Join-Path $run.root 'server.log') -Raw -ErrorAction SilentlyContinue)
                     workerExit=(Get-Content -LiteralPath (Join-Path $run.root 'worker-exit.txt') -Raw -ErrorAction SilentlyContinue)}
@@ -401,6 +477,7 @@ try {
     $services=if($IsWindows){@(Get-CimInstance -ClassName Win32_Service | Where-Object { $_.ProcessId -in @($first.processId,$second.processId) }).Count -gt 0}else{$false}
     $observedStarts=@((Get-NativeDoltStartObservation -Command $commandA -Run $first -HasService $services),
         (Get-NativeDoltStartObservation -Command $commandB -Run $second -HasService $services))
+    $observedLaunches=@((Get-NativeDoltLaunchObservation -Run $first),(Get-NativeDoltLaunchObservation -Run $second))
     $beforeA=Get-NativeDoltTree -Run $first
     $beforeB=Get-NativeDoltTree -Run $second
     $foreign=Invoke-NativeDoltNuke -Root $roots[0] -Label 'reject-foreign' -Arguments @('StopDoltTestInstance','--dolt-test-process-id',"$($second.processId)")
@@ -434,7 +511,8 @@ try {
     $stopC=Invoke-NativeDoltNuke -Root $roots[0] -Label 'stop-c-pid' -Arguments @('StopDoltTestInstance','--dolt-test-process-id',"$($first.processId)")
     if ($stopC.exit -ne 0 -or (Get-Process -Id $first.processId -ErrorAction Ignore)) { throw 'The final native sibling did not exit.' }
     $summary=[ordered]@{host=[Environment]::MachineName;time=(Get-Date -Format s);roots=$roots;starts=$observedStarts
-        stops=@($observedStopA,$observedStopB);rejects=$rejected;failed=$observedFailure;parallelCommands=@($commandA,$commandB)}
+        launches=$observedLaunches;stops=@($observedStopA,$observedStopB);rejects=$rejected;failed=$observedFailure
+        parallelCommands=@($commandA,$commandB)}
     [IO.File]::WriteAllText((Join-Path $evidence 'native-observations.json'),($summary | ConvertTo-Json -Depth 10))
 } finally {
     if ($foreignListener) { $foreignListener.Stop() }
