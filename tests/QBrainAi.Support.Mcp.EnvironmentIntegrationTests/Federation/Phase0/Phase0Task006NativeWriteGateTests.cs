@@ -20,6 +20,53 @@ public sealed class Phase0Task006NativeWriteGateTests(ITestOutputHelper output)
         probe.AssertHistoryAndDraftBoundary();
     }
 
+    /// <summary>Routes each worker move through the owner's gate and rechecks the real working root after admission.</summary>
+    /// <param name="operation">The fixed worker live-branch operation.</param>
+    [Theory]
+    [InlineData("fast-forward")]
+    [InlineData("merge")]
+    [InlineData("resolve")]
+    [InlineData("schema")]
+    [InlineData("recovery")]
+    public async Task WorkerMoveWaitsAndRevalidatesAdmittedDraft(string operation)
+    {
+        using var probe = new NativeWriteGateProbe(new Phase0Task006NativeSql(output), output);
+        probe.Prepare();
+        var before = probe.PrepareWorkerCandidate(operation);
+        probe.AdmitFenceFourWrite();
+        var request = probe.RequestWorkerMoveAsync(operation, before);
+        string outcome;
+        try
+        {
+            Assert.False(request.IsCompleted);
+            Assert.Equal(new Phase0WriteGateState(4, true, false, "original"), probe.ReadState());
+            Assert.Equal(before, probe.ReadWorkerSnapshot());
+        }
+        finally
+        {
+            probe.FinishAdmittedWrite();
+            outcome = await request.WaitAsync(TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal("waiting_local_work", outcome);
+        var after = probe.ReadWorkerSnapshot();
+        Assert.Equal(before.Head, after.Head);
+        Assert.Equal(before.Staged, after.Staged);
+        Assert.NotEqual(before.Working, after.Working);
+        Assert.Equal("admitted", after.Title);
+        Assert.Equal(before.Refs, after.Refs);
+        probe.AssertHistoryAndDraftBoundary();
+    }
+
+    /// <summary>Native branch facts used to check worker admission independently of its reply.</summary>
+    /// <param name="Head">Original Dolt history.</param>
+    /// <param name="Staged">Native staged root.</param>
+    /// <param name="Working">Native working-set fingerprint.</param>
+    /// <param name="Title">Exact committed or draft cell observed through another SQL connection.</param>
+    /// <param name="Refs">All actual branch names and hashes in stable order.</param>
+    private sealed record WorkerSnapshot(string Head, string Staged, string Working, string Title, string Refs);
+
+
     /// <summary>Coordinates one fixture's Dolt writer and persistent owner fence.</summary>
     private sealed class NativeWriteGateProbe(Phase0Task006NativeSql sql, ITestOutputHelper output) : IPhase0WriteGateProbe, IDisposable
     {
@@ -123,6 +170,79 @@ public sealed class Phase0Task006NativeWriteGateTests(ITestOutputHelper output)
             Assert.NotEqual(_initialWorkingRoot, sql.Cell(observer, "SELECT DOLT_HASHOF_DB('WORKING')"));
             Assert.Equal("admitted", sql.Cell(observer, "SELECT title FROM todos WHERE id='T1'"));
         }
+
+        /// <summary>Prepares a transferable private worker candidate without changing its live parent.</summary>
+        /// <param name="operation">The declared worker work type.</param>
+        /// <returns>The independently observed original main and candidate refs.</returns>
+        internal WorkerSnapshot PrepareWorkerCandidate(string operation)
+        {
+            using (var candidate = _stores.OpenDolt(Project))
+            {
+                sql.Read(candidate, "CALL DOLT_CHECKOUT('-b', 'worker/candidate')");
+                sql.Read(candidate, "UPDATE todos SET title=@p0 WHERE id='T1'", operation + " candidate");
+                sql.Commit(candidate, "worker candidate");
+            }
+
+            return ReadWorkerSnapshot();
+        }
+
+        /// <summary>Routes the worker's request through the same held gate as the owner SQL transaction.</summary>
+        /// <param name="operation">The declared worker move, supplied without a SQL connection.</param>
+        /// <param name="preview">The separately captured preview that the worker proposes to apply.</param>
+        /// <returns>The logical disposition emitted by the disposable owner.</returns>
+        internal async Task<string> RequestWorkerMoveAsync(string operation, WorkerSnapshot preview)
+        {
+            output.WriteLine(JsonSerializer.Serialize(new { operation, boundary = "request", preview = preview.Working,
+                gateAvailable = _gate.CurrentCount }));
+            Assert.True(await _gate.WaitAsync(GateDeadline), "The worker never reached the same owner gate.");
+            try
+            {
+                var owner = ReadOwnership();
+                var actual = ReadWorkerSnapshot();
+                Assert.True(owner.Active);
+                Assert.Equal(4, owner.Fence);
+                if (actual.Head != preview.Head || actual.Working != preview.Working)
+                {
+                    output.WriteLine(JsonSerializer.Serialize(new { operation, boundary = "revalidated", actual.Head,
+                        actual.Working, owner.Fence, result = "waiting_local_work" }));
+                    return "waiting_local_work";
+                }
+
+                using var writer = _stores.OpenDolt(Project);
+                output.WriteLine(JsonSerializer.Serialize(new { operation, boundary = "dispatch", actual.Head, actual.Working }));
+                if (operation == "schema")
+                {
+                    sql.Read(writer, "ALTER TABLE todos ADD COLUMN review_state varchar(32) DEFAULT 'pending'");
+                }
+                else if (operation == "merge")
+                {
+                    sql.Read(writer, "CALL DOLT_MERGE('--no-ff', '-m', 'owner worker merge', 'worker/candidate')");
+                }
+                else
+                {
+                    sql.Read(writer, "CALL DOLT_MERGE('worker/candidate')");
+                }
+
+                return "applied";
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+
+        /// <summary>Queries the exact live/candidate refs, history, staged and working roots through another connection.</summary>
+        /// <returns>Physical Dolt facts with no request-derived values.</returns>
+        internal WorkerSnapshot ReadWorkerSnapshot()
+        {
+            using var observer = _stores.OpenDolt(Project);
+            var refs = sql.Read(observer, "SELECT name,hash FROM dolt_branches ORDER BY name").Single();
+            return new WorkerSnapshot(sql.Cell(observer, "SELECT HASHOF('HEAD')"),
+                sql.Cell(observer, "SELECT DOLT_HASHOF_DB('STAGED')"),
+                sql.Cell(observer, "SELECT DOLT_HASHOF_DB('WORKING')"),
+                sql.Cell(observer, "SELECT title FROM todos WHERE id='T1'"), JsonSerializer.Serialize(refs));
+        }
+
 
         /// <summary>Acquires the real write gate and opens the Dolt transaction only for the active fence.</summary>
         /// <param name="fence">The admission fence supplied by the caller.</param>
