@@ -84,6 +84,7 @@ public sealed class Phase0GroupExitMockGateTests
 
     /// <summary>Creates independently specified valid evidence, with exact hashes of fake bytes.</summary>
     /// <returns>A scripted probe, never an adapter to actual files or live stores.</returns>
+    /// <remarks>2026-11-26: TASK-FEDPH0-009; FR-MCP-186 ac-RealHostAcceptanceMatrix; TEST-MCP-234. Pin the passing reviewer fixture to the operator-selected LAB-OMARCHY runtime.</remarks>
     private static Probe CreateProbe()
     {
         var bytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -116,13 +117,14 @@ public sealed class Phase0GroupExitMockGateTests
                 outputs.Add(new($"B{output}", host, "accepted", "human", "fixture-operator", key));
             }
         }
-        return new(new(Head, "LAB-OMARCHY", "gpt-5.6-sol", "max", "fixture-review-session", "fixture-review-turn",
+        return new(new(Head, "LAB-OMARCHY", "gpt-6.2-sol", "xhigh", "fixture-review-session", "fixture-review-turn",
             "AGREE", 99, 99, tasks, gates, outputs, [], artifacts), bytes);
     }
 
     /// <summary>Changes one contract observable without calculating expectations from the assertions.</summary>
     /// <param name="probe">Valid fixture to corrupt.</param>
     /// <param name="fault">Stable corruption selector.</param>
+    /// <remarks>2026-11-26: TASK-FEDPH0-009; FR-MCP-186 ac-RealHostAcceptanceMatrix; TEST-MCP-234. The superseded model and effort each corrupt one fixture field.</remarks>
     private static void ApplyFault(Probe probe, string fault)
     {
         var parts = fault.Split(':');
@@ -136,7 +138,7 @@ public sealed class Phase0GroupExitMockGateTests
                 {
                     "missing" => null, "head" => current with { Head = new('2', 40) },
                     "host" => current with { ReviewerHost = "PAYTON-LEGION2" },
-                    "model" => current with { Model = "different-model" }, "effort" => current with { Effort = "high" },
+                    "model" => current with { Model = "gpt-5.6-sol" }, "effort" => current with { Effort = "max" },
                     "session" => current with { SessionId = " " }, "request" => current with { RequestId = "" },
                     "verdict" => current with { Verdict = "DISAGREE" }, "accuracy" => current with { Accuracy = 97.99 },
                     "completeness" => current with { Completeness = 97.99 }, "nan" => current with { Accuracy = double.NaN },

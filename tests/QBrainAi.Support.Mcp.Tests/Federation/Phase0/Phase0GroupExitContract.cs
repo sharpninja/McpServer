@@ -97,14 +97,15 @@ internal static class Phase0GroupExitContract
     /// <summary>Rejects missing, stale, incomplete or internally inconsistent acceptance artifacts.</summary>
     /// <param name="probe">Scripted or later actual read-only evidence reader.</param>
     /// <param name="expectedHead">Externally pinned final source head.</param>
+    /// <remarks>2026-11-26: TASK-FEDPH0-009; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013; TEST-MCP-234. Verify the operator-selected LAB-OMARCHY Codex reviewer model and effort.</remarks>
     internal static void AssertExitArtifacts(IPhase0GroupExitProbe probe, string expectedHead)
     {
         var actual = probe.ReadReview();
         Assert.NotNull(actual);
         Assert.Equal(expectedHead, actual.Head);
         Assert.Equal("LAB-OMARCHY", actual.ReviewerHost);
-        Assert.Equal("gpt-5.6-sol", actual.Model);
-        Assert.Equal("max", actual.Effort);
+        Assert.Equal("gpt-6.2-sol", actual.Model);
+        Assert.Equal("xhigh", actual.Effort);
         Assert.False(string.IsNullOrWhiteSpace(actual.SessionId));
         Assert.False(string.IsNullOrWhiteSpace(actual.RequestId));
         AssertScores(actual.Verdict, actual.Accuracy, actual.Completeness);
