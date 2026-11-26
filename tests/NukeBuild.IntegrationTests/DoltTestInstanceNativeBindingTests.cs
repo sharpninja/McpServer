@@ -180,3 +180,49 @@ public sealed class DoltInterruptedStartNativeBindingTests
         AssertInterruptedStart(observation);
     }
 }
+
+/// <summary>Runs the shared ownership assertions against the production PowerShell journal writer.</summary>
+/// <remarks>2026-11-26, FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.</remarks>
+[Trait("Category", "Integration")]
+public sealed class DoltOwnershipJournalBindingTests
+{
+    /// <summary>Checks one unheld journal replacement on the current platform.</summary>
+    [Fact]
+    public Task ReplacesClosedJournalInOneAttempt() => Measure("first-attempt", [], committed: true);
+
+    /// <summary>Uses actual Windows file sharing to recover or exhaust the same atomic replacement.</summary>
+    [Theory]
+    [Trait("Platform", "Windows")]
+    [InlineData("release-reader", true)]
+    [InlineData("exhaust-reader", false)]
+    public Task RetainsOriginalJournalUntilWindowsReaderReleases(string scenario, bool committed)
+    {
+        Assert.True(OperatingSystem.IsWindows());
+        return Measure(scenario, committed ? [20] : [20, 40, 80], committed);
+    }
+
+    /// <summary>Invokes the disposable fixture and compares its raw observation with independent expectations.</summary>
+    private static async Task Measure(string scenario, int[] delays, bool committed)
+    {
+        var root = DoltTestInstanceNativeBindingTests.FindRepositoryRoot();
+        var evidence = Path.Combine(root, "TestResults", "dolt-journal-binding-" + Guid.NewGuid().ToString("N"));
+        var script = Path.Combine(root, "tests", "NukeBuild.IntegrationTests", "Fixtures", "Measure-DoltOwnershipJournal.ps1");
+        const string syntheticId = "0e17a8b2d38e40faa3a3eace312c4b2f";
+        var invocation = new ProcessStartInfo("pwsh") { WorkingDirectory = root };
+        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-File", script,
+                     "-RepositoryRoot", root, "-EvidenceRoot", evidence, "-Scenario", scenario, "-SyntheticId", syntheticId })
+            invocation.ArgumentList.Add(argument);
+
+        var execution = await BoundedProcess.RunAsync(invocation, TimeSpan.FromSeconds(45), TestContext.Current.CancellationToken);
+        Assert.True(execution.ExitCode == 0, $"Journal evidence {evidence}. {execution.Stdout}{execution.Stderr}");
+        var receipt = Path.Combine(evidence, "journal-observation.json");
+        var observation = JsonSerializer.Deserialize<DoltOwnershipJournalContract.Observation>(File.ReadAllText(receipt),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var initial = "{\"state\":\"Starting\",\"runId\":\"" + syntheticId + "\"}";
+        var oldBytes = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(initial));
+        var expected = new DoltOwnershipJournalContract.Expectation(OperatingSystem.IsWindows(), committed,
+            Path.Combine(evidence, "run"), syntheticId, oldBytes, delays,
+            committed ? null : DoltOwnershipJournalContract.AccessDenied);
+        DoltOwnershipJournalContract.AssertReplacement(expected, observation);
+    }
+}

@@ -410,3 +410,89 @@ internal static class DoltTestInstanceContract
         observed.Reply is { Kind: ReadinessReplyKind.Ready, WithinDeadline: true } reply &&
         reply.Authority == expected && !observed.ReplyDeadlineExpired && observed.LeaderExited && observed.OutputDrained;
 }
+
+/// <summary>Shared assertions for atomic ownership-journal replacement and Windows read contention.</summary>
+/// <remarks>2026-11-26, FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.</remarks>
+internal static class DoltOwnershipJournalContract
+{
+    /// <summary>The measured Windows access-denied and permanent missing-directory HRESULTs.</summary>
+    internal const int AccessDenied = unchecked((int)0x80070005), DirectoryMissing = unchecked((int)0x80070003);
+
+    /// <summary>The independent scenario expectations for one journal replacement call.</summary>
+    internal sealed record Expectation(bool Windows, bool Committed, string Root, string RunId, string OldBytes,
+        int[] RetryDelays, int? ErrorHResult = null, bool RetainsDraftOnFailure = false);
+
+    /// <summary>The exact on-disk bytes found at the paths used by a journal replacement.</summary>
+    internal sealed record Snapshot(string JournalPath, string DraftPath, string? JournalBytes, string? DraftBytes);
+
+    /// <summary>The requested delay and observed storage before the following replacement attempt.</summary>
+    internal sealed record Retry(int Milliseconds, Snapshot BeforeRetry);
+
+    /// <summary>Independent storage, retry and completion observations from a journal replacement call.</summary>
+    internal sealed record Observation(bool Windows, Snapshot Before, Retry[] Retries, Snapshot After,
+        bool Committed, int OutputCount, int? ErrorHResult, bool OriginalErrorRetained);
+
+    /// <summary>Checks the original or new complete journal, draft continuity, finite retries and failure metadata.</summary>
+    internal static void AssertReplacement(Expectation expected, Observation? observed)
+    {
+        Assert.NotNull(observed);
+        Assert.Equal(expected.Windows, observed.Windows);
+        Assert.Equal(expected.Committed, observed.Committed);
+        Assert.Equal(0, observed.OutputCount);
+        Assert.Equal(expected.ErrorHResult, observed.ErrorHResult);
+        if (expected.ErrorHResult.HasValue)
+            Assert.True(observed.OriginalErrorRetained);
+
+        AssertPaths(expected.Root, observed.Before);
+        AssertPaths(expected.Root, observed.After);
+        Assert.Equal(expected.OldBytes, observed.Before.JournalBytes);
+        Assert.Null(observed.Before.DraftBytes);
+        Assert.Equal(expected.RetryDelays, observed.Retries.Select(retry => retry.Milliseconds));
+
+        string? pending = null;
+        foreach (var step in observed.Retries)
+        {
+            AssertPaths(expected.Root, step.BeforeRetry);
+            Assert.Equal(expected.OldBytes, step.BeforeRetry.JournalBytes);
+            AssertPrepared(step.BeforeRetry.DraftBytes, expected.RunId);
+            pending ??= step.BeforeRetry.DraftBytes;
+            Assert.Equal(pending, step.BeforeRetry.DraftBytes);
+        }
+
+        if (expected.Committed)
+        {
+            AssertPrepared(observed.After.JournalBytes, expected.RunId);
+            if (pending is not null)
+                Assert.Equal(pending, observed.After.JournalBytes);
+            Assert.Null(observed.After.DraftBytes);
+        }
+        else
+        {
+            Assert.Equal(expected.OldBytes, observed.After.JournalBytes);
+            if (pending is not null)
+                Assert.Equal(pending, observed.After.DraftBytes);
+            else if (expected.RetainsDraftOnFailure)
+                AssertPrepared(observed.After.DraftBytes, expected.RunId);
+            else
+                Assert.Null(observed.After.DraftBytes);
+        }
+    }
+
+    /// <summary>Checks that both journal names are the fixed sibling paths in the independent run root.</summary>
+    private static void AssertPaths(string root, Snapshot snapshot)
+    {
+        Assert.Equal(Path.Combine(root, "ownership.json"), snapshot.JournalPath);
+        Assert.Equal(Path.Combine(root, "ownership.next"), snapshot.DraftPath);
+    }
+
+    /// <summary>Checks complete JSON content with the expected uncommitted startup state and independent identity.</summary>
+    private static void AssertPrepared(string? bytes, string runId)
+    {
+        Assert.NotNull(bytes);
+        using var record = JsonDocument.Parse(Convert.FromBase64String(bytes));
+        var root = record.RootElement;
+        Assert.Equal("Prepared", root.GetProperty("state").GetString());
+        Assert.Equal(runId, root.GetProperty("runId").GetString());
+        Assert.Equal(2, root.EnumerateObject().Count());
+    }
+}
