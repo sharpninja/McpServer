@@ -22,6 +22,10 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
     [InlineData("precision")]
     [InlineData("default")]
     [InlineData("unknown")]
+    [InlineData("head")]
+    [InlineData("fence")]
+    [InlineData("dirty")]
+    [InlineData("domain")]
     public void MixedVersionDataEffect(string fixture)
     {
         using var probe = new NativeSync(output);
@@ -46,10 +50,13 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
         private string _targetSchema = "";
         private string _otherHead = "";
         private string _runtime = "";
+        private string _fixture = "";
+        private string? _dirtyRoot;
 
         /// <summary>Creates actual native source/destination history, typed data and protected working state.</summary>
         public void Prepare(string fixture)
         {
+            _fixture = fixture;
             _stores.CreateDoltDatabase(Data);
             _stores.CreateDoltDatabase(Other);
             _runtime = ReadRuntime();
@@ -65,6 +72,7 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
                 Phase0Task004NativeStateStore.Execute(control, "CREATE TABLE admission (id INTEGER PRIMARY KEY CHECK (id=1), fence INTEGER NOT NULL, attested INTEGER NOT NULL)");
                 Phase0Task004NativeStateStore.Execute(control, "INSERT INTO admission VALUES (1, 4, @p0)", fixture == "unknown" ? 0 : 1);
                 Phase0Task004NativeStateStore.Execute(control, "CREATE TABLE receipts (request TEXT PRIMARY KEY, project TEXT NOT NULL, branch TEXT NOT NULL, source TEXT NOT NULL, candidate TEXT NOT NULL, result TEXT NOT NULL, previous TEXT NOT NULL, epoch INTEGER NOT NULL, outcome TEXT NOT NULL)");
+                Phase0Task004NativeStateStore.Execute(control, "CREATE TABLE reviews (head TEXT NOT NULL, candidate TEXT NOT NULL, proposed_link TEXT PRIMARY KEY, validation_error TEXT NOT NULL)");
                 output.WriteLine("control store={0}", control.DataSource);
             }
 
@@ -94,7 +102,7 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
                 _sql.Read(feature, "UPDATE work_items SET title='protected-draft-β' WHERE id='TODO-007'");
             }
 
-            var olderSource = fixture == "older-source";
+            var olderSource = fixture is "older-source" or "head" or "fence" or "dirty";
             using (var source = Checkout("incoming"))
             {
                 if (!olderSource)
@@ -118,6 +126,11 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
                 {
                     _sql.Read(source, "UPDATE item_amounts SET amount=12.3456 WHERE id='TODO-007'");
                 }
+                if (fixture == "domain")
+                {
+                    _sql.Read(source, "INSERT INTO item_links VALUES ('TODO-008', 'TODO-007')");
+                }
+
                 RememberCommit(_sql.Commit(source, "A1 actual incoming values"), "A1");
             }
 
@@ -135,6 +148,12 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
 
             RememberCommit(_sql.Commit(main, "D0 original destination"), "D0");
             _targetSchema = Fingerprint(main);
+            if (fixture == "dirty")
+            {
+                _sql.Read(main, "UPDATE work_items SET title='local unsynced draft' WHERE id='TODO-007'");
+                _dirtyRoot = WorkingRoot(main);
+            }
+
             _reader = _stores.OpenDolt(Data);
         }
 
@@ -153,12 +172,39 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
             var assessment = Assess(initial, actualSource, gate);
             _assessments.Add(new(initial, assessment));
 
+            AdvanceCompetingWriter();
             using var admission = gate.BeginTransaction(deferred: false);
             _atGate = Target(destination, gate, admission);
-            Assert.Equal(initial, _atGate);
+            if (initial.Head != _atGate.Head || initial.SchemaFingerprint != _atGate.SchemaFingerprint)
+            {
+                assessment = Assess(_atGate, actualSource, gate, admission);
+                _assessments.Add(new(_atGate, assessment));
+            }
+
+            if (change.Fence != _atGate.Fence)
+            {
+                return new(409, "lease_lost", null);
+            }
+
+            if (initial.Head != _atGate.Head)
+            {
+                return new(409, "head_changed", null);
+            }
+
+            if (WorkingRoot(destination) != CommittedRoot(destination))
+            {
+                return new(409, "waiting_local_work", null);
+            }
+
             if (assessment != "equivalent")
             {
                 return new(409, "incompatible_schema", change.RequiredSchema > _atGate.Schema ? change.RequiredSchema : null);
+            }
+
+            if (change.ProposedLink is not null && RetainDomainReview(source, destination, gate, admission, change.ProposedLink))
+            {
+                admission.Commit();
+                return new(202, "needs_review", null);
             }
 
             var prior = Head(destination);
@@ -230,9 +276,10 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
         public void Dispose() => _reader?.Dispose();
 
         /// <summary>Probes complete row representability rather than equality of schema versions.</summary>
-        private string? Assess(Phase0SchemaSyncTarget target, Phase0SchemaEvolutionRow source, SqliteConnection control)
+        private string? Assess(Phase0SchemaSyncTarget target, Phase0SchemaEvolutionRow source, SqliteConnection control,
+            SqliteTransaction? gate = null)
         {
-            if (ReadAdmission(control, "attested") != 1)
+            if (ReadAdmission(control, "attested", gate) != 1)
             {
                 return null;
             }
@@ -252,9 +299,11 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
             using var other = _stores.OpenDolt(Other);
             using var durable = _stores.OpenLocal(Control);
             var head = Head(destination);
-            var workingHash = _sql.Cell(destination, "SELECT DOLT_HASHOF_DB('WORKING')");
-            var headHash = _sql.Cell(destination, "SELECT DOLT_HASHOF_DB('HEAD')");
-            var working = workingHash == headHash ? "working-" + Label(head) : workingHash;
+            var workingHash = WorkingRoot(destination);
+            var headHash = CommittedRoot(destination);
+            var isDirty = workingHash != headHash;
+            var working = !isDirty ? "working-" + Label(head) : workingHash == _dirtyRoot ? "working-draft" : workingHash;
+            var dirtyRow = isDirty ? Assert.Single(ReadRows(destination, committed: false), row => row.Id == "TODO-007") : null;
             var otherBytes = Assert.IsType<byte[]>(_sql.Read(other, "SELECT body FROM unaffected WHERE id=1").Single().Single()[0]);
             var otherHead = Head(other);
             Assert.Equal(new byte[] { 0, 0xff, 0xd0, 0x34 }, otherBytes);
@@ -268,9 +317,80 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
             return new(target, working, "other-project-exact", Label(Head(feature)),
                 Assert.Single(featureRows, row => row.Id == "TODO-007").Title, Label(Head(source)), rows, links,
                 ReadParents(destination, head), ReadReceipt(durable), currentSchema == _targetSchema ? 0 : 1,
-                ReadRuntime() == _runtime ? 0 : 1, reader, null,
-                Assert.Single(ReadRows(source, committed: true), row => row.Id == "TODO-007"), null);
+                ReadRuntime() == _runtime ? 0 : 1, reader, dirtyRow,
+                Assert.Single(ReadRows(source, committed: true), row => row.Id == "TODO-007"), ReadReview(durable));
         }
+
+        /// <summary>Changes the actual head or persisted fence from a separate writer before gate acquisition.</summary>
+        private void AdvanceCompetingWriter()
+        {
+            if (_fixture == "head")
+            {
+                using var competing = _stores.OpenDolt(Data);
+                _sql.Read(competing, "CALL DOLT_COMMIT('--allow-empty', '-m', 'D-new independent ref move')");
+                RememberCommit(Head(competing), "D-new");
+            }
+            else if (_fixture == "fence")
+            {
+                using var competing = _stores.OpenLocal(Control);
+                Phase0Task004NativeStateStore.Execute(competing, "UPDATE admission SET fence=fence+1 WHERE id=1");
+                output.WriteLine("competing writer persisted fence={0}", ReadAdmission(competing, "fence"));
+            }
+        }
+
+        /// <summary>Verifies actual dependency reachability and records the exact rejected edge in SQLite.</summary>
+        private bool RetainDomainReview(MySqlConnection source, MySqlConnection target, SqliteConnection control,
+            SqliteTransaction transaction, string proposedLink)
+        {
+            Assert.Contains(proposedLink, ReadLinks(source));
+            var edge = proposedLink.Split("->", StringSplitOptions.None);
+            Assert.Equal(2, edge.Length);
+            var wouldCycle = _sql.Read(target, """
+                WITH RECURSIVE reachable(id) AS (
+                    SELECT target_id FROM item_links WHERE source_id=@p0
+                    UNION DISTINCT
+                    SELECT item_links.target_id FROM item_links JOIN reachable ON item_links.source_id=reachable.id
+                )
+                SELECT COUNT(*) FROM reachable WHERE id=@p1
+                """, edge[1], edge[0]).Single().Single()[0];
+            if (Convert.ToInt64(wouldCycle, CultureInfo.InvariantCulture) == 0)
+            {
+                return false;
+            }
+
+            using var review = control.CreateCommand();
+            review.Transaction = transaction;
+            review.CommandText = "INSERT INTO reviews VALUES ($head, $candidate, $proposed, 'dependency_cycle')";
+            review.Parameters.AddWithValue("$head", Head(target));
+            review.Parameters.AddWithValue("$candidate", Head(source));
+            review.Parameters.AddWithValue("$proposed", proposedLink);
+            Assert.Equal(1, review.ExecuteNonQuery());
+            return true;
+        }
+
+        /// <summary>Reads the durable domain-review attachment through a separate SQLite observer.</summary>
+        private Phase0SchemaSyncReview? ReadReview(SqliteConnection control)
+        {
+            using var command = control.CreateCommand();
+            command.CommandText = "SELECT head, candidate, proposed_link, validation_error FROM reviews";
+            using var rows = command.ExecuteReader();
+            if (!rows.Read())
+            {
+                output.WriteLine("native SQLite domain review: none");
+                return null;
+            }
+
+            output.WriteLine("native SQLite domain review: {0}", JsonSerializer.Serialize(Enumerable.Range(0, rows.FieldCount).Select(rows.GetValue).ToArray()));
+            var review = new Phase0SchemaSyncReview(Label(rows.GetString(0)), Label(rows.GetString(1)), rows.GetString(2), rows.GetString(3));
+            Assert.False(rows.Read());
+            return review;
+        }
+
+        /// <summary>Reads the actual current working root for the gate instead of treating an expected head as clean.</summary>
+        private string WorkingRoot(MySqlConnection connection) => _sql.Cell(connection, "SELECT DOLT_HASHOF_DB('WORKING')");
+
+        /// <summary>Reads the actual committed root corresponding to the current head.</summary>
+        private string CommittedRoot(MySqlConnection connection) => _sql.Cell(connection, "SELECT DOLT_HASHOF_DB('HEAD')");
 
         /// <summary>Reads exact committed dependency edges from the selected project branch.</summary>
         private string[] ReadLinks(MySqlConnection connection) =>
