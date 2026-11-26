@@ -76,6 +76,43 @@ internal interface IPhase0OperationsReadinessProbe
     Phase0SecretResponse? PreviewAndHandleDisclosure(string canary);
 }
 
+/// <summary>Scans the Windows protected-publication subset without substituting for the paired-host capture contract.</summary>
+/// <remarks>
+/// 2026-11-26: TASK-FEDPH0-007 B12; FR-MCP-184 ac-ReceiptsAndLogsContainNoCredentials,
+/// TR-MCP-FEDERATION-011, TEST-MCP-232. The unchanged Phase0RecoverySecurityContract owns the full 78-cell gate.
+/// </remarks>
+internal static class Phase0WindowsProtectedPublicationCaptureContract
+{
+    /// <summary>Requires every measured channel for each of the three existing protected publication operations.</summary>
+    /// <param name="captures">Actual per-operation text or a deterministic mock; absent keys and null reads fail.</param>
+    /// <param name="protectedReference">Opaque reference passed through the run-owned injection seam.</param>
+    /// <param name="canary">Unique invocation fixture. Assertion diagnostics never interpolate this value.</param>
+    internal static void AssertCaptured(
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string?>>? captures, string protectedReference, string canary)
+    {
+        Assert.False(string.IsNullOrEmpty(canary), "The protected fixture canary is missing.");
+        Assert.False(string.IsNullOrEmpty(protectedReference), "The protected reference is missing.");
+        Assert.False(protectedReference.Contains(canary, StringComparison.Ordinal), "The protected reference exposes its value.");
+        Assert.NotNull(captures);
+        foreach (var operation in new[] { "command", "retry", "failure" })
+        {
+            Assert.True(captures.TryGetValue(operation, out var channels), $"Capture missing for operation {operation}.");
+            foreach (var channel in new[] { "argv", "receipts", "logs", "generated_files", "dolt_working_sets", "dolt_new_history" })
+                Assert.True(channels.ContainsKey(channel), $"Required protected publication capture missing: {operation}/{channel}.");
+        }
+        foreach (var (operation, channels) in captures)
+        {
+            Assert.False(operation.Contains(canary, StringComparison.Ordinal), "The fixture value appeared in an operation label.");
+            foreach (var (channel, value) in channels)
+            {
+                Assert.False(channel.Contains(canary, StringComparison.Ordinal), $"The fixture value appeared in a channel label for {operation}.");
+                Assert.True(value is not null, $"Protected publication capture is absent: {operation}/{channel}.");
+                Assert.False(value.Contains(canary, StringComparison.Ordinal), $"The fixture value appeared in {operation}/{channel}.");
+            }
+        }
+    }
+}
+
 /// <summary>Reusable B10/B12 assertions, combined with existing B11, retention, TLS and secret-channel assertions.</summary>
 /// <remarks>2026-11-19: TASK-FEDPH0-007; canonical identities unchanged. No native feasibility or B-output acceptance claimed.</remarks>
 internal static class Phase0OperationsReadinessContract
