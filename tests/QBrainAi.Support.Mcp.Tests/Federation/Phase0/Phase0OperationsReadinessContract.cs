@@ -200,3 +200,116 @@ internal static class Phase0OperationsReadinessContract
 
     private static string SampleKey(Phase0ScaleSample sample) => sample.Operation + "/" + sample.Ordinal;
 }
+
+/// <summary>Raw staged Git entry and full bytes decoded as UTF-8 by the text fixture.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-007 B12, FR-MCP-184 ac-ReceiptsAndLogsContainNoCredentials,
+/// TR-MCP-FEDERATION-011, TEST-MCP-232. Retains index metadata and its referenced blob.</remarks>
+internal sealed record Phase0GitStagedBlob(string IndexEntry, string Text);
+
+/// <summary>One newly reachable Git commit and its complete single-file tree and blob.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-007 B12, FR-MCP-184 ac-ReceiptsAndLogsContainNoCredentials,
+/// TR-MCP-FEDERATION-011, TEST-MCP-232. The owned fixture contains one tracked file.</remarks>
+internal sealed record Phase0GitNewCommit(string Id, string Object, string TreeEntry, string Text);
+
+/// <summary>Independently read Git post-state and the fixture's separate rejected preview.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-007 B12, FR-MCP-184 ac-ReceiptsAndLogsContainNoCredentials and
+/// ac-CommitPreviewBlocksSecret, TR-MCP-FEDERATION-011, TEST-MCP-232. A null capture denotes missing evidence.</remarks>
+internal sealed record Phase0GitPreviewCapture(string Operation, int Status, string BeforeHead, string AfterHead,
+    string WorkingText, string GitStatus, string BeforeIndexHash, string AfterIndexHash,
+    Phase0GitStagedBlob[]? Staged, Phase0GitNewCommit[]? NewCommits, string[]? MutationCommands, string? RejectedPreview);
+
+/// <summary>Checks six Git cells and the refusal-only preview cell for a disposable Windows repository.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-007 B12, FR-MCP-184 ac-ReceiptsAndLogsContainNoCredentials and
+/// ac-CommitPreviewBlocksSecret, TR-MCP-FEDERATION-011, TEST-MCP-232. Phase0RecoverySecurityContract separately owns all 78 cells.</remarks>
+internal static class Phase0WindowsGitPreviewContract
+{
+    /// <summary>Checks complete independent Git observations, zero fixture leaks and immutable retry/refusal state.</summary>
+    /// <param name="captures">Per-operation observations from the scripted or native adapter.</param>
+    /// <param name="protectedReference">Opaque invocation-local lookup used by the adapter.</param>
+    /// <param name="canary">Private synthetic value. Assertion diagnostics never interpolate it.</param>
+    internal static void AssertCaptured(IReadOnlyList<Phase0GitPreviewCapture>? captures, string protectedReference, string canary)
+    {
+        Assert.False(string.IsNullOrEmpty(canary), "The protected fixture value is missing.");
+        Assert.False(string.IsNullOrEmpty(protectedReference), "The protected reference is missing.");
+        AssertSafe(protectedReference, canary);
+        Assert.NotNull(captures);
+        Assert.Equal(3, captures.Count);
+        foreach (var row in captures)
+        {
+            Assert.NotNull(row);
+            Assert.NotNull(row.Staged);
+            Assert.NotNull(row.NewCommits);
+            Assert.NotNull(row.MutationCommands);
+            foreach (var value in new[] { row.Operation, row.BeforeHead, row.AfterHead, row.WorkingText, row.GitStatus,
+                         row.BeforeIndexHash, row.AfterIndexHash }.Concat(row.MutationCommands))
+                AssertSafe(value, canary);
+            if (row.RejectedPreview is not null)
+                AssertSafe(row.RejectedPreview, canary);
+            foreach (var blob in row.Staged)
+            {
+                Assert.NotNull(blob);
+                AssertSafe(blob.IndexEntry, canary);
+                AssertSafe(blob.Text, canary);
+            }
+            foreach (var commit in row.NewCommits)
+            {
+                Assert.NotNull(commit);
+                foreach (var value in new[] { commit.Id, commit.Object, commit.TreeEntry, commit.Text })
+                    AssertSafe(value, canary);
+            }
+        }
+
+        Assert.Equal(new[] { "command", "retry", "failure" }, captures.Select(row => row.Operation));
+        Assert.Equal(new[] { 200, 200, 422 }, captures.Select(row => row.Status));
+        var command = captures[0];
+        Assert.Matches(@"\A[0-9a-f]{40}\z", command.BeforeHead);
+        Assert.Matches(@"\A[0-9a-f]{40}\z", command.AfterHead);
+        Assert.NotEqual(command.BeforeHead, command.AfterHead);
+        Assert.Matches(@"\A[0-9A-F]{64}\z", command.BeforeIndexHash);
+        Assert.Matches(@"\A[0-9A-F]{64}\z", command.AfterIndexHash);
+        Assert.NotEqual(command.BeforeIndexHash, command.AfterIndexHash);
+        Assert.Equal(new[] { "add", "commit" }, command.MutationCommands);
+        var staged = Assert.Single(command.Staged!);
+        var index = System.Text.RegularExpressions.Regex.Match(staged.IndexEntry, @"\A100644 ([0-9a-f]{40}) 0\tpayload\.txt\0\z");
+        Assert.True(index.Success, "The fixture index must contain the actual stage-zero payload entry.");
+        var published = Assert.Single(command.NewCommits!);
+        Assert.Equal(command.AfterHead, published.Id);
+        Assert.Matches(@"\Atree [0-9a-f]{40}\n", published.Object);
+        Assert.Contains($"\nparent {command.BeforeHead}\n", published.Object, StringComparison.Ordinal);
+        Assert.EndsWith("\n\nPublish disposable preview fixture\n", published.Object, StringComparison.Ordinal);
+        Assert.Equal($"100644 blob {index.Groups[1].Value}\tpayload.txt\0", published.TreeEntry);
+        Assert.Equal("approved preview fixture\n", published.Text);
+        Assert.Equal(published.Text, staged.Text);
+        Assert.Null(command.RejectedPreview);
+
+        foreach (var row in captures)
+        {
+            Assert.Equal(command.AfterHead, row.AfterHead);
+            Assert.Equal(staged, Assert.Single(row.Staged!));
+            Assert.Equal(staged.Text, row.WorkingText);
+            Assert.Empty(row.GitStatus);
+        }
+        var retry = captures[1];
+        Assert.Equal(command.AfterHead, retry.BeforeHead);
+        Assert.Equal(command.AfterIndexHash, retry.BeforeIndexHash);
+        Assert.Equal(retry.BeforeIndexHash, retry.AfterIndexHash);
+        Assert.Empty(retry.MutationCommands!);
+        Assert.Empty(retry.NewCommits!);
+        Assert.Null(retry.RejectedPreview);
+        var failure = captures[2];
+        Assert.Equal(retry.AfterHead, failure.BeforeHead);
+        Assert.Equal(retry.AfterIndexHash, failure.BeforeIndexHash);
+        Assert.Equal(failure.BeforeIndexHash, failure.AfterIndexHash);
+        Assert.Empty(failure.MutationCommands!);
+        Assert.Empty(failure.NewCommits!);
+        Assert.Equal("{\"status\":422,\"code\":\"secret_detected\"}", failure.RejectedPreview);
+    }
+
+    /// <summary>Checks one captured field without rendering its content on failure.</summary>
+    /// <param name="value">A fully read text field.</param><param name="canary">Invocation-private synthetic input.</param>
+    private static void AssertSafe(string? value, string canary)
+    {
+        Assert.True(value is not null, "A required Git or preview field was not read.");
+        Assert.False(value.Contains(canary, StringComparison.Ordinal), "A Git or preview field exposed the protected fixture.");
+    }
+}
