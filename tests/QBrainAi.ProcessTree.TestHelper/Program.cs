@@ -8,11 +8,17 @@ namespace QBrainAi.ProcessTree.TestHelper;
 /// </summary>
 internal static class Program
 {
-    /// <summary>Runs the immediate-descendant probe or argv-echo mode.</summary>
-    /// <param name="arguments">Either <c>--argv-echo</c> plus payload, or a single descendant PID path.</param>
-    /// <returns>Zero after echoing arguments or recording the descendant identifier.</returns>
+    /// <summary>Runs the immediate-descendant probe, argv echo or isolated federation owner.</summary>
+    /// <param name="arguments">Mode selector and inputs for the chosen disposable process fixture.</param>
+    /// <returns>The selected fixture process exit code.</returns>
     private static int Main(string[] arguments)
     {
+        if (arguments.Length == 4 && arguments[0] == "--federation-owner" &&
+            arguments[3] is "edit" or "observe")
+        {
+            return FederationOwnerProcess.Run(arguments[1], arguments[2], arguments[3]);
+        }
+
         if (arguments.Length >= 1 &&
             string.Equals(arguments[0], "--argv-echo", StringComparison.Ordinal))
         {
