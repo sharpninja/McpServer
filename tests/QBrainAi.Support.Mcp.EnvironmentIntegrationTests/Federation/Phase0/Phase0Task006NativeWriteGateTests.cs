@@ -58,6 +58,38 @@ public sealed class Phase0Task006NativeWriteGateTests(ITestOutputHelper output)
         probe.AssertHistoryAndDraftBoundary();
     }
 
+    /// <summary>Refuses the supplied stale or foreign request after a durable owner draft has changed the preview.</summary>
+    /// <param name="suppliedFence">The caller's observed fence.</param>
+    /// <param name="session">The caller's fixture session identity.</param>
+    /// <param name="usesCurrentPreview">Whether the caller supplies the latest physical working-set hash.</param>
+    /// <param name="expected">The exact logical fixture rejection code.</param>
+    [Theory]
+    [InlineData(4, "agent1", true, "lease_lost")]
+    [InlineData(5, "agent1", false, "working_set_changed")]
+    [InlineData(5, "agent2", true, "branch_busy")]
+    public void OwnerAdmissionRejectsStaleOrForeignRequestsWithoutChangingDraft(
+        int suppliedFence, string session, bool usesCurrentPreview, string expected)
+    {
+        using var probe = new NativeWriteGateProbe(new Phase0Task006NativeSql(output), output);
+        probe.Prepare();
+        var original = probe.ReadWorkerSnapshot();
+        probe.AdmitFenceFourWrite();
+        probe.ExpireLease();
+        probe.RequestFenceFiveTakeover();
+        probe.FinishAdmittedWrite();
+        probe.FinishTakeover();
+        var draft = probe.ReadWorkerSnapshot();
+        Assert.NotEqual(original.Working, draft.Working);
+        Assert.Equal(new Phase0WriteGateState(5, false, false, "admitted"), probe.ReadState());
+
+        var result = probe.AttemptFencedRequest(session, suppliedFence, usesCurrentPreview ? draft.Working : original.Working);
+        Assert.Equal(expected, result);
+        Assert.Equal(draft, probe.ReadWorkerSnapshot());
+        Assert.Equal(new Phase0WriteGateState(5, false, false, "admitted"), probe.ReadState());
+        probe.AssertHistoryAndDraftBoundary();
+    }
+
+
     /// <summary>Native branch facts used to check worker admission independently of its reply.</summary>
     /// <param name="Head">Original Dolt history.</param>
     /// <param name="Staged">Native staged root.</param>
@@ -94,8 +126,8 @@ public sealed class Phase0Task006NativeWriteGateTests(ITestOutputHelper output)
 
             using var control = _stores.OpenLocal(Control, create: true);
             Phase0Task004NativeStateStore.Execute(control,
-                "CREATE TABLE owners (id INTEGER PRIMARY KEY CHECK (id=1), fence INTEGER NOT NULL, active INTEGER NOT NULL, pending_fence INTEGER NULL)");
-            Phase0Task004NativeStateStore.Execute(control, "INSERT INTO owners VALUES (1, 4, 1, NULL)");
+                "CREATE TABLE owners (id INTEGER PRIMARY KEY CHECK (id=1), fence INTEGER NOT NULL, active INTEGER NOT NULL, pending_fence INTEGER NULL, owner_session TEXT NOT NULL)");
+            Phase0Task004NativeStateStore.Execute(control, "INSERT INTO owners VALUES (1, 4, 1, NULL, 'agent1')");
         }
 
         /// <inheritdoc />
@@ -231,6 +263,41 @@ public sealed class Phase0Task006NativeWriteGateTests(ITestOutputHelper output)
             }
         }
 
+        /// <summary>Checks current session, fence and actual working-set preview under the owner gate.</summary>
+        /// <param name="session">The caller's fixture session identity.</param>
+        /// <param name="fence">The caller's supplied durable ownership fence.</param>
+        /// <param name="preview">The caller's exact previously observed native working root.</param>
+        /// <returns>A logical fixture result from the protected admission boundary.</returns>
+        internal string AttemptFencedRequest(string session, long fence, string preview)
+        {
+            Assert.True(_gate.Wait(GateDeadline), "The owner gate is unavailable.");
+            try
+            {
+                var owner = ReadOwnership();
+                var current = ReadWorkerSnapshot();
+                var result = !owner.Active || owner.Fence != fence ? "lease_lost"
+                    : session != owner.Session ? "branch_busy"
+                    : current.Working != preview ? "working_set_changed"
+                    : "admitted";
+                output.WriteLine(JsonSerializer.Serialize(new { boundary = "fenced_admission", session, fence,
+                    preview, current = current.Working, current.Staged, ownerFence = owner.Fence, ownerSession = owner.Session, owner.Active, result }));
+                if (result == "admitted")
+                {
+                    using var writer = _stores.OpenDolt(Project);
+                    sql.Read(writer, "START TRANSACTION");
+                    sql.Read(writer, "UPDATE todos SET title='new admitted request' WHERE id='T1'");
+                    sql.Read(writer, "COMMIT");
+                }
+
+                return result;
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+
+
         /// <summary>Queries the exact live/candidate refs, history, staged and working roots through another connection.</summary>
         /// <returns>Physical Dolt facts with no request-derived values.</returns>
         internal WorkerSnapshot ReadWorkerSnapshot()
@@ -297,18 +364,19 @@ public sealed class Phase0Task006NativeWriteGateTests(ITestOutputHelper output)
 
         /// <summary>Queries the persisted fence, active flag and pending fence through a fresh control connection.</summary>
         /// <returns>The exact current owner row.</returns>
-        private (long Fence, bool Active, long? PendingFence) ReadOwnership()
+        private (long Fence, bool Active, long? PendingFence, string Session) ReadOwnership()
         {
             using var control = _stores.OpenLocal(Control);
-            using var command = Phase0Task004NativeStateStore.Command(control, "SELECT fence, active, pending_fence FROM owners WHERE id=1");
+            using var command = Phase0Task004NativeStateStore.Command(control, "SELECT fence, active, pending_fence, owner_session FROM owners WHERE id=1");
             using var reader = command.ExecuteReader();
             Assert.True(reader.Read());
             var fence = reader.GetInt64(0);
             var active = reader.GetBoolean(1);
             var pendingFence = reader.IsDBNull(2) ? (long?)null : reader.GetInt64(2);
+            var session = reader.GetString(3);
             Assert.False(reader.Read());
-            output.WriteLine(JsonSerializer.Serialize(new { fence, active, pendingFence }));
-            return (fence, active, pendingFence);
+            output.WriteLine(JsonSerializer.Serialize(new { fence, active, pendingFence, session }));
+            return (fence, active, pendingFence, session);
         }
 
         /// <inheritdoc />
