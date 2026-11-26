@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
 using QBrainAi.Support.Mcp.Options;
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase0;
@@ -11,7 +12,8 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Reads disposable Git index/history and the separate failed preview response on Windows.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-007 B12, FR-MCP-184 ac-ReceiptsAndLogsContainNoCredentials and
-/// ac-CommitPreviewBlocksSecret, TR-MCP-FEDERATION-011, TEST-MCP-232. Only synthetic inputs enter this local fixture.</remarks>
+/// ac-CommitPreviewBlocksSecret, TR-MCP-FEDERATION-011, TEST-MCP-232. Only synthetic inputs enter this local fixture.
+/// 2026-11-26: Retains the existing Git/refusal assertions and adds connected, independently calibrated B12 observers.</remarks>
 [Trait("Category", "Integration")]
 [Trait("Platform", "Windows")]
 public sealed class Phase0Task007WindowsGitPreviewTests(ITestOutputHelper output)
@@ -49,18 +51,32 @@ public sealed class Phase0Task007WindowsGitPreviewTests(ITestOutputHelper output
         await git.Run("add", "--", PayloadFile);
         await git.Run("commit", "--quiet", "-m", "Baseline disposable preview fixture");
 
-        var sanitizer = new SessionLogSanitizer(Microsoft.Extensions.Options.Options.Create(new SessionLogSanitizationOptions()));
+        var scanner = new ScannerLogObserver();
+        ILogger<SessionLogSanitizer> scannerLogger = scanner;
+        var sanitizer = new SessionLogSanitizer(
+            Microsoft.Extensions.Options.Options.Create(new SessionLogSanitizationOptions()), scannerLogger);
         var canary = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
         var reference = Guid.NewGuid().ToString("N");
         var protectedValues = new Dictionary<string, string>(StringComparer.Ordinal) { [reference] = canary };
         var loads = 0;
         var previewPath = Path.Combine(fixture, "rejected-preview.json");
+        using (File.Create(previewPath))
+        {
+            // The independent reader connects once, before any operation writes to the sink.
+        }
+        await using var previewReader = new FileStream(previewPath, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite, bufferSize: 1, useAsync: true);
+        var boundaries = new List<Phase0PreviewBoundaryObservation>();
+        scannerLogger.LogInformation("{Calibration}", Phase0WindowsPreviewBoundaryContract.BeforeCalibration);
         var captures = new[]
         {
             await RunAndObserve("command", includeProtectedCandidate: false),
             await RunAndObserve("retry", includeProtectedCandidate: false),
             await RunAndObserve("failure", includeProtectedCandidate: true)
         };
+        scannerLogger.LogInformation("{Calibration}", Phase0WindowsPreviewBoundaryContract.AfterCalibration);
+        var calibration = scanner.Events.Select(entry => entry.Message).ToArray();
+        Phase0WindowsPreviewBoundaryContract.AssertCaptured(boundaries, calibration, canary);
         Phase0WindowsGitPreviewContract.AssertCaptured(captures, reference, canary);
         Assert.Equal(3, loads);
         Assert.Empty(await git.Run("remote"));
@@ -74,6 +90,8 @@ public sealed class Phase0Task007WindowsGitPreviewTests(ITestOutputHelper output
             protectedReferenceLoads = loads,
             directory = fixture,
             records = captures,
+            previewBoundaries = boundaries,
+            scannerCalibrationOutsideOperations = scanner.Events,
             processes = git.Invocations
         };
         var retainedPath = Path.Combine(fixture, "observation.json");
@@ -83,6 +101,9 @@ public sealed class Phase0Task007WindowsGitPreviewTests(ITestOutputHelper output
         output.WriteLine("Git {0} returned {1}/{2}/{3}, new history counts {4}/{5}/{6}, {7} child process exits. Observation {8}.",
             gitVersion, captures[0].Status, captures[1].Status, captures[2].Status,
             captures[0].NewCommits!.Length, captures[1].NewCommits!.Length, captures[2].NewCommits!.Length, git.Invocations.Count, retainedPath);
+        output.WriteLine("Scanner events per operation: {0}. Rejected preview bytes per operation: {1}. Logger calibrations outside operations: {2}.",
+            string.Join(",", boundaries.Select(row => row.ScannerEvents!.Length)),
+            string.Join(",", boundaries.Select(row => row.PreviewOffsetAfter - row.PreviewOffsetBefore)), calibration.Length);
 
         /// <summary>Invokes one fixture preview, then reads real Git state independently of its returned status.</summary>
         async Task<Phase0GitPreviewCapture> RunAndObserve(string operation, bool includeProtectedCandidate)
@@ -91,7 +112,20 @@ public sealed class Phase0Task007WindowsGitPreviewTests(ITestOutputHelper output
             var indexPath = Path.Combine(repository, ".git", "index");
             var beforeIndex = HashFile(indexPath);
             var firstMutation = git.Invocations.Count;
+            var scannerStart = scanner.Events.Count;
+            var scannerEnabled = scannerLogger.IsEnabled(LogLevel.Warning);
+            var previewStart = previewReader.Position;
+            var previewConnected = previewReader.CanRead && !previewReader.SafeFileHandle.IsClosed;
             var status = await Preview(reference, includeProtectedCandidate);
+            var scannerEnd = scanner.Events.Count;
+            var scannerEvents = scanner.Events.Skip(scannerStart).Take(scannerEnd - scannerStart)
+                .Select(entry => JsonSerializer.Serialize(entry)).ToArray();
+            using var previewBytes = new MemoryStream();
+            await previewReader.CopyToAsync(previewBytes, token);
+            var preview = Utf8.GetString(previewBytes.ToArray());
+            boundaries.Add(new(operation, status, scannerEnabled, scannerStart, scannerEnd, scannerEvents,
+                previewConnected && previewReader.CanRead && !previewReader.SafeFileHandle.IsClosed,
+                previewStart, previewReader.Position, preview));
             var mutationCommands = git.Invocations.Skip(firstMutation).Select(invocation => invocation.Command).ToArray();
 
             var afterHead = (await git.Run("rev-parse", "HEAD")).Trim();
@@ -113,9 +147,9 @@ public sealed class Phase0Task007WindowsGitPreviewTests(ITestOutputHelper output
             }
 
             var gitStatus = await git.Run("status", "--porcelain=v1", "-z", "--untracked-files=all");
-            var preview = File.Exists(previewPath) ? await File.ReadAllTextAsync(previewPath, Utf8, token) : null;
             return new(operation, status, beforeHead, afterHead, await File.ReadAllTextAsync(payloadPath, Utf8, token),
-                gitStatus, beforeIndex, HashFile(indexPath), staged.ToArray(), newHistory.ToArray(), mutationCommands, preview);
+                gitStatus, beforeIndex, HashFile(indexPath), staged.ToArray(), newHistory.ToArray(), mutationCommands,
+                preview.Length == 0 ? null : preview);
         }
 
         /// <summary>Runs the selected sanitizer before any write or native staging of the candidate.</summary>
@@ -130,7 +164,9 @@ public sealed class Phase0Task007WindowsGitPreviewTests(ITestOutputHelper output
             if (!string.Equals(candidate, safe, StringComparison.Ordinal))
             {
                 var response = JsonSerializer.Serialize(new { status = 422, code = "secret_detected" });
-                await File.WriteAllTextAsync(previewPath, response, Utf8, token);
+                await using var writer = new FileStream(previewPath, FileMode.Append, FileAccess.Write,
+                    FileShare.ReadWrite, bufferSize: 4096, useAsync: true);
+                await writer.WriteAsync(Utf8.GetBytes(response), token);
                 return 422;
             }
 
@@ -171,6 +207,37 @@ public sealed class Phase0Task007WindowsGitPreviewTests(ITestOutputHelper output
         using var file = File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(file));
     }
+
+    /// <summary>Captures normal events through the selected scanner's real logger interface.</summary>
+    /// <remarks>2026-11-26: TASK-FEDPH0-007 B12, FR-MCP-184 ac-ReceiptsAndLogsContainNoCredentials,
+    /// TR-MCP-FEDERATION-011 and TEST-MCP-232. Calibration is performed outside the observation windows.</remarks>
+    private sealed class ScannerLogObserver : ILogger<SessionLogSanitizer>
+    {
+        /// <summary>Captured logger messages with their structured state, in observed order.</summary>
+        internal List<ScannerEvent> Events { get; } = [];
+
+        /// <inheritdoc />
+        public bool IsEnabled(LogLevel logLevel) => logLevel != LogLevel.None;
+
+        /// <inheritdoc />
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        /// <inheritdoc />
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (!IsEnabled(logLevel))
+                return;
+            var fields = state is IEnumerable<KeyValuePair<string, object?>> structured
+                ? structured.Select(pair => new KeyValuePair<string, string?>(pair.Key, pair.Value?.ToString())).ToArray()
+                : [];
+            Events.Add(new(logLevel.ToString(), eventId.Id, eventId.Name, formatter(state, exception), fields, exception?.ToString()));
+        }
+    }
+
+    /// <summary>Retains formatted and structured scanner output for bounded canary checks.</summary>
+    private sealed record ScannerEvent(string Level, int EventId, string? EventName, string Message,
+        KeyValuePair<string, string?>[] Fields, string? Exception);
 
     /// <summary>Retains independently observed synchronous native process identity and outcome.</summary>
     private sealed record Invocation(string Command, int Pid, int ExitCode);
