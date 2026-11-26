@@ -101,12 +101,19 @@ $xml.Save("$toolRoot/$serviceName.xml")
 
 $receipt = [ordered]@{ service=$serviceName; purpose='restricted LocalService zero exit'; runRoot=$runRoot
     winSwSha256=$plan.winSwSha256; doltSha256=$plan.doltSha256; qualified=$false
-    serviceUnregistered=$false; ownedProcessesAbsent=$false }
+    serviceUnregistered=$false; ownedProcessesAbsent=$false; eventSourceAbsent=$false }
 $errorMessage = $null
+$eventIdentity=$null
 try {
-    if (Get-ProbeService) { throw 'The exact service identity is already registered.' }
+    if ((Get-ProbeService) -or @(Get-ProbeEventSource -Name $serviceName).Count) {
+        throw 'The exact service or EventLog source is already registered.'
+    }
     $receipt.install = & $winSw install 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) { throw "WinSW install exited $LASTEXITCODE." }
+    $installStatus=$LASTEXITCODE
+    if (Get-ProbeService) {
+        $eventIdentity=Confirm-ProbeEventSource
+    }
+    if ($installStatus -ne 0) { throw "WinSW install exited $installStatus." }
     $configuration = Get-ProbeService
     if (-not $configuration -or [IO.Path]::GetFullPath($configuration.PathName.Trim('"')) -ne [IO.Path]::GetFullPath($winSw) -or
             $configuration.StartName -notin @('NT AUTHORITY\LocalService','NT AUTHORITY\LOCAL SERVICE') -or
@@ -178,6 +185,10 @@ try {
         $receipt.serviceUnregistered = (Wait-ProbeScmState -Expected Absent -Seconds 10).state -eq 'Absent'
         $receipt.ownedProcessesAbsent = @(Get-ProbeImageProcess -Executable $winSw).Count -eq 0 -and
             @(Get-ProbeImageProcess -Executable $dolt).Count -eq 0
+        if ($receipt.serviceUnregistered -and $receipt.ownedProcessesAbsent) {
+            Remove-ProbeEventSource -Identity $eventIdentity -EventReceipt "$runRoot/owned-service-events.json"
+            $receipt.eventSourceAbsent=@(Get-ProbeEventSource -Name $serviceName).Count -eq 0
+        }
     } catch {
         $receipt.cleanupError = $_.Exception.Message
     }

@@ -22,6 +22,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/Task008WindowsScmObservation.ps1"
 
 function Get-VerifiedFixturePin {
     <#
@@ -72,6 +73,9 @@ $peers = foreach ($suffix in 'H', 'A', 'B') {
     $name = "QBrainDoltPh0$RunId$suffix"
     if (Get-CimInstance -ClassName Win32_Service -Filter "Name='$name'") {
         throw "Expected an unregistered service name: $name"
+    }
+    if (@(Get-ProbeEventSource -Name $name).Count) {
+        throw "Expected an unused exact Windows EventLog source name: $name"
     }
     $peer = "FED-ATLAS-$suffix"
     [pscustomobject]@{

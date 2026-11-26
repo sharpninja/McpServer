@@ -29,6 +29,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot/Task008WindowsScmObservation.ps1"
 
 if (-not $IsWindows -or $env:COMPUTERNAME -ne 'PAYTON-LEGION2' -or $CleanId -eq $SqlId) {
     throw 'The final Windows proof needs PAYTON-LEGION2 and distinct clean and SQL run IDs.'
@@ -44,6 +45,14 @@ $hostProof=[ordered]@{
     cleanRoot="$output/TestResults/$CleanId"
     sqlRoot="$output/TestResults/$SqlId"
 }
+$names=@(('QBrainDoltPh0{0}H' -f $CleanId),('QBrainDoltPh0{0}H' -f $SqlId),
+    ('QBrainDoltPh0{0}A' -f $SqlId),('QBrainDoltPh0{0}B' -f $SqlId))
+$beforeEventSources=@(foreach ($name in $names) {
+    if (@(Get-ProbeEventSource -Name $name).Count) {
+        throw "Exact existing EventLog source conflicts with Task008 scope: $name"
+    }
+    [pscustomobject]@{ name=$name; before='Absent'; requiredAfter='Absent' }
+})
 $gitHead=git -C $checkout rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $gitHead -cne $SourceCommit) { throw 'The proof checkout head differs from the reviewed commit.' }
 $dirty=@(git -C $checkout status --porcelain)
@@ -53,7 +62,7 @@ if ((Get-PSDrive F).Free -lt 10000000000) { throw 'F: below operator free-space 
 [void](& "$PSScriptRoot/Invoke-Task008WindowsScmCleanExit.ps1" -RunId $CleanId -WhatIf)
 [void](& "$PSScriptRoot/Invoke-Task008WindowsScmSql.ps1" -Operation Initialize -RunId $SqlId -Ports '53101,53102,53103' -WhatIf)
 if (-not $PSCmdlet.ShouldProcess($checkout, 'Run the gated native clean-exit and H/A/B Nuke TestGroups batch')) {
-    [pscustomobject]@{ source=$gitHead; readOnly=$true; proof=$hostProof
+    [pscustomobject]@{ source=$gitHead; readOnly=$true; proof=$hostProof; eventSources=$beforeEventSources
         sqlDispatch='Only after successful clean case and exact terminal cleanup.' } | ConvertTo-Json -Depth 4 -Compress
     return
 }
@@ -79,7 +88,7 @@ foreach ($variable in $variables.GetEnumerator()) {
     $previous[$variable.Key]=[Environment]::GetEnvironmentVariable($variable.Key,'Process')
     [Environment]::SetEnvironmentVariable($variable.Key,$variable.Value,'Process')
 }
-$state=[ordered]@{ commit=$SourceCommit; cleanResult='NotRun'; sqlResult='NotRun'; proof=$hostProof }
+$state=[ordered]@{ commit=$SourceCommit; cleanResult='NotRun'; sqlResult='NotRun'; beforeEventSources=$beforeEventSources; proof=$hostProof }
 $receipt="$output/task008-elevated-$CleanId-$SqlId.json"
 Push-Location -LiteralPath $checkout
 try {
@@ -89,7 +98,8 @@ try {
     $state.cleanResult=$cleanExit
     if ($cleanExit -ne 0) { throw "LocalService clean-exit qualification did not pass (Nuke exit $cleanExit)." }
     $cleanReceipt=[IO.File]::ReadAllText("$($hostProof.cleanRoot)/clean-exit.json") | ConvertFrom-Json
-    if (-not $cleanReceipt.qualified -or -not $cleanReceipt.serviceUnregistered -or -not $cleanReceipt.ownedProcessesAbsent) {
+    if (-not $cleanReceipt.qualified -or -not $cleanReceipt.serviceUnregistered -or
+            -not $cleanReceipt.ownedProcessesAbsent -or -not $cleanReceipt.eventSourceAbsent) {
         throw 'Terminal clean-probe observations did not authorize the SQL fixture leg.'
     }
 
@@ -103,15 +113,19 @@ try {
     foreach ($variable in $previous.GetEnumerator()) {
         [Environment]::SetEnvironmentVariable($variable.Key,$variable.Value,'Process')
     }
-    $names=@(('QBrainDoltPh0{0}H' -f $CleanId),('QBrainDoltPh0{0}H' -f $SqlId),
-        ('QBrainDoltPh0{0}A' -f $SqlId),('QBrainDoltPh0{0}B' -f $SqlId))
     $state.finalScm=@(foreach ($name in $names) {
         $observed=Get-CimInstance -ClassName Win32_Service -Filter "Name='$name'"
         [pscustomobject]@{ name=$name; state=if ($observed) { $observed.State } else { 'Absent' } }
     })
+    $state.finalEventSources=@(foreach ($name in $names) {
+        $observed=@(Get-ProbeEventSource -Name $name)
+        [pscustomobject]@{ name=$name; state=if ($observed.Count) { 'Registered' } else { 'Absent' }
+            channels=@($observed | ForEach-Object channel) }
+    })
     $state.completedLocal=(Get-Date).ToString('s')
     [IO.File]::WriteAllText($receipt, ($state | ConvertTo-Json -Depth 5))
-    if (@($state.finalScm | Where-Object state -NE 'Absent').Count) {
-        throw "A run-owned SCM registration remains. Final readback: $receipt"
+    if (@($state.finalScm | Where-Object state -NE 'Absent').Count -or
+            @($state.finalEventSources | Where-Object state -NE 'Absent').Count) {
+        throw "A run-owned SCM or EventLog source registration remains. Final readback: $receipt"
     }
 }

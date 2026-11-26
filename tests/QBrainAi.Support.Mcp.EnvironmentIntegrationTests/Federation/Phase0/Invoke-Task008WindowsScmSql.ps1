@@ -216,6 +216,12 @@ function Remove-SqlPeerRegistration {
     if (-not $gone -or @(Get-ProbeImageProcess -Executable $winSw).Count -or @(Get-ProbeImageProcess -Executable $dolt).Count) {
         throw "Terminal SCM cleanup is pending for $serviceName."
     }
+    $sourceReceipt="$toolRoot/event-source-owned.json"
+    $eventIdentity=if (Test-Path -LiteralPath $sourceReceipt) { [IO.File]::ReadAllText($sourceReceipt) }
+    Remove-ProbeEventSource -Identity $eventIdentity -EventReceipt "$dataRoot/owned-service-events.json"
+    if (@(Get-ProbeEventSource -Name $serviceName).Count) {
+        throw "EventLog source cleanup is pending for $serviceName."
+    }
 }
 
 if (-not $IsWindows -or $env:COMPUTERNAME -ne 'PAYTON-LEGION2') {
@@ -276,10 +282,18 @@ if ($Operation -eq 'Initialize') {
             }
             $secret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
             (ConvertTo-PeerConfiguration -Port $definition.port -SqlSecret $secret).Save($configurationPath)
-            if (Get-ProbeService) { throw "Expected fresh exact service name $serviceName." }
+            if ((Get-ProbeService) -or @(Get-ProbeEventSource -Name $serviceName).Count) {
+                throw "Expected a fresh exact service and EventLog source name for $serviceName."
+            }
             $owns.Add($definition.suffix)
             $installOutput=& $winSw install 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) { throw "WinSW failed to register $serviceName, exit $LASTEXITCODE." }
+            $installStatus=$LASTEXITCODE
+            [IO.File]::WriteAllText("$dataRoot/winsw-install.log",$installOutput)
+            if (Get-ProbeService) {
+                $eventIdentity=Confirm-ProbeEventSource
+                [IO.File]::WriteAllText("$toolRoot/event-source-owned.json",$eventIdentity)
+            }
+            if ($installStatus -ne 0) { throw "WinSW failed to register $serviceName, exit $installStatus." }
             $configuration=Get-VerifiedPeerRegistration
             if (-not $configuration -or $configuration.State -ne 'Stopped') { throw 'Missing stopped SCM registration.' }
             [void](Invoke-ProbeScm -Operation sidtype -Arguments @('unrestricted'))

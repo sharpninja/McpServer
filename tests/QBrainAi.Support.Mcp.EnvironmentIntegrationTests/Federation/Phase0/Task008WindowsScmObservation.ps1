@@ -144,3 +144,81 @@ function Stop-ProbeExactImage {
         }
     } finally { $process.Dispose() }
 }
+
+function Get-ProbeEventSource {
+    <#
+    .SYNOPSIS
+    Observes the exact classic EventLog source name and its registration identity.
+    .PARAMETER Name
+    Exact source name to query across classic logs using a read-only registry handle.
+    #>
+    param([string]$Name)
+
+    $nativeRoot='SYSTEM\CurrentControlSet\Services\EventLog'
+    $logs=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($nativeRoot,$false)
+    if (-not $logs) { throw 'Classic Windows EventLog registry root is unavailable.' }
+    try {
+        foreach ($channel in $logs.GetSubKeyNames()) {
+            if ($channel -eq $Name) { throw "A classic Windows event log already uses the exact name $Name." }
+            $source=$logs.OpenSubKey("$channel\$Name",$false)
+            if (-not $source) { continue }
+            try {
+                $values=@($source.GetValueNames() | Sort-Object | ForEach-Object {
+                    [pscustomobject]@{ name=$_; kind=[string]$source.GetValueKind($_)
+                        data=$source.GetValue($_,$null,'DoNotExpandEnvironmentNames') }
+                })
+                [pscustomobject]@{ name=$source.Name.Split('\')[-1]; channel=$channel
+                    identity=([pscustomobject]@{channel=$channel; values=$values} | ConvertTo-Json -Depth 7 -Compress) }
+            } finally { $source.Dispose() }
+        }
+    } finally { $logs.Dispose() }
+}
+
+function Confirm-ProbeEventSource {
+    <#
+    .SYNOPSIS
+    Pairs WinSW's newly created Application source with its exact SCM wrapper.
+    #>
+    $actual=Get-ProbeService
+    if (-not $actual -or [IO.Path]::GetFullPath($actual.PathName.Trim('"')) -ne [IO.Path]::GetFullPath($winSw)) {
+        throw "Cannot attribute the EventLog source for $serviceName to the copied wrapper."
+    }
+    $sources=@(Get-ProbeEventSource -Name $serviceName)
+    if ($sources.Count -ne 1 -or $sources[0].channel -cne 'Application' -or $sources[0].name -cne $serviceName) {
+        throw "Expected the exact newly installed Application EventLog source for $serviceName."
+    }
+    return $sources[0].identity
+}
+
+function Remove-ProbeEventSource {
+    <#
+    .SYNOPSIS
+    Removes only an attributed fixture source after its SCM registration is gone.
+    .PARAMETER Identity
+    The classic source registration identity observed after exact owned WinSW install.
+    .PARAMETER EventReceipt
+    The retained runtime receipt for the exact owned service events.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Identity,[string]$EventReceipt)
+
+    if ($serviceName -cnotmatch '\AQBrainDoltPh0[a-f0-9]{12}[HAB]\z' -or (Get-ProbeService)) {
+        throw 'EventLog cleanup requires the exact retired disposable SCM identity.'
+    }
+    $sources=@(Get-ProbeEventSource -Name $serviceName)
+    if (-not $sources.Count) { return }
+    if ([string]::IsNullOrWhiteSpace($Identity) -or $sources.Count -ne 1 -or
+            $sources[0].channel -cne 'Application' -or $sources[0].name -cne $serviceName -or
+            $sources[0].identity -cne $Identity) {
+        throw "Refusing to remove unattributed or changed EventLog source $serviceName."
+    }
+    if ($PSCmdlet.ShouldProcess($serviceName,'Retain owned events and remove exact Application EventLog source registration')) {
+        $events=@(Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName=$serviceName} -ErrorAction SilentlyContinue |
+            Select-Object TimeCreated,Id,LevelDisplayName,Message)
+        [IO.File]::WriteAllText($EventReceipt,(ConvertTo-Json -InputObject $events -Depth 5))
+        [Diagnostics.EventLog]::DeleteEventSource($serviceName)
+        if (@(Get-ProbeEventSource -Name $serviceName).Count) {
+            throw "Exact EventLog source still registered after cleanup for $serviceName."
+        }
+    }
+}

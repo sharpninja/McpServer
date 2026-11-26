@@ -201,6 +201,7 @@ public sealed class Phase0Task008WindowsScmCleanExitTests(ITestOutputHelper outp
         var result = receipt.RootElement;
         Assert.True(result.GetProperty("unregistered").GetBoolean(), result.ToString());
         Assert.True(result.GetProperty("ownedProcessesAbsent").GetBoolean(), result.ToString());
+        Assert.True(result.GetProperty("eventSourceAbsent").GetBoolean(), result.ToString());
         Assert.True(result.GetProperty("qualified").GetBoolean(), result.ToString());
     }
 }

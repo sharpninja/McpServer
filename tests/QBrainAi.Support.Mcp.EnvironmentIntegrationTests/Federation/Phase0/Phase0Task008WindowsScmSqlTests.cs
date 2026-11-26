@@ -31,6 +31,7 @@ public sealed class Phase0Task008WindowsScmSqlTests(ITestOutputHelper output)
         Assert.True(gate.RootElement.GetProperty("qualified").GetBoolean());
         Assert.True(gate.RootElement.GetProperty("serviceUnregistered").GetBoolean());
         Assert.True(gate.RootElement.GetProperty("ownedProcessesAbsent").GetBoolean());
+        Assert.True(gate.RootElement.GetProperty("eventSourceAbsent").GetBoolean());
         using var probe = new ScmSqlProbe(sqlId!, output);
         Phase0FixtureProvisioningContract.AssertIsolatedThreePeerLifecycle(probe, probe.Root);
         foreach (var peer in probe.Peers)
