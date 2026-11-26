@@ -55,7 +55,7 @@ public sealed class Phase0Task006NativeSchemaTransitionTests(ITestOutputHelper o
 
     /// <summary>Uses actual old feature storage for a supported shared-field write and a refused S1-only write.</summary>
     [Fact]
-    public void OlderFeatureCanPersistACompatibleDraftButCannotStoreAnS1DependentValue()
+    public void OlderFeatureCanPersistACompatibleDraftAndNeedsItsOwnS1CatchUpForDependentValues()
     {
         const string name = "olderfeature";
         var stores = Phase0Task006NativeSql.OpenOwnedStores();
@@ -69,6 +69,7 @@ public sealed class Phase0Task006NativeSchemaTransitionTests(ITestOutputHelper o
         _sql.Read(feature, "CALL DOLT_CHECKOUT('feature')");
         _sql.Read(feature, "UPDATE todos SET title='feature-title' WHERE id='TODO-008'");
         var onFeature = _sql.Commit(feature, "F1 unpublished");
+        _sql.Read(feature, "CALL DOLT_BRANCH('cleanfeature', 'feature')");
         _sql.Read(main, "UPDATE todos SET title='offline-κόσμος' WHERE id='TODO-007'");
         var onMain = _sql.Commit(main, "B1 offline main");
         using var hub = stores.OpenDolt(name);
@@ -116,6 +117,41 @@ public sealed class Phase0Task006NativeSchemaTransitionTests(ITestOutputHelper o
         Assert.Equal(new object?[][] { [common] }, ReadParents(reopened, onFeature));
         Assert.Equal(merged, Head(main));
         Assert.Equal(schema, Head(hub));
+
+        using (var clean = stores.OpenDolt(name))
+        {
+            _sql.Read(clean, "CALL DOLT_CHECKOUT('cleanfeature')");
+            Assert.Equal(onFeature, Head(clean));
+            Assert.Equal(Committed(clean), Working(clean));
+            _sql.Read(clean, "CALL DOLT_MERGE('--no-ff', '-m', 'F2 clean feature schema catch-up', 'hubexpand')");
+            var featureCatchUp = Head(clean);
+            Assert.Equal(new object?[][] { [onFeature], [schema] }, ReadParents(clean, featureCatchUp));
+            Assert.Equal(new object?[][] { ["schema1"], ["schema2"] }, _sql.Read(clean, "SELECT version FROM schema_history ORDER BY version").Single().ToArray());
+            var committedAfterCatchUp = Committed(clean);
+            Assert.Equal(committedAfterCatchUp, Working(clean));
+
+            _sql.Read(clean, "UPDATE todos SET added=@p0 WHERE id='TODO-007'", "domain-value");
+            Assert.Equal(featureCatchUp, Head(clean));
+            Assert.NotEqual(committedAfterCatchUp, Working(clean));
+            using var cleanObserver = stores.OpenDolt(name);
+            _sql.Read(cleanObserver, "CALL DOLT_CHECKOUT('cleanfeature')");
+            Assert.Equal(featureCatchUp, Head(cleanObserver));
+            Assert.Equal(committedAfterCatchUp, Committed(cleanObserver));
+            Assert.Equal(Working(clean), Working(cleanObserver));
+            Assert.Equal(new object?[][] {
+                ["TODO-007", "base-title", 12.34m, MomentTicks, null, "expanded"],
+                ["TODO-008", "feature-title", 56.78m, MomentTicks, "résumé", "expanded"]
+            }, _sql.Read(cleanObserver, "SELECT id,title,amount,instant_ticks,note,added FROM todos AS OF 'HEAD' ORDER BY id").Single().ToArray());
+            Assert.Equal(new object?[][] {
+                ["TODO-007", "base-title", 12.34m, MomentTicks, null, "domain-value"],
+                ["TODO-008", "feature-title", 56.78m, MomentTicks, "résumé", "expanded"]
+            }, _sql.Read(cleanObserver, "SELECT id,title,amount,instant_ticks,note,added FROM todos ORDER BY id").Single().ToArray());
+        }
+
+        Assert.Equal(draft, Working(reopened));
+        Assert.Equal(onFeature, Head(reopened));
+        Assert.Equal("compatible-title", _sql.Cell(reopened, "SELECT title FROM todos WHERE id='TODO-007'"));
+        Assert.Equal(merged, Head(main));
     }
 
     /// <summary>Creates the exact two-row input with lossless decimal, ticks, Unicode and nullable values.</summary>
