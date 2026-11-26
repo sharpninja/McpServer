@@ -57,6 +57,20 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
         /// <inheritdoc />
         public void Prepare(Phase0Task006Command command)
         {
+            InitializeFixture(command);
+            if (IsJoin)
+            {
+                PrepareJoin(command);
+            }
+            _frames.Add(Capture("before"));
+        }
+
+        /// <summary>Initializes the shared immutable classified source, native target and separate fixture audit stores.</summary>
+        /// <param name="command">The test-owned scope, used to distinguish retained cases.</param>
+        /// <remarks>2026-11-26: TASK-FEDPH0-006 B8, FR-MCP-187 ac-FullProjectRecoveryPreservesAllDomains,
+        /// TR-MCP-FEDERATION-014 and TEST-MCP-235. Reuses exact inputs for archive validation.</remarks>
+        private void InitializeFixture(Phase0Task006Command command)
+        {
             _command = command;
             _plan = host.ReadPlan();
             var root = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK006_EVIDENCE_ROOT");
@@ -81,11 +95,6 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
             var original = ObserveInputs();
             _original = original;
             Assert.All(Domains, domain => Assert.Contains(domain, original.Domains.Split(',')));
-            if (IsJoin)
-            {
-                PrepareJoin(command);
-            }
-            _frames.Add(Capture("before"));
         }
 
         /// <inheritdoc />
