@@ -1,5 +1,7 @@
 # 2026-11-24, TR-MCP-FEDERATION-013 and TEST-MCP-234.
 # Shared supervisor and controller identity and process containment observations.
+# 2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.
+# Keep the retained Windows store path separate from the fresh run log path.
 
 function Initialize-DoltContainment {
     if (-not ('DoltTestNativeContainment' -as [type])) {
@@ -91,10 +93,12 @@ function Stop-DoltLinuxGroup {
 }
 
 function Get-DoltServerArgument {
-    param([string]$Root, [int]$LocalPort)
+    param([string]$Root, [int]$LocalPort, [string]$StoreRoot)
+
+    $data = if ($StoreRoot) { $StoreRoot } else { Join-Path $Root 'data' }
 
     @('--out-and-err',(Join-Path $Root 'server.log'),'sql-server','--host','127.0.0.1','--port',"$LocalPort",
-        '--data-dir',(Join-Path $Root 'data'))
+        '--data-dir',$data)
     if ($IsLinux) { @('--socket','dolt.sock') }
 }
 

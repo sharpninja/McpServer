@@ -29,6 +29,65 @@ public static class DoltTestNativeContainment
     private const uint WaitSignaled = 0;
     private const uint WaitTimedOut = 258;
 
+    /// <summary>Holds a direct Windows fixture directory open and returns its stable physical identity.</summary>
+    /// <param name="path">The absolute local canonical fixture data directory.</param>
+    /// <param name="identity">The volume serial number and directory file index.</param>
+    /// <returns>A directory handle that denies deletion while the caller holds it.</returns>
+    /// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.
+    /// B6 reuses the directory identity while holding its handle. Does not open Dolt storage.</remarks>
+    public static SafeFileHandle HoldWindowsStoreDirectory(string path, out string identity)
+    {
+        const uint openDirectoryWithoutFollowingLink = 0x02000000 | 0x00200000;
+        const uint directDirectoryAttributes = 0x0010;
+        const uint directoryAndReparseAttributes = 0x0010 | 0x0400;
+
+        var expected = Path.GetFullPath(path);
+        if (!Path.IsPathFullyQualified(path) || expected.Length < 3 || expected[1] != ':' ||
+            !expected.Equals(path, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("The Dolt store requires a canonical drive-qualified directory.", nameof(path));
+
+        for (var ancestor = new DirectoryInfo(expected); ancestor is not null; ancestor = ancestor.Parent)
+            if ((ancestor.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("A reparse point intersects the Dolt store directory.");
+
+        var security = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>() };
+        var handle = CreateFile(expected, 0, 0x00000003, ref security, 3,
+            openDirectoryWithoutFollowingLink, IntPtr.Zero);
+        try
+        {
+            if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info))
+                throw new Win32Exception();
+            var final = new StringBuilder(32768);
+            var length = GetFinalPathNameByHandle(handle, final, (uint)final.Capacity, 0);
+            if (length == 0 || length >= final.Capacity ||
+                (info.Attributes & directoryAndReparseAttributes) != directDirectoryAttributes ||
+                !final.ToString().Equals(@"\\?\" + expected, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("The observed Dolt store directory is linked or resolves elsewhere.");
+
+            identity = FormattableString.Invariant($"{info.VolumeSerial:x8}:{info.IndexHigh:x8}{info.IndexLow:x8}");
+            return handle;
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StoreFileInformation
+    {
+        public uint Attributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME Creation, Access, Modification;
+        public uint VolumeSerial, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out StoreFileInformation information);
+
+    [DllImport("kernel32", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder path, uint size, uint flags);
+
     /// <summary>Starts the pinned, fixed loopback SQL probe inside the existing supervisor job.</summary>
     /// <param name="job">The already verified run-owned job held by its supervisor.</param>
     /// <param name="binary">The checksum-verified, absolute Dolt executable path.</param>

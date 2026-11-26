@@ -18,11 +18,14 @@ in this run's job before reporting its PID. Clean up the unpublished child if as
 2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
 Runs the fixed SQL readiness query inside the already owned authority and replies once per run.
 On Windows record the PID only after atomic job assignment and native verification before resume.
+2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-StopOwnedDoltTestInstance.
+For B6, hold the original Windows physical data directory and cooperative lease across the new server epoch.
 #>
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'DoltTestInstanceProcess.ps1')
+. (Join-Path $PSScriptRoot 'DoltTestInstanceStore.ps1')
 
 function Invoke-DoltOwnedReadiness {
     param([System.Collections.IDictionary]$Record,[Microsoft.Win32.SafeHandles.SafeFileHandle]$Job,
@@ -93,7 +96,7 @@ if (-not $record.binary.StartsWith($runtime,[StringComparison]::Ordinal) -or
 }
 
 Initialize-DoltContainment
-$job = $child = $null
+$job = $child = $storeDirectory = $storeLease = $null
 $contained = $false
 $self = [Diagnostics.Process]::GetCurrentProcess()
 try {
@@ -107,7 +110,12 @@ try {
         [DoltTestNativeContainment]::AdoptLinuxDescendants()
     }
     $contained = $true
+    if ($record.Contains('storeRoot')) {
+        $storeDirectory = Open-DoltStoreDirectory -Record $record -Registry $registry
+        $storeLease = Open-DoltStoreLease -Record $record -Registry $registry
+    }
     $observed = [ordered]@{id=$PID; birth=(Get-DoltProcessBirth -Instance $self); owner=$owner; processId=0; processBirth=0}
+    if ($storeLease) { $observed.storeIdentity = $record.storeIdentity }
     Save-DoltRunState -Path $readyPath -Value $observed
     $pending = [Diagnostics.Stopwatch]::StartNew()
     while (-not [IO.File]::Exists($launchPath)) {
@@ -119,9 +127,10 @@ try {
     $launch = [Diagnostics.ProcessStartInfo]::new($record.binary)
     $launch.UseShellExecute = $false
     $launch.CreateNoWindow = $true
-    $launch.WorkingDirectory = Join-Path $root 'data'
+    $storeRoot = if ($storeDirectory) { $record.storeRoot } else { Join-Path $root 'data' }
+    $launch.WorkingDirectory = $storeRoot
     $launch.Environment['DOLT_DISABLE_EVENT_FLUSH'] = '1'
-    $arguments = @(Get-DoltServerArgument -Root $root -LocalPort $record.port)
+    $arguments = @(Get-DoltServerArgument -Root $root -LocalPort $record.port -StoreRoot $storeRoot)
     if ($IsWindows) {
         $launch.Arguments = ($arguments | ForEach-Object { if ($_ -match '[/\\]') { '"' + $_ + '"' } else { $_ } }) -join ' '
     } else {
@@ -173,4 +182,6 @@ try {
     if ($child) { $child.Dispose() }
     $self.Dispose()
     if ($job) { $job.Dispose() }
+    if ($storeLease) { $storeLease.Dispose() }
+    if ($storeDirectory) { $storeDirectory.Dispose() }
 }

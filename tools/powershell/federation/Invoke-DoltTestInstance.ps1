@@ -1,18 +1,19 @@
 #Requires -Version 7.4
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [Parameter(Mandatory)][ValidateSet('Start','Stop','Confirm','Abandon')][string]$Operation,
+    [Parameter(Mandatory)][ValidateSet('Start','Stop','Confirm','Abandon','Restart')][string]$Operation,
     [Parameter(Mandatory)][string]$RepositoryRoot,
     [int]$Port,
     [int]$ProcessId,
     [string]$ResultPath,
     [string]$InvocationId,
-    [int]$CallerProcessId
+    [int]$CallerProcessId,
+    [string]$StoppedRunId
 )
 
 <#
 .SYNOPSIS
-Starts or stops one repository-owned, ordinary-user Dolt SQL test process.
+Starts or stops one ordinary-user Dolt SQL fixture or privately restarts its retained Windows store.
 .DESCRIPTION
 2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234;
 ac-StartIsolatedDoltTestInstance, ac-StopOwnedDoltTestInstance, ac-DoltTestInstanceStartupCleansUp.
@@ -22,12 +23,16 @@ Records the allocator's request and OS-bound endpoint in a private, optional own
 2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
 Requests fixed readiness from the verified run supervisor and bounds the typed private reply wait.
 Serializes registry updates, retains terminal receipts, and verifies exact ownership before stop.
-Server data and logs stay in the run directory. The script never invokes SCM or elevation.
+Server data and logs are retained in the owned registry. The script never invokes SCM or elevation.
+2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-StopOwnedDoltTestInstance.
+The private B6 Windows restart binds a new run, job, child and endpoint to the same physical data directory.
+The old receipt remains unchanged and the new epoch keeps separate logs and journal.
 #>
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'DoltTestInstanceProcess.ps1')
+. (Join-Path $PSScriptRoot 'DoltTestInstanceStore.ps1')
 
 function Enter-DoltRegistry {
     param([string]$Path)
@@ -169,7 +174,8 @@ function Test-DoltProcess {
     if ($Instance.HasExited -or (Get-DoltProcessBirth -Instance $Instance) -ne $Record.birth) { return $false }
     if ((Get-DoltProcessOwner -Identifier $Instance.Id) -cne (Get-DoltProcessOwner -Identifier $PID)) { return $false }
 
-    $expected = @(Get-DoltServerArgument -Root $Record.root -LocalPort $Record.port)
+    $storeRoot = if ($Record.Contains('storeRoot')) { $Record.storeRoot }
+    $expected = @(Get-DoltServerArgument -Root $Record.root -LocalPort $Record.port -StoreRoot $storeRoot)
     if ($IsWindows) {
         $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$($Instance.Id)"
         if (-not $proc -or $proc.ExecutablePath -ne $Record.binary) { return $false }
@@ -325,7 +331,8 @@ function Test-DoltWorker {
 
     if (-not $Authority -or $Worker.HasExited -or $Authority.id -ne $Worker.Id -or $Authority.owner -cne $Record.owner -or
         (Get-DoltProcessBirth -Instance $Worker) -ne $Authority.birth -or
-        (Get-DoltProcessOwner -Identifier $Worker.Id) -cne $Record.owner) { return $false }
+        (Get-DoltProcessOwner -Identifier $Worker.Id) -cne $Record.owner -or
+        ($Record.Contains('storeRoot') -and $Authority.storeIdentity -cne $Record.storeIdentity)) { return $false }
 
     $script = Join-Path $PSScriptRoot 'Invoke-DoltTestInstanceWorker.ps1'
     if ($IsWindows) {
@@ -352,6 +359,114 @@ function Assert-DoltPinnedImage {
     }
 }
 
+function Assert-DoltRetiredIdentity {
+    param([int]$Identifier,[long]$Birth,[string]$Role)
+
+    try { $observed = [Diagnostics.Process]::GetProcessById($Identifier) }
+    catch [ArgumentException] { return }
+    try {
+        if ($observed.HasExited) { return }
+        $observedBirth = Get-DoltProcessBirth -Instance $observed
+        if ($observedBirth -eq $Birth) { throw "Dolt restart $Role-still-live: prior process is active." }
+        throw "Dolt restart stale: prior $Role PID now identifies another process."
+    } finally { $observed.Dispose() }
+}
+
+function Get-DoltRestartPredecessor {
+    param([object[]]$History,[string]$Registry,[string]$RunId,[string]$Owner,[string]$ConfirmingRun)
+
+    $matching = @($History | Where-Object { $_.runId -ceq $RunId })
+    if ($matching.Count -eq 0) { throw 'Dolt restart missing: no same-worktree receipt matches.' }
+    if ($matching.Count -ne 1) { throw 'Dolt restart ambiguous: more than one receipt matches.' }
+    $record = $matching[0]
+    if ($record.state -cin @('Ready','Prepared','Starting')) { throw 'Dolt restart active: selected run is live or starting.' }
+    if ($record.schema -ne 2 -or $record.state -cne 'Stopped' -or -not $record.published -or
+            -not $record.Contains('storeRoot') -or $record.birth -isnot [long] -or $record.birth -le 0) {
+        throw 'Dolt restart stale: selected run lacks a verified stopped store receipt.'
+    }
+    if ($record.owner -cne $Owner) { throw 'Dolt restart foreign: selected run belongs to another owner.' }
+    $origin = @($History | Where-Object { $_.runId -ceq $record.storeRunId })
+    if ($origin.Count -ne 1 -or $origin[0].schema -ne 2 -or -not $origin[0].Contains('storeRoot') -or
+            $origin[0].state -cne 'Stopped' -or -not $origin[0].published -or $origin[0].owner -cne $Owner -or
+            $origin[0].predecessorRunId -cne '' -or $origin[0].storeRoot -cne $record.storeRoot -or
+            $origin[0].storeIdentity -cne $record.storeIdentity) {
+        throw 'Dolt restart retained-store origin does not match the selected lineage.'
+    }
+
+    $successors = @($History | Where-Object {
+        $_.runId -cne $ConfirmingRun -and $_.Contains('predecessorRunId') -and
+            $_.predecessorRunId -ceq $RunId -and ($_.published -or $_.state -cin @('Starting','Prepared','Ready'))
+    })
+    if ($successors.Count) { throw 'Dolt restart historical: another epoch claimed the selected store.' }
+
+    Assert-DoltPinnedImage -Record $record -Registry $Registry
+    $directory = Open-DoltStoreDirectory -Record $record -Registry $Registry
+    try {
+        $authority = Get-DoltWorkerRecord -Root $record.root
+        if (-not $authority -or $authority.id -isnot [long] -or $authority.id -le 0 -or
+                $authority.id -gt [int]::MaxValue -or $authority.birth -isnot [long] -or $authority.birth -le 0 -or
+                $authority.owner -cne $Owner -or $authority.processId -ne $record.processId -or
+                $authority.processBirth -ne $record.birth -or $authority.storeIdentity -cne $record.storeIdentity) {
+            throw 'Dolt restart stale: prior supervisor observation is missing or differs.'
+        }
+        Assert-DoltRetiredIdentity -Identifier $record.processId -Birth $record.birth -Role 'child'
+        Assert-DoltRetiredIdentity -Identifier $authority.id -Birth $authority.birth -Role 'worker'
+        $job = [DoltTestNativeContainment]::FindJob((Get-DoltJobName -RunId $RunId))
+        if ($job) {
+            $job.Dispose()
+            throw 'Dolt restart job-not-released: the prior job still exists.'
+        }
+        $tcpErrors = @()
+        $listeners = @(Get-NetTCPConnection -LocalPort $record.port -State Listen -ErrorAction SilentlyContinue -ErrorVariable tcpErrors)
+        if (@($tcpErrors).Where({ $_.CategoryInfo.Category -ne 'ObjectNotFound' }).Count -ne 0) {
+            throw 'Dolt restart could not verify the prior loopback port.'
+        }
+        if ($listeners.Count) { throw 'Dolt restart listener-still-live: the prior port has an active listener.' }
+        if (-not $ConfirmingRun) {
+            $lease = Open-DoltStoreLease -Record $record -Registry $Registry
+            $lease.Dispose()
+        }
+        return $record
+    } finally { $directory.Dispose() }
+}
+
+function Wait-DoltWindowsRelease {
+    <#
+    .SYNOPSIS
+    Waits for all three release observations for one previously verified Dolt epoch.
+    .DESCRIPTION
+    2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance.
+    Observes the recorded child incarnation, job and exact listener until all are absent.
+    On timeout leaves the receipt unchanged. Verbose output records the safe observation tuple.
+    #>
+    param([System.Collections.IDictionary]$Record)
+
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $child = Get-Process -Id $Record.processId -ErrorAction Ignore
+        try {
+            $childLive = [bool]($child -and -not $child.HasExited -and
+                (Get-DoltProcessBirth -Instance $child) -eq $Record.birth)
+        } finally { if ($child) { $child.Dispose() } }
+        $job = [DoltTestNativeContainment]::FindJob((Get-DoltJobName -RunId $Record.runId))
+        $jobPresent = [bool]$job
+        if ($job) { $job.Dispose() }
+        $tcpErrors = @()
+        $listeners = @(Get-NetTCPConnection -LocalPort $Record.port -State Listen -ErrorAction SilentlyContinue -ErrorVariable tcpErrors)
+        if (@($tcpErrors).Where({ $_.CategoryInfo.Category -ne 'ObjectNotFound' }).Count) {
+            throw 'The selected Dolt listener release could not be observed.'
+        }
+        $listenerPresent = $listeners.Where({ $_.OwningProcess -eq $Record.processId }).Count -ne 0
+        $observation = @{
+            runId=$Record.runId; processId=$Record.processId; birth=$Record.birth; port=$Record.port
+            childLive=$childLive; jobPresent=$jobPresent; listenerPresent=$listenerPresent
+        }
+        Write-Verbose ('DOLT_FIXTURE_WINDOWS_RELEASE ' + ($observation | ConvertTo-Json -Compress))
+        if (-not ($childLive -or $jobPresent -or $listenerPresent)) { return }
+        Start-Sleep -Milliseconds 100
+    } while ($deadline.Elapsed.TotalSeconds -lt 5)
+    throw 'The selected Windows Dolt child, job, or listener did not release.'
+}
 function Stop-DoltAuthority {
     <#
     .SYNOPSIS
@@ -362,7 +477,8 @@ function Stop-DoltAuthority {
     finish recovery if its published Dolt child survives the supervisor.
     #>
     [CmdletBinding(SupportsShouldProcess)]
-    param([System.Collections.IDictionary]$Record,[Diagnostics.Process]$LaunchedWorker,[Diagnostics.Process]$PublishedChild)
+    param([System.Collections.IDictionary]$Record,[Diagnostics.Process]$LaunchedWorker,[Diagnostics.Process]$PublishedChild,
+        [switch]$VerifyRestartCompensation)
 
     if (-not $PSCmdlet.ShouldProcess($Record.root,'stop the verified Dolt supervisor and its process tree')) { return }
     $authority = $null
@@ -381,7 +497,14 @@ function Stop-DoltAuthority {
     $verifiedPublishedChild = $IsWindows -and $PublishedChild -and $authority -and
         $authority.owner -ceq $Record.owner -and $authority.processId -eq $Record.processId -and
         $authority.processBirth -eq $Record.birth
+    $verifiedCompensationChild = $VerifyRestartCompensation -and $Record.processId -gt 0 -and $authority -and
+        $authority.owner -ceq $Record.owner -and $authority.processId -eq $Record.processId -and
+        $authority.processBirth -eq $Record.birth
+    if ($VerifyRestartCompensation -and $Record.processId -gt 0 -and -not $verifiedCompensationChild) {
+        throw 'The restart compensation child differs from the prepared worker observation.'
+    }
     $job = $null
+    $jobDrained = $false
     try {
         if ($worker -and -not $worker.HasExited) {
             if (-not $LaunchedWorker -and -not (Test-DoltWorker -Record $Record -Authority $authority -Worker $worker)) {
@@ -409,6 +532,7 @@ function Stop-DoltAuthority {
                 if ($clock.Elapsed.TotalSeconds -ge 6) { throw 'The selected Dolt job did not drain.' }
                 Start-Sleep -Milliseconds 50
             }
+            $jobDrained = $true
         }
         if ($worker -and -not $worker.HasExited -and -not $worker.WaitForExit(8000)) {
             throw 'Dolt supervisor did not complete owned cleanup within eight seconds.'
@@ -424,6 +548,11 @@ function Stop-DoltAuthority {
     }
 
     $childId = if ($authority) { $authority.processId } else { $Record.processId }
+    if ($supervisorExited -and ($verifiedCompensationChild -or
+            ($verifiedPublishedChild -and ($jobDrained -or $PublishedChild.HasExited)))) {
+        Wait-DoltWindowsRelease -Record $Record
+        return
+    }
     if (-not $LaunchedWorker -and $childId -and @(Get-DoltListener -LocalPort $Record.port).Where({ $_.processId -eq $childId }).Count) {
         if ($verifiedPublishedChild -and $supervisorExited) {
             $remainingJob = [DoltTestNativeContainment]::FindJob((Get-DoltJobName -RunId $Record.runId))
@@ -432,8 +561,8 @@ function Stop-DoltAuthority {
                 throw 'The selected Dolt job still exists while the child owns its listener.'
             }
             Stop-DoltDetachedWindowsProcess -Record $Record -Instance $PublishedChild
-            if ($PublishedChild.WaitForExit(5000) -and
-                    -not @(Get-DoltListener -LocalPort $Record.port).Where({ $_.processId -eq $childId }).Count) { return }
+            Wait-DoltWindowsRelease -Record $Record
+            return
         }
         throw 'The selected Dolt child still owns its listener.'
     }
@@ -488,10 +617,38 @@ function Write-DoltTestResult {
     else { $json }
 }
 
+function Get-DoltRestartResultPath {
+    <#
+    .SYNOPSIS
+    Resolves the restart-only private result destination without altering it.
+    .DESCRIPTION
+    2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.
+    Confines the handoff to a directly held temp or fixture parent and excludes ownership receipts.
+    #>
+    param([string]$Path,[string]$Repository)
+
+    if (-not [IO.Path]::IsPathFullyQualified($Path)) {
+        throw 'Dolt restart requires an absolute private result path.'
+    }
+    $fullPath = [IO.Path]::GetFullPath($Path)
+    $parent = [IO.Path]::GetDirectoryName($fullPath)
+    $temp = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath())
+    if (($parent -ine $temp -and $parent -ine $Repository) -or
+            [IO.Path]::GetFileName($fullPath) -notmatch '^[a-z0-9_.-]+\.(tmp|json)$') {
+        throw 'Dolt restart result must be a private TMP or JSON file directly under the fixture root or process temp.'
+    }
+    $entry = Get-Item -LiteralPath $fullPath -Force -ErrorAction Ignore
+    if ($entry -and ($entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+        throw 'Dolt restart result cannot be a directory or linked file.'
+    }
+    return $fullPath
+}
+
 function Start-DoltOwnedProcess {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$Repository,[string]$Registry,[System.Collections.IDictionary]$Artifact,[object[]]$History,
-        [string]$Invocation,[int]$CallerId,[long]$CallerBirth,[string]$Owner,[string]$PrivateResult,[bool]$AwaitConfirmation)
+        [string]$Invocation,[int]$CallerId,[long]$CallerBirth,[string]$Owner,[string]$PrivateResult,[bool]$AwaitConfirmation,
+        [System.Collections.IDictionary]$Predecessor,[IO.FileStream]$RestartResult)
 
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         $requestedEndpoint = [Net.IPEndPoint]::new([Net.IPAddress]::Loopback,0)
@@ -510,12 +667,23 @@ function Start-DoltOwnedProcess {
         $runId = [guid]::NewGuid().ToString('N')
         $root = Join-Path $Registry $runId
         if (-not $PSCmdlet.ShouldProcess($root,'start one isolated loopback Dolt test process')) { return }
-        [void][IO.Directory]::CreateDirectory((Join-Path $root 'data'))
+        $directory = if ($Predecessor) { $root } else { Join-Path $root 'data' }
+        [void][IO.Directory]::CreateDirectory($directory)
         $record = [ordered]@{
             schema=2; state='Starting'; published=$false; runId=$runId; root=$root; processId=0; port=$candidate
             binary=$Artifact.path; binarySha256=$Artifact.sha256; birth=0; owner=$Owner
             invocation=$Invocation; callerId=$CallerId; callerBirth=$CallerBirth; attempt=$attempt
             allocation=$allocation
+        }
+        if ($Predecessor) {
+            $record.storeRoot = $Predecessor.storeRoot
+            $record.storeRunId = $Predecessor.storeRunId
+            $record.storeIdentity = $Predecessor.storeIdentity
+            $record.predecessorRunId = $Predecessor.runId
+            $record.privateResultPath = $PrivateResult
+            $record.predecessorReceiptSha256 = (Get-FileHash -LiteralPath (Join-Path $Predecessor.root 'ownership.json')).Hash
+        } elseif ($IsWindows) {
+            Add-DoltStoreIdentity -Record $record
         }
         Save-DoltReceipt -Root $root -Receipt $record
         $worker = $instance = $null
@@ -578,7 +746,13 @@ function Start-DoltOwnedProcess {
 
             $phase = 'result-write'
             $value = [ordered]@{port=$candidate;processId=$instance.Id}
-            if ($PrivateResult) { Write-DoltTestResult -Path $PrivateResult -Value $value }
+            if ($RestartResult) {
+                $payload = [Text.UTF8Encoding]::new($false).GetBytes(($value | ConvertTo-Json -Compress))
+                $RestartResult.Write($payload,0,$payload.Length)
+                $RestartResult.Flush()
+            } elseif ($PrivateResult) {
+                Write-DoltTestResult -Path $PrivateResult -Value $value
+            }
             $record.state = if ($AwaitConfirmation) { 'Prepared' } else { 'Ready' }
             $record.published = -not $AwaitConfirmation
             Save-DoltReceipt -Root $root -Receipt $record
@@ -624,7 +798,8 @@ function Start-DoltOwnedProcess {
 
 function Complete-DoltStartup {
     [CmdletBinding(SupportsShouldProcess)]
-    param([object[]]$History,[string]$Invocation,[int]$CallerId,[string]$ResultFile,[string]$CurrentOwner,[bool]$Abandon)
+    param([object[]]$History,[string]$Invocation,[int]$CallerId,[string]$ResultFile,[string]$CurrentOwner,[bool]$Abandon,
+        [string]$Registry,[string]$Repository)
 
     $run = @($History | Where-Object {
         $_.schema -eq 2 -and $_.invocation -ceq $Invocation -and $_.state -cin @('Starting','Prepared','Ready')
@@ -637,13 +812,20 @@ function Complete-DoltStartup {
     $record = $run[0]
     if (-not $PSCmdlet.ShouldProcess($record.root,'settle the exact private Dolt startup invocation')) { return }
     if ($Abandon) {
-        Stop-DoltAuthority -Record $record
+        Stop-DoltAuthority -Record $record -VerifyRestartCompensation:($record.Contains('predecessorReceiptSha256'))
         $record.state = 'Failed'
         $record.failure = 'invalid-result'
+        if ($record.Contains('predecessorReceiptSha256')) { $record.published = $false }
         Save-DoltReceipt -Root $record.root -Receipt $record
         return
     }
     if ($record.state -cne 'Prepared' -or $record.published) { throw 'The Dolt startup has no prepared result.' }
+    if ($record.Contains('predecessorReceiptSha256')) {
+        $ResultFile = Get-DoltRestartResultPath -Path $ResultFile -Repository $Repository
+        if ($ResultFile -ine $record.privateResultPath) {
+            throw 'Dolt restart confirmation must use the exact prepared result path.'
+        }
+    }
     $value = Read-DoltRunState -Path $ResultFile
     if ($value.Count -ne 2 -or $value.port -isnot [long] -or $value.processId -isnot [long] -or
         $value.port -ne $record.port -or $value.processId -ne $record.processId) { throw 'The prepared Dolt result differs from its run.' }
@@ -654,6 +836,30 @@ function Complete-DoltStartup {
         if (-not (Test-DoltProcess -Record $record -Instance $instance) -or
                 -not (Test-DoltListener -LocalPort $record.port -Identifier $record.processId)) {
             throw 'The prepared Dolt process no longer owns its listener.'
+        }
+        if ($record.Contains('predecessorReceiptSha256')) {
+            $predecessor = Get-DoltRestartPredecessor -History $History -Registry $Registry -RunId $record.predecessorRunId -Owner $CurrentOwner -ConfirmingRun $record.runId
+            if ($record.storeRunId -cne $predecessor.storeRunId -or $record.storeRoot -cne $predecessor.storeRoot -or
+                    $record.storeIdentity -cne $predecessor.storeIdentity -or $record.binarySha256 -cne $predecessor.binarySha256 -or
+                    $record.birth -eq $predecessor.birth -or
+                    (Get-FileHash -LiteralPath (Join-Path $predecessor.root 'ownership.json')).Hash -cne $record.predecessorReceiptSha256) {
+                throw 'Dolt restart predecessor, physical store or image changed before confirmation.'
+            }
+            Assert-DoltPinnedImage -Record $record -Registry $Registry
+            $authority = Get-DoltWorkerRecord -Root $record.root
+            $worker = if ($authority) { Get-Process -Id $authority.id -ErrorAction Ignore }
+            $job = [DoltTestNativeContainment]::FindJob((Get-DoltJobName -RunId $record.runId))
+            try {
+                if (-not $worker -or -not $job -or -not (Test-DoltWorker -Record $record -Authority $authority -Worker $worker) -or
+                        $authority.processId -ne $record.processId -or $authority.processBirth -ne $record.birth -or
+                        -not [DoltTestNativeContainment]::Contains($job,$worker.SafeHandle) -or
+                        -not [DoltTestNativeContainment]::Contains($job,$instance.SafeHandle)) {
+                    throw 'Dolt restart worker and child do not own the new job.'
+                }
+            } finally {
+                if ($job) { $job.Dispose() }
+                if ($worker) { $worker.Dispose() }
+            }
         }
         $record.state = 'Ready'
         $record.published = $true
@@ -728,6 +934,15 @@ if ($PSBoundParameters.ContainsKey('CallerProcessId') -and -not $privateInvocati
     throw 'A caller process ID requires a private Dolt startup invocation.'
 }
 
+$restart = $Operation -eq 'Restart'
+if ($restart) {
+    if (-not $IsWindows -or -not $privateInvocation -or $StoppedRunId -cnotmatch '^[0-9a-f]{32}$' -or -not $ResultPath) {
+        throw 'The private Windows restart requires one stopped run, a live caller, invocation and result path.'
+    }
+} elseif ($PSBoundParameters.ContainsKey('StoppedRunId')) {
+    throw 'A stopped run ID is accepted only by private Windows restart.'
+}
+
 $repository = (Resolve-Path -LiteralPath $RepositoryRoot).ProviderPath
 if ($repository.IndexOfAny([char[]]@('"', [char]13, [char]10)) -ge 0) { throw 'Unsupported characters in the Dolt test worktree path.' }
 $results = Join-Path $repository 'TestResults'
@@ -747,9 +962,9 @@ Initialize-DoltContainment
 $lock = Enter-DoltRegistry -Path (Join-Path $registry 'registry.lock')
 try {
     $history = @(Read-DoltReceipt -Registry $registry)
-    Invoke-DoltReconciliation -History $history -CurrentInvocation $InvocationId
+    if (-not $restart) { Invoke-DoltReconciliation -History $history -CurrentInvocation $InvocationId }
     switch ($Operation) {
-        'Start' {
+        { $_ -cin @('Start','Restart') } {
             $callerIdentifier = if ($privateInvocation) { $CallerProcessId } else { $PID }
             $caller = Get-Process -Id $callerIdentifier -ErrorAction Stop
             try {
@@ -759,10 +974,37 @@ try {
                 }
             } finally { $caller.Dispose() }
             $callId = if ($privateInvocation) { $InvocationId } else { [guid]::NewGuid().ToString('N') }
+            $predecessor = $null
+            if ($restart) {
+                if (@($history | Where-Object { $_.schema -eq 2 -and $_.invocation -ceq $callId }).Count) {
+                    throw 'Dolt restart invocation has already been used.'
+                }
+                $predecessor = Get-DoltRestartPredecessor -History $history -Registry $registry -RunId $StoppedRunId -Owner $owner
+            }
             $artifact = Get-DoltBinary -Registry $registry
-            Start-DoltOwnedProcess -Repository $repository -Registry $registry -Artifact $artifact -History $history `
-                -Invocation $callId -CallerId $callerIdentifier -CallerBirth $callerBirth -Owner $owner `
-                -PrivateResult $ResultPath -AwaitConfirmation $privateInvocation
+            if ($predecessor -and ($artifact.path -cne $predecessor.binary -or $artifact.sha256 -cne $predecessor.binarySha256)) {
+                throw 'Dolt restart wrong-pin: the stopped run image differs from the pinned worktree runtime.'
+            }
+            $resultDirectory = $resultStream = $null
+            try {
+                if ($restart) {
+                    $ResultPath = Get-DoltRestartResultPath -Path $ResultPath -Repository $repository
+                    $resultParent = [IO.Path]::GetDirectoryName($ResultPath)
+                    $parentIdentity = ''
+                    $resultDirectory = [DoltTestNativeContainment]::HoldWindowsStoreDirectory($resultParent,[ref]$parentIdentity)
+                    $resultStream = [IO.File]::Open($ResultPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::Write,[IO.FileShare]::None)
+                    if ($resultStream.Length -ne 0) { throw 'Dolt restart result destination must be empty.' }
+                }
+                $startArguments = @{
+                    Repository=$repository; Registry=$registry; Artifact=$artifact; History=$history
+                    Invocation=$callId; CallerId=$callerIdentifier; CallerBirth=$callerBirth; Owner=$owner
+                    PrivateResult=$ResultPath; AwaitConfirmation=$privateInvocation; Predecessor=$predecessor; RestartResult=$resultStream
+                }
+                Start-DoltOwnedProcess @startArguments
+            } finally {
+                if ($resultStream) { $resultStream.Dispose() }
+                if ($resultDirectory) { $resultDirectory.Dispose() }
+            }
         }
         'Stop' {
             $value = Stop-DoltInstance -History $history -SelectedPort $Port -SelectedProcessId $ProcessId -Registry $registry -Owner $owner
@@ -770,7 +1012,7 @@ try {
         }
         default {
             Complete-DoltStartup -History $history -Invocation $InvocationId -CallerId $CallerProcessId `
-                -ResultFile $ResultPath -CurrentOwner $owner -Abandon ($Operation -eq 'Abandon')
+                -ResultFile $ResultPath -CurrentOwner $owner -Abandon ($Operation -eq 'Abandon') -Registry $registry -Repository $repository
         }
     }
 } finally { $lock.Dispose() }
