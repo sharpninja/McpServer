@@ -6,7 +6,7 @@ using Xunit;
 namespace NukeBuild.Tests;
 
 /// <summary>Mock gate for the private Windows retained-store restart boundary used by B6.</summary>
-/// <remarks>TR-MCP-FEDERATION-013 and TEST-MCP-234. Each negative injects one independently
+/// <remarks>2026-11-26, TR-MCP-FEDERATION-013 and TEST-MCP-234. Each negative injects one independently
 /// observed release guard or new process phase. Native evidence uses the same assertion contract.</remarks>
 public sealed class DoltTestInstanceRestartContractTests
 {
@@ -97,6 +97,61 @@ public sealed class DoltTestInstanceRestartContractTests
             .Concat(new[] { "abandon" }), result.Events);
     }
 
+    /// <summary>Uses an independent series of exact observations to distinguish release from terminal timeout.</summary>
+    [Theory]
+    [InlineData("immediate")]
+    [InlineData("delayed")]
+    [InlineData("timeout")]
+    public void WindowsReleaseUsesTheLastExactObservation(string outcome)
+    {
+        var target = Run(new ReleaseProof(), new StartupProof()).Previous;
+        var live = new DoltReleaseSample(target.RunId, target.ProcessId, target.Birth, target.Port, true, true, true);
+        var waiting = live with { ChildLive = false, JobPresent = false };
+        var released = waiting with { ListenerPresent = false };
+        var evidence = outcome switch
+        {
+            "immediate" => new[] { released },
+            "delayed" => new[] { live, waiting, released },
+            "timeout" => new[] { live, waiting, waiting },
+            _ => throw new ArgumentOutOfRangeException(nameof(outcome)),
+        };
+
+        DoltTestInstanceRestartContract.AssertWindowsRelease(target, evidence, outcome != "timeout");
+        Assert.Throws<InvalidOperationException>(() =>
+            DoltTestInstanceRestartContract.AssertWindowsRelease(target, evidence, outcome == "timeout"));
+    }
+
+    /// <summary>Rejects each missing release observation and changes to the exact observed identity or poll sequence.</summary>
+    [Theory]
+    [InlineData("child")]
+    [InlineData("job")]
+    [InlineData("listener")]
+    [InlineData("run")]
+    [InlineData("port")]
+    [InlineData("process")]
+    [InlineData("birth")]
+    [InlineData("continued")]
+    public void WindowsReleaseRejectsCorruptTerminalEvidence(string change)
+    {
+        var target = Run(new ReleaseProof(), new StartupProof()).Previous;
+        var released = new DoltReleaseSample(target.RunId, target.ProcessId, target.Birth, target.Port, false, false, false);
+        var faulty = change switch
+        {
+            "child" => released with { ChildLive = true },
+            "job" => released with { JobPresent = true },
+            "listener" => released with { ListenerPresent = true },
+            "run" => released with { RunId = "sibling" },
+            "port" => released with { Port = target.Port + 1 },
+            "process" => released with { ProcessId = target.ProcessId + 1 },
+            "birth" => released with { Birth = target.Birth + 1 },
+            "continued" => released,
+            _ => throw new ArgumentOutOfRangeException(nameof(change)),
+        };
+        var evidence = change == "continued" ? new[] { faulty, released } : new[] { faulty };
+
+        Assert.Throws<InvalidOperationException>(() =>
+            DoltTestInstanceRestartContract.AssertWindowsRelease(target, evidence, released: true));
+    }
     /// <summary>Discriminates successful evidence with a wrong store, prior receipt, new authority or publication.</summary>
     [Theory]
     [InlineData("store")]
@@ -180,7 +235,7 @@ public sealed class DoltTestInstanceRestartContractTests
     /// <summary>Supplies independently configurable observations and records every boundary actually reached.</summary>
     private static DoltRestartEvidence Run(ReleaseProof release, StartupProof startup)
     {
-        var prior = new DoltRestartEpoch("prior", "dir-id", @"C:\fixture\data", new string('A', 64),
+        var prior = new DoltRestartEpoch("prior", "dir-id", "C:/fixture/data", new string('A', 64),
             1111, 100, 41111, release.State, null);
         var evidence = new DoltRestartEvidence(prior, null, "receipt-sha", "receipt-sha", null, null,
             Array.Empty<string>(), Array.Empty<int>(), Array.Empty<int>(), Array.Empty<int>(), Array.Empty<int>(), 0, 1, true, false);

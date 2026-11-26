@@ -16,8 +16,12 @@ public sealed record DoltRestartEvidence(
     int[] PublishedPorts, int[] StoppedProcesses, int[] ActiveNewProcesses, int[] ActiveNewListeners,
     int SqlResult, int SiblingSqlResult, bool DiagnosticsRetained, bool PrivateResultDeleted);
 
+/// <summary>One read of the exact selected Windows job, child incarnation and loopback port.</summary>
+/// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance.</remarks>
+public sealed record DoltReleaseSample(
+    string RunId, int ProcessId, long Birth, int Port, bool ChildLive, bool JobPresent, bool ListenerPresent);
 /// <summary>Shared checks for the mock and safe native B6 restart adapters.</summary>
-/// <remarks>TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance,
+/// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance,
 /// ac-StopOwnedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp. The B6
 /// Phase0CandidateRetentionContract requires checkpoints on the retained repository.</remarks>
 public static class DoltTestInstanceRestartContract
@@ -64,6 +68,27 @@ public static class DoltTestInstanceRestartContract
         AssertNoNewEndpoint(evidence);
     }
 
+    /// <summary>Requires exact, ordered release observations and one final terminal decision.</summary>
+    public static void AssertWindowsRelease(DoltRestartEpoch target, DoltReleaseSample[] observations, bool released)
+    {
+        Require(observations.Length > 0, "Windows release was not sampled.");
+        for (var index = 0; index < observations.Length; index++)
+        {
+            var sample = observations[index];
+            Require(sample.RunId == target.RunId && sample.ProcessId == target.ProcessId &&
+                sample.Birth == target.Birth && sample.Port == target.Port, "Release sampled a different fixture.");
+            var ready = !sample.ChildLive && !sample.JobPresent && !sample.ListenerPresent;
+            Require(ready == (released && index == observations.Length - 1),
+                "Observed release, continued polling or timeout disagrees with the terminal outcome.");
+        }
+    }
+
+    /// <summary>Applies the Windows release checks to native observations emitted by the actual stop path.</summary>
+    public static void AssertWindowsReleaseJson(string epochJson, string samplesJson, bool released) =>
+        AssertWindowsRelease(
+            JsonSerializer.Deserialize<DoltRestartEpoch>(epochJson, Input) ?? throw new InvalidOperationException("Release target is empty."),
+            JsonSerializer.Deserialize<DoltReleaseSample[]>(samplesJson, Input) ?? throw new InvalidOperationException("Release observations are empty."),
+            released);
     /// <summary>Applies the same ready checks to an independently collected JSON receipt.</summary>
     public static void AssertReadyJson(string json) => AssertReady(ReadEvidence(json));
 
