@@ -342,4 +342,9 @@
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SchemaEvolutionContract.cs" Link="Shared/Federation/Phase0/Phase0SchemaEvolutionContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SchemaSyncContract.cs" Link="Shared/Federation/Phase0/Phase0SchemaSyncContract.cs" />
   </ItemGroup>
+  <!-- 2026-11-26: TASK-FEDPH0-007, plan section 5 B10; keep fixture-scale measurements on the mock-proven assertion path. -->
+  <ItemGroup>
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0OperationsReadinessContract.cs"
+             Link="Shared/Federation/Phase0/Phase0OperationsReadinessContract.cs" />
+  </ItemGroup>
 </Project>
