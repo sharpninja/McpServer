@@ -26,6 +26,9 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
     [InlineData("fence")]
     [InlineData("dirty")]
     [InlineData("domain")]
+    [InlineData("changed-schema")]
+    [InlineData("schema-revalidated")]
+    [InlineData("stale")]
     public void MixedVersionDataEffect(string fixture)
     {
         using var probe = new NativeSync(output);
@@ -45,6 +48,7 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
         private readonly Phase0Task006NativeSql _sql = new(output);
         private readonly List<Phase0SchemaSyncAssessment> _assessments = [];
         private readonly Dictionary<string, string> _commitLabels = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _verificationLabels = new(StringComparer.Ordinal);
         private MySqlConnection? _reader;
         private Phase0SchemaSyncTarget? _atGate;
         private string _targetSchema = "";
@@ -52,6 +56,8 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
         private string _runtime = "";
         private string _fixture = "";
         private string? _dirtyRoot;
+        private string? _competingSchema;
+        private bool _interleaved;
 
         /// <summary>Creates actual native source/destination history, typed data and protected working state.</summary>
         public void Prepare(string fixture)
@@ -69,8 +75,8 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
 
             using (var control = _stores.OpenLocal(Control, create: true))
             {
-                Phase0Task004NativeStateStore.Execute(control, "CREATE TABLE admission (id INTEGER PRIMARY KEY CHECK (id=1), fence INTEGER NOT NULL, attested INTEGER NOT NULL)");
-                Phase0Task004NativeStateStore.Execute(control, "INSERT INTO admission VALUES (1, 4, @p0)", fixture == "unknown" ? 0 : 1);
+                Phase0Task004NativeStateStore.Execute(control, "CREATE TABLE admission (id INTEGER PRIMARY KEY CHECK (id=1), fence INTEGER NOT NULL, attested INTEGER NOT NULL, verification_epoch INTEGER NOT NULL)");
+                Phase0Task004NativeStateStore.Execute(control, "INSERT INTO admission VALUES (1, 4, @p0, 1)", fixture == "unknown" ? 0 : 1);
                 Phase0Task004NativeStateStore.Execute(control, "CREATE TABLE receipts (request TEXT PRIMARY KEY, project TEXT NOT NULL, branch TEXT NOT NULL, source TEXT NOT NULL, candidate TEXT NOT NULL, result TEXT NOT NULL, previous TEXT NOT NULL, epoch INTEGER NOT NULL, outcome TEXT NOT NULL)");
                 Phase0Task004NativeStateStore.Execute(control, "CREATE TABLE reviews (head TEXT NOT NULL, candidate TEXT NOT NULL, proposed_link TEXT PRIMARY KEY, validation_error TEXT NOT NULL)");
                 output.WriteLine("control store={0}", control.DataSource);
@@ -102,7 +108,7 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
                 _sql.Read(feature, "UPDATE work_items SET title='protected-draft-β' WHERE id='TODO-007'");
             }
 
-            var olderSource = fixture is "older-source" or "head" or "fence" or "dirty";
+            var olderSource = fixture is "older-source" or "head" or "fence" or "dirty" or "schema-revalidated";
             using (var source = Checkout("incoming"))
             {
                 if (!olderSource)
@@ -122,7 +128,7 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
                 }
 
                 _sql.Read(source, "UPDATE work_items SET title='actual-κ' WHERE id='TODO-007'");
-                if (fixture == "precision")
+                if (fixture is "precision" or "changed-schema")
                 {
                     _sql.Read(source, "UPDATE item_amounts SET amount=12.3456 WHERE id='TODO-007'");
                 }
@@ -146,8 +152,15 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
                 _sql.Read(main, "ALTER TABLE work_items ALTER COLUMN note SET DEFAULT 'destination-persisted-default'");
             }
 
+            if (fixture == "changed-schema")
+            {
+                _sql.Read(main, "ALTER TABLE item_amounts MODIFY COLUMN amount decimal(10,4) NOT NULL");
+            }
+
             RememberCommit(_sql.Commit(main, "D0 original destination"), "D0");
             _targetSchema = Fingerprint(main);
+            using var baseline = _stores.OpenLocal(Control);
+            RememberVerification(_targetSchema, ReadAdmission(baseline, "verification_epoch"), olderSource ? "schema-v2" : "schema-v1");
             if (fixture == "dirty")
             {
                 _sql.Read(main, "UPDATE work_items SET title='local unsynced draft' WHERE id='TODO-007'");
@@ -160,10 +173,20 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
         /// <summary>Checks persisted native source effects and applies them under the fixture's write gate.</summary>
         public Phase0SchemaSyncReply Apply(Phase0SchemaSyncChange change)
         {
+            var reply = ApplyAtGate(change);
+            output.WriteLine("fixture request={0} disposition={1}", change.Request, JsonSerializer.Serialize(reply));
+            return reply;
+        }
+
+        /// <summary>Reads, reassesses and applies one operation under the test-owned SQLite gate.</summary>
+        private Phase0SchemaSyncReply ApplyAtGate(Phase0SchemaSyncChange change)
+        {
             using var source = Checkout("incoming");
             using var destination = _stores.OpenDolt(Data);
             using var gate = _stores.OpenLocal(Control);
+            _assessments.Clear();
             var initial = Target(destination, gate);
+            output.WriteLine("fixture request={0} project={1} branch={2} initial={3}", change.Request, change.Project, change.Branch, JsonSerializer.Serialize(initial));
             Assert.Equal(change.CandidateHead, Label(Head(source)));
             Assert.Equal(change.SourceSchema, HasAddedColumn(source) ? 2 : 1);
             var actualSource = Assert.Single(ReadRows(source, committed: true), row => row.Id == "TODO-007");
@@ -175,6 +198,7 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
             AdvanceCompetingWriter();
             using var admission = gate.BeginTransaction(deferred: false);
             _atGate = Target(destination, gate, admission);
+            output.WriteLine("fixture request={0} actual gate={1}", change.Request, JsonSerializer.Serialize(_atGate));
             if (initial.Head != _atGate.Head || initial.SchemaFingerprint != _atGate.SchemaFingerprint)
             {
                 assessment = Assess(_atGate, actualSource, gate, admission);
@@ -256,7 +280,11 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
         public Phase0SchemaSyncSnapshot Read() => Snapshot(_reader!, "reader-1");
 
         /// <summary>Returns the recorded results of compatibility checks backed by native queries.</summary>
-        public Phase0SchemaSyncAssessment[] ReadAssessments() => [.. _assessments];
+        public Phase0SchemaSyncAssessment[] ReadAssessments()
+        {
+            output.WriteLine("fixture request assessments={0}", JsonSerializer.Serialize(_assessments));
+            return [.. _assessments];
+        }
 
         /// <summary>Returns the target found while the fixture's SQLite admission gate was held.</summary>
         public Phase0SchemaSyncTarget? ReadTargetAtGate() => _atGate;
@@ -316,27 +344,116 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
             output.WriteLine("observer={0} serverThread={1} sqlite={2} nativeSchema={3}", reader, destination.ServerThread, durable.DataSource, currentSchema);
             return new(target, working, "other-project-exact", Label(Head(feature)),
                 Assert.Single(featureRows, row => row.Id == "TODO-007").Title, Label(Head(source)), rows, links,
-                ReadParents(destination, head), ReadReceipt(durable), currentSchema == _targetSchema ? 0 : 1,
+                ReadParents(destination, head), ReadReceipt(durable), currentSchema == (_competingSchema ?? _targetSchema) ? 0 : 1,
                 ReadRuntime() == _runtime ? 0 : 1, reader, dirtyRow,
                 Assert.Single(ReadRows(source, committed: true), row => row.Id == "TODO-007"), ReadReview(durable));
         }
 
-        /// <summary>Changes the actual head or persisted fence from a separate writer before gate acquisition.</summary>
+        /// <summary>Applies the one competing operation between the initial assessment and sealed gate read.</summary>
         private void AdvanceCompetingWriter()
         {
-            if (_fixture == "head")
+            if (_interleaved)
             {
-                using var competing = _stores.OpenDolt(Data);
-                _sql.Read(competing, "CALL DOLT_COMMIT('--allow-empty', '-m', 'D-new independent ref move')");
-                RememberCommit(Head(competing), "D-new");
+                return;
             }
-            else if (_fixture == "fence")
+
+            _interleaved = true;
+            switch (_fixture)
             {
-                using var competing = _stores.OpenLocal(Control);
-                Phase0Task004NativeStateStore.Execute(competing, "UPDATE admission SET fence=fence+1 WHERE id=1");
-                output.WriteLine("competing writer persisted fence={0}", ReadAdmission(competing, "fence"));
+                case "head":
+                    using (var competing = _stores.OpenDolt(Data))
+                    {
+                        _sql.Read(competing, "CALL DOLT_COMMIT('--allow-empty', '-m', 'D-new independent ref move')");
+                        RememberCommit(Head(competing), "D-new");
+                    }
+                    break;
+                case "fence":
+                    using (var competing = _stores.OpenLocal(Control))
+                    {
+                        Phase0Task004NativeStateStore.Execute(competing, "UPDATE admission SET fence=fence+1 WHERE id=1");
+                        output.WriteLine("competing writer persisted fence={0}", ReadAdmission(competing, "fence"));
+                    }
+                    break;
+                case "changed-schema":
+                    NarrowDestination();
+                    break;
+                case "schema-revalidated":
+                    ChangeVerificationEvidence(available: true, label: "v2-unrelated-metadata");
+                    break;
+                case "stale":
+                    ChangeVerificationEvidence(available: false, label: "v1-evidence-withdrawn");
+                    break;
             }
         }
+
+        /// <summary>Independently observes native physical DDL before and after its competing Dolt commit.</summary>
+        private void NarrowDestination()
+        {
+            using var competing = _stores.OpenDolt(Data);
+            var originalHead = Head(competing);
+            var originalRoot = CommittedRoot(competing);
+            Assert.Equal(originalRoot, WorkingRoot(competing));
+
+            _sql.Read(competing, "ALTER TABLE item_amounts MODIFY COLUMN amount decimal(10,2) NOT NULL");
+            using (var held = _stores.OpenDolt(Data))
+            {
+                Assert.Equal(originalHead, Head(held));
+                Assert.Equal(originalRoot, CommittedRoot(held));
+                Assert.NotEqual(originalRoot, WorkingRoot(held));
+                Assert.Equal("2", Column(held, "item_amounts", "amount", "NUMERIC_SCALE"));
+            }
+
+            var committed = _sql.Commit(competing, "D-new competing precision DDL");
+            using var settled = _stores.OpenDolt(Data);
+            Assert.Equal(committed, Head(settled));
+            Assert.NotEqual(originalHead, committed);
+            Assert.NotEqual(originalRoot, CommittedRoot(settled));
+            Assert.Equal(CommittedRoot(settled), WorkingRoot(settled));
+            RememberCommit(committed, "D-new");
+            var schema = Fingerprint(settled);
+            Assert.NotEqual(_targetSchema, schema);
+            _competingSchema = schema;
+            using var verification = _stores.OpenLocal(Control);
+            RememberVerification(schema, ReadAdmission(verification, "verification_epoch"), "v1-narrowed");
+        }
+
+        /// <summary>Changes only persisted test evidence metadata and observes unchanged native data and schema.</summary>
+        private void ChangeVerificationEvidence(bool available, string label)
+        {
+            using var prior = _stores.OpenDolt(Data);
+            var priorHead = Head(prior);
+            var priorRoot = WorkingRoot(prior);
+            using (var competing = _stores.OpenLocal(Control))
+            {
+                Phase0Task004NativeStateStore.Execute(competing,
+                    "UPDATE admission SET verification_epoch=verification_epoch+1, attested=@p0 WHERE id=1", available ? 1 : 0);
+                output.WriteLine("fixture-only verifier wrote new epoch with availability={0}", available);
+            }
+
+            using var actualVerification = _stores.OpenLocal(Control);
+            var epoch = ReadAdmission(actualVerification, "verification_epoch");
+            Assert.Equal(2, epoch);
+            Assert.Equal(available ? 1 : 0, ReadAdmission(actualVerification, "attested"));
+            using var verified = _stores.OpenDolt(Data);
+            Assert.Equal(priorHead, Head(verified));
+            Assert.Equal(priorRoot, WorkingRoot(verified));
+            var nativeSchema = Fingerprint(verified);
+            Assert.Equal(_targetSchema, nativeSchema);
+            RememberVerification(nativeSchema, epoch, label);
+        }
+
+        /// <summary>Pins a verification identity to the raw native shape and separately observed fixture evidence.</summary>
+        private void RememberVerification(string physicalSchema, long evidenceEpoch, string label)
+        {
+            var identity = VerificationIdentity(physicalSchema, evidenceEpoch);
+            Assert.DoesNotContain(label, _verificationLabels.Values);
+            _verificationLabels.Add(identity, label);
+            output.WriteLine("fixture verification {0}={1} physicalSchema={2} evidenceEpoch={3}", label, identity, physicalSchema, evidenceEpoch);
+        }
+
+        /// <summary>Separates native schema identity from test-only verification evidence generation.</summary>
+        private static string VerificationIdentity(string physicalSchema, long evidenceEpoch) =>
+            string.Concat(physicalSchema, "/", evidenceEpoch.ToString(CultureInfo.InvariantCulture));
 
         /// <summary>Verifies actual dependency reachability and records the exact rejected edge in SQLite.</summary>
         private bool RetainDomainReview(MySqlConnection source, MySqlConnection target, SqliteConnection control,
@@ -423,7 +540,8 @@ public sealed class Phase0Task006NativeSchemaSyncTests(ITestOutputHelper output)
             var scale = int.Parse(Column(connection, "item_amounts", "amount", "NUMERIC_SCALE"), CultureInfo.InvariantCulture);
             var noteDefault = Column(connection, "work_items", "note", "COLUMN_DEFAULT");
             var fingerprint = Fingerprint(connection);
-            return new(schema, fingerprint == _targetSchema ? "schema-v" + schema : fingerprint, Label(Head(connection)),
+            var verification = VerificationIdentity(fingerprint, ReadAdmission(control, "verification_epoch", gate));
+            return new(schema, _verificationLabels.GetValueOrDefault(verification, verification), Label(Head(connection)),
                 ReadAdmission(control, "fence", gate), scale, noteDefault == "NULL" ? null : noteDefault.Trim('\''));
         }
 
