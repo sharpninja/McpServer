@@ -20,10 +20,10 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
     [InlineData("b8-seed")]
     [InlineData("b8-audit-receipt-missing")]
     public void NativeSeedAuditExertsUnchangedSupplementFacts(string scenario) =>
-        Phase0Task006SupplementContract.AssertScenario(scenario, new SeedAuditProbe(this));
+        Phase0Task006SupplementContract.AssertScenario(scenario, new MigrationSupplementProbe(this));
 
     /// <summary>Combines the actual classified project projection with persisted seed accounting and independent audit acknowledgements.</summary>
-    private sealed class SeedAuditProbe(Phase0Task006NativeClassifiedProjectionTests host) : IPhase0Task006SupplementProbe
+    private sealed partial class MigrationSupplementProbe(Phase0Task006NativeClassifiedProjectionTests host) : IPhase0Task006SupplementProbe
     {
         private const string Source = "seedfullsource";
         private const string Target = "seedfulltarget";
@@ -42,6 +42,7 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
         ];
         private readonly Phase0Task004NativeStateStore _stores = Phase0Task006NativeSql.OpenOwnedStores();
         private readonly List<Phase0Task006Frame> _frames = [];
+        private Phase0Task006NativeClassifiedProjectionTests Host => host;
         private Phase0Task006Command? _command;
         private ProjectionPlan? _plan;
         private string? _directory;
@@ -80,6 +81,10 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
             var original = ObserveInputs();
             _original = original;
             Assert.All(Domains, domain => Assert.Contains(domain, original.Domains.Split(',')));
+            if (IsJoin)
+            {
+                PrepareJoin(command);
+            }
             _frames.Add(Capture("before"));
         }
 
@@ -92,7 +97,11 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
             _frames.Add(Capture("held"));
 
             var complete = current.ReceiptCount == current.TodoAudit + current.GenericAudit;
-            if (complete)
+            if (IsJoin)
+            {
+                complete = complete && ApplyJoin(current);
+            }
+            else if (complete)
             {
                 SeedTarget();
             }
@@ -131,7 +140,7 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
                     CREATE TABLE promoted (id TEXT PRIMARY KEY,payload BLOB NOT NULL);
                     CREATE TABLE audit (id TEXT PRIMARY KEY,domain TEXT,payload BLOB,sha TEXT);
                     """);
-                Phase0Task004NativeStateStore.Execute(original, "INSERT INTO migration VALUES ('migration-1',@p0,'seed','sqlite',1,1,'explicit-keep-both',0)", command.Project);
+                Phase0Task004NativeStateStore.Execute(original, "INSERT INTO migration VALUES ('migration-1',@p0,@p1,'sqlite',1,1,'explicit-keep-both',0)", command.Project, IsJoin ? "join" : "seed");
                 Phase0Task004NativeStateStore.Execute(original, """
                     INSERT INTO divergence VALUES (1,'row-T1-title-take-reviewed'),(2,'row-T2-title-keep-reviewed');
                     INSERT INTO aliases VALUES ('LA','TODO-7','canonical-A','explicit-keep-both'),('LG','TODO-7','canonical-B','explicit-keep-both');
@@ -235,7 +244,8 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
         }
 
         /// <summary>Writes exact original classified rows and explicit legacy decisions only after the independent audit gate accepts.</summary>
-        private void SeedTarget()
+        /// <param name="initialJoinRoot">Whether to prepare the earlier C0 baseline before the frozen divergent import.</param>
+        private void SeedTarget(bool initialJoinRoot = false)
         {
             using var source = OpenSource();
             using var target = _stores.OpenDolt(Target);
@@ -276,7 +286,10 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
                     ?? row[1];
                 var result = fixture.ToArray();
                 result[Array.FindIndex(todo.Columns, column => column.Name == "Id")] = identity;
-                result[Array.FindIndex(todo.Columns, column => column.Name == "Title")] = row[2];
+                result[Array.FindIndex(todo.Columns, column => column.Name == "Title")] = initialJoinRoot ? identity switch
+                {
+                    "canonical-A" => "base canonical A", "canonical-B" => "base canonical B", _ => row[2]
+                } : row[2];
                 result[Array.FindIndex(todo.Columns, column => column.Name == "IsDeleted")] = row[4];
                 return result;
             }).ToArray();
@@ -316,7 +329,7 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
             var promoted = ReadRows(connection, $"SELECT id,payload FROM PromotedSnapshots{revision} ORDER BY id");
             var edges = ReadRows(connection, "SELECT a.node,a.legacy,t.Id FROM PermanentAliases a JOIN TodoItems t ON a.canonical=t.Id ORDER BY a.node");
             Assert.Equal(new object?[][] { ["LA","TODO-7","canonical-A"], ["LG","TODO-7","canonical-B"] }, edges);
-            var native = new { typedRows, aliases, legacy, promoted, edges };
+            var native = new TargetData(typedRows, aliases, legacy, promoted, edges);
             return new TargetCapture(JsonHash(new { typedRows, aliases, legacy, promoted }), native);
         }
 
@@ -334,15 +347,16 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
             var external = Assert.Single(Assert.Single(ReadRows(route, "SELECT COUNT(*) FROM external_effects")));
             var targetHead = host._sql.Cell(native, "SELECT HASHOF('HEAD')");
             var nativeCommits = host._sql.Read(native, "SELECT commit_hash,message FROM dolt_log WHERE commit_hash<>@p0", _bootstrap).Single();
-            var target = state[2] as string == "verified" ? TargetProjection(native, true) : null;
-            var verified = target is not null && target.Hash == _expectedTargetProjection;
-            if (verified)
+            var join = IsJoin ? ObserveJoin(native, route, input, targetHead) : null;
+            var target = join?.MainProjection ?? (state[2] as string == "verified" ? TargetProjection(native, true) : null);
+            var verified = join?.FinalValidated ?? (target is not null && target.Hash == _expectedTargetProjection);
+            if (join is null && verified)
             {
                 Assert.Equal(_seed, targetHead);
                 Assert.Equal(host._sql.Cell(native, "SELECT DOLT_HASHOF_DB('HEAD')"), host._sql.Cell(native, "SELECT DOLT_HASHOF_DB('WORKING')"));
                 Assert.Equal(new object?[] { targetHead,"C0 verified seed root" }, Assert.Single(nativeCommits));
             }
-            else
+            else if (join is null)
             {
                 Assert.Equal(_bootstrap, targetHead);
                 Assert.Empty(nativeCommits);
@@ -353,7 +367,7 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
             _otherRows ??= otherRows;
             _otherRefs ??= otherRefs;
             var externalCount = Convert.ToInt64(external, CultureInfo.InvariantCulture);
-            var facts = new Phase0Task006Fact[]
+            var facts = new List<Phase0Task006Fact>
             {
                 new("project","id",input.Project), new("branch","id",host._sql.Cell(native,"SELECT active_branch()")),
                 new("other.rows","hash",Alias(otherRows,_otherRows,"other-rows-0")),
@@ -378,15 +392,19 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
                 new("audit.receipts","int",Number(input.ReceiptCount)), new("source.activeRouting","id",(string)state[0]!),
                 new("target.writeOpen","bool",Bool(Convert.ToInt64(state[1],CultureInfo.InvariantCulture) != 0)),
                 new("public.forceUpdates","int",Number(externalCount)), new("external.commandsReplayed","int",Number(externalCount)),
-                new("derivedIndex","id",(string)state[4]!), new("seed.root","hash",verified ? Alias(targetHead,_seed!,"C0") : "absent"),
-                new("seed.roots","int",Number(nativeCommits.Count)), new("seed.verified","bool",Bool(verified)),
+                new("derivedIndex","id",(string)state[4]!),
                 new("verification.outcome","id",(string)state[2]!), new("verification.error","code",(string)state[3]!)
             };
+            facts.AddRange(join?.Facts ??
+            [
+                new("seed.root","hash",verified ? Alias(targetHead,_seed!,"C0") : "absent"),
+                new("seed.roots","int",Number(nativeCommits.Count)), new("seed.verified","bool",Bool(verified))
+            ]);
             var address = $"task006/{_command!.Scenario}/{boundary}";
             var assets = new[]
             {
                 Retain(boundary + ".command.json", new { address, command = _command, nativeConnection = "nonpooled", sourceMode = "read-only", nativeServerRestarted = false }),
-                Retain(boundary + ".response.json", new { state, targetHead, target, expectedProjection = _expectedTargetProjection, verified }),
+                Retain(boundary + ".response.json", new { state, targetHead, target, expectedProjection = _expectedTargetProjection, verified, join }),
                 Retain(boundary + ".query.json", new { address, input, facts, otherRows, otherRefs, nativeCommits, original = _sourceOriginal, source = _sourceCopy })
             };
             Retain(boundary + ".manifest.json", new { address, assets });
@@ -398,7 +416,7 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
                 hub.Close();
                 Retain("retained-stores.json", new[] { RetainStore(controlFile, "route.sqlite"), RetainStore(hubFile, "hub.sqlite") });
             }
-            return new Phase0Task006Frame(boundary, facts, address);
+            return new Phase0Task006Frame(boundary, facts.ToArray(), address);
         }
 
         private string? _otherRows;
@@ -502,7 +520,10 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
         private static string HashBytes(byte[] value) => Convert.ToHexString(SHA256.HashData(value));
 
         /// <summary>Exact independently read native hashes and typed data for the retained seed identity.</summary>
-        private sealed record TargetCapture(string Hash, object Raw);
+        private sealed record TargetCapture(string Hash, TargetData Raw);
+
+        /// <summary>The exact physical project rows and identity graphs independently read from Dolt.</summary>
+        private sealed record TargetData(TableRows[] TypedRows, object?[][] Aliases, object?[][] Legacy, object?[][] Promoted, object?[][] Edges);
 
         /// <summary>One physical table projection with its typed rows.</summary>
         private sealed record TableRows(string Entity, string Name, object?[][] Rows);
