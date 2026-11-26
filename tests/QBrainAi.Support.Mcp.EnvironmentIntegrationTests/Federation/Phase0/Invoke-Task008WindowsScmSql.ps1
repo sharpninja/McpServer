@@ -70,7 +70,9 @@ function ConvertTo-PeerConfiguration {
     $root = $xml.CreateElement('service')
     [void]$xml.AppendChild($root)
     $items = [ordered]@{
-        id=$serviceName; name=$serviceName; executable=$dolt
+        # 2026-11-26, TR-MCP-FEDERATION-013 and TEST-MCP-234: WinSW 2.12.0 requires description at install.
+        id=$serviceName; name=$serviceName; description="Disposable Task008 Dolt SQL verification for $serviceName"
+        executable=$dolt
         arguments="sql-server --host 127.0.0.1 --port $Port --data-dir $dataRoot/store --loglevel info"
         workingdirectory="$dataRoot/store"; logpath=$logRoot; startmode='Manual'; stoptimeout='60sec'
     }

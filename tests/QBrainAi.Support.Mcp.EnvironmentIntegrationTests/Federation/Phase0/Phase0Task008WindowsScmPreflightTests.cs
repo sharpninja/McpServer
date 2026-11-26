@@ -78,7 +78,10 @@ public sealed class Phase0Task008WindowsScmPreflightTests(ITestOutputHelper outp
             var xml = peer.GetProperty("previewXml").GetString();
             Assert.NotNull(xml);
             var plan = Assert.IsType<System.Xml.Linq.XElement>(System.Xml.Linq.XDocument.Parse(xml).Root);
+            Phase0Task008WindowsScmXmlContract.AssertRequiredFields(plan);
             Assert.Equal(service, plan.Element("id")?.Value);
+            Assert.Equal(service, plan.Element("name")?.Value);
+            Assert.Equal($"Disposable Task008 Dolt SQL verification for {service}", plan.Element("description")?.Value);
             Assert.Equal($"{runRoot}/tools/{suffix}/dolt.exe", plan.Element("executable")?.Value);
             Assert.Equal($"sql-server --host 127.0.0.1 --port {expectedPort} --data-dir {dataRoot}/store --loglevel info",
                 plan.Element("arguments")?.Value);
@@ -108,7 +111,10 @@ public sealed class Phase0Task008WindowsScmPreflightTests(ITestOutputHelper outp
         var xml = root.GetProperty("xml").GetString();
         Assert.NotNull(xml);
         var plan = Xunit.Assert.IsType<System.Xml.Linq.XElement>(System.Xml.Linq.XDocument.Parse(xml).Root);
+        Phase0Task008WindowsScmXmlContract.AssertRequiredFields(plan);
         Assert.Equal(service, plan.Element("id")?.Value);
+        Assert.Equal(service, plan.Element("name")?.Value);
+        Assert.Equal("Disposable Task008 finite Dolt version verification", plan.Element("description")?.Value);
         Assert.Equal($"{runRoot}/tools/dolt.exe", plan.Element("executable")?.Value);
         Assert.Equal("version", plan.Element("arguments")?.Value);
         Assert.Equal($"{runRoot}/FED-ATLAS-H", plan.Element("workingdirectory")?.Value);
@@ -141,6 +147,58 @@ public sealed class Phase0Task008WindowsScmPreflightTests(ITestOutputHelper outp
         Assert.Equal(disposition, result.GetProperty("disposition").GetString());
         Assert.Equal(channels, string.Join(",", result.GetProperty("channel").EnumerateArray().Select(item => item.GetString())));
         Assert.Equal(identities, string.Join(",", result.GetProperty("identity").EnumerateArray().Select(item => item.GetString())));
+    }
+}
+
+/// <summary>Proves the pinned WinSW XML validation with independent in-memory configurations.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+/// TR-MCP-FEDERATION-013, TEST-MCP-234. WinSW v2.12.0 XmlServiceConfig uses required lookups
+/// for id, name, description and executable. Each negative control removes one of those fields.</remarks>
+[Trait("Category", "Integration")]
+[Trait("Platform", "Windows")]
+public sealed class Phase0Task008WindowsScmXmlContractTests
+{
+    /// <summary>Admits a complete fixture and rejects each exact omission with its field name.</summary>
+    [Theory]
+    [InlineData("id")]
+    [InlineData("name")]
+    [InlineData("description")]
+    [InlineData("executable")]
+    public void RequiredInstallFieldOmissionsAreRejected(string missing)
+    {
+        var example = System.Xml.Linq.XElement.Parse(
+            """
+            <service>
+                <id>ExampleID</id>
+                <name>Example name</name>
+                <description>Example explicit description</description>
+                <executable>E:/Example/version-probe.exe</executable>
+            </service>
+            """);
+        Phase0Task008WindowsScmXmlContract.AssertRequiredFields(example);
+        Assert.Single(example.Elements(missing)).Remove();
+
+        var failure = Record.Exception(() => Phase0Task008WindowsScmXmlContract.AssertRequiredFields(example));
+        Assert.NotNull(failure);
+        Assert.Contains($"WinSW 2.12.0 requires a nonempty <{missing}> element.", failure.Message, StringComparison.Ordinal);
+    }
+}
+
+/// <summary>Validates all required elements read by the pinned WinSW XML configuration.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+/// TR-MCP-FEDERATION-013 and TEST-MCP-234. Keep mocked and actual preview inputs on the same assertions.</remarks>
+internal static class Phase0Task008WindowsScmXmlContract
+{
+    /// <summary>Requires one explicit, nonempty element for each mandatory pinned field.</summary>
+    internal static void AssertRequiredFields(System.Xml.Linq.XElement service)
+    {
+        Assert.Equal("service", service.Name.LocalName);
+        foreach (var field in new[] { "id", "name", "description", "executable" })
+        {
+            var values = service.Elements(field).ToArray();
+            Assert.True(values.Length == 1 && !string.IsNullOrWhiteSpace(values[0].Value),
+                $"WinSW 2.12.0 requires a nonempty <{field}> element.");
+        }
     }
 }
 

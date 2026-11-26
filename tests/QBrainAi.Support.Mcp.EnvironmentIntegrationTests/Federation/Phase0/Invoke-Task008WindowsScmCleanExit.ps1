@@ -35,7 +35,9 @@ $logRoot = "$dataRoot/logs"
 $xml = [Xml.XmlDocument]::new()
 $root = $xml.CreateElement('service')
 [void]$xml.AppendChild($root)
-$options = [ordered]@{ id=$serviceName; name=$serviceName; executable=$dolt; arguments='version'
+# 2026-11-26, TR-MCP-FEDERATION-013 and TEST-MCP-234: WinSW 2.12.0 requires description at install.
+$options = [ordered]@{ id=$serviceName; name=$serviceName
+    description='Disposable Task008 finite Dolt version verification'; executable=$dolt; arguments='version'
     workingdirectory=$dataRoot; logpath=$logRoot; startmode='Manual'; stoptimeout='60sec' }
 foreach ($option in $options.GetEnumerator()) {
     $element = $xml.CreateElement($option.Key)
