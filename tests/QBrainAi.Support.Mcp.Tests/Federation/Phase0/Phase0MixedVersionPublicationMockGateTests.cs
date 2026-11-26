@@ -1,0 +1,340 @@
+namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
+
+public sealed partial class Phase0RemotePublicationMockGateTests
+{
+    private static readonly (string Name, int NegativeControls)[] MixedCases =
+    [
+        ("SameSchema", 179), ("OlderToNewerPreservesExtra", 179), ("NewerToOlderUnusedNullable", 179),
+        ("StoredFieldLoss", 167), ("PrecisionLoss", 167), ("ChangedDefault", 167),
+        ("Constraint", 166), ("Unknown", 166), ("Missing", 166),
+        ("StaleHeadConflict", 180), ("StaleSchemaCompatible", 188), ("StaleSchemaIncompatible", 176),
+        ("StaleSchemaMissing", 175), ("AuthorizationDenied", 156), ("DomainDenied", 173), ("FenceDenied", 167)
+    ];
+
+    /// <summary>Gets approved compatibility outcomes and normal-guard controls.</summary>
+    public static IEnumerable<object[]> MixedVersionCases => MixedCases.Select(row => new object[] { row.Name });
+
+    /// <summary>Gets the exact independently pinned rejection denominator for each fixture.</summary>
+    public static IEnumerable<object[]> MixedVersionNegativeCases =>
+        MixedCases.Select(row => new object[] { row.Name, row.NegativeControls });
+
+    /// <summary>Accepts the complete independently scripted publication or the expected safe refusal.</summary>
+    /// <param name="name">The independent persisted-data fixture.</param>
+    [Theory, MemberData(nameof(MixedVersionCases))]
+    public void CorrectMixedVersionPublicationPasses(string name)
+    {
+        var expected = MixedVersionScript(name);
+        Phase0RemotePublicationContract.AssertMixedVersionPublication(new MixedVersionProbe(MixedVersionScript(name)), expected);
+    }
+
+    /// <summary>Rejects individually changed state, wire, guard, target, value, or receipt measurements.</summary>
+    /// <param name="name">The independent persisted-data fixture.</param>
+    /// <param name="negativeControls">The exact rejection denominator pinned independently of generated faults.</param>
+    [Theory, MemberData(nameof(MixedVersionNegativeCases))]
+    public void WrongMixedVersionObservationsAreRejected(string name, int negativeControls)
+    {
+        var expected = MixedVersionScript(name);
+        var checkpoints = new[] { "Before", "Uploaded", "AtApply", "Attempted", "Reopened", "Retried" };
+        var sample = MixedVersionScript(name);
+        var negatives = MixedFaults(sample, checkpoints).ToArray();
+        Assert.Equal(negativeControls, negatives.Length);
+        Assert.Equal(negatives.Length, negatives.Distinct(StringComparer.Ordinal).Count());
+        foreach (var negative in negatives)
+        {
+            var probe = new MixedVersionProbe(MixedVersionScript(name), negative);
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+                Phase0RemotePublicationContract.AssertMixedVersionPublication(probe, expected));
+            Assert.True(probe.Injected, negative);
+        }
+    }
+
+    /// <summary>Freezes a complete source effect and a separately authored destination outcome.</summary>
+    private static Phase0MixedPublicationExpectation MixedVersionScript(string name)
+    {
+        var legacyTarget = name is "NewerToOlderUnusedNullable" or "StoredFieldLoss" or "PrecisionLoss";
+        var targetVersion = legacyTarget ? 1 : 2;
+        var sourceVersion = name == "SameSchema" || legacyTarget ? 2 : 1;
+        var target = new Phase0PublicationSchemaTarget("C0", targetVersion,
+            name == "Constraint" ? "schema-2-restricted-title" : $"schema-{targetVersion}-original");
+        var applyTarget = name switch
+        {
+            "StaleHeadConflict" => target with { Head = "C2" },
+            "StaleSchemaCompatible" or "StaleSchemaIncompatible" or "StaleSchemaMissing" =>
+                target with { SchemaFingerprint = "schema-2-revised" },
+            _ => target
+        };
+        var candidateAmount = name == "PrecisionLoss" ? 2.257m : 2.25m;
+        var candidate = new Phase0PublicationCandidate("A1", sourceVersion,
+        [
+            new(2, "Update", name == "StoredFieldLoss" ? ["Title", "Amount", "Annotation"] : ["Title", "Amount"])
+        ],
+        [
+            new(1, null, "parent", 9.25m, 7, sourceVersion == 2, name == "SameSchema" ? "hub parent" : null),
+            new(2, 1, "published", candidateAmount, 7, sourceVersion == 2, name switch
+            {
+                "StoredFieldLoss" => "source data",
+                "SameSchema" => "hub data",
+                _ => null
+            })
+        ]);
+        if (name == "ChangedDefault") candidate = candidate with
+        {
+            Changes = [..candidate.Changes, new(3, "Insert", ["Id", "ParentId", "Title", "Amount"])],
+            Rows = [..candidate.Rows, new(3, 1, "new row", 3.75m, 7, false, null)]
+        };
+
+        var beforeRows = new Phase0PublicationStoredRow[]
+        {
+            new(1, null, "parent", 9.25m, 7, !legacyTarget, legacyTarget ? null : "hub parent"),
+            new(2, 1, "original", 1.25m, 7, !legacyTarget, legacyTarget ? null : "hub data")
+        };
+        var applyRows = name == "StaleHeadConflict"
+            ? new[] { beforeRows[0] with { Title = "concurrent-parent" }, beforeRows[1] }
+            : beforeRows;
+        var projected = new[] { applyRows[0], applyRows[1] with { Title = "published", Amount = 2.25m } };
+        var verification = name switch
+        {
+            "StoredFieldLoss" or "PrecisionLoss" => "loss",
+            "ChangedDefault" => "persisted_default",
+            "Constraint" => "constraint",
+            "Unknown" => "unknown",
+            "Missing" or "StaleSchemaMissing" => "missing",
+            "StaleSchemaIncompatible" => "loss",
+            _ => "equivalent"
+        };
+        Phase0PublicationStoredRow[]? currentProjected = verification switch
+        {
+            "unknown" or "missing" or "constraint" => null,
+            "persisted_default" => [..projected, new(3, 1, "new row", 3.75m, 9, true, null)],
+            _ when name == "StaleSchemaIncompatible" => [projected[0], projected[1] with { Amount = 2m }],
+            _ => projected
+        };
+        var request = Request();
+        var before = Snapshot(true, true, "None", "Before");
+        var atApply = Snapshot(true, true, "None", "Uploaded");
+        if (name == "StaleHeadConflict") atApply = atApply with
+        {
+            PublicRefs = new Dictionary<string, string> { ["main"] = "C2", ["feature"] = "F0", ["other"] = "X0" },
+            PublicHistory = [..OriginalHistory(), new("C2", ["C0"])],
+            Generation = 8
+        };
+        var error = name switch
+        {
+            "AuthorizationDenied" => "unauthorized_project",
+            "DomainDenied" => "candidate_domain_invalid",
+            "FenceDenied" => "publication_in_progress",
+            "StaleHeadConflict" => "published_head_conflict",
+            _ when verification != "equivalent" => "incompatible_schema",
+            _ => null
+        };
+        var after = error is null ? Snapshot(true, true, "None", "Recovered") : atApply;
+        var response = error is null ? Reply("None", "First") :
+            new("Http", name == "AuthorizationDenied" ? 403 : 409, error, null, "None", false);
+
+        var observations = new List<Phase0PublicationAdmissionEvent>
+        {
+            new("Authorization", name == "AuthorizationDenied" ? "denied" : "allowed")
+        };
+        if (name != "AuthorizationDenied")
+        {
+            var movedTarget = target != applyTarget;
+            observations.Add(new("Verify", movedTarget ? "equivalent" : verification,
+                new("A1", target, movedTarget ? "equivalent" : verification,
+                    movedTarget ? [beforeRows[0], beforeRows[1] with { Title = "published", Amount = 2.25m }] : currentProjected)));
+            observations.Add(new("Fence", name == "FenceDenied" ? "denied" : "allowed"));
+            if (name != "FenceDenied")
+            {
+                if (movedTarget) observations.Add(new("Verify", verification, new("A1", applyTarget, verification, currentProjected)));
+                if (verification == "equivalent")
+                {
+                    observations.Add(new("Epoch", "allowed"));
+                    observations.Add(new("ExpectedHead", name == "StaleHeadConflict" ? "denied" : "allowed"));
+                    if (name != "StaleHeadConflict")
+                        observations.Add(new("Domain", name == "DomainDenied" ? "denied" : "allowed"));
+                }
+
+                if (error is null)
+                {
+                    observations.Add(new("CommitAuthorization", "allowed"));
+                    observations.Add(new("MoveRef", "main"));
+                    observations.Add(new("PersistReceipt", "generation"));
+                }
+            }
+        }
+
+        var final = error is null
+            ? new Phase0PublicationStoredState(applyTarget with { Head = "A1" }, projected, projected)
+            : new Phase0PublicationStoredState(applyTarget, applyRows, applyRows);
+        return new(request, candidate, before, atApply, after,
+            new(target, beforeRows, beforeRows), new(applyTarget, applyRows, applyRows), final, response, observations);
+    }
+
+    /// <summary>Lists single-field negatives for every checkpoint and verification, plus forbidden live effects.</summary>
+    private static IEnumerable<string> MixedFaults(Phase0MixedPublicationExpectation sample, string[] checkpoints)
+    {
+        foreach (var name in checkpoints)
+        foreach (var field in new[] { "Version", "Schema", "Head", "Id", "Relationship", "Title", "Amount", "Default", "NullableShape",
+                     "Annotation", "Unrelated", "ExtraRow", "Working", "Migration", "Binary", "Ref", "History", "Generation", "Receipt", "Intent",
+                     "SourceDraft", "HubDraft", "Force" })
+            yield return $"{name}:{field}";
+        foreach (var field in new[] { "Candidate:Head", "Candidate:Version", "Candidate:Operation", "Candidate:Assignment", "Candidate:Column", "Candidate:Missing",
+                     "Push:Status", "Push:Code", "Push:Receipt", "Retry:Receipt", "Restart:Process",
+                     "Trace:Missing", "Trace:Order", "Trace:LiveWrite", "Trace:Migration", "Trace:Binary" })
+            yield return field;
+        for (var i = 0; i < sample.Admission.Count; i++)
+        {
+            yield return $"Trace:{i}:Kind";
+            yield return $"Trace:{i}:Outcome";
+            if (sample.Admission[i].Compatibility is not { } compatibility) continue;
+            foreach (var field in new[] { "Binding", "CheckHead", "CheckSchema", "Version", "Result", "Projection" })
+                yield return $"Trace:{i}:{field}";
+            if (compatibility.ProjectedRows is not null) yield return $"Trace:{i}:StoredValue";
+        }
+    }
+
+    /// <summary>Plays a test-owned observation script and corrupts one selected observation on demand.</summary>
+    private sealed class MixedVersionProbe(Phase0MixedPublicationExpectation script, string? fault = null) : IPhase0MixedVersionPublicationProbe
+    {
+        public bool Injected { get; private set; }
+
+        private bool Active(string key)
+        {
+            if (fault != key) return false;
+            Injected = true;
+            return true;
+        }
+
+        public void Prepare(bool sourceDirty, bool hubDirty) => Assert.True(sourceDirty && hubDirty);
+
+        public Phase0PublicationCandidate? ReadCandidate()
+        {
+            if (Active("Candidate:Missing")) return null;
+            if (Active("Candidate:Head")) return script.Candidate with { Head = "C0" };
+            if (Active("Candidate:Version")) return script.Candidate with { SchemaVersion = 777 };
+            if (Active("Candidate:Operation"))
+            {
+                var changes = script.Candidate.Changes.ToArray();
+                changes[0] = changes[0] with { Kind = "Delete" };
+                return script.Candidate with { Changes = changes };
+            }
+            if (Active("Candidate:Assignment"))
+            {
+                var changes = script.Candidate.Changes.ToArray();
+                changes[^1] = changes[^1] with { AssignedFields = [..changes[^1].AssignedFields, "StoredRank"] };
+                return script.Candidate with { Changes = changes };
+            }
+            if (Active("Candidate:Column")) return script.Candidate with { Rows = script.Candidate.Rows.Skip(1).ToArray() };
+            return script.Candidate;
+        }
+
+        public Phase0RemotePublicationState Read(string checkpoint)
+        {
+            var state = checkpoint switch
+            {
+                "Before" => script.Before,
+                "Uploaded" => script.Before with { UploadHead = "A1", RecoveryRoots = ["A1"] },
+                "AtApply" => script.AtApply,
+                "Attempted" or "Reopened" or "Retried" => script.After,
+                _ => throw new InvalidOperationException(checkpoint)
+            };
+            if (Active(checkpoint + ":Ref")) return state with { PublicRefs = new Dictionary<string, string>(state.PublicRefs) { ["other"] = "wrong" } };
+            if (Active(checkpoint + ":History")) return state with { PublicHistory = [new("invented", [])] };
+            if (Active(checkpoint + ":Generation")) return state with { Generation = state.Generation + 1 };
+            if (Active(checkpoint + ":Receipt")) return state with { Receipts = state.Receipts.Count == 0 ? [Receipt()] : [] };
+            if (Active(checkpoint + ":Intent")) return state with { Intent = state.Intent with { Branch = "wrong" } };
+            if (Active(checkpoint + ":SourceDraft")) return state with { SourceWorkingTitle = "lost" };
+            if (Active(checkpoint + ":HubDraft")) return state with { HubWorkingTitle = "lost" };
+            if (Active(checkpoint + ":Force")) return state with { ForceUpdates = 1 };
+            return state;
+        }
+
+        public Phase0PublicationStoredState ReadStorage(string checkpoint)
+        {
+            var state = checkpoint switch
+            {
+                "Before" or "Uploaded" => script.BeforeStorage,
+                "AtApply" => script.AtApplyStorage,
+                "Attempted" or "Reopened" or "Retried" => script.AfterStorage,
+                _ => throw new InvalidOperationException(checkpoint)
+            };
+            if (Active(checkpoint + ":Version")) return state with { Target = state.Target with { Version = 777 } };
+            if (Active(checkpoint + ":Schema")) return state with { Target = state.Target with { SchemaFingerprint = "wrong" } };
+            if (Active(checkpoint + ":Head")) return state with { Target = state.Target with { Head = "wrong" } };
+            if (Active(checkpoint + ":Migration")) return state with { SchemaMigrations = 1 };
+            if (Active(checkpoint + ":Binary")) return state with { BinaryReplacements = 1 };
+            if (Active(checkpoint + ":Working")) return state with { WorkingRows = [] };
+            if (Active(checkpoint + ":ExtraRow")) return state with { CommittedRows = [..state.CommittedRows, new(4, null, "extra", 0m, 7, false, null)] };
+            var rows = state.CommittedRows.ToArray();
+            if (Active(checkpoint + ":Unrelated")) rows[0] = rows[0] with { Title = "lost" };
+            rows[1] = fault?.StartsWith(checkpoint + ":", StringComparison.Ordinal) == true
+                ? CorruptRow(checkpoint, rows[1])
+                : rows[1];
+            return state with { CommittedRows = rows };
+        }
+
+        /// <summary>Changes exactly one typed field without changing the selected checkpoint.</summary>
+        private Phase0PublicationStoredRow CorruptRow(string checkpoint, Phase0PublicationStoredRow row)
+        {
+            if (Active(checkpoint + ":Id")) return row with { Id = 777 };
+            if (Active(checkpoint + ":Relationship")) return row with { ParentId = null };
+            if (Active(checkpoint + ":Title")) return row with { Title = "wrong" };
+            if (Active(checkpoint + ":Amount")) return row with { Amount = row.Amount + 0.001m };
+            if (Active(checkpoint + ":Default")) return row with { StoredRank = 26 };
+            if (Active(checkpoint + ":NullableShape")) return row with { HasAnnotationColumn = !row.HasAnnotationColumn };
+            if (Active(checkpoint + ":Annotation")) return row with { Annotation = "wrong" };
+            return row;
+        }
+
+        public void Upload(Phase0PublicationRequest request) => Assert.Equal(script.Request, request);
+
+        public Phase0PublicationReply Publish(Phase0PublicationRequest request, string faultBoundary)
+        {
+            Assert.Equal(script.Request, request);
+            Assert.Equal("None", faultBoundary);
+            if (Active("Push:Status")) return script.Reply with { Status = 418 };
+            if (Active("Push:Code")) return script.Reply with { Code = "wrong" };
+            if (Active("Push:Receipt")) return script.Reply with { Receipt = script.Reply.Receipt is null ? Receipt() : null };
+            return script.Reply;
+        }
+
+        public Phase0PublicationRestart Restart() => new(15, Active("Restart:Process") ? 15 : 16, true, true);
+
+        public Phase0PublicationReply Recover(Phase0PublicationRequest request)
+        {
+            Assert.Equal(script.Request, request);
+            return Active("Retry:Receipt")
+                ? script.Reply with { Receipt = script.Reply.Receipt is null ? Receipt() : null }
+                : script.Reply;
+        }
+
+        public IReadOnlyList<Phase0PublicationAdmissionEvent>? ReadAdmission()
+        {
+            if (Active("Trace:Missing")) return null;
+            if (Active("Trace:Order"))
+                return script.Admission.Count == 1 ? [] : script.Admission.Reverse().ToArray();
+            if (Active("Trace:LiveWrite")) return [..script.Admission, new("LiveWrite", "touched")];
+            if (Active("Trace:Migration")) return [..script.Admission, new("MigrateSchema", "invoked")];
+            if (Active("Trace:Binary")) return [..script.Admission, new("ReplaceBinary", "invoked")];
+            return script.Admission.Select(CorruptEvent).ToArray();
+        }
+
+        /// <summary>Changes one compatibility outcome, exact target, or checked projection.</summary>
+        private Phase0PublicationAdmissionEvent CorruptEvent(Phase0PublicationAdmissionEvent observed, int index)
+        {
+            var prefix = $"Trace:{index}:";
+            if (Active(prefix + "Kind")) return observed with { Kind = "wrong" };
+            if (Active(prefix + "Outcome")) return observed with { Outcome = "wrong" };
+            if (observed.Compatibility is not { } check) return observed;
+            var changed = check;
+            if (Active(prefix + "Binding")) changed = check with { CandidateHead = "wrong" };
+            if (Active(prefix + "CheckHead")) changed = check with { Target = check.Target with { Head = "wrong" } };
+            if (Active(prefix + "CheckSchema")) changed = check with { Target = check.Target with { SchemaFingerprint = "wrong" } };
+            if (Active(prefix + "Version")) changed = check with { Target = check.Target with { Version = 777 } };
+            if (Active(prefix + "Result")) changed = check with { Result = "wrong" };
+            if (Active(prefix + "Projection")) changed = check with { ProjectedRows = check.ProjectedRows is null ? [] : null };
+            if (Active(prefix + "StoredValue"))
+                changed = check with { ProjectedRows = [..check.ProjectedRows!.SkipLast(1), check.ProjectedRows![^1] with { Amount = 99m }] };
+            return observed with { Compatibility = changed };
+        }
+    }
+}

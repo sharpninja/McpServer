@@ -4,7 +4,7 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// <remarks>2026-11-18: TASK-FEDPH0-003; FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy; TR-MCP-FEDERATION-012; TEST-MCP-233.
 /// Supplemental Ph0 feasibility: FR-MCP-178 ac-HubDraftDoesNotBlockRemote; FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit;
 /// TR-MCP-FEDERATION-005/008; TEST-MCP-226/229. No native processes, remote, gateway or durable production stores are exercised.</remarks>
-public sealed class Phase0RemotePublicationMockGateTests
+public sealed partial class Phase0RemotePublicationMockGateTests
 {
     private static readonly string[] FaultPoints = ["None", "DropReply", "BeforeRef", "AfterRef", "AfterReceipt"];
     private static readonly string[] Checkpoints = ["Before", "Uploaded", "Attempted", "Restarted", "Recovered", "Retried", "Reopened", "Conflict"];

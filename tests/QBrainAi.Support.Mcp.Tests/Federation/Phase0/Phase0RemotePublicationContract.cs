@@ -80,7 +80,7 @@ internal interface IPhase0RemotePublicationProbe
 /// <remarks>2026-11-18: TASK-FEDPH0-003; FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy; TR-MCP-FEDERATION-012; TEST-MCP-233.
 /// Supplemental Ph0 proof: FR-MCP-178 ac-HubDraftDoesNotBlockRemote and FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit;
 /// TR-MCP-FEDERATION-005/008; TEST-MCP-226/229. Mock success is neither native proof nor later-phase AC satisfaction.</remarks>
-internal static class Phase0RemotePublicationContract
+internal static partial class Phase0RemotePublicationContract
 {
     /// <summary>Exercises each durable boundary, exact retry, reopen and conflicting-payload denial.</summary>
     /// <param name="probe">Independent mock or later disposable native adapter.</param><param name="sourceDirty">Source draft fixture.</param>
