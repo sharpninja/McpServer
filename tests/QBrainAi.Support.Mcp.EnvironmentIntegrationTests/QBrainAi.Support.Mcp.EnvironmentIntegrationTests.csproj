@@ -52,6 +52,9 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="MySqlConnector" />
+    <!-- 2026-11-26: TASK-FEDPH0-002, FR-MCP-186 ac-DoltBaselineAndUpgrade, TR-MCP-FEDERATION-013,
+         TEST-MCP-234. Use the exact EF10 candidate verified in the Windows B1 handoff only in the native harness. -->
+    <PackageReference Include="Microting.EntityFrameworkCore.MySql" VersionOverride="10.0.0-preview.1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
@@ -295,5 +298,34 @@
                       LogicalName="Federation.Phase0.relational-identity-sqlite-model-r2.json" />
     <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/relational-transaction-sqlite-model-r2.json"
                       LogicalName="Federation.Phase0.relational-transaction-sqlite-model-r2.json" />
+  </ItemGroup>
+  <!-- 2026-11-26: TASK-FEDPH0-002, ACs ac-DoltBaselineAndUpgrade, ac-PooledConnectionDoesNotLeakBranch
+       and ac-SaveDoesNotPublish. The Windows native adapters execute the same pinned assertions as the mock gate. -->
+  <ItemGroup>
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0StorageBoundaryContract.cs"
+             Link="Shared/Federation/Phase0/Phase0StorageBoundaryContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0QueryTransactionContract.cs"
+             Link="Shared/Federation/Phase0/Phase0QueryTransactionContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0RelationalModelContract.cs"
+             Link="Shared/Federation/Phase0/Phase0RelationalModelContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0DoltFullModelContract.cs"
+             Link="Shared/Federation/Phase0/Phase0DoltFullModelContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0RelationalWriteContract.cs"
+             Link="Shared/Federation/Phase0/Phase0RelationalWriteContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0OriginalMigrationContract.cs"
+             Link="Shared/Federation/Phase0/Phase0OriginalMigrationContract.cs" />
+    <!-- 2026-11-26: FR-MCP-186 ac-DoltBaselineAndUpgrade, TR-MCP-FEDERATION-013 and TEST-MCP-234.
+         Discriminating indexed-identity assertions are shared from their green mock gate. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0WorkspaceKeyConversionContract.cs"
+             Link="Shared/Federation/Phase0/Phase0WorkspaceKeyConversionContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IndexedIdentityContract.cs"
+             Link="Shared/Federation/Phase0/Phase0IndexedIdentityContract.cs" />
+    <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/desired-dolt-standalone-schema.json"
+                      LogicalName="Phase0Task002.DesiredDoltStandaloneSchema.json" />
+    <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/original-provider-migration-baseline.json"
+                      LogicalName="Federation.Phase0.original-provider-migration-baseline.json" />
+    <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/relational-mcp-postgresql-model-r2.json;
+                              ../../docs/receipts/federation/20261117-phase0-source-catalog/relational-mcp-sqlserver-model-r2.json"
+                      LogicalName="Federation.Phase0.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
