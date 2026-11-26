@@ -203,6 +203,7 @@ Group key `ph0-feasibility`; phase Ph0; plan section 5. Prove Dolt/EF10/provider
 - `TASK-FEDPH0-002` (group ordinal 2): Dolt compatibility harness: model, CRUD/LINQ, migrations, branch isolation, commit boundary. Initial state: Planning. Depends on: TASK-FEDPH0-001.
   - FR/AC: FR-MCP-186: DoltBaselineAndUpgrade; FR-MCP-177: PooledConnectionDoesNotLeakBranch; FR-MCP-175: SaveDoesNotPublish.
   - TR: TR-MCP-FEDERATION-002, TR-MCP-FEDERATION-004, TR-MCP-FEDERATION-013. TEST: TEST-MCP-223, TEST-MCP-225, TEST-MCP-234. Classes: DoltProviderCompatibilityTests, DoltBranchIsolationTests, DoltCommitBoundaryTests.
+  - Operator decision (2026-11-26): For the Phase 0 standalone Dolt schema, map the affected indexed IDs to the existing PostgreSQL and SQL Server capacities. Retain full-length indexes. Before target mutation, refuse a migration if any source value cannot be represented without data loss. Verify the native schema, exact round trips and unchanged source and target on refusal. The [contract design](2026-11-17-federation-phase0-contract-design.md#task002-complete-compatibility-design-and-mock-gate-2026-11-18) defines the affected columns and test boundaries.
 - `TASK-FEDPH0-003` (group ordinal 3): Dolt remote authorization and guarded publication proof. Initial state: Planning. Depends on: TASK-FEDPH0-001.
   - FR/AC: FR-MCP-185: RawRemoteCannotBypassPublicationPolicy.
   - TR: TR-MCP-FEDERATION-012. TEST: TEST-MCP-233. Classes: DoltRemoteAuthorizationTests.
