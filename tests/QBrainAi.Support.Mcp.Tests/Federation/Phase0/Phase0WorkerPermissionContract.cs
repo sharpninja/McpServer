@@ -45,6 +45,14 @@ internal sealed record Phase0WorkerPublicSeed(string Store, string Commit);
 internal sealed record Phase0WorkerPublicObservation(string Store, string Ref, int Refresh, bool Refreshed,
     string Commit, string? PublicHead, int? PublishedObjects);
 
+/// <summary>The independently seeded or freshly observed committed application-live branch head.</summary>
+/// <param name="Ref">Branch name reported by the fixture's branch catalog.</param>
+/// <param name="Commit">Engine-owned commit hash of that branch.</param>
+/// <param name="ReadSequence">Zero for the seed, then one per successful checkpoint read.</param>
+/// <remarks>2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012;
+/// TEST-MCP-233. Observe the actual live branch head independently of its application row sentinel.</remarks>
+internal sealed record Phase0WorkerLiveRevision(string Ref, string Commit, int ReadSequence);
+
 /// <summary>Result of a protected procedure attempt or the existing worker fixture policy.</summary>
 /// <remarks>2026-11-24: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
 internal enum Phase0WorkerPermissionOutcome
@@ -110,13 +118,21 @@ internal interface IPhase0WorkerPermissionProbe
     Phase0WorkerPublicObservation? ReadPublicOrigin();
     /// <summary>Independently reads all namespace/data effects.</summary><returns>Actual observations or null on read failure.</returns>
     Phase0WorkerPermissionState? ReadState();
+    /// <summary>Returns the application-live commit captured independently during fixture setup.</summary>
+    /// <returns>The seed revision or null if it could not be established.</returns>
+    Phase0WorkerLiveRevision? ReadLiveSeed();
+    /// <summary>Reads the committed application-live branch from the fixture at this checkpoint.</summary>
+    /// <returns>The just-observed branch revision or null if it is absent.</returns>
+    Phase0WorkerLiveRevision? ReadCommittedLiveHead();
     /// <summary>Reopens connections before checking durable permission and namespace effects.</summary>
     void Reopen();
 }
 
 /// <summary>Checks ordinary editing isolation and narrow worker rights without granting workers direct live/public ref writes.</summary>
 /// <remarks>2026-11-19: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.
-/// Full owning-gate races reuse Task006's b9-worker fixtures for FR-MCP-189/TR-MCP-FEDERATION-016/TEST-MCP-237.</remarks>
+/// Full owning-gate races reuse Task006's b9-worker fixtures for FR-MCP-189/TR-MCP-FEDERATION-016/TEST-MCP-237.
+/// 2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233:
+/// independently assert the committed live revision through the three existing row checkpoints.</remarks>
 internal static class Phase0WorkerPermissionContract
 {
     /// <summary>Asserts one principal/operation/namespace combination with independent before/after/reopen effects.</summary>
@@ -135,6 +151,12 @@ internal static class Phase0WorkerPermissionContract
         Assert.False(string.IsNullOrWhiteSpace(publicSeed.Store), "Expected fixture public store is missing.");
         Assert.Matches("\\A[0-9a-v]{32}\\z", publicSeed.Commit);
         AssertPublicOrigin(publicSeed, probe.ReadPublicOrigin(), 1);
+        var liveSeed = probe.ReadLiveSeed();
+        Assert.NotNull(liveSeed);
+        Assert.Equal("live", liveSeed.Ref);
+        Assert.Matches("\\A[0-9a-v]{32}\\z", liveSeed.Commit);
+        Assert.Equal(0, liveSeed.ReadSequence);
+        AssertCommittedLiveHead(liveSeed, probe.ReadCommittedLiveHead(), 1);
         var expectedSurface = ExpectedSurface(operation);
         var actualSurface = probe.ResolveSurface(request);
         Assert.Equal(expectedSurface.Procedure, actualSurface.Procedure);
@@ -155,9 +177,11 @@ internal static class Phase0WorkerPermissionContract
         Assert.Equal(expected, probe.Attempt(request));
         AssertState(probe.ReadState(), allowed, operation);
         AssertPublicOrigin(publicSeed, probe.ReadPublicOrigin(), 2);
+        AssertCommittedLiveHead(liveSeed, probe.ReadCommittedLiveHead(), 2);
         probe.Reopen();
         AssertState(probe.ReadState(), allowed, operation);
         AssertPublicOrigin(publicSeed, probe.ReadPublicOrigin(), 3);
+        AssertCommittedLiveHead(liveSeed, probe.ReadCommittedLiveHead(), 3);
     }
 
     /// <summary>Requires a fresh exact-ref observation and immutable committed public-origin state.</summary>
@@ -175,6 +199,18 @@ internal static class Phase0WorkerPermissionContract
         Assert.Equal(seed.Commit, observed.Commit);
         Assert.Equal("C0", observed.PublicHead);
         Assert.Equal(0, observed.PublishedObjects);
+    }
+
+    /// <summary>Requires a fresh application-live ref observation that still resolves to the independent seed.</summary>
+    /// <param name="seed">Committed fixture baseline captured before any attempted operation.</param>
+    /// <param name="observed">Current native branch catalog observation.</param>
+    /// <param name="sequence">The exact expected read ordinal for this checkpoint.</param>
+    private static void AssertCommittedLiveHead(Phase0WorkerLiveRevision seed, Phase0WorkerLiveRevision? observed, int sequence)
+    {
+        Assert.NotNull(observed);
+        Assert.Equal(sequence, observed.ReadSequence);
+        Assert.Equal(seed.Ref, observed.Ref);
+        Assert.Equal(seed.Commit, observed.Commit);
     }
 
     /// <summary>Matches the pinned Dolt CALL authorization failure for the ordinary fixture account.</summary>

@@ -69,6 +69,9 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// <item><term>2026-11-24</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
 /// TR-MCP-FEDERATION-012; TEST-MCP-233: observe physical public origin main separately from local SQL state,
 /// matching its freshly fetched committed hash and row to the independently seeded C0.</description></item>
+/// <item><term>2026-11-26</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: capture the committed application-live ref before the case and
+/// read it through a new SQL connection at every checkpoint, independently of the application row.</description></item>
 /// </list>
 /// The procedures expose only Task003's already-designed transfer seam effects. The existing fixture policy
 /// guards worker public and live ref requests before SQL dispatch.
@@ -77,6 +80,7 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 internal sealed class Phase0WorkerPermissionNativeAdapter(Action<string> record) : IPhase0WorkerPermissionProbe, IDisposable
 {
     private const string BinaryVariable = "MCP_PHASE0_DOLT_BINARY";
+    private const string LiveHeadQuery = "SELECT name, hash FROM dolt_branches WHERE name='live'";
     private readonly string root = Path.Combine(Path.GetTempPath(), "qbrain-fedph0-task005-dolt-" + Guid.NewGuid().ToString("N"));
     private readonly string remoteRoot = Path.Combine(Path.GetTempPath(), "qbrain-fedph0-task005-remotes-" + Guid.NewGuid().ToString("N"));
     private readonly string ordinaryPassword = CreateSecret();
@@ -84,6 +88,8 @@ internal sealed class Phase0WorkerPermissionNativeAdapter(Action<string> record)
     private string? binaryPath;
     private Phase0WorkerPublicSeed? publicSeed;
     private int publicOriginRefresh;
+    private Phase0WorkerLiveRevision? liveSeed;
+    private int liveHeadReads;
     private Process? server;
     private (Phase0WorkerStartupDiagnostics Output, Stopwatch Elapsed) startup;
     private int port;
@@ -275,6 +281,31 @@ internal sealed class Phase0WorkerPermissionNativeAdapter(Action<string> record)
     }
 
     /// <inheritdoc />
+    public Phase0WorkerLiveRevision? ReadLiveSeed() => liveSeed;
+
+    /// <inheritdoc />
+    public Phase0WorkerLiveRevision? ReadCommittedLiveHead()
+    {
+        var settings = new MySqlConnectionStringBuilder(RootConnectionString("phase0")) { Pooling = false };
+        using var connection = new MySqlConnection(settings.ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = LiveHeadQuery;
+        using var reader = command.ExecuteReader();
+        if (!reader.Read()) return null;
+
+        var branch = reader.GetString(0);
+        var commit = reader.GetString(1);
+        Assert.False(reader.Read(), "The committed live ref was returned more than once.");
+        Assert.Equal("live", branch);
+        Assert.Matches("\\A[0-9a-v]{32}\\z", commit);
+        var observation = new Phase0WorkerLiveRevision(branch, commit, ++liveHeadReads);
+        record($"committedLiveRead={observation.ReadSequence} ref={branch} " +
+            $"seedCommit={liveSeed?.Commit} observedCommit={commit}");
+        return observation;
+    }
+
+    /// <inheritdoc />
     public void Reopen()
     {
         using var connection = new MySqlConnection(RootConnectionString());
@@ -419,6 +450,9 @@ internal sealed class Phase0WorkerPermissionNativeAdapter(Action<string> record)
         var candidateRemoteUrl = new Uri(Path.GetFullPath(Path.Combine(remoteRoot, "candidate-store"))).AbsoluteUri;
         var seed = ReadSingleDoltRow(binary, localRepository, "SELECT hash FROM dolt_branches WHERE name='main'");
         publicSeed = new Phase0WorkerPublicSeed(publicRemoteUrl, seed.GetProperty("hash").GetString()!);
+        var seededLive = ReadSingleDoltRow(binary, localRepository, LiveHeadQuery);
+        liveSeed = new Phase0WorkerLiveRevision(seededLive.GetProperty("name").GetString()!,
+            seededLive.GetProperty("hash").GetString()!, 0);
         RunDolt(binary, localRepository, ["remote", "add", "origin", publicRemoteUrl]);
         RunDolt(binary, localRepository, ["remote", "add", "candidate", candidateRemoteUrl]);
         RunDolt(binary, localRepository, ["push", "origin", "main"]);

@@ -68,12 +68,17 @@ internal sealed record Phase0IdentityFixturePlan(
     /// cleanup, a finite fail-closed store-lock probe, loaded relational child state, RFC 6749 Basic credential encoding,
     /// concrete EF-store evidence behind Duende's validating decorator, and authoritative file-version evidence for
     /// each restored package binary.</description></item>
+/// <item><term>2026-11-26</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: revoke through the actual persisted-grant store with exact client and
+/// reference-token filters, and independently observe an unrelated same-client grant across restart.</description></item>
 /// </list>
 /// </remarks>
 internal sealed class Phase0IdentityNativeFixture : IDisposable
 {
     private const string NodeBClientId = "fed.node.B";
     private const string NodeBOwner = "owner-B";
+    private const string RevocationControlKey = "task005-unrelated-grant-control";
+    private const string RevocationControlType = "task005-fixture-control";
     private readonly Phase0IdentityFixturePlan plan;
     private readonly IClock? referenceTokenClock;
     private readonly string serverConnection;
@@ -242,16 +247,47 @@ internal sealed class Phase0IdentityNativeFixture : IDisposable
     }
 
     /// <summary>Disables node A and removes its persisted reference grants through supported durable stores.</summary>
-    internal void RevokeNodeA()
+    /// <returns>The method and exact filter used for the completed real persisted-grant call.</returns>
+    internal Phase0IdentityGrantRevocation RevokeNodeA()
     {
         using var scope = RequiredApplication.Services.CreateScope();
         var configuration = scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>();
         var clientEntity = configuration.Clients.Single(x => x.ClientId == plan.NodeAClientId);
         clientEntity.Enabled = false;
         configuration.SaveChanges();
+        var store = scope.ServiceProvider.GetRequiredService<IPersistedGrantStore>();
+        var filter = new PersistedGrantFilter
+        {
+            ClientId = plan.NodeAClientId,
+            Type = IdentityServerConstants.PersistedGrantTypes.ReferenceToken,
+        };
+        store.RemoveAllAsync(filter).GetAwaiter().GetResult();
+        return new Phase0IdentityGrantRevocation(nameof(IPersistedGrantStore.RemoveAllAsync), filter.ClientId, filter.Type);
+    }
+
+    /// <summary>Persists an inert non-reference grant for A in the isolated platform lifecycle.</summary>
+    internal void SeedNodeARevocationControl()
+    {
+        using var scope = RequiredApplication.Services.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<IPersistedGrantStore>();
+        store.StoreAsync(new PersistedGrant
+        {
+            Key = RevocationControlKey,
+            Type = RevocationControlType,
+            ClientId = plan.NodeAClientId,
+            CreationTime = DateTime.UtcNow,
+            Data = "{}",
+        }).GetAwaiter().GetResult();
+    }
+
+    /// <summary>Independently verifies the exact inert same-client grant in the durable operational database.</summary>
+    /// <returns>Whether the original key, grant type, client and inert payload are still present.</returns>
+    internal bool ReadNodeARevocationControl()
+    {
+        using var scope = RequiredApplication.Services.CreateScope();
         var operational = scope.ServiceProvider.GetRequiredService<PersistedGrantDbContext>();
-        operational.PersistedGrants.RemoveRange(operational.PersistedGrants.Where(x => x.ClientId == plan.NodeAClientId));
-        operational.SaveChanges();
+        return operational.PersistedGrants.Any(x => x.Key == RevocationControlKey && x.Type == RevocationControlType &&
+            x.ClientId == plan.NodeAClientId && x.Data == "{}");
     }
 
     /// <summary>Reads the durable client enabled state and current persisted-reference grant count.</summary>
@@ -262,7 +298,8 @@ internal sealed class Phase0IdentityNativeFixture : IDisposable
         var configuration = scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>();
         var enabled = configuration.Clients.Where(x => x.ClientId == clientId).Select(x => x.Enabled).SingleOrDefault();
         var operational = scope.ServiceProvider.GetRequiredService<PersistedGrantDbContext>();
-        return (enabled, operational.PersistedGrants.Count(x => x.ClientId == clientId));
+        return (enabled, operational.PersistedGrants.Count(x => x.ClientId == clientId &&
+            x.Type == IdentityServerConstants.PersistedGrantTypes.ReferenceToken));
     }
 
     /// <summary>Reads durable protected human and node metadata independently of command replies.</summary>

@@ -8,16 +8,19 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// TR-MCP-FEDERATION-012; TEST-MCP-233: bound issuance, introspection, restart and revocation to the native fixture.</description></item>
 /// <item><term>2026-11-24</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish;
 /// TR-MCP-FEDERATION-012; TEST-MCP-233: use the shared publication reply linked by Task004.</description></item>
+/// <item><term>2026-11-26</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: record safe scoped revocation and independent durable grant observations.</description></item>
 /// </list>
 /// </remarks>
-internal sealed class Phase0IdentityPlatformNativeAdapter : IPhase0IdentityPlatformProbe, IDisposable
+/// <param name="record">Per-case sink for safe store-method and state metadata.</param>
+internal sealed class Phase0IdentityPlatformNativeAdapter(Action<string> record) : IPhase0IdentityPlatformProbe, IDisposable
 {
     private readonly Phase0IdentityNativeFixture fixture = new(new(
         "https://issuer.fixture.test", "qbrain-federation", "Atlas", "publish",
         "fed.node.A", "owner-A", true, true, true));
 
     /// <inheritdoc />
-    public void Prepare() { }
+    public void Prepare() => fixture.SeedNodeARevocationControl();
 
     /// <inheritdoc />
     public Phase0IdentityPlatformState ReadState()
@@ -25,8 +28,11 @@ internal sealed class Phase0IdentityPlatformNativeAdapter : IPhase0IdentityPlatf
         var nodeA = fixture.ReadClientState("A");
         var nodeB = fixture.ReadClientState("B");
         var content = fixture.ReadContentState();
+        var controlPresent = fixture.ReadNodeARevocationControl();
+        record($"nodeAEnabled={nodeA.Enabled} nodeAReferenceGrants={nodeA.Grants} nodeBEnabled={nodeB.Enabled} " +
+            $"nodeBReferenceGrants={nodeB.Grants} nodeAUnrelatedGrantPresent={controlPresent}");
         return new Phase0IdentityPlatformState(fixture.ReadPackageVersions(), fixture.ReadStoreTypes(),
-            nodeA.Enabled, nodeA.Grants, nodeB.Enabled, nodeB.Grants, content.Head, content.Draft);
+            nodeA.Enabled, nodeA.Grants, nodeB.Enabled, nodeB.Grants, content.Head, content.Draft, controlPresent);
     }
 
     /// <inheritdoc />
@@ -39,7 +45,12 @@ internal sealed class Phase0IdentityPlatformNativeAdapter : IPhase0IdentityPlatf
     public void RestartIssuer() => fixture.Restart();
 
     /// <inheritdoc />
-    public void RevokeNodeA() => fixture.RevokeNodeA();
+    public Phase0IdentityGrantRevocation RevokeNodeA()
+    {
+        var removal = fixture.RevokeNodeA();
+        record($"revokeStoreMethod={removal.StoreMethod} client={removal.ClientId} grantType={removal.GrantType}");
+        return removal;
+    }
 
     /// <inheritdoc />
     public Phase0IdentityPublishReply PublishNodeA()

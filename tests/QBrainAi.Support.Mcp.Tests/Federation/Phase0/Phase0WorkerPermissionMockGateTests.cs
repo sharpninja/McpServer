@@ -2,6 +2,8 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 
 /// <summary>Independent principal/operation scripts discriminate narrow worker rights and all ordinary editing denials.</summary>
 /// <remarks>2026-11-19 and 2026-11-24: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.
+/// 2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233:
+/// reject a missing, wrong, stale or changed committed live ref even with the expected application row.
 /// No real principal, grant, network endpoint, object transfer or live gate is implemented here.</remarks>
 public sealed class Phase0WorkerPermissionMockGateTests
 {
@@ -9,6 +11,7 @@ public sealed class Phase0WorkerPermissionMockGateTests
     private static readonly string[] Facets = ["Missing", "PublicHead", "LiveHead", "IntegrationHead", "Title", "Downloaded", "Uploaded", "Published", "DirectLive"];
     private static readonly string[] PublicOriginFaults =
         ["Missing", "FetchFailed", "Stale", "WrongStore", "WrongRef", "NewHashSameRow", "MissingRow", "WrongHead", "WrongPublished"];
+    private static readonly string[] CommittedLiveFaults = ["Missing", "WrongRef", "NewHashSameRow", "Stale"];
 
     /// <summary>All six operations run under ordinary and worker principals.</summary>
     public static IEnumerable<object[]> ValidCases => new[] { "OrdinaryEditor", "FederationWorker" }.SelectMany(p => Operations.Select(o => new object[] { p + ":" + o }));
@@ -23,13 +26,15 @@ public sealed class Phase0WorkerPermissionMockGateTests
         Assert.Equal(3, probe.Reads);
         Assert.Equal(1, probe.PublicSeedReads);
         Assert.Equal(3, probe.PublicReads);
+        Assert.Equal(1, probe.LiveSeedReads);
+        Assert.Equal(3, probe.LiveReads);
         Assert.Equal(1, probe.Attempts);
         Assert.Equal(1, probe.Reopens);
         var guarded = scenario is "FederationWorker:WriteLiveRef" or "FederationWorker:WritePublicRef";
         Assert.Equal(guarded ? 0 : 1, probe.RoutineChecks);
     }
 
-    /// <summary>Each local and public-origin state is corrupted at every checkpoint, with separate seed and outcome faults.</summary>
+    /// <summary>Each local, committed live and public-origin state is corrupted at every checkpoint, with separate seed and outcome faults.</summary>
     public static IEnumerable<object[]> InvalidCases
     {
         get
@@ -41,9 +46,13 @@ public sealed class Phase0WorkerPermissionMockGateTests
                 {
                     foreach (var facet in Facets) yield return [scenario, $"State:{checkpoint}:{facet}"];
                     foreach (var facet in PublicOriginFaults) yield return [scenario, $"PublicOrigin:{checkpoint}:{facet}"];
+                    foreach (var facet in CommittedLiveFaults) yield return [scenario, $"CommittedLive:{checkpoint}:{facet}"];
                 }
                 yield return [scenario, "MissingPublicSeedStore"];
                 yield return [scenario, "MalformedPublicSeedCommit"];
+                yield return [scenario, "MissingLiveSeed"];
+                yield return [scenario, "WrongLiveSeedRef"];
+                yield return [scenario, "MalformedLiveSeedCommit"];
                 yield return [scenario, "Outcome"];
                 yield return [scenario, "Surface"];
                 yield return [scenario, "WrongPrincipal"];
@@ -74,7 +83,8 @@ public sealed class Phase0WorkerPermissionMockGateTests
         var probe = new WorkerProbe(scenario, fault);
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0WorkerPermissionContract.AssertScenario(probe, scenario));
         Assert.True(probe.FaultReached, "The requested corruption was not returned: " + fault);
-        if (fault is "MissingRoutine" or "MissingPublicSeedStore" or "MalformedPublicSeedCommit")
+        if (fault is "MissingRoutine" or "MissingPublicSeedStore" or "MalformedPublicSeedCommit" or
+            "MissingLiveSeed" or "WrongLiveSeedRef" or "MalformedLiveSeedCommit")
             Assert.Equal(0, probe.Attempts);
     }
 
@@ -150,6 +160,7 @@ public sealed class Phase0WorkerPermissionMockGateTests
     /// <summary>Independent scripted observations exercise the same reusable contract without a database.</summary>
     private sealed class WorkerProbe(string scenario, string fault = "") : IPhase0WorkerPermissionProbe
     {
+        private const string LiveSeedCommit = "kbcdefghijklmnopqrstuv0123456789";
         private bool attempted;
         /// <summary>Counts independent state observations.</summary>
         internal int Reads { get; private set; }
@@ -157,6 +168,10 @@ public sealed class Phase0WorkerPermissionMockGateTests
         internal int PublicReads { get; private set; }
         /// <summary>Counts independent public-origin seed reads.</summary>
         internal int PublicSeedReads { get; private set; }
+        /// <summary>Counts captured live baseline reads before any attempt.</summary>
+        internal int LiveSeedReads { get; private set; }
+        /// <summary>Counts committed live-head observations independently of row reads.</summary>
+        internal int LiveReads { get; private set; }
         /// <summary>Counts actual permission attempts.</summary>
         internal int Attempts { get; private set; }
         /// <summary>Counts independent routine existence checks.</summary>
@@ -331,6 +346,47 @@ public sealed class Phase0WorkerPermissionMockGateTests
                 "WrongHead" => observed with { PublicHead = "unexpected-publication" },
                 "WrongPublished" => observed with { PublishedObjects = 1 },
                 _ => throw new InvalidOperationException("Unknown public-origin fault.")
+            };
+        }
+
+        /// <inheritdoc />
+        public Phase0WorkerLiveRevision? ReadLiveSeed()
+        {
+            LiveSeedReads++;
+            Assert.False(attempted);
+            Assert.Equal(0, LiveReads);
+            var seed = new Phase0WorkerLiveRevision("live", LiveSeedCommit, 0);
+            var corrupted = fault switch
+            {
+                "MissingLiveSeed" => null,
+                "WrongLiveSeedRef" => seed with { Ref = "main" },
+                "MalformedLiveSeedCommit" => seed with { Commit = "B1" },
+                _ => seed,
+            };
+            FaultReached = corrupted != seed;
+            return corrupted;
+        }
+
+        /// <inheritdoc />
+        public Phase0WorkerLiveRevision? ReadCommittedLiveHead()
+        {
+            var checkpoint = LiveReads++;
+            Assert.Equal(1, LiveSeedReads);
+            Assert.Equal(checkpoint + 1, Reads);
+            Assert.Equal(checkpoint > 0, attempted);
+            Assert.Equal(checkpoint == 2 ? 1 : 0, Reopens);
+
+            var observed = new Phase0WorkerLiveRevision("live", LiveSeedCommit, checkpoint + 1);
+            var prefix = $"CommittedLive:{checkpoint}:";
+            if (!fault.StartsWith(prefix, StringComparison.Ordinal)) return observed;
+            FaultReached = true;
+            return fault[prefix.Length..] switch
+            {
+                "Missing" => null,
+                "WrongRef" => observed with { Ref = "main" },
+                "NewHashSameRow" => observed with { Commit = "lbcdefghijklmnopqrstuv0123456789" },
+                "Stale" => observed with { ReadSequence = checkpoint },
+                _ => throw new InvalidOperationException("Unknown committed live ref fault.")
             };
         }
 

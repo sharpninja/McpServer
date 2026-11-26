@@ -5,10 +5,20 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// <param name="NodeAEnabled">Durable client A state.</param><param name="NodeAGrants">Persisted reference grants for A.</param>
 /// <param name="NodeBEnabled">Durable unrelated client B state.</param><param name="NodeBGrants">Persisted reference grants for B.</param>
 /// <param name="PublicHead">Actual remote project ref.</param><param name="LocalTitle">Retained local authored content.</param>
-/// <remarks>2026-11-17: TASK-FEDPH0-005; B5; FR-MCP-185 ac-RevokedNodeCannotPublish; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
+/// <param name="NodeAControlGrantPresent">Whether the independently seeded non-reference grant is still present for A.</param>
+/// <remarks>2026-11-17: TASK-FEDPH0-005; B5; FR-MCP-185 ac-RevokedNodeCannotPublish; TR-MCP-FEDERATION-012; TEST-MCP-233.
+/// 2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish; TR-MCP-FEDERATION-012; TEST-MCP-233.
+/// Check a same-client unrelated grant so deleting all grant types cannot satisfy revocation.</remarks>
 internal sealed record Phase0IdentityPlatformState(IReadOnlyDictionary<string, string>? Packages,
     IReadOnlyDictionary<string, string>? Stores, bool NodeAEnabled, int NodeAGrants,
-    bool NodeBEnabled, int NodeBGrants, string? PublicHead, string? LocalTitle);
+    bool NodeBEnabled, int NodeBGrants, string? PublicHead, string? LocalTitle, bool NodeAControlGrantPresent);
+
+/// <summary>Safe metadata from the applied reference-grant revocation call.</summary>
+/// <param name="StoreMethod">The invoked persisted-grant store operation name.</param>
+/// <param name="ClientId">The public fixture client identifier used to scope removal.</param>
+/// <param name="GrantType">The persisted-grant type used to scope removal.</param>
+/// <remarks>2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
+internal sealed record Phase0IdentityGrantRevocation(string StoreMethod, string? ClientId, string? GrantType);
 
 /// <summary>Safe issuance metadata; the adapter retains the actual reference token privately.</summary>
 /// <param name="Status">Observed protocol status.</param><param name="Error">Native OAuth error when denied.</param>
@@ -32,7 +42,8 @@ internal sealed record Phase0NodeIntrospection(int Status, bool Active, string? 
 /// </remarks>
 internal interface IPhase0IdentityPlatformProbe
 {
-    /// <summary>Prepares enabled clients fed.node.A/B, owner bindings, Atlas scope, empty grant sets and public C0.</summary>
+    /// <summary>Prepares enabled clients fed.node.A/B, owner bindings, Atlas scope, no reference grants,
+    /// an unrelated grant control for A, and public C0.</summary>
     void Prepare();
     /// <summary>Reads resolved packages, store types, durable client/grant state, public ref and local row.</summary>
     /// <returns>Independent observations, or null on read failure.</returns>
@@ -46,14 +57,17 @@ internal interface IPhase0IdentityPlatformProbe
     /// <summary>Restarts the isolated issuer process while retaining its protected databases and key material.</summary>
     void RestartIssuer();
     /// <summary>Disables A's client and removes its reference grants through supported IdentityServer stores.</summary>
-    void RevokeNodeA();
+    /// <returns>The applied persisted-grant method and filter metadata, or null when no call occurred.</returns>
+    Phase0IdentityGrantRevocation? RevokeNodeA();
     /// <summary>Attempts guarded publication with A's original token after revocation.</summary>
     /// <returns>Canonical gateway refusal.</returns>
     Phase0IdentityPublishReply? PublishNodeA();
 }
 
 /// <summary>Requirements-derived platform assertions, independent of any production or mock implementation.</summary>
-/// <remarks>2026-11-17: TASK-FEDPH0-005; B5; FR-MCP-185 ac-RevokedNodeCannotPublish; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
+/// <remarks>2026-11-17: TASK-FEDPH0-005; B5; FR-MCP-185 ac-RevokedNodeCannotPublish; TR-MCP-FEDERATION-012; TEST-MCP-233.
+/// 2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish; TR-MCP-FEDERATION-012; TEST-MCP-233.
+/// Require the approved scoped store operation and verify unrelated grant survival.</remarks>
 internal static class Phase0IdentityPlatformContract
 {
     /// <summary>Checks exact dependencies, durable issuance/restart, client-plus-grant revocation and uncached rejection.</summary>
@@ -71,7 +85,8 @@ internal static class Phase0IdentityPlatformContract
         AssertActive(probe.Introspect("A"), "A");
         AssertActive(probe.Introspect("B"), "B");
         AssertState(probe.ReadState(), revoked: false, issued: true);
-        probe.RevokeNodeA();
+        Assert.Equal(new Phase0IdentityGrantRevocation("RemoveAllAsync", "fed.node.A", "reference_token"),
+            probe.RevokeNodeA());
         AssertState(probe.ReadState(), revoked: true, issued: true);
         AssertInactive(probe.Introspect("A"));
         AssertActive(probe.Introspect("B"), "B");
@@ -146,5 +161,6 @@ internal static class Phase0IdentityPlatformContract
         Assert.Equal(issued ? 1 : 0, state.NodeBGrants);
         Assert.Equal("C0", state.PublicHead);
         Assert.Equal("offline draft café 雪", state.LocalTitle);
+        Assert.True(state.NodeAControlGrantPresent, "The unrelated persisted grant for node A must survive.");
     }
 }

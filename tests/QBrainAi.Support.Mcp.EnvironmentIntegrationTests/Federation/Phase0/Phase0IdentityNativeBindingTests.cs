@@ -7,10 +7,13 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185
 /// ac-RevokedNodeCannotPublish and ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233:
 /// bound the unchanged platform, management and admission contracts to real Duende issuance, introspection and stores.</description></item>
+/// <item><term>2026-11-26</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: retain safe method and grant evidence for the existing native platform cases.</description></item>
 /// </list>
 /// </remarks>
+/// <param name="output">Per-case sink for safe platform observations.</param>
 [Trait("Category", "Integration")]
-public sealed class Phase0IdentityNativeBindingTests
+public sealed class Phase0IdentityNativeBindingTests(ITestOutputHelper output)
 {
     private static readonly string[] ManagementScenarios =
     [
@@ -36,7 +39,7 @@ public sealed class Phase0IdentityNativeBindingTests
     public void NativeIdentityPlatformPasses(int approvedDisabledStatus)
     {
         _ = approvedDisabledStatus;
-        using var adapter = new Phase0IdentityPlatformNativeAdapter();
+        using var adapter = new Phase0IdentityPlatformNativeAdapter(message => output.WriteLine(message));
         Phase0IdentityPlatformContract.AssertRevocationLifecycle(adapter);
     }
 
