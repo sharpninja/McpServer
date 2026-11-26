@@ -48,7 +48,7 @@ internal interface IPhase0SchemaSyncProbe
     /// <summary>Reads persisted state using an independent observer.</summary>
     Phase0SchemaSyncSnapshot? Read();
 
-    /// <summary>Reads the original check and any actual check against a changed target.</summary>
+    /// <summary>Reads the latest attempt's original check and any actual check against a changed target.</summary>
     Phase0SchemaSyncAssessment[] ReadAssessments();
 
     /// <summary>Reads the destination identity observed under the actual apply gate.</summary>
@@ -72,8 +72,8 @@ internal static class Phase0SchemaSyncContract
         var stamp = olderSource ? new Phase0SchemaSyncTarget(2, "schema-v2", "D0", 4, 4, null) : new(1, "schema-v1", "D0", 4, fixture == "changed-schema" ? 4 : 2, fixture == "default" ? "destination-persisted-default" : null);
         var latest = fixture switch
         {
-            "changed-schema" => stamp with { SchemaFingerprint = "v1-narrowed", DecimalScale = 2 },
-            "stale" => stamp with { SchemaFingerprint = "v1-changed-default", NoteDefault = "changed-during-check" },
+            "changed-schema" => stamp with { SchemaFingerprint = "v1-narrowed", Head = "D-new", DecimalScale = 2 },
+            "stale" => stamp with { SchemaFingerprint = "v1-evidence-withdrawn" },
             "schema-revalidated" => stamp with { SchemaFingerprint = "v2-unrelated-metadata" },
             "head" => stamp with { Head = "D-new" },
             "fence" => stamp with { Fence = 5 },
@@ -92,7 +92,7 @@ internal static class Phase0SchemaSyncContract
             "older-source" or "newer-source-unused" or "schema-revalidated" => new Phase0SchemaSyncReply(200, "applied", null),
             "dirty" => new Phase0SchemaSyncReply(409, "waiting_local_work", null),
             "fence" => new Phase0SchemaSyncReply(409, "lease_lost", null),
-            "head" => new Phase0SchemaSyncReply(409, "head_changed", null),
+            "head" or "changed-schema" => new Phase0SchemaSyncReply(409, "head_changed", null),
             "domain" => new Phase0SchemaSyncReply(202, "needs_review", null),
             _ => new Phase0SchemaSyncReply(409, "incompatible_schema", fixture == "newer-source-value" ? 2 : null),
         };
@@ -115,6 +115,16 @@ internal static class Phase0SchemaSyncContract
         Assert.Equal(assessed, probe.ReadAssessments());
 
         CheckSnapshot(probe.Read(), latest, change, olderSource, "reader-1", fixture == "dirty", applies, fixture == "domain");
+        if (fixture == "changed-schema")
+        {
+            // A physical Dolt DDL commit changes the expected head. A distinct request at that head must also reject data loss.
+            var fresh = change with { Request = "c9f1e809-03f3-4247-b504-9014b8f35631" };
+            Assert.Equal(new Phase0SchemaSyncReply(409, "incompatible_schema", null), probe.Apply(fresh));
+            Assert.Equal(latest, probe.ReadTargetAtGate());
+            Assert.Equal(new[] { new Phase0SchemaSyncAssessment(latest, "unrepresentable") }, probe.ReadAssessments());
+            CheckSnapshot(probe.Read(), latest, fresh, olderSource, "reader-1", dirty: false, applied: false, review: false);
+        }
+
         CheckSnapshot(probe.ReopenAndRead(), latest, change, olderSource, "reader-2", fixture == "dirty", applies, fixture == "domain");
     }
 

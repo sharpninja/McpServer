@@ -19,7 +19,10 @@ public sealed class Phase0SchemaSyncMockGateTests
     {
         var probe = new ScriptedSync(fixture, reverse);
         Phase0SchemaSyncContract.AssertSync(fixture, probe);
-        Assert.Equal(new[] { "prepare", "before", "apply", "admission", "assessment", "after", "reopen" }, probe.Calls);
+        string[] expected = fixture == "changed-schema"
+            ? ["prepare", "before", "apply", "admission", "assessment", "after", "apply-fresh", "admission-fresh", "assessment-fresh", "after-fresh", "reopen"]
+            : ["prepare", "before", "apply", "admission", "assessment", "after", "reopen"];
+        Assert.Equal(expected, probe.Calls);
     }
 
     /// <summary>Gets independent corruptions of data, protection, dispositions and operation evidence.</summary>
@@ -29,7 +32,8 @@ public sealed class Phase0SchemaSyncMockGateTests
         {
             foreach (var test in Cases)
             {
-                foreach (var stage in new[] { "before", "after", "reopened" })
+                string[] snapshotStages = test == "changed-schema" ? ["before", "after", "after-fresh", "reopened"] : ["before", "after", "reopened"];
+                foreach (var stage in snapshotStages)
                 {
                     foreach (var member in new[] { "snapshot", "schema", "schema-fingerprint", "head", "fence", "working",
                                  "other-project", "feature", "draft", "candidate", "row-title", "row-amount", "row-time", "row-key",
@@ -61,6 +65,22 @@ public sealed class Phase0SchemaSyncMockGateTests
                     yield return [test, "assessment", "wrong-revalidation-target"];
                     yield return [test, "assessment", "omitted-revalidation"];
                 }
+
+                if (test is "changed-schema" or "stale")
+                {
+                    yield return [test, "assessment", "reused-first-result"];
+                    yield return [test, "response", "unsafe-apply"];
+                }
+
+                if (test == "changed-schema")
+                {
+                    yield return [test, "response", "wrong-refusal"];
+                    foreach (var member in new[] { "missing", "status", "outcome", "required-schema", "wrong-refusal", "unsafe-apply" })
+                        yield return [test, "response-fresh", member];
+                    foreach (var member in new[] { "missing", "wrong-target", "wrong-result", "accepted-loss" })
+                        yield return [test, "assessment-fresh", member];
+                    yield return [test, "admission-fresh", "wrong-target"];
+                }
             }
         }
     }
@@ -78,6 +98,7 @@ public sealed class Phase0SchemaSyncMockGateTests
     private sealed class ScriptedSync(string fixture, bool reverse, string faultStage = "", string fault = "") : IPhase0SchemaSyncProbe
     {
         private int _reads;
+        private bool _fresh;
 
         /// <summary>Gets the chronological recorded operation names.</summary>
         internal List<string> Calls { get; } = [];
@@ -96,9 +117,20 @@ public sealed class Phase0SchemaSyncMockGateTests
         /// <inheritdoc />
         public Phase0SchemaSyncReply? Apply(Phase0SchemaSyncChange change)
         {
-            Assert.Equal(new[] { "prepare", "before" }, Calls);
-            Calls.Add("apply");
-            Assert.Equal(("733477c8-974b-4877-9356-3a8b2ddcb948", "Atlas", "main", "node-source", "A1", 4L, 9),
+            _fresh = _reads == 2;
+            if (_fresh)
+            {
+                Assert.Equal("changed-schema", fixture);
+                Assert.Equal(new[] { "prepare", "before", "apply", "admission", "assessment", "after" }, Calls);
+            }
+            else
+            {
+                Assert.Equal(new[] { "prepare", "before" }, Calls);
+            }
+
+            Calls.Add(_fresh ? "apply-fresh" : "apply");
+            var request = _fresh ? "c9f1e809-03f3-4247-b504-9014b8f35631" : "733477c8-974b-4877-9356-3a8b2ddcb948";
+            Assert.Equal((request, "Atlas", "main", "node-source", "A1", 4L, 9),
                 (change.Request, change.Project, change.Branch, change.Source, change.CandidateHead, change.Fence, change.HubEpoch));
             Assert.Equal(DestinationBefore().Schema == 2 ? 1 : 2, change.SourceSchema);
             Assert.Equal(fixture == "newer-source-value" ? 2 : 1, change.RequiredSchema);
@@ -108,22 +140,24 @@ public sealed class Phase0SchemaSyncMockGateTests
             Assert.Equal(fixture == "default" ? "source-persisted-default" : null, change.PersistedDefault);
             Assert.Equal(fixture == "domain" ? "TODO-008->TODO-007" : null, change.ProposedLink);
 
-            var response = fixture switch
+            var response = (_fresh ? "fresh" : fixture) switch
             {
                 "dirty" => new Phase0SchemaSyncReply(409, "waiting_local_work", null),
                 "fence" => new Phase0SchemaSyncReply(409, "lease_lost", null),
-                "head" => new Phase0SchemaSyncReply(409, "head_changed", null),
+                "head" or "changed-schema" => new Phase0SchemaSyncReply(409, "head_changed", null),
                 "domain" => new Phase0SchemaSyncReply(202, "needs_review", null),
                 "older-source" or "newer-source-unused" or "schema-revalidated" => new Phase0SchemaSyncReply(200, "applied", null),
                 "newer-source-value" => new Phase0SchemaSyncReply(409, "incompatible_schema", 2),
                 _ => new Phase0SchemaSyncReply(409, "incompatible_schema", null),
             };
-            return Inject("response") switch
+            return Inject(_fresh ? "response-fresh" : "response") switch
             {
                 "missing" => null,
                 "status" => response with { Status = 418 },
                 "outcome" => response with { Outcome = "incorrect" },
                 "required-schema" => response with { RequiredSchema = 99 },
+                "wrong-refusal" => response with { Outcome = _fresh ? "head_changed" : "incompatible_schema" },
+                "unsafe-apply" => new(200, "applied", null),
                 _ => response,
             };
         }
@@ -131,7 +165,7 @@ public sealed class Phase0SchemaSyncMockGateTests
         /// <inheritdoc />
         public Phase0SchemaSyncSnapshot? Read()
         {
-            var stage = _reads++ == 0 ? "before" : "after";
+            var stage = _reads++ switch { 0 => "before", 1 => "after", _ => "after-fresh" };
             Calls.Add(stage);
             return Snapshot(stage);
         }
@@ -139,34 +173,37 @@ public sealed class Phase0SchemaSyncMockGateTests
         /// <inheritdoc />
         public Phase0SchemaSyncTarget? ReadTargetAtGate()
         {
-            Calls.Add("admission");
+            Calls.Add(_fresh ? "admission-fresh" : "admission");
             var target = DestinationAtGate();
-            return Inject("admission") == "wrong-target" ? target with { SchemaFingerprint = "wrong" } : target;
+            return Inject(_fresh ? "admission-fresh" : "admission") == "wrong-target" ? target with { SchemaFingerprint = "wrong" } : target;
         }
 
         /// <inheritdoc />
         public Phase0SchemaSyncAssessment[] ReadAssessments()
         {
-            Calls.Add("assessment");
+            Calls.Add(_fresh ? "assessment-fresh" : "assessment");
             var first = DestinationBefore();
             var second = DestinationAtGate();
-            Phase0SchemaSyncAssessment[] assessment = fixture switch
+            Phase0SchemaSyncAssessment[] assessment = (_fresh ? "fresh" : fixture) switch
             {
                 "unknown" => [new(first, null)],
                 "newer-source-value" or "precision" or "default" => [new(first, "unrepresentable")],
                 "changed-schema" => [new(first, "equivalent"), new(second, "unrepresentable")],
+                "fresh" => [new(second, "unrepresentable")],
                 "stale" => [new(first, "equivalent"), new(second, null)],
                 "schema-revalidated" or "head" => [new(first, "equivalent"), new(second, "equivalent")],
                 _ => [new(first, "equivalent")],
             };
 
-            return Inject("assessment") switch
+            return Inject(_fresh ? "assessment-fresh" : "assessment") switch
             {
                 "missing" => [],
                 "wrong-target" => [assessment[0] with { Target = first with { Head = "wrong" } }, .. assessment.Skip(1)],
                 "wrong-result" => [assessment[0] with { Result = "incorrect" }, .. assessment.Skip(1)],
                 "wrong-revalidation-target" => [assessment[0], assessment[1] with { Target = first }],
                 "omitted-revalidation" => [assessment[0]],
+                "reused-first-result" => [assessment[0], assessment[1] with { Result = assessment[0].Result }],
+                "accepted-loss" => [assessment[0] with { Result = "equivalent" }],
                 _ => assessment,
             };
         }
@@ -174,7 +211,7 @@ public sealed class Phase0SchemaSyncMockGateTests
         /// <inheritdoc />
         public Phase0SchemaSyncSnapshot? ReopenAndRead()
         {
-            Assert.Equal(2, _reads);
+            Assert.Equal(fixture == "changed-schema" ? 3 : 2, _reads);
             Calls.Add("reopen");
             return Snapshot("reopened");
         }
@@ -258,9 +295,9 @@ public sealed class Phase0SchemaSyncMockGateTests
             var prior = DestinationBefore();
             return fixture switch
             {
-                "changed-schema" => new(1, "v1-narrowed", "D0", 4, 2, null),
+                "changed-schema" => new(1, "v1-narrowed", "D-new", 4, 2, null),
                 "schema-revalidated" => new(2, "v2-unrelated-metadata", "D0", 4, 4, null),
-                "stale" => new(1, "v1-changed-default", "D0", 4, 2, "changed-during-check"),
+                "stale" => new(1, "v1-evidence-withdrawn", "D0", 4, 2, null),
                 "head" => new(2, "schema-v2", "D-new", 4, 4, null),
                 "fence" => new(2, "schema-v2", "D0", 5, 4, null),
                 _ => prior,
