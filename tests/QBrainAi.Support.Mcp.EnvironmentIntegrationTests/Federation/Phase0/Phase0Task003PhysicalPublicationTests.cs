@@ -64,6 +64,53 @@ public sealed class Phase0Task003PhysicalPublicationTests
         Phase0RemotePublicationContract.AssertMixedVersionPublication(new NativePublicationProbe(native), FrozenStaleExpectation(competing));
     }
 
+    /// <summary>Checks the actual same-head schema race and refusal with the shared publication oracle.</summary>
+    [Fact]
+    public void StalePhysicalSchemaAtSameHeadRequiresCanonicalRefusal()
+    {
+        var path = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK003_SCHEMA_DENIAL_EVIDENCE");
+        Assert.False(string.IsNullOrWhiteSpace(path));
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        var native = document.RootElement;
+        Assert.Equal("StaleSchemaConstraint", native.GetProperty("case").GetString());
+        Assert.True(native.GetProperty("passed").GetBoolean());
+        Assert.True(native.GetProperty("ownedChildrenExited").GetBoolean());
+
+        var initial = FrozenExpectation(true);
+        var previousTarget = initial.BeforeStorage.Target;
+        var revisedTarget = previousTarget with
+        {
+            SchemaFingerprint = "779E5BBF8382BF0089F2FE7AF990937BFF13CA9091490E1E82E2FB28A268CE1C"
+        };
+        var events = native.GetProperty("events").EnumerateArray().ToArray();
+        var race = Assert.Single(events, item => item.GetProperty("kind").GetString() == "working-schema-race");
+        var before = race.GetProperty("before");
+        var after = race.GetProperty("after");
+        Assert.Equal(40, race.GetProperty("titleWidthBefore").GetInt32());
+        Assert.Equal(8, race.GetProperty("titleWidthAfter").GetInt32());
+        Assert.True(race.GetProperty("fenceHeld").GetBoolean());
+        Assert.True(race.GetProperty("committedSchemaUnchanged").GetBoolean());
+        Assert.Equal(previousTarget.Head, before.GetProperty("head").GetString());
+        Assert.Equal(previousTarget.Head, after.GetProperty("head").GetString());
+        Assert.Equal(previousTarget.SchemaFingerprint, before.GetProperty("fingerprint").GetString());
+        Assert.Equal(revisedTarget.SchemaFingerprint, after.GetProperty("fingerprint").GetString());
+        Assert.Equal(before.GetProperty("committed").GetString(), after.GetProperty("committed").GetString());
+        Assert.Equal(before.GetProperty("working").GetString(), after.GetProperty("working").GetString());
+        var actualConstraint = Assert.Single(events, item => item.GetProperty("kind").GetString() == "native-constraint-control");
+        Assert.Equal(1, actualConstraint.GetProperty("exit").GetInt32());
+        Assert.Contains("string 'published' is too large for column 'title'", actualConstraint.GetProperty("stderr").GetString());
+
+        var storage = initial.AtApplyStorage with { Target = revisedTarget };
+        var expectation = initial with
+        {
+            After = initial.AtApply, AtApplyStorage = storage, AfterStorage = storage,
+            Reply = new("Http", 409, "incompatible_schema", null, "None", false),
+            Admission = [.. initial.Admission.Take(3), new("Verify", "constraint",
+                new(initial.Candidate.Head, revisedTarget, "constraint", null))]
+        };
+        Phase0RemotePublicationContract.AssertMixedVersionPublication(new NativePublicationProbe(native), expectation);
+    }
+
     /// <summary>Fixes expected post-race data from the fixture's intended independent write.</summary>
     private static Phase0MixedPublicationExpectation FrozenStaleExpectation(string competing)
     {

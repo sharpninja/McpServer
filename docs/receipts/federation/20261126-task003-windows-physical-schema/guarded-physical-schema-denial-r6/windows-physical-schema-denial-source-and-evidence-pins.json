@@ -1,0 +1,204 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "host": "Windows",
+  "schemaApproval": "64fabe4071f32c9659a8d0a7bdf2b2626abe9c52",
+  "scope": "Same immutable C0 with actual overlapping-table working DDL narrowing and guarded rejection",
+  "denominator": {
+    "mockPass": 372,
+    "mockFail": 0,
+    "mockSkipped": 0,
+    "newMockRows": 6,
+    "newDiscriminatingPerturbations": [
+      175,
+      167,
+      167
+    ],
+    "nativePass": 8,
+    "nativeFail": 0,
+    "nativeSkipped": 0,
+    "newNativeCaseCount": 1,
+    "retainedNativeCases": 7,
+    "wireRequests": 2
+  },
+  "contrast": {
+    "priorCleanCompatibleProof": "guarded-physical-source-r2/source-and-shared-oracle-pins-corrected.json",
+    "sameHeadWorkingSchemaPositive": "unproven on overlapping-table native fast-forward",
+    "canonicalAmendmentLines": [
+      11,
+      32,
+      34
+    ]
+  },
+  "initialHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+  "rawIncoming": "21tj050qtbugtchrtb6ntado5ris2116",
+  "separatelyStagedCandidate": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+  "actual": {
+    "preflight": {
+      "kind": "Verify",
+      "outcome": "equivalent",
+      "compatibility": {
+        "candidateHead": "21tj050qtbugtchrtb6ntado5ris2116",
+        "target": {
+          "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+          "version": 2,
+          "schemaFingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800"
+        },
+        "result": "equivalent",
+        "projectedRows": [
+          {
+            "id": 1,
+            "parentId": null,
+            "title": "parent",
+            "amount": 9.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": true,
+            "annotation": "hub parent"
+          },
+          {
+            "id": 2,
+            "parentId": 1,
+            "title": "published",
+            "amount": 2.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": true,
+            "annotation": "hub data"
+          }
+        ]
+      }
+    },
+    "fenced": {
+      "kind": "Verify",
+      "outcome": "constraint",
+      "compatibility": {
+        "candidateHead": "21tj050qtbugtchrtb6ntado5ris2116",
+        "target": {
+          "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+          "version": 2,
+          "schemaFingerprint": "779E5BBF8382BF0089F2FE7AF990937BFF13CA9091490E1E82E2FB28A268CE1C"
+        },
+        "result": "constraint",
+        "projectedRows": null
+      }
+    },
+    "generation": 7,
+    "intents": 0,
+    "status": [
+      409,
+      409
+    ],
+    "applicationCode": "incompatible_schema",
+    "httpVersion": "2.0",
+    "newNativePublisherPids": [
+      30868,
+      37340
+    ],
+    "allOwnedChildrenExited": true
+  },
+  "ownerSession": "Codex-20261126T144553Z-task003-windows-20261126t120951z",
+  "ownerRequest": "req-20261126T144552Z-task003-mixed-schema-native-prestart",
+  "parent": "1383657bdb69df7d1b5467b6bd74e5b165a23eb8",
+  "sourceTests": [
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0MixedVersionPublicationMockGateTests.cs",
+      "sha256": "DF06E70E9C667350B7DBFA61CED1D6C3A0014AE80C7E9ED6A47335DB909B02CF",
+      "gitBlob": "3301f63cd233e53cf4ea70855af1c1eb0ee5ab90"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task003PhysicalPublicationTests.cs",
+      "sha256": "7A4D91E71CCA073AB82099FA436049BCCA888AE36F6A128CCCF7BD120B93F382",
+      "gitBlob": "ee1eeec9faf18955ec4f3b4c8288ccfcba838fe2"
+    }
+  ],
+  "sharedUnchangedSha256": "AB72A7E08981A3B979599CD79941217F332A530E4AE570FF7AADFF371D52C21A",
+  "build": {
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0,
+    "hostSha256": "65A277FC830685BEA976E00F4BB0CC2435B6ACA8AC3744D3824D0C1D66CE842D",
+    "doltSha256": "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820"
+  },
+  "nativeRun": "20261126T101311-fedph0-task003-physical-schema-denial-native-r1",
+  "nativeTestAssemblySha256": "94F8C2403127272426038F0FADE7283C5DF5DA63DDC1CC634A37943E696B16A6",
+  "pending": {
+    "approvedNativeCheckpoint": "Persisted-default and precision-specific refusals, independently in flight under R7",
+    "otherMockVariantClaims": "Missing/unknown compatibility and clean compatible same-head schema races remain outside this native checkpoint",
+    "phase": "Linux and HV remain pending"
+  },
+  "artifactFiles": [
+    {
+      "file": "Invoke-PhysicalGuardedPublication.ps1.txt",
+      "sha256": "09EECF14A5AA1DD7E25E44E2139CEEAEB381509A156D921156AC98923C2B6825",
+      "bytes": 32370
+    },
+    {
+      "file": "Invoke-PhysicalGuardedPublication.r6-baseline.ps1.txt",
+      "sha256": "809276C16FF744236DE23879DA2D17A01F679B6B144FC831DE0BD9D311843C0D",
+      "bytes": 32381
+    },
+    {
+      "file": "Phase0MixedVersionPublicationContract.cs.txt",
+      "sha256": "AB72A7E08981A3B979599CD79941217F332A530E4AE570FF7AADFF371D52C21A",
+      "bytes": 13269
+    },
+    {
+      "file": "Phase0MixedVersionPublicationMockGateTests.cs.txt",
+      "sha256": "DF06E70E9C667350B7DBFA61CED1D6C3A0014AE80C7E9ED6A47335DB909B02CF",
+      "bytes": 33824
+    },
+    {
+      "file": "Phase0Task003PhysicalPublicationTests.cs.txt",
+      "sha256": "7A4D91E71CCA073AB82099FA436049BCCA888AE36F6A128CCCF7BD120B93F382",
+      "bytes": 31315
+    },
+    {
+      "file": "PhysicalCompatibility.cs.txt",
+      "sha256": "00091056C5BBF08599338EA457C54CBFF30F5D727057FED58BAE6D5088B0109F",
+      "bytes": 11854
+    },
+    {
+      "file": "Program.cs.txt",
+      "sha256": "5E0AC4642DEEBB2A7EC96B1C1D499518422D2AEA6CCB91CE0A4B1E91927D5EFF",
+      "bytes": 21038
+    },
+    {
+      "file": "Program.r6-initial.cs.txt",
+      "sha256": "24272C5FBB2C71795C6F57680AB097164CC3E61F6EC31E555888723599EF26F6",
+      "bytes": 21011
+    },
+    {
+      "file": "PublicationFixture.csproj.txt",
+      "sha256": "AB0AA9322BB648A1A8C5FC5865580EDE0CAE75F20300C954BE3F194DB758269F",
+      "bytes": 1447
+    },
+    {
+      "file": "PublicationObserver.cs.txt",
+      "sha256": "6A343C9B2C2247ABA9586A6D25EBB1D2DCB94419CD0FB199681C36818AEF9EA4",
+      "bytes": 5956
+    },
+    {
+      "file": "windows-native-physical-schema-StaleSchemaConstraint-r6-baseline.json",
+      "sha256": "06D621C869FC1FA29AF674CA6574E3C2EC6F9729161CEF702628383D9928D6C1",
+      "bytes": 2598
+    },
+    {
+      "file": "windows-native-physical-schema-StaleSchemaConstraint-r6b.json",
+      "sha256": "9A3F9D85D6AD66BDA069899D35D883E6EB58537192EF6E33D34823F63613357E",
+      "bytes": 3109
+    },
+    {
+      "file": "windows-native-physical-schema-StaleSchemaConstraint-r6c.json",
+      "sha256": "56BBC1B200B1BCA9F55BDC776E7C7CC9BB5F76C8A7973F65AC2BFD99172AE5DE",
+      "bytes": 85358
+    },
+    {
+      "file": "windows-physical-schema-denial-mock.trx",
+      "sha256": "0573E08F424F14D6347A5964F840BCE28C3A53AD2982B0CF964F46DD9049BA95",
+      "bytes": 685670
+    },
+    {
+      "file": "windows-physical-schema-denial-native.trx",
+      "sha256": "24CCF74CE245DBCEA1C0BA3B015726CC6B170CDE71C660E88E998580D5DD336A",
+      "bytes": 16855
+    }
+  ]
+}

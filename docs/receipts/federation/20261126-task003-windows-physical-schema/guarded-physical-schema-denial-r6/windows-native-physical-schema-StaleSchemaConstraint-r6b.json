@@ -1,0 +1,104 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "kind": "Windows physical-schema guarded publication",
+  "case": "StaleSchemaConstraint",
+  "passed": false,
+  "stage": "prepare",
+  "failure": "Publication fixture origin or PID differs.",
+  "run": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-schema-denial-r6\\run-StaleSchemaConstraint-777a789d28cf",
+  "expected": {
+    "raw": "21tj050qtbugtchrtb6ntado5ris2116",
+    "target": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+    "staged": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+    "originalTitle": "original",
+    "publishedTitle": "published",
+    "row2": "2,1,published,2.250,7,hub data",
+    "parents": [
+      "21tj050qtbugtchrtb6ntado5ris2116",
+      "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+    ],
+    "originalRow1": "1,,parent,9.250,7,hub parent",
+    "originalRow2": "2,1,original,1.250,7,hub data"
+  },
+  "fixtureIdentity": {
+    "nodeId": "a129208d-3fb4-43ee-987b-a09bc673643a",
+    "projectId": "e16f1602-07df-4438-9e20-3495a8262ef1",
+    "hubEpoch": "6aaa06b7-1862-4858-8f38-92d8a8a71deb",
+    "incomingHead": "21tj050qtbugtchrtb6ntado5ris2116",
+    "receiptId": "35c913bc-4e24-4692-8837-284630272305"
+  },
+  "publisherProcesses": [],
+  "ownedChildrenExited": true,
+  "doltSha256": "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820",
+  "hostSha256": "D41514FB7A452216794DF926ECC392C6FE9372E8C213730D5570A41CC19A717C",
+  "captureSha256": "09EECF14A5AA1DD7E25E44E2139CEEAEB381509A156D921156AC98923C2B6825",
+  "checks": [],
+  "events": [
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "branch",
+      "arguments": [
+        "branch",
+        "fixture-branch"
+      ],
+      "pid": 11268,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-q",
+        "UPDATE fixture SET title='hub-draft' WHERE id=2"
+      ],
+      "pid": 34264,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-q",
+        "UPDATE fixture SET title='source-draft' WHERE id=2"
+      ],
+      "pid": 38992,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "projectionProof",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-q",
+        "ALTER TABLE fixture MODIFY COLUMN title VARCHAR(8) NOT NULL"
+      ],
+      "pid": 37340,
+      "exit": 0
+    },
+    {
+      "kind": "native-constraint-control",
+      "pid": 20492,
+      "exit": 1,
+      "stdout": "",
+      "stderr": "error on line 1 for query UPDATE fixture SET title='published' WHERE id=2: string 'published' is too large for column 'title'\n"
+    },
+    {
+      "kind": "dolt",
+      "repository": "projectionProof",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-q",
+        "UPDATE fixture SET title='published' WHERE id=2"
+      ],
+      "pid": 20492,
+      "exit": 1
+    }
+  ]
+}

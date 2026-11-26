@@ -8,7 +8,8 @@ public sealed partial class Phase0RemotePublicationMockGateTests
         ("StoredFieldLoss", 167), ("PrecisionLoss", 167), ("ChangedDefault", 167),
         ("Constraint", 166), ("Unknown", 166), ("Missing", 166),
         ("StaleHeadConflict", 180), ("StaleSchemaCompatible", 188), ("StaleSchemaIncompatible", 176),
-        ("StaleSchemaMissing", 175), ("AuthorizationDenied", 156), ("DomainDenied", 173), ("FenceDenied", 167)
+        ("StaleSchemaMissing", 175), ("AuthorizationDenied", 156), ("DomainDenied", 173), ("FenceDenied", 167),
+        ("StaleSchemaConstraint", 175), ("PhysicalChangedDefault", 167), ("PhysicalPrecisionLoss", 167)
     ];
 
     /// <summary>Gets approved compatibility outcomes and normal-guard controls.</summary>
@@ -107,19 +108,22 @@ public sealed partial class Phase0RemotePublicationMockGateTests
     /// <summary>Freezes a complete source effect and a separately authored destination outcome.</summary>
     private static Phase0MixedPublicationExpectation MixedVersionScript(string name)
     {
-        var legacyTarget = name is "NewerToOlderUnusedNullable" or "StoredFieldLoss" or "PrecisionLoss";
+        var physicalDefault = name == "PhysicalChangedDefault";
+        var physicalPrecision = name == "PhysicalPrecisionLoss";
+        var legacyTarget = name is "NewerToOlderUnusedNullable" or "StoredFieldLoss" or "PrecisionLoss" ||
+            physicalDefault || physicalPrecision;
         var targetVersion = legacyTarget ? 1 : 2;
-        var sourceVersion = name == "SameSchema" || legacyTarget ? 2 : 1;
+        var sourceVersion = name == "SameSchema" || (legacyTarget && !physicalDefault && !physicalPrecision) ? 2 : 1;
         var target = new Phase0PublicationSchemaTarget("C0", targetVersion,
             name == "Constraint" ? "schema-2-restricted-title" : $"schema-{targetVersion}-original");
         var applyTarget = name switch
         {
             "StaleHeadConflict" => target with { Head = "C2" },
-            "StaleSchemaCompatible" or "StaleSchemaIncompatible" or "StaleSchemaMissing" =>
+            "StaleSchemaCompatible" or "StaleSchemaIncompatible" or "StaleSchemaMissing" or "StaleSchemaConstraint" =>
                 target with { SchemaFingerprint = "schema-2-revised" },
             _ => target
         };
-        var candidateAmount = name == "PrecisionLoss" ? 2.257m : 2.25m;
+        var candidateAmount = name == "PrecisionLoss" || physicalPrecision ? 2.257m : 2.25m;
         var candidate = new Phase0PublicationCandidate("A1", sourceVersion,
         [
             new(2, "Update", name == "StoredFieldLoss" ? ["Title", "Amount", "Annotation"] : ["Title", "Amount"])
@@ -133,6 +137,17 @@ public sealed partial class Phase0RemotePublicationMockGateTests
                 _ => null
             })
         ]);
+        if (physicalDefault) candidate = candidate with
+        {
+            Changes = [new(3, "Insert", ["Id", "ParentId", "Title", "Amount"])],
+            Rows = [candidate.Rows[0], candidate.Rows[1] with { Title = "original", Amount = 1.25m },
+                new(3, 1, "new row", 3.75m, 7, false, null)]
+        };
+        if (physicalPrecision) candidate = candidate with
+        {
+            Changes = [new(2, "Update", ["Amount"])],
+            Rows = [candidate.Rows[0], candidate.Rows[1] with { Title = "original" }]
+        };
         if (name == "ChangedDefault") candidate = candidate with
         {
             Changes = [..candidate.Changes, new(3, "Insert", ["Id", "ParentId", "Title", "Amount"])],
@@ -150,9 +165,9 @@ public sealed partial class Phase0RemotePublicationMockGateTests
         var projected = new[] { applyRows[0], applyRows[1] with { Title = "published", Amount = 2.25m } };
         var verification = name switch
         {
-            "StoredFieldLoss" or "PrecisionLoss" => "loss",
-            "ChangedDefault" => "persisted_default",
-            "Constraint" => "constraint",
+            "StoredFieldLoss" or "PrecisionLoss" or "PhysicalPrecisionLoss" => "loss",
+            "ChangedDefault" or "PhysicalChangedDefault" => "persisted_default",
+            "Constraint" or "StaleSchemaConstraint" => "constraint",
             "Unknown" => "unknown",
             "Missing" or "StaleSchemaMissing" => "missing",
             "StaleSchemaIncompatible" => "loss",
@@ -161,7 +176,9 @@ public sealed partial class Phase0RemotePublicationMockGateTests
         Phase0PublicationStoredRow[]? currentProjected = verification switch
         {
             "unknown" or "missing" or "constraint" => null,
+            "persisted_default" when physicalDefault => [..applyRows, new(3, 1, "new row", 3.75m, 9, false, null)],
             "persisted_default" => [..projected, new(3, 1, "new row", 3.75m, 9, true, null)],
+            "loss" when physicalPrecision => [applyRows[0], applyRows[1] with { Amount = 2.26m }],
             _ when name == "StaleSchemaIncompatible" => [projected[0], projected[1] with { Amount = 2m }],
             _ => projected
         };
