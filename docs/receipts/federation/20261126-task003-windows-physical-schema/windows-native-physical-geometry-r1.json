@@ -1,0 +1,406 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "windows": true,
+  "kind": "real disposable physical-schema and ancestry preflight",
+  "passed": true,
+  "stage": "disposable-native-merge",
+  "failure": null,
+  "doltSha256": "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820",
+  "root": "E:/Temp/McpServer-task003-windows-20261126T120951Z/mixed-native-geometry-20261126T0852/run-r1",
+  "allOwnedChildrenExited": true,
+  "observations": [
+    {
+      "repo": "incoming-v1",
+      "command": "init",
+      "pid": 27836,
+      "exit": 0,
+      "error": "",
+      "output": "Successfully initialized dolt data repository."
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "sql",
+      "pid": 34572,
+      "exit": 0,
+      "error": "",
+      "output": ""
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "add",
+      "pid": 42264,
+      "exit": 0,
+      "error": "",
+      "output": ""
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "commit",
+      "pid": 9780,
+      "exit": 0,
+      "error": "",
+      "output": "\u001b[33mcommit 484ngnm68j8sdtp7g56a4ou9d1dl5mj9 \u001b[0m\u001b[33m(\u001b[0m\u001b[36;1mHEAD -> \u001b[0m\u001b[33m\u001b[92mmain\u001b[0m) \u001b[0m\nAuthor: Task003 Disposable Fixture <task003-mixed@example.invalid>\nDate:  Thu Nov 26 08:52:13 -0600 2026\n\n\tfixture physical version one"
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "sql",
+      "pid": 6264,
+      "exit": 0,
+      "error": "",
+      "output": "h\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9"
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "sql",
+      "pid": 14624,
+      "exit": 0,
+      "error": "",
+      "output": "COLUMN_NAME,DATA_TYPE,NUMERIC_PRECISION,NUMERIC_SCALE,COLUMN_DEFAULT,IS_NULLABLE\nid,int,10,0,,NO\nparent_id,int,10,0,,YES\ntitle,varchar,,,,NO\namount,decimal,9,3,,NO\nstored_rank,int,10,0,7,NO"
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "sql",
+      "pid": 6548,
+      "exit": 0,
+      "error": "",
+      "output": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,original,1.250,7"
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "sql",
+      "pid": 40148,
+      "exit": 0,
+      "error": "",
+      "output": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+    },
+    {
+      "checkpoint": "common-v1-base",
+      "head": "484ngnm68j8sdtp7g56a4ou9d1dl5mj9",
+      "schema": "COLUMN_NAME,DATA_TYPE,NUMERIC_PRECISION,NUMERIC_SCALE,COLUMN_DEFAULT,IS_NULLABLE\nid,int,10,0,,NO\nparent_id,int,10,0,,YES\ntitle,varchar,,,,NO\namount,decimal,9,3,,NO\nstored_rank,int,10,0,7,NO",
+      "rows": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,original,1.250,7",
+      "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "sql",
+      "pid": 23052,
+      "exit": 0,
+      "error": "",
+      "output": ""
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "add",
+      "pid": 14660,
+      "exit": 0,
+      "error": "",
+      "output": ""
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "commit",
+      "pid": 39012,
+      "exit": 0,
+      "error": "",
+      "output": "\u001b[33mcommit 21tj050qtbugtchrtb6ntado5ris2116 \u001b[0m\u001b[33m(\u001b[0m\u001b[36;1mHEAD -> \u001b[0m\u001b[33m\u001b[92mmain\u001b[0m) \u001b[0m\nAuthor: Task003 Disposable Fixture <task003-mixed@example.invalid>\nDate:  Thu Nov 26 08:52:14 -0600 2026\n\n\tfixture v1 shared fields"
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "sql",
+      "pid": 28064,
+      "exit": 0,
+      "error": "",
+      "output": "h\n21tj050qtbugtchrtb6ntado5ris2116"
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "sql",
+      "pid": 46616,
+      "exit": 0,
+      "error": "",
+      "output": "COLUMN_NAME,DATA_TYPE,NUMERIC_PRECISION,NUMERIC_SCALE,COLUMN_DEFAULT,IS_NULLABLE\nid,int,10,0,,NO\nparent_id,int,10,0,,YES\ntitle,varchar,,,,NO\namount,decimal,9,3,,NO\nstored_rank,int,10,0,7,NO"
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "sql",
+      "pid": 38324,
+      "exit": 0,
+      "error": "",
+      "output": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,published,2.250,7"
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "sql",
+      "pid": 22232,
+      "exit": 0,
+      "error": "",
+      "output": "commit_hash,parent_hash\n21tj050qtbugtchrtb6ntado5ris2116,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+    },
+    {
+      "checkpoint": "incoming-v1-candidate",
+      "head": "21tj050qtbugtchrtb6ntado5ris2116",
+      "schema": "COLUMN_NAME,DATA_TYPE,NUMERIC_PRECISION,NUMERIC_SCALE,COLUMN_DEFAULT,IS_NULLABLE\nid,int,10,0,,NO\nparent_id,int,10,0,,YES\ntitle,varchar,,,,NO\namount,decimal,9,3,,NO\nstored_rank,int,10,0,7,NO",
+      "rows": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,published,2.250,7",
+      "history": "commit_hash,parent_hash\n21tj050qtbugtchrtb6ntado5ris2116,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "sql",
+      "pid": 32480,
+      "exit": 0,
+      "error": "",
+      "output": ""
+    },
+    {
+      "repo": "protected-v2",
+      "command": "sql",
+      "pid": 35928,
+      "exit": 0,
+      "error": "",
+      "output": ""
+    },
+    {
+      "repo": "protected-v2",
+      "command": "add",
+      "pid": 3228,
+      "exit": 0,
+      "error": "",
+      "output": ""
+    },
+    {
+      "repo": "protected-v2",
+      "command": "commit",
+      "pid": 37892,
+      "exit": 0,
+      "error": "",
+      "output": "\u001b[33mcommit c8ekdrnko1ddrjifjkqakv9b8h2ckg6a \u001b[0m\u001b[33m(\u001b[0m\u001b[36;1mHEAD -> \u001b[0m\u001b[33m\u001b[92mmain\u001b[0m) \u001b[0m\nAuthor: Task003 Disposable Fixture <task003-mixed@example.invalid>\nDate:  Thu Nov 26 08:52:15 -0600 2026\n\n\tfixture physical version two and unrelated values"
+    },
+    {
+      "repo": "protected-v2",
+      "command": "sql",
+      "pid": 24824,
+      "exit": 0,
+      "error": "",
+      "output": "h\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+    },
+    {
+      "repo": "protected-v2",
+      "command": "sql",
+      "pid": 27504,
+      "exit": 0,
+      "error": "",
+      "output": "COLUMN_NAME,DATA_TYPE,NUMERIC_PRECISION,NUMERIC_SCALE,COLUMN_DEFAULT,IS_NULLABLE\nid,int,10,0,,NO\nparent_id,int,10,0,,YES\ntitle,varchar,,,,NO\namount,decimal,9,3,,NO\nstored_rank,int,10,0,7,NO\nannotation,varchar,,,,YES"
+    },
+    {
+      "repo": "protected-v2",
+      "command": "sql",
+      "pid": 11468,
+      "exit": 0,
+      "error": "",
+      "output": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data"
+    },
+    {
+      "repo": "protected-v2",
+      "command": "sql",
+      "pid": 5176,
+      "exit": 0,
+      "error": "",
+      "output": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+    },
+    {
+      "checkpoint": "protected-v2-before",
+      "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+      "schema": "COLUMN_NAME,DATA_TYPE,NUMERIC_PRECISION,NUMERIC_SCALE,COLUMN_DEFAULT,IS_NULLABLE\nid,int,10,0,,NO\nparent_id,int,10,0,,YES\ntitle,varchar,,,,NO\namount,decimal,9,3,,NO\nstored_rank,int,10,0,7,NO\nannotation,varchar,,,,YES",
+      "rows": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+      "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+    },
+    {
+      "repo": "projection-copy",
+      "command": "remote",
+      "pid": 28448,
+      "exit": 0,
+      "error": "",
+      "output": ""
+    },
+    {
+      "repo": "projection-copy",
+      "command": "fetch",
+      "pid": 45268,
+      "exit": 0,
+      "error": "",
+      "output": "- Fetching..."
+    },
+    {
+      "repo": "projection-copy",
+      "command": "merge",
+      "pid": 26896,
+      "exit": 1,
+      "error": "",
+      "output": "fatal: Not possible to fast-forward, aborting"
+    },
+    {
+      "repo": "projection-copy",
+      "command": "sql",
+      "pid": 39608,
+      "exit": 0,
+      "error": "",
+      "output": "h\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+    },
+    {
+      "repo": "projection-copy",
+      "command": "sql",
+      "pid": 45904,
+      "exit": 0,
+      "error": "",
+      "output": "COLUMN_NAME,DATA_TYPE,NUMERIC_PRECISION,NUMERIC_SCALE,COLUMN_DEFAULT,IS_NULLABLE\nid,int,10,0,,NO\nparent_id,int,10,0,,YES\ntitle,varchar,,,,NO\namount,decimal,9,3,,NO\nstored_rank,int,10,0,7,NO\nannotation,varchar,,,,YES"
+    },
+    {
+      "repo": "projection-copy",
+      "command": "sql",
+      "pid": 32724,
+      "exit": 0,
+      "error": "",
+      "output": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data"
+    },
+    {
+      "repo": "projection-copy",
+      "command": "sql",
+      "pid": 46844,
+      "exit": 0,
+      "error": "",
+      "output": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+    },
+    {
+      "checkpoint": "sandbox-after-direct-fast-forward-refusal",
+      "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+      "schema": "COLUMN_NAME,DATA_TYPE,NUMERIC_PRECISION,NUMERIC_SCALE,COLUMN_DEFAULT,IS_NULLABLE\nid,int,10,0,,NO\nparent_id,int,10,0,,YES\ntitle,varchar,,,,NO\namount,decimal,9,3,,NO\nstored_rank,int,10,0,7,NO\nannotation,varchar,,,,YES",
+      "rows": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+      "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+    },
+    {
+      "repo": "projection-copy",
+      "command": "merge",
+      "pid": 46912,
+      "exit": 0,
+      "error": "",
+      "output": "Updating s5vnfca3fcgjuq8lbk3dhg3av09cb65e..21tj050qtbugtchrtb6ntado5ris2116\nfixture | 1 *\n1 tables changed, 0 rows added(+), 1 rows modified(*), 0 rows deleted(-)"
+    },
+    {
+      "repo": "projection-copy",
+      "command": "sql",
+      "pid": 43228,
+      "exit": 0,
+      "error": "",
+      "output": "h\ns5vnfca3fcgjuq8lbk3dhg3av09cb65e"
+    },
+    {
+      "repo": "projection-copy",
+      "command": "sql",
+      "pid": 6040,
+      "exit": 0,
+      "error": "",
+      "output": "COLUMN_NAME,DATA_TYPE,NUMERIC_PRECISION,NUMERIC_SCALE,COLUMN_DEFAULT,IS_NULLABLE\nid,int,10,0,,NO\nparent_id,int,10,0,,YES\ntitle,varchar,,,,NO\namount,decimal,9,3,,NO\nstored_rank,int,10,0,7,NO\nannotation,varchar,,,,YES"
+    },
+    {
+      "repo": "projection-copy",
+      "command": "sql",
+      "pid": 3200,
+      "exit": 0,
+      "error": "",
+      "output": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,published,2.250,7,hub data"
+    },
+    {
+      "repo": "projection-copy",
+      "command": "sql",
+      "pid": 40796,
+      "exit": 0,
+      "error": "",
+      "output": "commit_hash,parent_hash\n21tj050qtbugtchrtb6ntado5ris2116,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,\ns5vnfca3fcgjuq8lbk3dhg3av09cb65e,21tj050qtbugtchrtb6ntado5ris2116\ns5vnfca3fcgjuq8lbk3dhg3av09cb65e,c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+    },
+    {
+      "checkpoint": "disposable-v2-materialized-result",
+      "head": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "schema": "COLUMN_NAME,DATA_TYPE,NUMERIC_PRECISION,NUMERIC_SCALE,COLUMN_DEFAULT,IS_NULLABLE\nid,int,10,0,,NO\nparent_id,int,10,0,,YES\ntitle,varchar,,,,NO\namount,decimal,9,3,,NO\nstored_rank,int,10,0,7,NO\nannotation,varchar,,,,YES",
+      "rows": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,published,2.250,7,hub data",
+      "history": "commit_hash,parent_hash\n21tj050qtbugtchrtb6ntado5ris2116,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,\ns5vnfca3fcgjuq8lbk3dhg3av09cb65e,21tj050qtbugtchrtb6ntado5ris2116\ns5vnfca3fcgjuq8lbk3dhg3av09cb65e,c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+    },
+    {
+      "repo": "protected-v2",
+      "command": "sql",
+      "pid": 14032,
+      "exit": 0,
+      "error": "",
+      "output": "h\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+    },
+    {
+      "repo": "protected-v2",
+      "command": "sql",
+      "pid": 48440,
+      "exit": 0,
+      "error": "",
+      "output": "COLUMN_NAME,DATA_TYPE,NUMERIC_PRECISION,NUMERIC_SCALE,COLUMN_DEFAULT,IS_NULLABLE\nid,int,10,0,,NO\nparent_id,int,10,0,,YES\ntitle,varchar,,,,NO\namount,decimal,9,3,,NO\nstored_rank,int,10,0,7,NO\nannotation,varchar,,,,YES"
+    },
+    {
+      "repo": "protected-v2",
+      "command": "sql",
+      "pid": 26652,
+      "exit": 0,
+      "error": "",
+      "output": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data"
+    },
+    {
+      "repo": "protected-v2",
+      "command": "sql",
+      "pid": 21184,
+      "exit": 0,
+      "error": "",
+      "output": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+    },
+    {
+      "checkpoint": "untouched-protected-v2-after",
+      "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+      "schema": "COLUMN_NAME,DATA_TYPE,NUMERIC_PRECISION,NUMERIC_SCALE,COLUMN_DEFAULT,IS_NULLABLE\nid,int,10,0,,NO\nparent_id,int,10,0,,YES\ntitle,varchar,,,,NO\namount,decimal,9,3,,NO\nstored_rank,int,10,0,7,NO\nannotation,varchar,,,,YES",
+      "rows": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+      "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "sql",
+      "pid": 376,
+      "exit": 0,
+      "error": "",
+      "output": "h\n21tj050qtbugtchrtb6ntado5ris2116"
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "sql",
+      "pid": 29232,
+      "exit": 0,
+      "error": "",
+      "output": "COLUMN_NAME,DATA_TYPE,NUMERIC_PRECISION,NUMERIC_SCALE,COLUMN_DEFAULT,IS_NULLABLE\nid,int,10,0,,NO\nparent_id,int,10,0,,YES\ntitle,varchar,,,,NO\namount,decimal,9,3,,NO\nstored_rank,int,10,0,7,NO"
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "sql",
+      "pid": 33888,
+      "exit": 0,
+      "error": "",
+      "output": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,source-draft,2.250,7"
+    },
+    {
+      "repo": "incoming-v1",
+      "command": "sql",
+      "pid": 40528,
+      "exit": 0,
+      "error": "",
+      "output": "commit_hash,parent_hash\n21tj050qtbugtchrtb6ntado5ris2116,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+    },
+    {
+      "checkpoint": "incoming-v1-after",
+      "head": "21tj050qtbugtchrtb6ntado5ris2116",
+      "schema": "COLUMN_NAME,DATA_TYPE,NUMERIC_PRECISION,NUMERIC_SCALE,COLUMN_DEFAULT,IS_NULLABLE\nid,int,10,0,,NO\nparent_id,int,10,0,,YES\ntitle,varchar,,,,NO\namount,decimal,9,3,,NO\nstored_rank,int,10,0,7,NO",
+      "rows": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,source-draft,2.250,7",
+      "history": "commit_hash,parent_hash\n21tj050qtbugtchrtb6ntado5ris2116,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+    }
+  ]
+}

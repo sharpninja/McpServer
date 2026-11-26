@@ -1,0 +1,278 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.VisualBasic.FileIO;
+using QBrainAi.Support.Mcp.Tests.Federation.Phase0;
+
+namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
+
+/// <summary>Runs the unchanged Task003 assertion over every checkpoint in a captured native publication run.</summary>
+/// <remarks>The owned Windows fixture records actual wire responses, independent store reads and the fenced checkpoint.</remarks>
+[Trait("Category", "Integration")]
+[Trait("Platform", "Windows")]
+public sealed class Phase0Task003PhysicalPublicationTests
+{
+    private const string OldSchema = "C8D61E706F0D2753339839D037CA808FFB2B7F6D0840FA35C5E3FD034268A2EB";
+    private const string NewSchema = "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800";
+    private static readonly Guid RequestId = Guid.Parse("19533c65-c792-4f2b-9970-9c18e7e76cab");
+    private static readonly Guid NodeId = Guid.Parse("a129208d-3fb4-43ee-987b-a09bc673643a");
+    private static readonly Guid ProjectId = Guid.Parse("e16f1602-07df-4438-9e20-3495a8262ef1");
+    private static readonly Guid Epoch = Guid.Parse("6aaa06b7-1862-4858-8f38-92d8a8a71deb");
+    private const string ReceiptId = "35c913bc-4e24-4692-8837-284630272305";
+
+    /// <summary>Checks the physically reconciled result and the physically lossy refusal with one oracle.</summary>
+    /// <param name="reconciled">Selects the positive or the stored-field refusal capture.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NativePublicationSatisfiesFrozenSharedContract(bool reconciled)
+    {
+        var scenario = reconciled ? "Reconciled" : "StoredFieldLoss";
+        var root = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK003_PHYSICAL_EVIDENCE");
+        Assert.False(string.IsNullOrWhiteSpace(root));
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, $"windows-native-oracle-input-{scenario}-r2.json")));
+        var native = document.RootElement;
+        Assert.Equal(scenario, native.GetProperty("case").GetString());
+        Assert.True(native.GetProperty("passed").GetBoolean());
+        Assert.True(native.GetProperty("ownedChildrenExited").GetBoolean());
+        var expected = FrozenExpectation(reconciled);
+        Phase0RemotePublicationContract.AssertMixedVersionPublication(new NativePublicationProbe(native), expected);
+    }
+
+    /// <summary>Defines expected native fixture values without reading the publication transcript.</summary>
+    private static Phase0MixedPublicationExpectation FrozenExpectation(bool reconciled)
+    {
+        var root = reconciled ? "rlm8lta4bau99a8et2p1j3bku3r8pte8" : "8vmdrnloagd2roorc5kbu9nf76maami5";
+        var common = reconciled ? "484ngnm68j8sdtp7g56a4ou9d1dl5mj9" : "aq54onf4epi36n0f6dtm48qkvdnp3gbe";
+        var raw = reconciled ? "21tj050qtbugtchrtb6ntado5ris2116" : "06uabgnr29fit4f7sgm810gbanat0njg";
+        var targetHead = reconciled ? "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a" : common;
+        var candidateHead = reconciled ? "s5vnfca3fcgjuq8lbk3dhg3av09cb65e" : raw;
+        var request = new Phase0PublicationRequest(RequestId, NodeId, ProjectId, "main", Epoch, candidateHead, targetHead);
+        var rootHistory = new Phase0HistoryPoint[] { new(root, []), new(common, [root]) };
+        var sourceHistory = rootHistory.Append(new(raw, [common])).ToArray();
+        var publicHistory = reconciled ? rootHistory.Append(new(targetHead, [common])).ToArray() : rootHistory;
+        var candidateHistory = publicHistory.Concat([new(raw, [common]), new(candidateHead, [raw, targetHead])]).ToArray();
+        var rawRows = new Phase0PublicationStoredRow[]
+        {
+            new(1, null, "parent", 9.25m, 7, !reconciled, null),
+            new(2, 1, reconciled ? "published" : "original", reconciled ? 2.25m : 1.25m, 7, !reconciled,
+                reconciled ? null : "required source value")
+        };
+        var candidate = new Phase0PublicationCandidate(raw, reconciled ? 1 : 2,
+            [new(2, "Update", reconciled ? ["Title", "Amount"] : ["Annotation"])], rawRows);
+        var publicRows = new Phase0PublicationStoredRow[]
+        {
+            new(1, null, "parent", 9.25m, 7, reconciled, reconciled ? "hub parent" : null),
+            new(2, 1, "original", 1.25m, 7, reconciled, reconciled ? "hub data" : null)
+        };
+        var projected = reconciled ? new[] { publicRows[0], publicRows[1] with { Title = "published", Amount = 2.25m } } : publicRows;
+        var target = new Phase0PublicationSchemaTarget(targetHead, reconciled ? 2 : 1, reconciled ? NewSchema : OldSchema);
+        var beforeStorage = new Phase0PublicationStoredState(target, publicRows, publicRows);
+        var afterStorage = reconciled ? new Phase0PublicationStoredState(target with { Head = candidateHead }, projected, projected) : beforeStorage;
+        var before = new Phase0RemotePublicationState(Epoch, raw, rawRows[1].Title, "source-draft", sourceHistory,
+            targetHead, "hub-draft", Refs(targetHead, targetHead, targetHead), "original", publicHistory, 7, null, [], request,
+            false, [], 0);
+        var atApply = before with { UploadHead = candidateHead, RecoveryRoots = [candidateHead] };
+        var receipt = new Phase0PublicationReceipt(ReceiptId, request, candidateHead, 8, true);
+        var after = reconciled ? atApply with
+        {
+            PublicRefs = Refs(candidateHead, targetHead, targetHead), PublicTitle = "published", PublicHistory = candidateHistory,
+            Generation = 8, IntentCompleted = true, Receipts = [receipt]
+        } : atApply;
+        var verification = reconciled ? "equivalent" : "loss";
+        var admission = new List<Phase0PublicationAdmissionEvent>
+        {
+            new("Authorization", "allowed"), new("Verify", verification, new(raw, target, verification, projected)),
+            new("Fence", "allowed")
+        };
+        if (reconciled)
+            admission.AddRange([new("Epoch", "allowed"), new("ExpectedHead", "allowed"), new("Domain", "allowed"),
+                new("CommitAuthorization", "allowed"), new("MoveRef", "main"), new("PersistReceipt", "generation")]);
+        var reply = new Phase0PublicationReply("Http", reconciled ? 200 : 409, reconciled ? null : "incompatible_schema",
+            reconciled ? receipt : null, "None", false);
+        return new(request, candidate, before, atApply, after, beforeStorage, beforeStorage, afterStorage, reply, admission);
+    }
+
+    private static Dictionary<string, string> Refs(string main, string feature, string other) =>
+        new(StringComparer.Ordinal) { ["main"] = main, ["feature"] = feature, ["other"] = other };
+
+    /// <summary>Adapts real CLI, HTTP, SQLite and process observations without copying adjacent checkpoint values.</summary>
+    private sealed class NativePublicationProbe(JsonElement transcript) : IPhase0MixedVersionPublicationProbe
+    {
+        private static readonly JsonSerializerOptions ReadJson = new(JsonSerializerDefaults.Web);
+        private readonly JsonElement[] events = transcript.GetProperty("events").EnumerateArray().ToArray();
+        private readonly JsonElement lifecycle = Assert.Single(transcript.GetProperty("checks").EnumerateArray());
+        private readonly Guid authenticatedNode = transcript.GetProperty("fixtureIdentity").GetProperty("nodeId").GetGuid();
+
+        public void Prepare(bool sourceDirty, bool hubDirty)
+        {
+            Assert.True(sourceDirty && hubDirty);
+            Assert.Equal("source-draft", Read("Before").SourceWorkingTitle);
+            Assert.Equal("hub-draft", Read("Before").HubWorkingTitle);
+        }
+
+        public Phase0PublicationCandidate ReadCandidate()
+        {
+            var source = State("Before").GetProperty("source");
+            var rows = Rows(Text(source, "committed"));
+            var before = Rows(Text(Assert.Single(events, row => Text(row, "kind") == "source-candidate-base"), "rows"));
+            Assert.Equal(before.Select(row => row.Id), rows.Select(row => row.Id));
+            var changes = new List<Phase0PublicationRowChange>();
+            foreach (var (old, current) in before.Zip(rows))
+            {
+                var fields = new List<string>();
+                if (old.ParentId != current.ParentId) fields.Add("ParentId");
+                if (old.Title != current.Title) fields.Add("Title");
+                if (old.Amount != current.Amount) fields.Add("Amount");
+                if (old.StoredRank != current.StoredRank) fields.Add("StoredRank");
+                if (old.Annotation != current.Annotation) fields.Add("Annotation");
+                if (fields.Count != 0) changes.Add(new(current.Id, "Update", fields));
+            }
+            return new(Text(source, "head"), rows[0].HasAnnotationColumn ? 2 : 1, changes, rows);
+        }
+
+        public Phase0RemotePublicationState Read(string checkpoint)
+        {
+            var forceUpdates = events.Where(item => Text(item, "kind") == "dolt")
+                .Select(item => item.GetProperty("arguments")).SelectMany(args => args.EnumerateArray())
+                .Count(arg => arg.GetString() is "-f" or "--force");
+            var publicationMoves = events.Where(item => Text(item, "kind") == "host-observation")
+                .Select(item => item.GetProperty("entry")).Where(item => item.TryGetProperty("nativeOperation", out _)).ToArray();
+            if (transcript.GetProperty("case").GetString() == "Reconciled")
+                Assert.Equal("--ff-only", Assert.Single(Assert.Single(publicationMoves).GetProperty("arguments").EnumerateArray()).GetString());
+            else
+                Assert.Empty(publicationMoves);
+
+            if (checkpoint == "AtApply")
+            {
+                var atApply = lifecycle.GetProperty("atApply");
+                Assert.Equal(0, atApply.GetProperty("pendingOrCompletedIntents").GetInt32());
+                var request = ReadRequest(atApply.GetProperty("senderIntent"));
+                var publicHead = Text(atApply.GetProperty("target"), "head");
+                var upload = Text(atApply, "uploadHead");
+                return new(request.HubEpoch, Text(atApply, "sourceHead"), Text(atApply, "sourceTitle"), Text(atApply, "sourceWorkingTitle"),
+                    History(Text(atApply, "sourceHistory")), Text(atApply, "hubHead"), Text(atApply, "hubWorkingTitle"),
+                    Refs(publicHead, Text(atApply, "featureHead"), Text(atApply, "otherHead")),
+                    Row2(Typed(atApply.GetProperty("committedRows"))).Title, History(Text(atApply, "publicHistory")),
+                    atApply.GetProperty("generation").GetInt64(), upload, [upload], request,
+                    atApply.GetProperty("senderCompleted").GetBoolean(), [], forceUpdates);
+            }
+
+            var state = State(checkpoint);
+            var source = state.GetProperty("source");
+            var hub = state.GetProperty("hub");
+            var publicStore = state.GetProperty("public");
+            var right = state.GetProperty("other");
+            var durable = state.GetProperty("durable");
+            var actualRequest = ReadRequest(state.GetProperty("senderIntent"));
+            var root = state.GetProperty("upload").GetString();
+            var receipts = durable.GetProperty("intents").EnumerateArray().Select(ReadDurableReceipt).ToArray();
+            return new(actualRequest.HubEpoch, Text(source, "head"), Row2(Rows(Text(source, "committed"))).Title,
+                Row2(Rows(Text(source, "working"))).Title, History(Text(source, "history")),
+                Text(hub, "head"), Row2(Rows(Text(hub, "working"))).Title,
+                Refs(Text(publicStore, "head"), Text(state, "feature"), Text(right, "head")),
+                Row2(Rows(Text(publicStore, "committed"))).Title, History(Text(publicStore, "history")),
+                durable.GetProperty("generation").GetInt64(), root, root is null ? [] : [root],
+                actualRequest, state.GetProperty("senderCompleted").GetBoolean(), receipts, forceUpdates);
+        }
+
+        public Phase0PublicationStoredState ReadStorage(string checkpoint)
+        {
+            if (checkpoint == "AtApply")
+            {
+                var fenced = lifecycle.GetProperty("atApply");
+                return new(fenced.GetProperty("target").Deserialize<Phase0PublicationSchemaTarget>(ReadJson)!,
+                    Typed(fenced.GetProperty("committedRows")), Typed(fenced.GetProperty("workingRows")));
+            }
+            var state = State(checkpoint).GetProperty("public");
+            var committed = Rows(Text(state, "committed"));
+            return new(new(Text(state, "head"), committed[0].HasAnnotationColumn ? 2 : 1, Text(state, "fingerprint")),
+                committed, Rows(Text(state, "working")));
+        }
+
+        public IReadOnlyList<Phase0PublicationAdmissionEvent> ReadAdmission() =>
+            lifecycle.GetProperty("admission").Deserialize<Phase0PublicationAdmissionEvent[]>(ReadJson)!;
+
+        public void Upload(Phase0PublicationRequest request)
+        {
+            Assert.Equal(request, ReadRequest(State("Uploaded").GetProperty("senderIntent")));
+            Assert.Equal(request.CandidateHead, Text(State("Uploaded"), "upload"));
+        }
+
+        public Phase0PublicationReply Publish(Phase0PublicationRequest request, string fault)
+        {
+            Assert.Equal("None", fault);
+            Assert.Equal(request, ReadRequest(State("Attempted").GetProperty("senderIntent")));
+            return ReadReply(0);
+        }
+
+        public Phase0PublicationRestart Restart() => new(lifecycle.GetProperty("initialPublisher").GetInt32(),
+            lifecycle.GetProperty("reopenedPublisher").GetInt32(), lifecycle.GetProperty("firstPublisherExited").GetBoolean(),
+            State("Reopened").GetProperty("durable").ValueKind == JsonValueKind.Object);
+
+        public Phase0PublicationReply Recover(Phase0PublicationRequest request)
+        {
+            Assert.Equal(request, ReadRequest(State("Retried").GetProperty("senderIntent")));
+            return ReadReply(1);
+        }
+
+        private JsonElement State(string checkpoint) =>
+            Assert.Single(events.Where(item => Text(item, "kind") == "state"), item => Text(item, "name") == checkpoint);
+
+        private Phase0PublicationReply ReadReply(int index)
+        {
+            var response = events.Where(item => Text(item, "kind") == "request").ElementAt(index).GetProperty("result");
+            Assert.Equal("2.0", Text(response, "version"));
+            var body = response.GetProperty("reply");
+            var status = response.GetProperty("status").GetInt32();
+            var request = ReadRequest(State(index == 0 ? "Attempted" : "Retried").GetProperty("senderIntent"));
+            Phase0PublicationReceipt? receipt = null;
+            if (status == 200)
+            {
+                Assert.Equal(request.RequestId, body.GetProperty("requestId").GetGuid());
+                Assert.Equal(request.HubEpoch, body.GetProperty("hubEpoch").GetGuid());
+                receipt = new(Text(body, "receiptId"), request, Text(body, "publishedHead"),
+                    body.GetProperty("publishedGeneration").GetInt64(), true);
+            }
+            return new("Http", status, body.TryGetProperty("code", out var code) ? code.GetString() : null, receipt, "None", false);
+        }
+
+        private Phase0PublicationRequest ReadRequest(JsonElement input) => new(input.GetProperty("requestId").GetGuid(),
+            authenticatedNode, input.GetProperty("projectId").GetGuid(), Text(input, "branch"),
+            input.GetProperty("hubEpoch").GetGuid(), Text(input, "candidateHead"), Text(input, "expectedPublishedHead"));
+
+        private static Phase0PublicationReceipt ReadDurableReceipt(JsonElement intent)
+        {
+            var stored = new Phase0PublicationRequest(intent.GetProperty("requestId").GetGuid(), intent.GetProperty("nodeId").GetGuid(),
+                intent.GetProperty("projectId").GetGuid(), Text(intent, "branch"), intent.GetProperty("epoch").GetGuid(),
+                Text(intent, "candidate"), Text(intent, "expected"));
+            return new(Text(intent, "receiptId"), stored, Text(intent, "publishedHead"),
+                intent.GetProperty("generation").GetInt64(), Text(intent, "state") == "Completed");
+        }
+
+        private static Phase0PublicationStoredRow Row2(IEnumerable<Phase0PublicationStoredRow> rows) =>
+            Assert.Single(rows, row => row.Id == 2);
+        private static Phase0PublicationStoredRow[] Typed(JsonElement value) => value.Deserialize<Phase0PublicationStoredRow[]>(ReadJson)!;
+        private static string Text(JsonElement value, string property) => value.GetProperty(property).GetString()!;
+        private static Phase0HistoryPoint[] History(string csv) => Csv(csv).Skip(1).GroupBy(row => row[0], StringComparer.Ordinal)
+            .Select(group => new Phase0HistoryPoint(group.Key, group.Select(row => row[1]).Where(parent => parent.Length != 0).ToArray())).ToArray();
+
+        private static Phase0PublicationStoredRow[] Rows(string csv)
+        {
+            var entries = Csv(csv).ToArray();
+            var annotation = entries[0].Length == 6;
+            return entries.Skip(1).Select(row => new Phase0PublicationStoredRow(int.Parse(row[0], CultureInfo.InvariantCulture),
+                row[1].Length == 0 ? null : int.Parse(row[1], CultureInfo.InvariantCulture), row[2],
+                decimal.Parse(row[3], CultureInfo.InvariantCulture), int.Parse(row[4], CultureInfo.InvariantCulture), annotation,
+                annotation && row[5].Length != 0 ? row[5] : null)).ToArray();
+        }
+
+        private static IEnumerable<string[]> Csv(string csv)
+        {
+            using var parser = new TextFieldParser(new StringReader(csv));
+            parser.SetDelimiters(",");
+            parser.TrimWhiteSpace = false;
+            while (!parser.EndOfData)
+                yield return parser.ReadFields() ?? throw new FormatException("Missing native CSV record.");
+        }
+    }
+}

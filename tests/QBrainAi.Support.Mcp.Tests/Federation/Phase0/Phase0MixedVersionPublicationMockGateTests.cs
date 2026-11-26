@@ -48,6 +48,62 @@ public sealed partial class Phase0RemotePublicationMockGateTests
         }
     }
 
+    /// <summary>Accepts publication of the exact sender-reconciled commit with both histories.</summary>
+    [Fact]
+    public void CorrectSenderReconciledMixedVersionHistoryPasses()
+    {
+        var expected = SenderReconciledScript();
+        Phase0RemotePublicationContract.AssertMixedVersionPublication(new MixedVersionProbe(SenderReconciledScript()), expected);
+    }
+
+    /// <summary>Rejects each independently corrupted parent set or published head.</summary>
+    /// <param name="fault">The exact publication observation to corrupt.</param>
+    [Theory]
+    [InlineData("IncomingParentMissing")]
+    [InlineData("IncomingParentReplaced")]
+    [InlineData("UnexpectedThirdParent")]
+    [InlineData("RawIncomingPublished")]
+    public void WrongSenderReconciledMixedVersionHistoryIsRejected(string fault)
+    {
+        var expected = SenderReconciledScript();
+        var probe = new MixedVersionProbe(SenderReconciledScript(), fault);
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            Phase0RemotePublicationContract.AssertMixedVersionPublication(probe, expected));
+        Assert.True(probe.Injected, fault);
+    }
+
+    /// <summary>Pins the raw v1 input, the v2 target and sender-reconciled output independently.</summary>
+    private static Phase0MixedPublicationExpectation SenderReconciledScript()
+    {
+        var template = MixedVersionScript("OlderToNewerPreservesExtra");
+        var request = Request("M1");
+        var receipt = new Phase0PublicationReceipt("receipt-R1", request, "M1", 13, true);
+        var sourceHistory = new Phase0HistoryPoint[] { new("root", []), new("A1", ["root"]) };
+        var publicHistory = OriginalHistory();
+        var reconciledHistory = new Phase0HistoryPoint[]
+        {
+            new("root", []), new("C0", ["root"]), new("A1", ["root"]), new("M1", ["C0", "A1"])
+        };
+        var before = template.Before with { SourceHistory = sourceHistory, PublicHistory = publicHistory, Intent = request };
+        var atApply = template.AtApply with
+        {
+            SourceHistory = sourceHistory, PublicHistory = publicHistory, Intent = request,
+            UploadHead = "M1", RecoveryRoots = ["M1"]
+        };
+        var after = template.After with
+        {
+            SourceHistory = sourceHistory, PublicHistory = reconciledHistory, Intent = request,
+            PublicRefs = new Dictionary<string, string> { ["main"] = "M1", ["feature"] = "F0", ["other"] = "X0" },
+            UploadHead = "M1", RecoveryRoots = ["M1"], Receipts = [receipt]
+        };
+        return template with
+        {
+            Request = request, Before = before, AtApply = atApply, After = after,
+            AfterStorage = template.AfterStorage with { Target = template.AfterStorage.Target with { Head = "M1" } },
+            Reply = template.Reply with { Receipt = receipt }
+        };
+    }
+
     /// <summary>Freezes a complete source effect and a separately authored destination outcome.</summary>
     private static Phase0MixedPublicationExpectation MixedVersionScript(string name)
     {
@@ -123,7 +179,7 @@ public sealed partial class Phase0RemotePublicationMockGateTests
             "AuthorizationDenied" => "unauthorized_project",
             "DomainDenied" => "candidate_domain_invalid",
             "FenceDenied" => "publication_in_progress",
-            "StaleHeadConflict" => "published_head_conflict",
+            "StaleHeadConflict" => "head_changed",
             _ when verification != "equivalent" => "incompatible_schema",
             _ => null
         };
@@ -232,11 +288,22 @@ public sealed partial class Phase0RemotePublicationMockGateTests
             var state = checkpoint switch
             {
                 "Before" => script.Before,
-                "Uploaded" => script.Before with { UploadHead = "A1", RecoveryRoots = ["A1"] },
+                "Uploaded" => script.Before with
+                {
+                    UploadHead = script.Request.CandidateHead, RecoveryRoots = [script.Request.CandidateHead]
+                },
                 "AtApply" => script.AtApply,
                 "Attempted" or "Reopened" or "Retried" => script.After,
                 _ => throw new InvalidOperationException(checkpoint)
             };
+            if (checkpoint == "Attempted")
+            {
+                if (Active("IncomingParentMissing")) return WithReconciledParents(state, ["C0"]);
+                if (Active("IncomingParentReplaced")) return WithReconciledParents(state, ["C0", "wrong"]);
+                if (Active("UnexpectedThirdParent")) return WithReconciledParents(state, ["C0", "A1", "wrong"]);
+                if (Active("RawIncomingPublished"))
+                    return state with { PublicRefs = new Dictionary<string, string>(state.PublicRefs) { ["main"] = "A1" } };
+            }
             if (Active(checkpoint + ":Ref")) return state with { PublicRefs = new Dictionary<string, string>(state.PublicRefs) { ["other"] = "wrong" } };
             if (Active(checkpoint + ":History")) return state with { PublicHistory = [new("invented", [])] };
             if (Active(checkpoint + ":Generation")) return state with { Generation = state.Generation + 1 };
@@ -247,6 +314,13 @@ public sealed partial class Phase0RemotePublicationMockGateTests
             if (Active(checkpoint + ":Force")) return state with { ForceUpdates = 1 };
             return state;
         }
+
+        /// <summary>Changes only the observed published merge commit's immediate-parent set.</summary>
+        private static Phase0RemotePublicationState WithReconciledParents(Phase0RemotePublicationState state, string[] parents) =>
+            state with
+            {
+                PublicHistory = state.PublicHistory.Select(point => point.Hash == "M1" ? point with { Parents = parents } : point).ToArray()
+            };
 
         public Phase0PublicationStoredState ReadStorage(string checkpoint)
         {
@@ -292,7 +366,8 @@ public sealed partial class Phase0RemotePublicationMockGateTests
             Assert.Equal(script.Request, request);
             Assert.Equal("None", faultBoundary);
             if (Active("Push:Status")) return script.Reply with { Status = 418 };
-            if (Active("Push:Code")) return script.Reply with { Code = "wrong" };
+            if (Active("Push:Code"))
+                return script.Reply with { Code = script.Reply.Code == "head_changed" ? "published_head_conflict" : "wrong" };
             if (Active("Push:Receipt")) return script.Reply with { Receipt = script.Reply.Receipt is null ? Receipt() : null };
             return script.Reply;
         }

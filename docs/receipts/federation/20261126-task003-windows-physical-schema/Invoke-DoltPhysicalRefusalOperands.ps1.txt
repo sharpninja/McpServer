@@ -1,0 +1,174 @@
+<#
+.SYNOPSIS
+Measures physical schema compatibility refusal operands in disposable Windows clones.
+.DESCRIPTION
+Public peers are read independently. Every projected mutation is performed only on a separate owned copy.
+#>
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [Parameter(Mandatory)][string]$Runtime,
+    [Parameter(Mandatory)][string]$Dolt,
+    [Parameter(Mandatory)][string]$Receipt
+)
+$ErrorActionPreference='Stop'
+$sha=(Get-FileHash -LiteralPath $Dolt).Hash
+if($sha -cne 'A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820'){
+    throw 'Exact Windows R2 executable differs.'
+}
+if(Test-Path -LiteralPath $Receipt){throw 'Immutable proof receipt already exists.'}
+if(!$PSCmdlet.ShouldProcess($Runtime,'Measure changed defaults and precision in disposable native projections')){return}
+$null=New-Item -ItemType Directory -Path $Runtime
+$config=Join-Path $Runtime 'config'
+$null=New-Item -ItemType Directory -Path (Join-Path $config '.dolt')
+$utf=[Text.UTF8Encoding]::new($false)
+[IO.File]::WriteAllText((Join-Path $config '.dolt/config_global.json'),'{"metrics.disabled":"true"}',$utf)
+$source=Join-Path $Runtime 'incoming-v1'
+$null=New-Item -ItemType Directory -Path $source
+$events=[Collections.Generic.List[object]]::new()
+$children=[Collections.Generic.List[Diagnostics.Process]]::new()
+$stage='seed'
+$failure=$null
+$pass=$false
+
+function Invoke-OwnedDolt {
+    param([string]$Repository,[string[]]$Arguments,[switch]$ExpectRefusal)
+    $start=[Diagnostics.ProcessStartInfo]::new($Dolt)
+    $start.WorkingDirectory=$Repository
+    $start.UseShellExecute=$false
+    $start.CreateNoWindow=$true
+    $start.RedirectStandardInput=$true
+    $start.RedirectStandardOutput=$true
+    $start.RedirectStandardError=$true
+    foreach($arg in $Arguments){[void]$start.ArgumentList.Add($arg)}
+    foreach($key in @($start.Environment.Keys|Where-Object {$_ -like 'DOLT_*' -or $_ -like 'QBRAIN_PHASE0_*'})){
+        [void]$start.Environment.Remove($key)
+    }
+    $start.Environment['DOLT_ROOT_PATH']=$config
+    $start.Environment['DOLT_DISABLE_VERSION_CHECKS']='true'
+    $start.Environment['DOLT_DISABLE_EVENT_FLUSH']='true'
+    $start.Environment['DOLT_DISABLE_CHUNK_JOURNAL']='true'
+    $start.Environment['TEMP']=$Runtime
+    $start.Environment['TMP']=$Runtime
+    $child=[Diagnostics.Process]::Start($start)
+    $children.Add($child)
+    $child.StandardInput.Close()
+    $output=$child.StandardOutput.ReadToEndAsync()
+    $err=$child.StandardError.ReadToEndAsync()
+    if(!$child.WaitForExit(15000)){
+        $child.Kill($true)
+        [void]$child.WaitForExit(3000)
+        throw 'Owned Dolt operation exceeded the deadline.'
+    }
+    $entry=[ordered]@{
+        repo=(Split-Path -Leaf $Repository);command=$Arguments[0];pid=$child.Id;
+        exit=$child.ExitCode;error=$err.Result.Trim();output=$output.Result.Trim()
+    }
+    $events.Add($entry)
+    if($ExpectRefusal -and $child.ExitCode -eq 0){throw 'Expected fast-forward refusal was absent.'}
+    if(!$ExpectRefusal -and $child.ExitCode -ne 0){throw ('Owned native command failed: '+$Arguments[0])}
+    $entry.output
+}
+
+function Read-OwnedState {
+    param([string]$Repository,[string]$Checkpoint)
+    $hash=(Invoke-OwnedDolt $Repository @('sql','-r','csv','-q',"SELECT DOLT_HASHOF('HEAD') AS h")) -split '\r?\n'
+    $schema=Invoke-OwnedDolt $Repository @('sql','-r','csv','-q',("SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE, COLUMN_DEFAULT, IS_NULLABLE " +
+        "FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='fixture' ORDER BY ORDINAL_POSITION"))
+    $rows=Invoke-OwnedDolt $Repository @('sql','-r','csv','-q','SELECT * FROM fixture ORDER BY id')
+    $history=Invoke-OwnedDolt $Repository @('sql','-r','csv','-q','SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash')
+    $check=[ordered]@{checkpoint=$Checkpoint;head=$hash[1];schema=$schema;rows=$rows;history=$history}
+    $events.Add($check)
+    $check
+}
+
+try {
+    $identity=@('Task003 Disposable Fixture','task003-mixed@example.invalid')
+    $null=Invoke-OwnedDolt $source @('init','--name',$identity[0],'--email',$identity[1])
+    $null=Invoke-OwnedDolt $source @('sql','-q',("CREATE TABLE fixture (id INT PRIMARY KEY,parent_id INT NULL,title VARCHAR(40) NOT NULL," +
+        "amount DECIMAL(9,3) NOT NULL,stored_rank INT NOT NULL DEFAULT 7,CONSTRAINT fk_fixture_parent FOREIGN KEY (parent_id) REFERENCES fixture(id));" +
+        "INSERT INTO fixture (id,parent_id,title,amount) VALUES (1,NULL,'parent',9.25);" +
+        "INSERT INTO fixture (id,parent_id,title,amount) VALUES (2,1,'original',1.25);"))
+    $null=Invoke-OwnedDolt $source @('add','fixture')
+    $null=Invoke-OwnedDolt $source @('commit','-m','fixture refusal operand base')
+    $base=Read-OwnedState $source 'common-base'
+
+    $stage='persisted-default'
+    $defaultSource=Join-Path $Runtime 'default-source'
+    $defaultPublic=Join-Path $Runtime 'default-protected'
+    $defaultCopy=Join-Path $Runtime 'default-projection-copy'
+    Copy-Item -LiteralPath $source -Destination $defaultSource -Recurse
+    Copy-Item -LiteralPath $source -Destination $defaultPublic -Recurse
+    $insert="INSERT INTO fixture (id,parent_id,title,amount) VALUES (3,1,'new row',3.75)"
+    $null=Invoke-OwnedDolt $defaultSource @('sql','-q',$insert)
+    $null=Invoke-OwnedDolt $defaultSource @('add','fixture')
+    $null=Invoke-OwnedDolt $defaultSource @('commit','-m','fixture source omitted rank')
+    $intended=Read-OwnedState $defaultSource 'default-source-committed'
+    $null=Invoke-OwnedDolt $defaultPublic @('sql','-q','ALTER TABLE fixture ALTER COLUMN stored_rank SET DEFAULT 9')
+    $null=Invoke-OwnedDolt $defaultPublic @('add','fixture')
+    $null=Invoke-OwnedDolt $defaultPublic @('commit','-m','fixture target persisted default nine')
+    $before=Read-OwnedState $defaultPublic 'default-protected-before'
+    Copy-Item -LiteralPath $defaultPublic -Destination $defaultCopy -Recurse
+    $null=Invoke-OwnedDolt $defaultCopy @('sql','-q',$insert)
+    $projected=Read-OwnedState $defaultCopy 'default-projected-in-copy'
+    $after=Read-OwnedState $defaultPublic 'default-protected-after'
+    if($intended.rows -notmatch '(?m)^3,1,new row,3\.750,7$' -or $projected.rows -notmatch '(?m)^3,1,new row,3\.750,9$' -or
+        $before.schema -ceq $intended.schema -or $after.head -cne $before.head -or $after.rows -cne $before.rows -or $after.schema -cne $before.schema){
+        throw 'Exact changed persisted default evidence differs.'
+    }
+
+    $stage='decimal-precision'
+    $precisionSource=Join-Path $Runtime 'precision-source'
+    $precisionPublic=Join-Path $Runtime 'precision-protected'
+    $precisionCopy=Join-Path $Runtime 'precision-projection-copy'
+    Copy-Item -LiteralPath $source -Destination $precisionSource -Recurse
+    Copy-Item -LiteralPath $source -Destination $precisionPublic -Recurse
+    $amount="UPDATE fixture SET amount=2.257 WHERE id=2"
+    $null=Invoke-OwnedDolt $precisionSource @('sql','-q',$amount)
+    $null=Invoke-OwnedDolt $precisionSource @('add','fixture')
+    $null=Invoke-OwnedDolt $precisionSource @('commit','-m','fixture source exact decimal')
+    $amountSource=Read-OwnedState $precisionSource 'precision-source-committed'
+    $null=Invoke-OwnedDolt $precisionPublic @('sql','-q','ALTER TABLE fixture MODIFY COLUMN amount DECIMAL(9,2) NOT NULL')
+    $null=Invoke-OwnedDolt $precisionPublic @('add','fixture')
+    $null=Invoke-OwnedDolt $precisionPublic @('commit','-m','fixture target decimal precision')
+    $amountBefore=Read-OwnedState $precisionPublic 'precision-protected-before'
+    Copy-Item -LiteralPath $precisionPublic -Destination $precisionCopy -Recurse
+    $null=Invoke-OwnedDolt $precisionCopy @('sql','-q',$amount)
+    $amountProjected=Read-OwnedState $precisionCopy 'precision-projected-in-copy'
+    $amountAfter=Read-OwnedState $precisionPublic 'precision-protected-after'
+    if($amountSource.rows -notmatch '(?m)^2,1,original,2\.257,7$' -or $amountProjected.rows -notmatch '(?m)^2,1,original,2\.[0-9]{2},7$' -or
+        $amountBefore.schema -ceq $amountSource.schema -or $amountAfter.head -cne $amountBefore.head -or $amountAfter.rows -cne $amountBefore.rows){
+        throw 'Exact decimal precision evidence differs.'
+    }
+
+    $stage='stored-new-field'
+    $fieldSource=Join-Path $Runtime 'field-source'
+    $fieldPublic=Join-Path $Runtime 'field-protected'
+    Copy-Item -LiteralPath $source -Destination $fieldSource -Recurse
+    Copy-Item -LiteralPath $source -Destination $fieldPublic -Recurse
+    $null=Invoke-OwnedDolt $fieldSource @('sql','-q',("ALTER TABLE fixture ADD COLUMN annotation VARCHAR(40) NULL;" +
+        "UPDATE fixture SET annotation='required source value' WHERE id=2;"))
+    $null=Invoke-OwnedDolt $fieldSource @('add','fixture')
+    $null=Invoke-OwnedDolt $fieldSource @('commit','-m','fixture populated declared field')
+    $fieldIncoming=Read-OwnedState $fieldSource 'field-source-committed'
+    $fieldBefore=Read-OwnedState $fieldPublic 'field-protected-before'
+    $fieldAfter=Read-OwnedState $fieldPublic 'field-protected-after'
+    if($fieldIncoming.rows -notmatch 'required source value' -or $fieldBefore.schema -match '(?m)^annotation,' -or
+        $fieldIncoming.schema -notmatch '(?m)^annotation,' -or $fieldAfter.head -cne $base.head -or
+        $fieldAfter.rows -cne $fieldBefore.rows -or $fieldAfter.schema -cne $fieldBefore.schema){
+        throw 'Stored new field compatibility operand differs.'
+    }
+    $pass=$true
+} catch {
+    $failure=$_.Exception.Message
+} finally {
+    foreach($child in $children){
+        if(!$child.HasExited){$child.Kill($true);[void]$child.WaitForExit(3000)}
+    }
+}
+$record=[ordered]@{
+    task='TASK-FEDPH0-003';windows=$true;kind='native physical compatibility operands from isolated copies';
+    passed=$pass;stage=$stage;failure=$failure;doltSha256=$sha;root=$Runtime.Replace('\','/');
+    allOwnedChildrenExited=@($children|Where-Object {!$_.HasExited}).Count -eq 0;observations=$events.ToArray()
+}
+[IO.File]::WriteAllText($Receipt,($record|ConvertTo-Json -Depth 12),$utf)
+[ordered]@{passed=$pass;stage=$stage;failure=$failure;sha256=(Get-FileHash -LiteralPath $Receipt).Hash;receipt=$Receipt}|ConvertTo-Json -Compress

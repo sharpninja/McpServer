@@ -1,0 +1,40 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="87356a0a-c0e7-4cc4-b0e0-dd37ce4a472a" name="SYSTEM@PAYTON-LEGION2 2026-11-26 09:17:57" runUser="PAYTON-LEGION2\kingd" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-26T09:17:57.9786261-06:00" queuing="2026-11-26T09:17:57.9786265-06:00" start="2026-11-26T09:17:54.7968412-06:00" finish="2026-11-26T09:17:57.9863894-06:00" />
+  <TestSettings name="default" id="5c492c0f-0bc9-46fb-bcfa-0512a81ca716">
+    <Deployment runDeploymentRoot="SYSTEM_PAYTON-LEGION2_2026-11-26_09_17_57" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="73c583be-a6fb-4739-89ae-0b7b11a932fa" testId="eaa661f1-bc8c-6a2b-d522-c70f9374b025" testName="QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativePublicationSatisfiesFrozenSharedContract(reconciled: True)" computerName="PAYTON-LEGION2" duration="00:00:00.0173779" startTime="2026-11-26T09:17:57.8338171-06:00" endTime="2026-11-26T09:17:57.8512779-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="73c583be-a6fb-4739-89ae-0b7b11a932fa" />
+    <UnitTestResult executionId="eab78233-322e-46ab-bf5f-572396e412ec" testId="4fd4b861-610c-93c5-0c92-b0233080ecd6" testName="QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativePublicationSatisfiesFrozenSharedContract(reconciled: False)" computerName="PAYTON-LEGION2" duration="00:00:00.1516897" startTime="2026-11-26T09:17:57.6650549-06:00" endTime="2026-11-26T09:17:57.8288879-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="eab78233-322e-46ab-bf5f-572396e412ec" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativePublicationSatisfiesFrozenSharedContract(reconciled: True)" storage="f:\github\mcpserver\.worktrees\fedph0-task003-compat-20261126t084807\tests\qbrainai.support.mcp.environmentintegrationtests\bin\debug\net10.0\qbrainai.support.mcp.environmentintegrationtests.dll" id="eaa661f1-bc8c-6a2b-d522-c70f9374b025">
+      <Execution id="73c583be-a6fb-4739-89ae-0b7b11a932fa" />
+      <TestMethod codeBase="F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\tests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\bin\Debug\net10.0\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests" name="NativePublicationSatisfiesFrozenSharedContract" />
+    </UnitTest>
+    <UnitTest name="QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativePublicationSatisfiesFrozenSharedContract(reconciled: False)" storage="f:\github\mcpserver\.worktrees\fedph0-task003-compat-20261126t084807\tests\qbrainai.support.mcp.environmentintegrationtests\bin\debug\net10.0\qbrainai.support.mcp.environmentintegrationtests.dll" id="4fd4b861-610c-93c5-0c92-b0233080ecd6">
+      <Execution id="eab78233-322e-46ab-bf5f-572396e412ec" />
+      <TestMethod codeBase="F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\tests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\bin\Debug\net10.0\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests" name="NativePublicationSatisfiesFrozenSharedContract" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="eaa661f1-bc8c-6a2b-d522-c70f9374b025" executionId="73c583be-a6fb-4739-89ae-0b7b11a932fa" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="4fd4b861-610c-93c5-0c92-b0233080ecd6" executionId="eab78233-322e-46ab-bf5f-572396e412ec" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Completed">
+    <Counters total="2" executed="2" passed="2" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.5+1b188a7b0a (64-bit .NET 10.0.15)&#xD;
+[xUnit.net 00:00:00.41]   Discovering: QBrainAi.Support.Mcp.EnvironmentIntegrationTests&#xD;
+[xUnit.net 00:00:01.97]   Discovered:  QBrainAi.Support.Mcp.EnvironmentIntegrationTests&#xD;
+[xUnit.net 00:00:02.23]   Starting:    QBrainAi.Support.Mcp.EnvironmentIntegrationTests&#xD;
+[xUnit.net 00:00:02.54]   Finished:    QBrainAi.Support.Mcp.EnvironmentIntegrationTests (ID = '41aa36246887754285fa90052730987147df24619d4236ef72c6556553265e14')&#xD;
+</StdOut>
+    </Output>
+  </ResultSummary>
+</TestRun>

@@ -1,0 +1,21 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "checkout": "017ec923934fb84f315553783c2c20a0a811b320",
+  "doltUpstream": "9e4102e303610fc4681de16a9f7bbbc870d884a3",
+  "doltSha256": "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820",
+  "source": {
+    "file": "Invoke-DoltPhysicalGeometry.ps1.txt",
+    "sha256": "CA835474E098C8BA6E801DB404BECAB568575E46BCF2DA0EE0958FFE02302387"
+  },
+  "receipt": {
+    "file": "windows-native-physical-geometry-r1.json",
+    "sha256": "797E750EFEC90F3A4DE92B77E0413340E5FFEDDCA9E0F5A2BD4EB9F754674727"
+  },
+  "incomingHead": "21tj050qtbugtchrtb6ntado5ris2116",
+  "protectedHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+  "sandboxResultHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+  "directFastForwardExit": 1,
+  "sandboxNativeMergeExit": 0,
+  "oldRule": "Same-schema route locks A1 to sole parent C0 and forbids a new history commit during publication.",
+  "observation": "True v1/v2 independently committed roots diverge. A non-force native merge on a separate copy preserved all typed values and has both original heads as parents. The protected ref stayed unchanged."
+}

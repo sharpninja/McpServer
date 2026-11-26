@@ -1,0 +1,61 @@
+​
+███╗   ██╗██╗   ██╗██╗  ██╗███████╗
+████╗  ██║██║   ██║██║ ██╔╝██╔════╝
+██╔██╗ ██║██║   ██║█████╔╝ █████╗  
+██║╚██╗██║██║   ██║██╔═██╗ ██╔══╝  
+██║ ╚████║╚██████╔╝██║  ██╗███████╗
+╚═╝  ╚═══╝ ╚═════╝ ╚═╝  ╚═╝╚══════╝
+​
+NUKE Execution Engine version 9.0.4 (Windows,.NETCoreApp,Version=v10.0)
+​
+​
+╬═══════════════
+║ TestGroups
+╬══════
+​
+09:16:40 [INF] Test group filter for QBrainAi.Support.Mcp.EnvironmentIntegrationTests: Platform!=Linux&(FullyQualifiedName~.Phase0Task003PhysicalPublicationTests.)
+09:16:40 [INF] > "C:\Program Files\dotnet\dotnet.exe" test F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\tests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.csproj --configuration Debug --filter Platform!=Linux&(FullyQualifiedName~.Phase0Task003PhysicalPublicationTests.) --verbosity minimal --results-directory F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\TestResults\20261126T091636-fedph0-task003-physical-oracle-r1\groups\QBrainAi.Support.Mcp.EnvironmentIntegrationTests --logger trx;LogFileName=QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx
+09:16:41 [DBG]   Determining projects to restore...
+09:16:45 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\tests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.csproj (in 1.93 sec).
+09:16:45 [DBG]   17 of 18 projects are up-to-date for restore.
+09:16:45 [DBG] C:\Program Files\dotnet\sdk\10.0.404\Sdks\Microsoft.NET.Sdk\targets\Microsoft.NET.Sdk.DefaultItems.Shared.targets(190,5): error NETSDK1022: Duplicate 'Compile' items were included. The .NET SDK includes 'Compile' items from your project directory by default. You can either remove these items from your project file, or set the 'EnableDefaultCompileItems' property to 'false' if you want to explicitly include them in your project file. For more information, see https://aka.ms/sdkimplicititems. The duplicate items were: '../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0QueryTransactionContract.cs' [F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\tests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.csproj]
+09:16:45 [ERR] Test group project QBrainAi.Support.Mcp.EnvironmentIntegrationTests failed.
+Nuke.Common.Tooling.ProcessException: Process 'dotnet.exe' exited with code 1.
+   > "C:\Program Files\dotnet\dotnet.exe" test F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\tests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.csproj --configuration Debug --filter Platform!=Linux&(FullyQualifiedName~.Phase0Task003PhysicalPublicationTests.) --verbosity minimal --results-directory F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\TestResults\20261126T091636-fedph0-task003-physical-oracle-r1\groups\QBrainAi.Support.Mcp.EnvironmentIntegrationTests --logger trx;LogFileName=QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx
+   @ F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807
+Standard output:
+     Determining projects to restore...
+     Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\tests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.csproj (in 1.93 sec).
+     17 of 18 projects are up-to-date for restore.
+   C:\Program Files\dotnet\sdk\10.0.404\Sdks\Microsoft.NET.Sdk\targets\Microsoft.NET.Sdk.DefaultItems.Shared.targets(190,5): error NETSDK1022: Duplicate 'Compile' items were included. The .NET SDK includes 'Compile' items from your project directory by default. You can either remove these items from your project file, or set the 'EnableDefaultCompileItems' property to 'false' if you want to explicitly include them in your project file. For more information, see https://aka.ms/sdkimplicititems. The duplicate items were: '../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0QueryTransactionContract.cs' [F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\tests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.csproj]
+
+   at Nuke.Common.Tooling.ProcessExtensions.AssertZeroExitCode(IProcess process) in /_/source/Nuke.Tooling/ProcessExtensions.cs:line 38
+   at Nuke.Common.Tooling.ToolTasks.<>c.<GetExitHandler>b__4_0(ToolOptions _, IProcess p) in /_/source/Nuke.Tooling/ToolTasks.ExitHandler.cs:line 27
+   at Nuke.Common.Tooling.ToolTasks.<>c__DisplayClass8_0.<GetExitHandlerInternal>b__3(ToolOptions o, IProcess p) in /_/source/Nuke.Tooling/ToolTasks.ExitHandler.cs:line 22
+   at Nuke.Common.Tooling.ToolTasks.Run[T](T options) in /_/source/Nuke.Tooling/ToolTasks.Run.cs:line 36
+   at Nuke.Common.Tools.DotNet.DotNetTasks.DotNetTest(Configure`1 configurator) in /_/source/Nuke.Common/Tools/DotNet/DotNet.Generated.cs:line 34
+   at Build.<get_TestGroups>b__189_1() in F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\build\Build.TestGroups.cs:line 66
+09:16:45 [ERR] Target TestGroups has thrown an exception
+System.InvalidOperationException: Test group projects failed: QBrainAi.Support.Mcp.EnvironmentIntegrationTests
+   at Build.<get_TestGroups>b__189_1() in F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\build\Build.TestGroups.cs:line 88
+   at Nuke.Common.Execution.BuildExecutor.<>c.<Execute>b__4_2(Action x) in /_/source/Nuke.Build/Execution/BuildExecutor.cs:line 120
+   at System.Collections.Generic.List`1.ForEach(Action`1 action)
+   at Nuke.Common.Execution.BuildExecutor.Execute(NukeBuild build, ExecutableTarget target, IReadOnlyCollection`1 previouslyExecutedTargets, Boolean failureMode) in /_/source/Nuke.Build/Execution/BuildExecutor.cs:line 120
+​
+╬══════════════════════
+║ Errors & Warnings
+╬═════════════
+​
+[ERR] TestGroups: Test group project QBrainAi.Support.Mcp.EnvironmentIntegrationTests failed.
+[ERR] TestGroups: Target TestGroups has thrown an exception
+​
+═══════════════════════════════════════
+Target             Status      Duration
+───────────────────────────────────────
+TestGroups         Failed          0:05   // InvalidOperationException: Test group projects failed: QBrainAi.Support.Mcp.EnvironmentIntegrationTests
+───────────────────────────────────────
+Total                              0:05
+═══════════════════════════════════════
+​
+Build failed on 11/26/2026 9:16:45 AM. (╯°□°）╯︵ ┻━┻
+

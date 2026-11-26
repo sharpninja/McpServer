@@ -1,0 +1,22 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "checkout": "017ec923934fb84f315553783c2c20a0a811b320",
+  "doltUpstream": "9e4102e303610fc4681de16a9f7bbbc870d884a3",
+  "doltSha256": "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820",
+  "source": {
+    "file": "Invoke-DoltPhysicalRefusalOperands.ps1.txt",
+    "sha256": "BB640F8D5BB12C4279E2BA34278985C77EABB6DED7A2ACC2609C630965DD9DEF"
+  },
+  "receipt": {
+    "file": "windows-native-physical-refusal-operands-r1.json",
+    "sha256": "3177EF0B36F3D58F66D67746FEC52E5097ADA7342DB7F3440A809EB6538257F5"
+  },
+  "actual": [
+    "omitted stored_rank reads 7 at the committed source and 9 from the projected target copy",
+    "DECIMAL(9,3) committed 2.257 rounds to 2.26 in a separate DECIMAL(9,2) target copy",
+    "required populated annotation is physically absent on the old target schema"
+  ],
+  "publicPeersPreserved": true,
+  "publicationEndpointObserved": false,
+  "allOwnedProcessesExited": true
+}
