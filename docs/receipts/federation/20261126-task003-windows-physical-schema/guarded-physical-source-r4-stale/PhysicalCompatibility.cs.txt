@@ -1,0 +1,170 @@
+using Microsoft.Data.Sqlite;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+/// <summary>Compatibility verifier for the two owned physical-schema fixture shapes.</summary>
+/// <remarks>Reads committed roots independently. It does not modify or merge any store.</remarks>
+internal sealed partial class Publisher
+{
+    private readonly string sourceRepo = Path.Combine(root, "source");
+    private readonly string stagedRepo = Path.Combine(root, "upload");
+
+    private sealed record Shapes(string Head, int Version, string SchemaFingerprint);
+    private sealed record TypedRow(int Id, int? ParentId, string Title, decimal Amount, int StoredRank,
+        bool HasAnnotationColumn, string? Annotation);
+    private sealed record Verification(string CandidateHead, Shapes Target, string Result, TypedRow[]? ProjectedRows);
+
+    /// <summary>Reads all shared-contract inputs while the real publication fence is held.</summary>
+    private async Task<object> ObserveAtApplyAsync(SqliteConnection connection, string current, Shapes shape)
+    {
+        var hub = Path.Combine(root, "hub");
+        var other = Path.Combine(root, "other");
+        var graph = "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash";
+        var sourceHeadValue = await ScalarAtAsync(sourceRepo, "SELECT DOLT_HASHOF('HEAD') AS head");
+        var hubHeadValue = await ScalarAtAsync(hub, "SELECT DOLT_HASHOF('HEAD') AS head");
+        var otherHeadValue = await ScalarAtAsync(other, "SELECT DOLT_HASHOF('HEAD') AS head");
+        var featureValue = await ScalarAtAsync(publicRepo, "SELECT DOLT_HASHOF('fixture-branch') AS head");
+        var uploadHeadValue = await ScalarAtAsync(stagedRepo, "SELECT DOLT_HASHOF('HEAD') AS head");
+        var sourceHistoryValue = await RunAtAsync(sourceRepo, "sql", "-r", "csv", "-q", graph);
+        var publicHistoryValue = await RunAtAsync(publicRepo, "sql", "-r", "csv", "-q", graph);
+        var committedValue = await ReadTypedAsync(publicRepo, current, shape.Version == 2);
+        var workingValue = await ReadTypedAsync(publicRepo, "WORKING", shape.Version == 2);
+        var sourceWorkingValue = await ScalarAtAsync(sourceRepo, "SELECT title FROM fixture WHERE id=2");
+        var hubWorkingValue = await ScalarAtAsync(hub, "SELECT title FROM fixture WHERE id=2");
+        var sourceHead = sourceHeadValue;
+        var sourceTitle = await ScalarAtAsync(sourceRepo, $"SELECT title FROM fixture AS OF '{sourceHead}' WHERE id=2");
+        using var intents = connection.CreateCommand();
+        intents.CommandText = "SELECT COUNT(*) FROM intents";
+        var pendingOrCompletedIntents = (long)(intents.ExecuteScalar() ?? throw new InvalidOperationException("Missing intent count."));
+        return new
+        {
+            checkpoint = "AtApply", target = shape,
+            committedRows = committedValue, workingRows = workingValue,
+            generation = ReadGeneration(connection), pendingOrCompletedIntents,
+            sourceHead, sourceTitle, sourceWorkingTitle = sourceWorkingValue,
+            sourceHistory = (sourceHistoryValue).Trim(), publicHistory = (publicHistoryValue).Trim(),
+            hubHead = hubHeadValue, hubWorkingTitle = hubWorkingValue,
+            otherHead = otherHeadValue, featureHead = featureValue, uploadHead = uploadHeadValue,
+            senderIntent = JsonSerializer.Deserialize<PublicationRequest>(await File.ReadAllTextAsync(Path.Combine(root, "sender-operation.json")), Json),
+            senderCompleted = File.Exists(Path.Combine(root, "sender-completed"))
+        };
+    }
+
+    /// <summary>Recomputes source effect and checks the exact proposed root for the owned fixture.</summary>
+    private async Task<Verification> VerifyPhysicalAsync(string current, string candidate, bool matchesSubmittedHead)
+    {
+        var target = await ReadShapeAsync(publicRepo, current);
+        var incoming = await ScalarAtAsync(sourceRepo, "SELECT DOLT_HASHOF('HEAD') AS head");
+        var raw = await ReadShapeAsync(sourceRepo, incoming);
+        var staged = await ScalarAtAsync(stagedRepo, "SELECT DOLT_HASHOF('HEAD') AS head");
+        if (incoming != seed.IncomingHead || staged != candidate)
+            return new(incoming, target, "unknown", null);
+
+        var rawRows = await ReadTypedAsync(sourceRepo, incoming, raw.Version == 2);
+        if (candidate == incoming && raw.Version == 2 && target.Version == 1)
+        {
+            if (rawRows.Any(row => row.Annotation is not null))
+                return new(incoming, target, "loss", rawRows.Select(row =>
+                    row with { HasAnnotationColumn = false, Annotation = null }).ToArray());
+            return new(incoming, target, "unknown", null);
+        }
+        if (raw.Version != 1 || target.Version != 2)
+            return new(incoming, target, "unknown", null);
+
+        var rawParents = await ReadParentsAsync(sourceRepo, incoming);
+        if (rawParents is not [var common])
+            return new(incoming, target, "unknown", null);
+
+        if (matchesSubmittedHead)
+        {
+            var targetParents = await ReadParentsAsync(publicRepo, current);
+            var parents = await ReadParentsAsync(stagedRepo, candidate);
+            var expectedParents = new[] { current, incoming }.Order(StringComparer.Ordinal);
+            if (targetParents is not [var targetParent] || common != targetParent || !parents.SequenceEqual(expectedParents))
+                return new(incoming, target, "unknown", null);
+
+            if ((await RowsAtAsync(stagedRepo, $"SELECT * FROM DOLT_SCHEMA_DIFF('{current}','{candidate}')")).Length != 0)
+                return new(incoming, target, "unknown", null);
+        }
+        else
+        {
+            // The expected-head comparison still decides whether the reconciled result may move the ref.
+            var sharedHistory = await RowsAtAsync(publicRepo,
+                $"SELECT DISTINCT commit_hash FROM dolt_commit_ancestors AS OF '{current}' WHERE commit_hash='{common}'");
+            if (sharedHistory is not [var found] || found != common)
+                return new(incoming, target, "unknown", null);
+        }
+
+        var baseRows = await ReadTypedAsync(sourceRepo, common, annotation: false);
+        var targetRows = await ReadTypedAsync(publicRepo, current, annotation: true);
+        if (!baseRows.Select(row => row.Id).SequenceEqual(rawRows.Select(row => row.Id)) ||
+            !baseRows.Select(row => row.Id).SequenceEqual(targetRows.Select(row => row.Id)))
+            return new(incoming, target, "unknown", null);
+
+        var projection = new List<TypedRow>();
+        foreach (var ((before, updated), live) in baseRows.Zip(rawRows).Zip(targetRows))
+        {
+            if ((before.ParentId != updated.ParentId && before.ParentId != live.ParentId) ||
+                (before.Title != updated.Title && before.Title != live.Title) ||
+                (before.Amount != updated.Amount && before.Amount != live.Amount) ||
+                (before.StoredRank != updated.StoredRank && before.StoredRank != live.StoredRank))
+                return new(incoming, target, "unknown", null);
+            projection.Add(live with
+            {
+                ParentId = before.ParentId == updated.ParentId ? live.ParentId : updated.ParentId,
+                Title = before.Title == updated.Title ? live.Title : updated.Title,
+                Amount = before.Amount == updated.Amount ? live.Amount : updated.Amount,
+                StoredRank = before.StoredRank == updated.StoredRank ? live.StoredRank : updated.StoredRank
+            });
+        }
+        if (!matchesSubmittedHead) return new(incoming, target, "equivalent", projection.ToArray());
+        var candidateRows = await ReadTypedAsync(stagedRepo, candidate, annotation: true);
+        return new(incoming, target, projection.SequenceEqual(candidateRows) ? "equivalent" : "loss", projection.ToArray());
+    }
+
+    /// <summary>Reads category and fingerprint from the fixture's actual column metadata.</summary>
+    private async Task<Shapes> ReadShapeAsync(string repository, string head)
+    {
+        var ddl = await RunAtAsync(repository, "schema", "show", "fixture");
+        var metadata = await RowsAtAsync(repository,
+            "SELECT COLUMN_NAME FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='fixture' ORDER BY ORDINAL_POSITION");
+        var core = new[] { "id", "parent_id", "title", "amount", "stored_rank" };
+        var shape = metadata.SequenceEqual(core) ? 1 : metadata.SequenceEqual(core.Append("annotation")) ? 2 : 0;
+        var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(ddl)));
+        return new(head, shape, fingerprint);
+    }
+
+    /// <summary>Reads native immediate parent hashes from an immutable commit.</summary>
+    private Task<string[]> ReadParentsAsync(string repository, string head) => RowsAtAsync(repository,
+        $"SELECT parent_hash FROM dolt_commit_ancestors AS OF '{head}' WHERE commit_hash='{head}' ORDER BY parent_hash");
+
+    /// <summary>Reads JSON typed values from the immutable root without lossy numeric conversion.</summary>
+    private async Task<TypedRow[]> ReadTypedAsync(string repository, string head, bool annotation)
+    {
+        var columns = "id,parent_id,title,amount,stored_rank," + (annotation ? "annotation" : "NULL AS annotation");
+        var revision = head == "WORKING" ? "" : $" AS OF '{head}'";
+        var output = await RunAtAsync(repository, "sql", "-r", "json", "-q",
+            $"SELECT {columns} FROM fixture{revision} ORDER BY id");
+        using var json = JsonDocument.Parse(output);
+        return json.RootElement.GetProperty("rows").EnumerateArray().Select(row => new TypedRow(
+            row.GetProperty("id").GetInt32(), ReadParent(row), row.GetProperty("title").GetString()!,
+            ReadAmount(row.GetProperty("amount")), row.GetProperty("stored_rank").GetInt32(), annotation,
+            row.TryGetProperty("annotation", out var value) && value.ValueKind != JsonValueKind.Null ? value.GetString() : null)).ToArray();
+    }
+
+    private static decimal ReadAmount(JsonElement value) => value.ValueKind == JsonValueKind.String
+        ? decimal.Parse(value.GetString()!, System.Globalization.CultureInfo.InvariantCulture) : value.GetDecimal();
+
+    private static int? ReadParent(JsonElement row) =>
+        row.TryGetProperty("parent_id", out var value) && value.ValueKind != JsonValueKind.Null ? value.GetInt32() : null;
+
+    private async Task<string> ScalarAtAsync(string repo, string query) => (await RowsAtAsync(repo, query)).Single();
+
+    private async Task<string[]> RowsAtAsync(string repo, string query) =>
+        (await RunAtAsync(repo, "sql", "-r", "csv", "-q", query)).Split(['\r','\n'],
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Skip(1).ToArray();
+
+    private static void Trace(string kind, string outcome, Verification? compatibility = null) =>
+        Console.WriteLine(JsonSerializer.Serialize(new { kind, outcome, compatibility }, Json));
+}

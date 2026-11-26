@@ -38,6 +38,60 @@ public sealed class Phase0Task003PhysicalPublicationTests
         Phase0RemotePublicationContract.AssertMixedVersionPublication(new NativePublicationProbe(native), expected);
     }
 
+    /// <summary>Checks a real competing head advance between compatibility preflight and the guarded recheck.</summary>
+    [Fact]
+    public void StalePhysicalHeadRequiresCanonicalRejection()
+    {
+        var path = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK003_STALE_EVIDENCE");
+        Assert.False(string.IsNullOrWhiteSpace(path));
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        var native = document.RootElement;
+        Assert.Equal("StaleHeadConflict", native.GetProperty("case").GetString());
+        Assert.True(native.GetProperty("passed").GetBoolean());
+        Assert.True(native.GetProperty("ownedChildrenExited").GetBoolean());
+
+        var events = native.GetProperty("events").EnumerateArray().ToArray();
+        var prepared = Assert.Single(events, item => item.GetProperty("kind").GetString() == "competing-prepared");
+        var competing = prepared.GetProperty("head").GetString()!;
+        var oldTarget = FrozenExpectation(true).BeforeStorage.Target;
+        Assert.Equal(oldTarget.Head, Assert.Single(prepared.GetProperty("parents").EnumerateArray()).GetString());
+        Assert.NotEqual(oldTarget.Head, competing);
+        var race = Assert.Single(events, item => item.GetProperty("kind").GetString() == "competing-fixture-advance");
+        Assert.Equal(oldTarget.Head, race.GetProperty("oldHead").GetString());
+        Assert.Equal(competing, race.GetProperty("newHead").GetString());
+        Assert.Equal("ff-only", race.GetProperty("nativeMode").GetString());
+        Assert.True(race.GetProperty("fenceHeld").GetBoolean());
+        Phase0RemotePublicationContract.AssertMixedVersionPublication(new NativePublicationProbe(native), FrozenStaleExpectation(competing));
+    }
+
+    /// <summary>Fixes expected post-race data from the fixture's intended independent write.</summary>
+    private static Phase0MixedPublicationExpectation FrozenStaleExpectation(string competing)
+    {
+        var initial = FrozenExpectation(true);
+        var before = initial.BeforeStorage;
+        var changedTarget = before.Target with { Head = competing };
+        var changedRows = new[] { before.CommittedRows[0] with { Title = "concurrent-parent" }, before.CommittedRows[1] };
+        var wouldApply = new[] { changedRows[0], changedRows[1] with { Title = "published", Amount = 2.25m } };
+        var atApply = initial.AtApply with
+        {
+            PublicRefs = Refs(competing, before.Target.Head, before.Target.Head),
+            PublicHistory = initial.Before.PublicHistory.Append(new(competing, [before.Target.Head])).ToArray(),
+            Generation = 8
+        };
+        var storage = new Phase0PublicationStoredState(changedTarget, changedRows, changedRows);
+        var admission = new Phase0PublicationAdmissionEvent[]
+        {
+            initial.Admission[0], initial.Admission[1], initial.Admission[2],
+            new("Verify", "equivalent", new(initial.Candidate.Head, changedTarget, "equivalent", wouldApply)),
+            new("Epoch", "allowed"), new("ExpectedHead", "denied")
+        };
+        return initial with
+        {
+            AtApply = atApply, After = atApply, AtApplyStorage = storage, AfterStorage = storage,
+            Reply = new("Http", 409, "head_changed", null, "None", false), Admission = admission
+        };
+    }
+
     /// <summary>Defines expected native fixture values without reading the publication transcript.</summary>
     private static Phase0MixedPublicationExpectation FrozenExpectation(bool reconciled)
     {

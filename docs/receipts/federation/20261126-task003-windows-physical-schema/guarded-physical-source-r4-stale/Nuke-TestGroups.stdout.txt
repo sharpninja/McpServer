@@ -1,0 +1,69 @@
+​
+███╗   ██╗██╗   ██╗██╗  ██╗███████╗
+████╗  ██║██║   ██║██║ ██╔╝██╔════╝
+██╔██╗ ██║██║   ██║█████╔╝ █████╗  
+██║╚██╗██║██║   ██║██╔═██╗ ██╔══╝  
+██║ ╚████║╚██████╔╝██║  ██╗███████╗
+╚═╝  ╚═══╝ ╚═════╝ ╚═╝  ╚═╝╚══════╝
+​
+NUKE Execution Engine version 9.0.4 (Windows,.NETCoreApp,Version=v10.0)
+​
+​
+╬═══════════════
+║ TestGroups
+╬══════
+​
+09:33:13 [INF] Test group filter for QBrainAi.Support.Mcp.EnvironmentIntegrationTests: Platform!=Linux&(FullyQualifiedName~.Phase0Task003PhysicalPublicationTests.)
+09:33:13 [INF] > "C:\Program Files\dotnet\dotnet.exe" test F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\tests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.csproj --configuration Debug --filter Platform!=Linux&(FullyQualifiedName~.Phase0Task003PhysicalPublicationTests.) --verbosity minimal --results-directory F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\TestResults\20261126T093304-fedph0-task003-stale-shared-r1\groups\QBrainAi.Support.Mcp.EnvironmentIntegrationTests --logger trx;LogFileName=QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx
+09:33:15 [DBG]   Determining projects to restore...
+09:33:19 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.Client\QBrainAi.Client.csproj (in 859 ms).
+09:33:19 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.TransactionSecurity\QBrainAi.TransactionSecurity.csproj (in 828 ms).
+09:33:19 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\tests\QBrainAi.ProcessTree.TestHelper\QBrainAi.ProcessTree.TestHelper.csproj (in 861 ms).
+09:33:20 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.Common.AgentCli\QBrainAi.Common.AgentCli.csproj (in 852 ms).
+09:33:20 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.Cqrs\QBrainAi.Cqrs.csproj (in 858 ms).
+09:33:20 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.Repl.Core\QBrainAi.Repl.Core.csproj (in 860 ms).
+09:33:20 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.Cqrs.Mvvm\QBrainAi.Cqrs.Mvvm.csproj (in 846 ms).
+09:33:20 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.SessionLog.Transcripts\QBrainAi.SessionLog.Transcripts.csproj (in 859 ms).
+09:33:20 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.ServiceDefaults\QBrainAi.ServiceDefaults.csproj (in 940 ms).
+09:33:20 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.Storage.SqliteMigrations\QBrainAi.Storage.SqliteMigrations.csproj (in 419 ms).
+09:33:20 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.Storage\QBrainAi.Storage.csproj (in 1.4 sec).
+09:33:20 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.Storage.PostgreSqlMigrations\QBrainAi.Storage.PostgreSqlMigrations.csproj (in 1.41 sec).
+09:33:20 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.Storage.SqlServerMigrations\QBrainAi.Storage.SqlServerMigrations.csproj (in 435 ms).
+09:33:21 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.GraphRag\QBrainAi.GraphRag.csproj (in 2.26 sec).
+09:33:21 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\tests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.csproj (in 2.42 sec).
+09:33:21 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.McpAgent\QBrainAi.McpAgent.csproj (in 2.24 sec).
+09:33:21 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.Services\QBrainAi.Services.csproj (in 2.26 sec).
+09:33:21 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\src\QBrainAi.Support.Mcp\QBrainAi.Support.Mcp.csproj (in 2.27 sec).
+09:33:30 [DBG]   QBrainAi.SessionLog.Transcripts -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.SessionLog.Transcripts\debug\QBrainAi.SessionLog.Transcripts.dll
+09:33:30 [DBG]   QBrainAi.Common.AgentCli -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.Common.AgentCli\debug\QBrainAi.Common.AgentCli.dll
+09:33:31 [DBG]   QBrainAi.ServiceDefaults -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.ServiceDefaults\debug\QBrainAi.ServiceDefaults.dll
+09:33:31 [DBG]   QBrainAi.Cqrs -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.Cqrs\debug\QBrainAi.Cqrs.dll
+09:33:35 [DBG]   QBrainAi.ProcessTree.TestHelper -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.ProcessTree.TestHelper\debug\QBrainAi.ProcessTree.TestHelper.dll
+09:33:35 [DBG]   QBrainAi.Cqrs.Mvvm -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.Cqrs.Mvvm\debug\QBrainAi.Cqrs.Mvvm.dll
+09:33:35 [DBG]   QBrainAi.TransactionSecurity -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.TransactionSecurity\debug\QBrainAi.TransactionSecurity.dll
+09:33:48 [DBG]   QBrainAi.Client -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.Client\debug\QBrainAi.Client.dll
+09:33:58 [DBG]   QBrainAi.Repl.Core -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.Repl.Core\debug\QBrainAi.Repl.Core.dll
+09:34:01 [DBG]   QBrainAi.McpAgent -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.McpAgent\debug\QBrainAi.McpAgent.dll
+09:34:01 [DBG]   QBrainAi.Storage -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.Storage\debug\QBrainAi.Storage.dll
+09:34:10 [DBG]   QBrainAi.Storage.SqlServerMigrations -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.Storage.SqlServerMigrations\debug\QBrainAi.Storage.SqlServerMigrations.dll
+09:34:10 [DBG]   QBrainAi.Storage.SqliteMigrations -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.Storage.SqliteMigrations\debug\QBrainAi.Storage.SqliteMigrations.dll
+09:34:10 [DBG]   QBrainAi.Storage.PostgreSqlMigrations -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.Storage.PostgreSqlMigrations\debug\QBrainAi.Storage.PostgreSqlMigrations.dll
+09:34:16 [DBG]   QBrainAi.Services -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.Services\debug\QBrainAi.Services.dll
+09:34:18 [DBG]   QBrainAi.GraphRag -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.GraphRag\debug\QBrainAi.GraphRag.dll
+09:34:37 [DBG]   QBrainAi.Support.Mcp -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.Support.Mcp\debug\QBrainAi.Support.Mcp.dll
+09:34:48 [DBG]   QBrainAi.Support.Mcp.EnvironmentIntegrationTests -> E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\debug\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.dll
+09:34:48 [DBG] Test run for E:\Temp\McpServer-task003-windows-20261126T120951Z\20261126T093304-fedph0-task003-stale-shared-r1\dotnet-artifacts\bin\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\debug\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.dll (.NETCoreApp,Version=v10.0)
+09:34:49 [DBG] A total of 1 test files matched the specified pattern.
+09:35:00 [DBG] Results File: F:\GitHub\McpServer\.worktrees\fedph0-task003-compat-20261126T084807\TestResults\20261126T093304-fedph0-task003-stale-shared-r1\groups\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx
+09:35:00 [DBG] 
+09:35:00 [DBG] Passed!  - Failed:     0, Passed:     3, Skipped:     0, Total:     3, Duration: 354 ms - QBrainAi.Support.Mcp.EnvironmentIntegrationTests.dll (net10.0)
+​
+═══════════════════════════════════════
+Target             Status      Duration
+───────────────────────────────────────
+TestGroups         Succeeded       1:47
+───────────────────────────────────────
+Total                              1:47
+═══════════════════════════════════════
+​
+Build succeeded on 11/26/2026 9:35:00 AM. ＼（＾ᴗ＾）／
