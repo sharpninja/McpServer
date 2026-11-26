@@ -22,7 +22,7 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
     private readonly string config;
     private readonly string key = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly string reference = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-    private readonly CancellationTokenSource deadline = new(TimeSpan.FromMinutes(6));
+    private readonly CancellationTokenSource deadline;
     private readonly List<Process> children = [];
     private readonly List<object> trace = [];
     private Process? gateway;
@@ -30,13 +30,16 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
     private Uri? origin;
     private string? policy;
     private int commandIndex;
+    private (string Source, string Remote)? offlineStockGcStores;
 
     /// <summary>Allocates case-local client state and retains the immutable executable paths.</summary>
     /// <param name="root">New owned case folder.</param><param name="stock">Pinned stock Windows Dolt executable.</param>
     /// <param name="client">Pinned patched credential-capable client.</param><param name="pwsh">Pinned host for the broker.</param>
     /// <param name="dotnet">Dotnet host for typed gateway.</param><param name="helper">Pinned current-user credential broker.</param>
     /// <param name="runtime">Compiled test-only gateway and backend.</param>
-    internal Phase0Task006ReviewTransport(string root, string stock, string client, string pwsh, string dotnet, string helper, string runtime)
+    /// <param name="lifecycle">Whether the fixture continues into offline and reopened stock SQL observations.</param>
+    internal Phase0Task006ReviewTransport(string root, string stock, string client, string pwsh, string dotnet, string helper,
+        string runtime, bool lifecycle = false)
     {
         this.root = root;
         this.stock = stock;
@@ -45,6 +48,7 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
         this.dotnet = dotnet;
         this.helper = helper;
         this.runtime = runtime;
+        deadline = new(TimeSpan.FromMinutes(lifecycle ? 20 : 6));
         config = Path.Combine(root, "client-config");
         var path = Directory.CreateDirectory(Path.Combine(config, ".dolt"));
         File.WriteAllText(Path.Combine(path.FullName, "config_global.json"), "{\"metrics.disabled\":\"true\"}");
@@ -78,10 +82,21 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
 
     /// <summary>Opens only the dedicated case repository at the native backend between stock observer reads.</summary>
     /// <param name="noms">Exact nominated physical store path.</param>
-    internal async Task AttachAsync(string noms)
+    /// <param name="owner">Original same-store owner, when proceeding through lifecycle verification.</param>
+    /// <param name="lease">Open exclusive owner lease covering this backend's full lifetime.</param>
+    internal async Task AttachAsync(string noms, Phase0Task006OwnedRetentionStore? owner = null, FileStream? lease = null)
     {
         Assert.Null(backend);
-        Assert.StartsWith(root + Path.DirectorySeparatorChar, Path.GetFullPath(noms), StringComparison.OrdinalIgnoreCase);
+        if (owner is null)
+        {
+            Assert.Null(lease);
+            Assert.StartsWith(root + Path.DirectorySeparatorChar, Path.GetFullPath(noms), StringComparison.OrdinalIgnoreCase);
+        }
+        else
+        {
+            owner.AssertOfflineLease(Assert.IsType<FileStream>(lease));
+            Assert.Equal(Path.Combine(owner.Repository, ".dolt", "noms"), Path.GetFullPath(noms), ignoreCase: true);
+        }
         Assert.True(File.Exists(Path.Combine(noms, "manifest")));
         backend = Launch(Path.Combine(runtime, "owned-review-backend.exe"), root,
             [noms, Origin.GetLeftPart(UriPartial.Authority)], input: true, dolt: true);
@@ -111,12 +126,30 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
         backend = null;
     }
 
+    /// <summary>Enables the native journal for GC and post-GC verification on the two retained stores.</summary>
+    /// <param name="source">Exact owner-validated source repository path.</param>
+    /// <param name="remote">Exact owner-validated remote repository path.</param>
+    /// <remarks>2026-11-26 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
+    /// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview. The transport gateway and backend have exited
+    /// before native GC can open their former repositories in the installed journal mode.</remarks>
+    internal void BeginOfflineStockGc(string source, string remote)
+    {
+        Assert.Null(offlineStockGcStores);
+        Assert.False(string.Equals(source, remote, StringComparison.OrdinalIgnoreCase));
+        Assert.Null(backend);
+        Assert.True(gateway is { HasExited: true, ExitCode: 0 });
+        offlineStockGcStores = (source, remote);
+    }
+
     /// <summary>Executes one local stock CLI read or disposable setup command for the fixture.</summary>
     /// <param name="store">Case-local repository.</param><param name="arguments">Stock CLI arguments with no credentials.</param>
     /// <returns>Exact stdout from the independent process.</returns>
     internal async Task<string> LocalAsync(string store, params string[] arguments)
     {
-        using var command = Launch(stock, store, arguments, dolt: true, track: false);
+        var offlineRetention = offlineStockGcStores is { } retained
+            && (string.Equals(store, retained.Source, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(store, retained.Remote, StringComparison.OrdinalIgnoreCase));
+        using var command = Launch(stock, store, arguments, dolt: true, track: false, offlineRetention: offlineRetention);
         var stdout = command.StandardOutput.ReadToEndAsync(deadline.Token);
         var stderr = command.StandardError.ReadToEndAsync(deadline.Token);
         try
@@ -124,7 +157,11 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
             await command.WaitForExitAsync(deadline.Token);
             var captured = Safe(await stdout);
             var errors = Safe(await stderr);
-            trace.Add(new { phase = "stock", processId = command.Id, store, arguments, exit = command.ExitCode, captured, errors });
+            trace.Add(new
+            {
+                phase = "stock", processId = command.Id, store, arguments, exit = command.ExitCode, captured, errors,
+                journalMode = offlineRetention ? "installed-default" : "transport-compatible"
+            });
             Assert.True(command.ExitCode == 0, errors);
             return captured.Trim();
         }
@@ -229,13 +266,7 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
         {
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             if (backend is { HasExited: false }) await DetachAsync(cleanup.Token);
-            if (gateway is { HasExited: false } front)
-            {
-                await TellAsync(front, "stop");
-                _ = await ReadAsync(front, cleanup.Token);
-                await front.WaitForExitAsync(cleanup.Token);
-                Assert.Equal(0, front.ExitCode);
-            }
+            await StopGatewayAsync(cleanup.Token);
         }
         finally
         {
@@ -250,6 +281,20 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
         }
     }
 
+    /// <summary>Retires the authenticated endpoint after the round trip, before native same-store reopens.</summary>
+    internal async Task StopGatewayAsync(CancellationToken cancellationToken)
+    {
+        if (gateway is { HasExited: false } front)
+        {
+            Assert.Null(backend);
+            await TellAsync(front, "stop");
+            _ = await ReadAsync(front, cancellationToken);
+            await front.WaitForExitAsync(cancellationToken);
+            Assert.Equal(0, front.ExitCode);
+            trace.Add(new { phase = "gateway-stopped", processId = front.Id, exit = front.ExitCode });
+        }
+    }
+
     /// <summary>Samples both independently instrumented fixtures after each command exits.</summary>
     private async Task<(JsonElement Gateway, JsonElement Backend)> SnapshotAsync(Process owned)
     {
@@ -260,7 +305,7 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
 
     /// <summary>Launches one exact executable with a scrubbed test-only environment and explicit argument list.</summary>
     private Process Launch(string executable, string directory, string[] arguments, bool input = false, bool dolt = false,
-        bool track = true, string? pipeName = null)
+        bool track = true, string? pipeName = null, bool offlineRetention = false)
     {
         var start = new ProcessStartInfo(executable)
         {
@@ -280,7 +325,8 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
             start.Environment["DOLT_ROOT_PATH"] = config;
             start.Environment["DOLT_DISABLE_VERSION_CHECKS"] = "true";
             start.Environment["DOLT_DISABLE_EVENT_FLUSH"] = "true";
-            start.Environment["DOLT_DISABLE_CHUNK_JOURNAL"] = "true";
+            if (!offlineRetention) start.Environment["DOLT_DISABLE_CHUNK_JOURNAL"] = "true";
+            Phase0ReviewTransportContract.AssertJournalEnvironment(start.Environment, offlineRetention);
         }
         if (pipeName is not null)
         {

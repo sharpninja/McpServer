@@ -22,7 +22,10 @@ public sealed class Phase0Task006WindowsReviewTransportTests(ITestOutputHelper o
 
     /// <summary>Measures four shapes through authenticated private push and explicit fresh-receiver fetch.</summary>
     [Fact]
-    public async Task AuthenticatedReviewPinRoundTrip()
+    public Task AuthenticatedReviewPinRoundTrip() => RunAsync(output, retain: false);
+
+    /// <summary>Runs the identical transport fixture, optionally continuing through the ordered retention oracle.</summary>
+    internal static async Task RunAsync(ITestOutputHelper output, bool retain, string? selectedKind = null)
     {
         var rootBase = Path.GetFullPath(Require("QBRAIN_PHASE0_TASK006_REVIEW_ROOT"));
         Assert.True(Directory.Exists(rootBase));
@@ -42,27 +45,62 @@ public sealed class Phase0Task006WindowsReviewTransportTests(ITestOutputHelper o
         Assert.Equal(HelperHash, HashFile(helperCopy));
         var runtime = Path.Combine(root, "runtime");
         await PrepareRuntimeAsync(root, donor, pwsh, dotnet, runtime);
-        foreach (var kind in new[] { "cell", "delete", "schema", "constraint" })
-            await ObserveKindAsync(root, stock, client, pwsh, dotnet, helperCopy, runtime, kind);
+        var ownerRoot = retain ? PrepareOwnerWorkspace(root, stock) : null;
+        string[] cases = selectedKind is null ? ["cell", "delete", "schema", "constraint"] : [selectedKind];
+        foreach (var kind in cases)
+            await ObserveKindAsync(root, stock, client, pwsh, dotnet, helperCopy, runtime, kind, ownerRoot);
+    }
+
+    /// <summary>Creates a physical E: registry from both exact stock artifacts while retaining source files.</summary>
+    private static string PrepareOwnerWorkspace(string root, string stock)
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(root, "owned"));
+        Assert.Equal("E:\\", Path.GetPathRoot(directory.FullName), ignoreCase: true);
+        Assert.Equal(0, (int)(directory.Attributes & FileAttributes.ReparsePoint));
+        var cache = Path.Combine(Phase0Task006OwnedRetentionStore.Registry(directory.FullName), "runtime");
+        var binaryFolder = Directory.CreateDirectory(Path.Combine(cache, "dolt-windows-amd64", "bin"));
+        var archive = Require("QBRAIN_PHASE0_TASK006_REVIEW_ARCHIVE");
+        const string archiveHash = "E23523E25F865EB7D8AA98BC5E318D377342172643DFDED0B5E8D6C30D0355BE";
+        Assert.Equal(archiveHash, HashFile(archive));
+        var targetArchive = Path.Combine(cache, "dolt-windows-amd64.zip");
+        var targetImage = Path.Combine(binaryFolder.FullName, "dolt.exe");
+        File.Copy(archive, targetArchive);
+        File.Copy(stock, targetImage);
+        Assert.Equal(archiveHash, HashFile(targetArchive));
+        Assert.Equal(StockHash, HashFile(targetImage));
+        return directory.FullName;
     }
 
     /// <summary>Performs the native binding and saves every completed observation or exception point.</summary>
     private static async Task ObserveKindAsync(string root, string stock, string client, string pwsh, string dotnet,
-        string helper, string runtime, string kind)
+        string helper, string runtime, string kind, string? ownerRoot)
     {
         var home = Directory.CreateDirectory(Path.Combine(root, kind)).FullName;
         var stamp = new List<object>();
-        var runner = new Phase0Task006ReviewTransport(home, stock, client, pwsh, dotnet, helper, runtime);
+        var runner = new Phase0Task006ReviewTransport(home, stock, client, pwsh, dotnet, helper, runtime, lifecycle: ownerRoot is not null);
+        Phase0Task006OwnedRetentionStore? sourceOwner = null, remoteOwner = null;
+        FileStream? sourceLease = null, remoteLease = null;
+        Phase0Task006WindowsRetentionProbe? retention = null;
         Exception? failure = null;
         try
         {
-            var source = await Init("source");
-            var remote = await Init("remote");
+            if (ownerRoot is not null)
+            {
+                var checkout = Path.GetFullPath(Require("QBRAIN_PHASE0_TASK006_REVIEW_CHECKOUT"));
+                sourceOwner = await Phase0Task006OwnedRetentionStore.StartAsync(checkout, ownerRoot, pwsh, "source");
+                remoteOwner = await Phase0Task006OwnedRetentionStore.StartAsync(checkout, ownerRoot, pwsh, "remote");
+                await sourceOwner.StopAsync();
+                await remoteOwner.StopAsync();
+                AcquireLeases();
+            }
+            var source = await Init("source", sourceOwner);
+            var remote = await Init("remote", remoteOwner);
             var discovery = await Init("default");
             var receiver = await Init("receiver");
             var other = await Init("other");
             var foreign = await Init("foreign");
-            var pins = await SeedAsync(runner, source, other, foreign, kind, stamp);
+            string? initialSchemaCsv = null;
+            var pins = await SeedAsync(runner, source, other, foreign, kind, stamp, receipt => initialSchemaCsv = receipt);
             var remoteMain = await HeadAsync(runner, remote);
             var protectedBefore = await ProtectedAsync(runner, source, other, foreign);
             var sourceRead = new Phase0ReviewTransferRead(source, await ReadRefsAsync(runner, source, selectedOnly: true),
@@ -76,38 +114,65 @@ public sealed class Phase0Task006WindowsReviewTransportTests(ITestOutputHelper o
                 await runner.LocalAsync(local, "remote", "add", "review", uri.AbsoluteUri);
 
             var noms = Path.Combine(remote, ".dolt", "noms");
-            await runner.AttachAsync(noms);
+            await Attach();
             var seed = await TransferAll(source, "push");
             await runner.DetachAsync();
             var remoteSeeded = await ReadRemoteAsync();
             stamp.Add(new { seed, remoteSeeded });
 
-            await runner.AttachAsync(noms);
-            var repeat = await TransferAll(source, "push");
-            await runner.DetachAsync();
-            var remoteRepeated = await ReadRemoteAsync();
-            stamp.Add(new { repeat, remoteRepeated });
-
-            await runner.AttachAsync(noms);
-            var discover = await runner.TransferAsync(discovery, "fetch", branch: null);
-            var fetch = await TransferAll(receiver, "fetch");
-            await runner.DetachAsync();
-            var discovered = new Phase0ReviewTransferRead(discovery, await ReadRefsAsync(runner, discovery, tracking: true));
-            var receiverRefs = await ReadRefsAsync(runner, receiver, tracking: true);
-            await runner.LocalAsync(receiver, "branch", "verify-candidate", "review/" + RefPrefix + "candidate");
-            var receiverAfter = new Phase0ReviewTransferRead(receiver, receiverRefs,
-                await ReadArtifactAsync(runner, receiver, "main", "verify-candidate", kind, stamp));
-            var protectedAfter = await ProtectedAsync(runner, source, other, foreign);
-            var scope = new Phase0ReviewTransportScope(runner.Origin, Phase0ReviewTransportContract.Repository,
-                source, remote, discovery, receiver);
-            var observation = new Phase0ReviewTransportObservation(sourceRead, remoteBefore, seed, remoteSeeded, repeat,
-                remoteRepeated, discover, discovered, receiverBefore, fetch, receiverAfter, protectedBefore, protectedAfter);
-            stamp.Add(observation);
-            Phase0ReviewTransportContract.AssertRoundTrip(scope, pins, remoteMain, observation);
-
-            async Task<string> Init(string name)
+            if (sourceOwner is not null && remoteOwner is not null)
             {
-                var path = Directory.CreateDirectory(Path.Combine(home, name)).FullName;
+                ReleaseLeases();
+                Func<Phase0Task006OwnedRetentionStore, bool, Phase0RetainedObject, Phase0RetainedObject>? recover =
+                    kind == "schema" ? (owner, online, raw) => Phase0Task006RetentionSchemaRecovery.Recover(owner, online,
+                        raw, runner, pins, Assert.IsType<string>(initialSchemaCsv), stamp) : null;
+                retention = new Phase0Task006WindowsRetentionProbe(sourceOwner, remoteOwner, runner, kind,
+                    Path.Combine(home, "review-control.sqlite"), other, foreign, pins, remoteMain, RoundTripAsync, stamp, recover);
+                Phase0CandidateRetentionContract.AssertRetention(retention, kind);
+            }
+            else
+            {
+                await RoundTripAsync();
+            }
+
+            async Task RoundTripAsync()
+            {
+                AcquireLeases();
+                await Attach();
+                var repeat = await TransferAll(source, "push");
+                await runner.DetachAsync();
+                var remoteRepeated = await ReadRemoteAsync();
+                stamp.Add(new { repeat, remoteRepeated });
+
+                await Attach();
+                var discover = await runner.TransferAsync(discovery, "fetch", branch: null);
+                var fetch = await TransferAll(receiver, "fetch");
+                await runner.DetachAsync();
+                var discovered = new Phase0ReviewTransferRead(discovery, await ReadRefsAsync(runner, discovery, tracking: true));
+                var receiverRefs = await ReadRefsAsync(runner, receiver, tracking: true);
+                await runner.LocalAsync(receiver, "branch", "verify-candidate", "review/" + RefPrefix + "candidate");
+                var receiverAfter = new Phase0ReviewTransferRead(receiver, receiverRefs,
+                    await ReadArtifactAsync(runner, receiver, "main", "verify-candidate", kind, stamp));
+                var protectedAfter = await ProtectedAsync(runner, source, other, foreign);
+                var scope = new Phase0ReviewTransportScope(runner.Origin, Phase0ReviewTransportContract.Repository,
+                    source, remote, discovery, receiver);
+                var observation = new Phase0ReviewTransportObservation(sourceRead, remoteBefore, seed, remoteSeeded, repeat,
+                    remoteRepeated, discover, discovered, receiverBefore, fetch, receiverAfter, protectedBefore, protectedAfter);
+                stamp.Add(observation);
+                Phase0ReviewTransportContract.AssertRoundTrip(scope, pins, remoteMain, observation);
+                if (ownerRoot is not null)
+                {
+                    using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                    await runner.StopGatewayAsync(exit.Token);
+                }
+                ReleaseLeases();
+            }
+
+            Task Attach() => runner.AttachAsync(noms, remoteOwner, remoteLease);
+
+            async Task<string> Init(string name, Phase0Task006OwnedRetentionStore? owner = null)
+            {
+                var path = Directory.CreateDirectory(owner?.Repository ?? Path.Combine(home, name)).FullName;
                 await runner.LocalAsync(path, "init", "--name", "B6 Disposable Review", "--email", "b6-fixture@example.invalid");
                 return path;
             }
@@ -130,17 +195,58 @@ public sealed class Phase0Task006WindowsReviewTransportTests(ITestOutputHelper o
         finally
         {
             try { await runner.DisposeAsync(); }
-            catch (Exception) when (failure is not null) { }
+            catch (Exception exception) when (failure is not null)
+            {
+                stamp.Add(new { stage = "transportCleanupFailure", error = exception.GetType().FullName });
+            }
             finally
             {
-                await runner.WriteReceiptAsync(new { kind, failureType = failure?.GetType().FullName, stamp });
+                ReleaseLeases();
+                try
+                {
+                    try
+                    {
+                        if (sourceOwner?.IsRunning == true) await sourceOwner.StopAsync();
+                    }
+                    finally
+                    {
+                        if (remoteOwner?.IsRunning == true) await remoteOwner.StopAsync();
+                    }
+                }
+                catch (Exception exception)
+                {
+                    stamp.Add(new { stage = "ownedCleanupFailure", error = exception.GetType().FullName });
+                    if (failure is null) throw;
+                }
+                finally
+                {
+                    if (sourceOwner is not null && remoteOwner is not null)
+                        stamp.Add(new { stage = "lifecycle", local = sourceOwner.Evidence, remote = remoteOwner.Evidence });
+                    await runner.WriteReceiptAsync(new { kind, failureType = failure?.GetType().FullName, stamp });
+                }
             }
+        }
+
+        void AcquireLeases()
+        {
+            Assert.Null(sourceLease);
+            Assert.Null(remoteLease);
+            sourceLease = sourceOwner?.LeaseOffline();
+            remoteLease = remoteOwner?.LeaseOffline();
+        }
+
+        void ReleaseLeases()
+        {
+            remoteLease?.Dispose();
+            remoteLease = null;
+            sourceLease?.Dispose();
+            sourceLease = null;
         }
     }
 
     /// <summary>Seeds the exact canonical four fixtures through the pinned stock CLI.</summary>
     private static async Task<IReadOnlyDictionary<string, string>> SeedAsync(Phase0Task006ReviewTransport runner,
-        string source, string other, string foreign, string kind, List<object> stamp)
+        string source, string other, string foreign, string kind, List<object> stamp, Action<string> schemaReadback)
     {
         await Sql(runner, source, kind == "constraint"
             ? "CREATE TABLE todos (id VARCHAR(64) NOT NULL PRIMARY KEY, code VARCHAR(8) NOT NULL, UNIQUE KEY UX_Code (code)); INSERT INTO todos VALUES ('T1','S');"
@@ -182,6 +288,7 @@ public sealed class Phase0Task006WindowsReviewTransportTests(ITestOutputHelper o
             + $"CALL DOLT_MERGE('--no-commit','--no-ff','{RefPrefix}incoming');"
             + (kind == "schema" ? "SELECT base_schema,our_schema,their_schema,description FROM dolt_schema_conflicts;" : "")
             + "CALL DOLT_COMMIT('-a','--force','-m','K1 experiment');");
+        if (kind == "schema") schemaReadback(result);
         var candidate = await HeadAsync(runner, source);
         Assert.NotEqual(local, candidate);
         stamp.Add(new { kind, common, local, incoming, candidate, originalMergeReceipt = result });
