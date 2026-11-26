@@ -17,9 +17,10 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 public sealed class Phase0Task006NativeLocalRetentionTests(ITestOutputHelper output)
 {
     /// <summary>Uses the canonical candidate retention review id and ordinary branch namespace.</summary>
-    private const string Review = "review/35ce4ee2-297b-47e1-9df4-84555d8bc118";
+    private const string Review = Phase0Task006NativeLocalRetentionFixture.Review;
 
     private readonly Phase0Task006NativeSql _sql = new(output);
+    private readonly Phase0Task006NativeLocalRetentionFixture _fixture = new(output);
 
     /// <summary>Measures ordinary and experimental candidate persistence in independent case-owned repositories.</summary>
     /// <param name="kind">The exact source history from the candidate retention oracle.</param>
@@ -36,24 +37,24 @@ public sealed class Phase0Task006NativeLocalRetentionTests(ITestOutputHelper out
     public void LocalReviewRefsAndCandidateAreIndependentlyReadable(string kind, bool force)
     {
         var stores = Phase0Task006NativeSql.OpenOwnedStores();
-        var (common, local, incoming) = Seed(stores, kind);
-        var before = ReadProtected(stores);
-        CheckSources(stores, kind, common, local, incoming, local);
+        var (common, local, incoming) = _fixture.Seed(stores, kind);
+        var before = _fixture.ReadProtected(stores);
+        _fixture.CheckSources(stores, kind, common, local, incoming, local);
 
         bool merged;
         bool sqlCommitted = false;
         bool doltCommitted = false;
         bool exactWorking;
         string? originalSchema = null;
-        using (var candidate = Open(stores, "atlas", Review + "/candidate"))
+        using (var candidate = _fixture.Open(stores, "atlas", Review + "/candidate"))
         {
-            CheckSettings(candidate);
+            _fixture.CheckSettings(candidate);
             _sql.Read(candidate, "SET SESSION dolt_allow_commit_conflicts=1");
             Assert.Equal("1", _sql.Cell(candidate, "SELECT @@SESSION.dolt_allow_commit_conflicts"));
             _sql.Read(candidate, "START TRANSACTION");
             merged = Try(candidate, "CALL DOLT_MERGE('--no-commit', '--no-ff', @p0)", Review + "/incoming");
             Assert.Equal(local, _sql.Cell(candidate, "SELECT HASHOF('HEAD')"));
-            exactWorking = MatchCandidate(kind, local, ReadObject(candidate, kind));
+            exactWorking = MatchCandidate(kind, local, _fixture.ReadObject(candidate, kind));
             if (kind == "schema" && merged)
             {
                 originalSchema = ReadSchemaAlternatives(candidate);
@@ -77,9 +78,9 @@ public sealed class Phase0Task006NativeLocalRetentionTests(ITestOutputHelper out
 
         if (sqlCommitted)
         {
-            using var candidate = Open(stores, "atlas", Review + "/candidate");
-            CheckSettings(candidate);
-            Assert.Equal(exactWorking, MatchCandidate(kind, local, ReadObject(candidate, kind)));
+            using var candidate = _fixture.Open(stores, "atlas", Review + "/candidate");
+            _fixture.CheckSettings(candidate);
+            Assert.Equal(exactWorking, MatchCandidate(kind, local, _fixture.ReadObject(candidate, kind)));
             doltCommitted = Try(candidate, "CALL DOLT_COMMIT('-a', '-m', 'ordinary candidate')");
             Assert.False(doltCommitted, "An unresolved private working set unexpectedly passed ordinary DOLT_COMMIT.");
         }
@@ -87,24 +88,24 @@ public sealed class Phase0Task006NativeLocalRetentionTests(ITestOutputHelper out
         string afterHead;
         bool exactIndependentWorking;
         bool? exactImmutable = null;
-        using (var observer = Open(stores, "atlas", Review + "/candidate"))
+        using (var observer = _fixture.Open(stores, "atlas", Review + "/candidate"))
         {
-            CheckSettings(observer);
+            _fixture.CheckSettings(observer);
             afterHead = _sql.Cell(observer, "SELECT HASHOF('HEAD')");
-            exactIndependentWorking = MatchCandidate(kind, afterHead, ReadObject(observer, kind));
+            exactIndependentWorking = MatchCandidate(kind, afterHead, _fixture.ReadObject(observer, kind));
             if (doltCommitted)
             {
                 Assert.NotEqual(local, afterHead);
                 // This new branch starts at the commit hash with no copy of the original working set.
                 const string readback = "private-candidate-readback";
                 _sql.Read(observer, "CALL DOLT_BRANCH(@p0, @p1)", readback, afterHead);
-                using var immutable = Open(stores, "atlas", readback);
-                CheckSettings(immutable);
+                using var immutable = _fixture.Open(stores, "atlas", readback);
+                _fixture.CheckSettings(immutable);
                 Assert.Equal(afterHead, _sql.Cell(immutable, "SELECT HASHOF('HEAD')"));
                 var committedRoot = _sql.Cell(immutable, "SELECT DOLT_HASHOF_DB('HEAD')");
                 Assert.Equal(committedRoot, _sql.Cell(immutable, "SELECT DOLT_HASHOF_DB('STAGED')"));
                 Assert.Equal(committedRoot, _sql.Cell(immutable, "SELECT DOLT_HASHOF_DB('WORKING')"));
-                exactImmutable = MatchCandidate(kind, afterHead, ReadObject(immutable, kind));
+                exactImmutable = MatchCandidate(kind, afterHead, _fixture.ReadObject(immutable, kind));
             }
             else
             {
@@ -124,9 +125,9 @@ public sealed class Phase0Task006NativeLocalRetentionTests(ITestOutputHelper out
             : null;
 
 
-        var after = ReadProtected(stores);
+        var after = _fixture.ReadProtected(stores);
         Assert.Equal(before, after);
-        CheckSources(stores, kind, common, local, incoming, afterHead);
+        _fixture.CheckSources(stores, kind, common, local, incoming, afterHead);
         output.WriteLine(JsonSerializer.Serialize(new
         {
             kind, force, common, local, incoming, candidate = afterHead, merged, sqlCommitted, doltCommitted,
@@ -134,11 +135,99 @@ public sealed class Phase0Task006NativeLocalRetentionTests(ITestOutputHelper out
         }));
     }
 
+    /// <summary>Measures local schema reconstruction using only the independently pinned source refs.</summary>
+    /// <param name="stores">The private disposable fixture.</param>
+    /// <param name="kind">The exact schema conflict fixture.</param>
+    /// <param name="common">The independently pinned C0.</param>
+    /// <param name="local">The independently pinned B1.</param>
+    /// <param name="incoming">The independently pinned A1.</param>
+    /// <param name="original">Actual native alternatives recorded before the candidate commit.</param>
+    /// <returns>The digest of the byte-equal SQL alternatives.</returns>
+    private string ReconstructSchema(Phase0Task004NativeStateStore stores, string kind, string common, string local,
+        string incoming, string original)
+    {
+        const string reconstruction = "private-source-reconstruction";
+        var baseRef = Review + "/base";
+        var localRef = Review + "/local";
+        var incomingRef = Review + "/incoming";
+        using (var refReader = _fixture.Open(stores, "atlas", "main"))
+        {
+            var refs = _sql.Read(refReader, "SELECT name,hash FROM dolt_branches ORDER BY name").Single()
+                .ToDictionary(row => Phase0Task006NativeLocalRetentionFixture.Text(row[0])!, row => Phase0Task006NativeLocalRetentionFixture.Text(row[1]));
+            Assert.Equal(common, refs[baseRef]);
+            Assert.Equal(local, refs[localRef]);
+            Assert.Equal(incoming, refs[incomingRef]);
+            var mergeBase = Assert.Single(_sql.Read(refReader, "SELECT DOLT_MERGE_BASE(@p0,@p1)", localRef, incomingRef).Single());
+            Assert.Equal(common, Phase0Task006NativeLocalRetentionFixture.Text(Assert.Single(mergeBase)));
+            _sql.Read(refReader, "CALL DOLT_BRANCH(@p0, @p1)", reconstruction, localRef);
+        }
+
+        using var privateReader = _fixture.Open(stores, "atlas", reconstruction);
+        _fixture.CheckSettings(privateReader);
+        Assert.Equal(local, _sql.Cell(privateReader, "SELECT HASHOF('HEAD')"));
+        Assert.Empty(_sql.Read(privateReader, "SELECT * FROM dolt_schema_conflicts").Single());
+        _sql.Read(privateReader, "SET SESSION dolt_allow_commit_conflicts=1");
+        _sql.Read(privateReader, "START TRANSACTION");
+        _sql.Read(privateReader, "CALL DOLT_MERGE('--no-commit', '--no-ff', @p0)", incomingRef);
+        Phase0CandidateRetentionContract.AssertObject(kind, "K1", local, _fixture.ReadObject(privateReader, kind));
+        var rebuilt = ReadSchemaAlternatives(privateReader);
+        Assert.Equal(original, rebuilt);
+        _sql.Read(privateReader, "ROLLBACK");
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rebuilt)));
+    }
+
+    /// <summary>Reads the full native DDL alternatives as ordered, credential-free UTF-8 evidence.</summary>
+    /// <param name="connection">The private unresolved fixture connection.</param>
+    /// <returns>Canonical serialization of all four diagnostic values.</returns>
+    private string ReadSchemaAlternatives(MySqlConnection connection) =>
+        JsonSerializer.Serialize(Assert.Single(_sql.Read(connection,
+            "SELECT base_schema,our_schema,their_schema,description FROM dolt_schema_conflicts WHERE table_name='todos'").Single()));
+
+    /// <summary>Records the exact oracle result and preserves a diagnosed mismatch as experimental evidence.</summary>
+    /// <param name="kind">The fixture.</param><param name="head">The independently pinned read revision.</param>
+    /// <param name="observed">The actual candidate or provisional working interpretation.</param><returns>Whether it matches the exact candidate payload.</returns>
+    private bool MatchCandidate(string kind, string head, Phase0RetainedObject observed)
+    {
+        try
+        {
+            Phase0CandidateRetentionContract.AssertObject(kind, "K1", head, observed);
+            return true;
+        }
+        catch (XunitException error)
+        {
+            output.WriteLine(JsonSerializer.Serialize(new { candidatePayloadMismatch = error.Message, observed }));
+            return false;
+        }
+    }
+
+    /// <summary>Measures an expected-to-vary native operation without hiding its result or error.</summary>
+    /// <param name="connection">The private candidate connection.</param><param name="command">Fixture SQL.</param>
+    /// <param name="parameters">The SQL parameters.</param><returns>Whether the statement completed without a server error.</returns>
+    private bool Try(MySqlConnection connection, string command, params object?[] parameters) =>
+        Record.Exception(() => _sql.Read(connection, command, parameters)) switch
+        {
+            null => true,
+            MySqlException => false,
+            var unexpected => throw unexpected
+        };
+}
+
+/// <summary>Owns the exact B6 seed, ref observations, and independent native payload reads.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-006 B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
+/// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview. The additional local persistence
+/// configurations use the same four independently verified fixtures and protected-state observations.</remarks>
+internal sealed class Phase0Task006NativeLocalRetentionFixture(ITestOutputHelper output)
+{
+    /// <summary>Uses the canonical review id with ordinary Dolt branch refs.</summary>
+    internal const string Review = "review/35ce4ee2-297b-47e1-9df4-84555d8bc118";
+
+    private readonly Phase0Task006NativeSql _sql = new(output);
+
     /// <summary>Authors exact divergent sources and distinct protected local fixture roots.</summary>
     /// <param name="stores">Disposable databases on the verified owner.</param>
     /// <param name="kind">The exact retention fixture.</param>
     /// <returns>Independent hashes from the three source commits.</returns>
-    private (string Common, string Local, string Incoming) Seed(Phase0Task004NativeStateStore stores, string kind)
+    internal (string Common, string Local, string Incoming) Seed(Phase0Task004NativeStateStore stores, string kind)
     {
         stores.CreateDoltDatabase("atlas");
         stores.CreateDoltDatabase("other");
@@ -206,60 +295,11 @@ public sealed class Phase0Task006NativeLocalRetentionTests(ITestOutputHelper out
         return (common, local, incomingHash);
     }
 
-    /// <summary>Measures local schema reconstruction using only the independently pinned source refs.</summary>
-    /// <param name="stores">The private disposable fixture.</param>
-    /// <param name="kind">The exact schema conflict fixture.</param>
-    /// <param name="common">The independently pinned C0.</param>
-    /// <param name="local">The independently pinned B1.</param>
-    /// <param name="incoming">The independently pinned A1.</param>
-    /// <param name="original">Actual native alternatives recorded before the candidate commit.</param>
-    /// <returns>The digest of the byte-equal SQL alternatives.</returns>
-    private string ReconstructSchema(Phase0Task004NativeStateStore stores, string kind, string common, string local,
-        string incoming, string original)
-    {
-        const string reconstruction = "private-source-reconstruction";
-        var baseRef = Review + "/base";
-        var localRef = Review + "/local";
-        var incomingRef = Review + "/incoming";
-        using (var refReader = Open(stores, "atlas", "main"))
-        {
-            var refs = _sql.Read(refReader, "SELECT name,hash FROM dolt_branches ORDER BY name").Single()
-                .ToDictionary(row => Text(row[0])!, row => Text(row[1]));
-            Assert.Equal(common, refs[baseRef]);
-            Assert.Equal(local, refs[localRef]);
-            Assert.Equal(incoming, refs[incomingRef]);
-            var mergeBase = Assert.Single(_sql.Read(refReader, "SELECT DOLT_MERGE_BASE(@p0,@p1)", localRef, incomingRef).Single());
-            Assert.Equal(common, Text(Assert.Single(mergeBase)));
-            _sql.Read(refReader, "CALL DOLT_BRANCH(@p0, @p1)", reconstruction, localRef);
-        }
-
-        using var privateReader = Open(stores, "atlas", reconstruction);
-        CheckSettings(privateReader);
-        Assert.Equal(local, _sql.Cell(privateReader, "SELECT HASHOF('HEAD')"));
-        Assert.Empty(_sql.Read(privateReader, "SELECT * FROM dolt_schema_conflicts").Single());
-        _sql.Read(privateReader, "SET SESSION dolt_allow_commit_conflicts=1");
-        _sql.Read(privateReader, "START TRANSACTION");
-        _sql.Read(privateReader, "CALL DOLT_MERGE('--no-commit', '--no-ff', @p0)", incomingRef);
-        Phase0CandidateRetentionContract.AssertObject(kind, "K1", local, ReadObject(privateReader, kind));
-        var rebuilt = ReadSchemaAlternatives(privateReader);
-        Assert.Equal(original, rebuilt);
-        _sql.Read(privateReader, "ROLLBACK");
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rebuilt)));
-    }
-
-    /// <summary>Reads the full native DDL alternatives as ordered, credential-free UTF-8 evidence.</summary>
-    /// <param name="connection">The private unresolved fixture connection.</param>
-    /// <returns>Canonical serialization of all four diagnostic values.</returns>
-    private string ReadSchemaAlternatives(MySqlConnection connection) =>
-        JsonSerializer.Serialize(Assert.Single(_sql.Read(connection,
-            "SELECT base_schema,our_schema,their_schema,description FROM dolt_schema_conflicts WHERE table_name='todos'").Single()));
-
-
     /// <summary>Reads ordinary refs and exact immutable source projections through fresh connections.</summary>
     /// <param name="stores">The case-owned local fixture.</param><param name="kind">The exact oracle case.</param>
     /// <param name="common">C0.</param><param name="local">B1.</param><param name="incoming">A1.</param>
     /// <param name="candidate">The actual independently observed candidate head.</param>
-    private void CheckSources(Phase0Task004NativeStateStore stores, string kind, string common, string local,
+    internal void CheckSources(Phase0Task004NativeStateStore stores, string kind, string common, string local,
         string incoming, string candidate)
     {
         using var refReader = Open(stores, "atlas", "main");
@@ -284,7 +324,7 @@ public sealed class Phase0Task006NativeLocalRetentionTests(ITestOutputHelper out
     /// <summary>Reads actual projection, schema, and native artifact rows for an individual SQL revision.</summary>
     /// <param name="connection">A connection selecting an independently observed branch, commit or working set.</param>
     /// <param name="kind">The exact oracle fixture.</param><returns>The native-preserved evidence projection.</returns>
-    private Phase0RetainedObject ReadObject(MySqlConnection connection, string kind)
+    internal Phase0RetainedObject ReadObject(MySqlConnection connection, string kind)
     {
         _sql.Read(connection, "SELECT HASHOF('HEAD'),DOLT_HASHOF_DB('HEAD'),DOLT_HASHOF_DB('STAGED'),DOLT_HASHOF_DB('WORKING')");
         var columns = _sql.Read(connection, "SHOW COLUMNS FROM todos").Single();
@@ -346,26 +386,9 @@ public sealed class Phase0Task006NativeLocalRetentionTests(ITestOutputHelper out
             string.Join(';', rows.Select(row => string.Join(':', row.Select(Text)))), artifacts.ToArray());
     }
 
-    /// <summary>Records the exact oracle result and preserves a diagnosed mismatch as experimental evidence.</summary>
-    /// <param name="kind">The fixture.</param><param name="head">The independently pinned read revision.</param>
-    /// <param name="observed">The actual candidate or provisional working interpretation.</param><returns>Whether it matches the exact candidate payload.</returns>
-    private bool MatchCandidate(string kind, string head, Phase0RetainedObject observed)
-    {
-        try
-        {
-            Phase0CandidateRetentionContract.AssertObject(kind, "K1", head, observed);
-            return true;
-        }
-        catch (XunitException error)
-        {
-            output.WriteLine(JsonSerializer.Serialize(new { candidatePayloadMismatch = error.Message, observed }));
-            return false;
-        }
-    }
-
     /// <summary>Independently observes all protected local roots, history, rows and no conflict leakage.</summary>
     /// <param name="stores">The case-owned local fixture.</param><returns>Canonical SQL snapshot.</returns>
-    private string ReadProtected(Phase0Task004NativeStateStore stores)
+    internal string ReadProtected(Phase0Task004NativeStateStore stores)
     {
         var snapshots = new List<object>();
         foreach (var (repository, branch) in new[] { ("atlas", "main"), ("atlas", "public-view"), ("atlas", "feature"), ("other", "main") })
@@ -390,7 +413,7 @@ public sealed class Phase0Task006NativeLocalRetentionTests(ITestOutputHelper out
     /// <summary>Opens a nonpooled connection and confirms the selected ordinary local branch.</summary>
     /// <param name="stores">Owner-scoped factory.</param><param name="repository">Case-owned logical repository.</param>
     /// <param name="branch">The exact branch.</param><returns>The caller-owned connection.</returns>
-    private MySqlConnection Open(Phase0Task004NativeStateStore stores, string repository, string branch)
+    internal MySqlConnection Open(Phase0Task004NativeStateStore stores, string repository, string branch)
     {
         var connection = stores.OpenDolt(repository);
         try
@@ -407,20 +430,9 @@ public sealed class Phase0Task006NativeLocalRetentionTests(ITestOutputHelper out
         }
     }
 
-    /// <summary>Measures an expected-to-vary native operation without hiding its result or error.</summary>
-    /// <param name="connection">The private candidate connection.</param><param name="command">Fixture SQL.</param>
-    /// <param name="parameters">The SQL parameters.</param><returns>Whether the statement completed without a server error.</returns>
-    private bool Try(MySqlConnection connection, string command, params object?[] parameters) =>
-        Record.Exception(() => _sql.Read(connection, command, parameters)) switch
-        {
-            null => true,
-            MySqlException => false,
-            var unexpected => throw unexpected
-        };
-
     /// <summary>Checks that global and independently opened connection settings are always safe.</summary>
     /// <param name="connection">Fresh reader or private candidate before a local override.</param>
-    private void CheckSettings(MySqlConnection connection)
+    internal void CheckSettings(MySqlConnection connection)
     {
         foreach (var scope in new[] { "GLOBAL", "SESSION" })
         {
@@ -441,5 +453,5 @@ public sealed class Phase0Task006NativeLocalRetentionTests(ITestOutputHelper out
 
     /// <summary>Preserves SQL null while normalizing typed values for the review payload.</summary>
     /// <param name="value">Actual SQL column value.</param><returns>Invariant representation or null.</returns>
-    private static string? Text(object? value) => value is null ? null : Convert.ToString(value, CultureInfo.InvariantCulture);
+    internal static string? Text(object? value) => value is null ? null : Convert.ToString(value, CultureInfo.InvariantCulture);
 }
