@@ -258,6 +258,80 @@ public sealed class Phase0Task003PhysicalPublicationTests
             NativePublicationProbe.Rows(read.GetProperty("committed").GetString()!);
     }
 
+    /// <summary>Checks a real ordinary two-parent sender whose original compatibility cannot be verified.</summary>
+    [Fact]
+    public void NativeUnknownCompatibilityRequiresCanonicalRefusal()
+    {
+        const string linear = "21tj050qtbugtchrtb6ntado5ris2116";
+        const string peerEdit = "hf6406c9jnui4af1ml9e63b94m3gmt7o";
+        const string peer = "m5lhmkckc01rm0q2sqnglv7hrsm6ljsv";
+        const string original = "doq8hqia65dbs6ccktdb5o1s6plek7ed";
+        const string staged = "ft2req48lep05cb1foct6hm631ucj6sj";
+        var path = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK003_UNKNOWN_DENIAL_EVIDENCE");
+        Assert.False(string.IsNullOrWhiteSpace(path));
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        var native = document.RootElement;
+        Assert.Equal("Unknown", native.GetProperty("case").GetString());
+        Assert.True(native.GetProperty("passed").GetBoolean());
+        Assert.True(native.GetProperty("ownedChildrenExited").GetBoolean());
+
+        var events = native.GetProperty("events").EnumerateArray().ToArray();
+        var incoming = Assert.Single(events, item => item.GetProperty("kind").GetString() == "ordinary-two-parent-source");
+        var read = incoming.GetProperty("read");
+        var linearRead = incoming.GetProperty("linearRead");
+        var sourceParents = new[] { linear, peer }.Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(original, read.GetProperty("head").GetString());
+        Assert.Equal(linear, linearRead.GetProperty("head").GetString());
+        Assert.Equal(sourceParents, incoming.GetProperty("parents").EnumerateArray().Select(parent => parent.GetString()));
+
+        var expected = FrozenExpectation(true);
+        var raw = expected.Candidate with { Head = original };
+        Assert.Equal(raw.Rows, NativePublicationProbe.Rows(linearRead.GetProperty("committed").GetString()!));
+        Assert.Equal(raw.Rows, NativePublicationProbe.Rows(read.GetProperty("committed").GetString()!));
+
+        var target = expected.BeforeStorage.Target;
+        var stage = Assert.Single(events, item => item.GetProperty("kind").GetString() == "staged-native-read");
+        var stagedRead = stage.GetProperty("read");
+        Assert.Equal(staged, stagedRead.GetProperty("head").GetString());
+        Assert.Equal(target.SchemaFingerprint, stagedRead.GetProperty("fingerprint").GetString());
+        Assert.Equal(new[] { target.Head, original }.Order(StringComparer.Ordinal),
+            stage.GetProperty("parents").EnumerateArray().Select(parent => parent.GetString()));
+        Assert.Equal(expected.AfterStorage.CommittedRows,
+            NativePublicationProbe.Rows(stagedRead.GetProperty("committed").GetString()!));
+        Assert.All(events.Where(item => item.GetProperty("kind").GetString() == "state"), state =>
+            Assert.Empty(state.GetProperty("durable").GetProperty("intents").EnumerateArray()));
+
+        const string common = "484ngnm68j8sdtp7g56a4ou9d1dl5mj9";
+        var request = expected.Request with { CandidateHead = staged };
+        var before = expected.Before with
+        {
+            SourceHead = original,
+            SourceHistory = [.. expected.Before.SourceHistory, new(peerEdit, [common]), new(peer, [peerEdit]),
+                new(original, sourceParents)],
+            Intent = request
+        };
+        var unchanged = before with { UploadHead = staged, RecoveryRoots = [staged] };
+        var observations = new Phase0PublicationAdmissionEvent[]
+        {
+            new("Authorization", "allowed"), new("Verify", "unknown", new(original, target, "unknown", null)),
+            new("Fence", "allowed")
+        };
+        var probe = new NativePublicationProbe(native);
+        var sent = events.Where(item => item.GetProperty("kind").GetString() == "request-sent").ToArray();
+        var replies = events.Where(item => item.GetProperty("kind").GetString() == "request").ToArray();
+        Assert.Equal(2, sent.Length);
+        Assert.Equal(sent.Length, replies.Length);
+        foreach (var (wire, reply) in sent.Zip(replies))
+        {
+            Assert.Equal(request, probe.ReadRequest(wire.GetProperty("tuple")));
+            Assert.Equal(wire.GetProperty("publisherPid").GetInt32(), reply.GetProperty("publisherPid").GetInt32());
+            Assert.Equal(wire.GetProperty("clientPid").GetInt32(), reply.GetProperty("clientPid").GetInt32());
+        }
+        Phase0RemotePublicationContract.AssertMixedVersionPublication(probe,
+            new(request, raw, before, unchanged, unchanged, expected.BeforeStorage, expected.AtApplyStorage,
+                expected.BeforeStorage, new("Http", 409, "incompatible_schema", null, "None", false), observations));
+    }
+
     /// <summary>Fixes expected post-race data from the fixture's intended independent write.</summary>
     private static Phase0MixedPublicationExpectation FrozenStaleExpectation(string competing)
     {
