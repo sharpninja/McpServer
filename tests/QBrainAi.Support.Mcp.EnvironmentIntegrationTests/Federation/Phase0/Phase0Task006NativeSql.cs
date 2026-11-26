@@ -14,11 +14,12 @@ internal sealed class Phase0Task006NativeSql(ITestOutputHelper output)
     private const string OwnershipVariable = "QBRAIN_PHASE0_TASK006_DOLT_OWNERSHIP";
 
     /// <summary>Opens the ownership-verified store factory for this case.</summary>
+    /// <param name="ownershipVariable">Environment variable for the selected source or distinct restore owner.</param>
     /// <returns>The factory with scenario-owned database and control paths.</returns>
-    internal static Phase0Task004NativeStateStore OpenOwnedStores()
+    internal static Phase0Task004NativeStateStore OpenOwnedStores(string ownershipVariable = OwnershipVariable)
     {
-        var ownership = Environment.GetEnvironmentVariable(OwnershipVariable);
-        Assert.False(string.IsNullOrWhiteSpace(ownership), $"Supply the ready Nuke ownership receipt with {OwnershipVariable}.");
+        var ownership = Environment.GetEnvironmentVariable(ownershipVariable);
+        Assert.False(string.IsNullOrWhiteSpace(ownership), $"Supply the ready Nuke ownership receipt with {ownershipVariable}.");
         return new Phase0Task004NativeStateStore(ownership);
     }
 
