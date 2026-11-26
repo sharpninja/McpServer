@@ -349,5 +349,7 @@
   <ItemGroup>
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0OperationsReadinessContract.cs"
              Link="Shared/Federation/Phase0/Phase0OperationsReadinessContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SubscriptionStateContract.cs"
+             Link="Shared/Federation/Phase0/Phase0SubscriptionStateContract.cs" />
   </ItemGroup>
 </Project>
