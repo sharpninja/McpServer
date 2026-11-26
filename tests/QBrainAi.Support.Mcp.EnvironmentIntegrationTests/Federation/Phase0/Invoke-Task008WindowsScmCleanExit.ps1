@@ -109,17 +109,24 @@ try {
         throw 'The exact service or EventLog source is already registered.'
     }
     $receipt.install = & $winSw install 2>&1 | Out-String
-    $installStatus=$LASTEXITCODE
-    if (Get-ProbeService) {
-        $eventIdentity=Confirm-ProbeEventSource
-    }
-    if ($installStatus -ne 0) { throw "WinSW install exited $installStatus." }
+    $receipt.installExitCode=$LASTEXITCODE
     $configuration = Get-ProbeService
+    if ($receipt.installExitCode -ne 0) {
+        if ($configuration) {
+            try {
+                $observed=Confirm-ProbeEventSource
+                if ($observed) { $eventIdentity=$observed.identity; $receipt.eventSource=$observed }
+            } catch { $receipt.eventSourceObservationError=$_.Exception.Message }
+        }
+        throw "WinSW install exited $($receipt.installExitCode)."
+    }
     if (-not $configuration -or [IO.Path]::GetFullPath($configuration.PathName.Trim('"')) -ne [IO.Path]::GetFullPath($winSw) -or
             $configuration.StartName -notin @('NT AUTHORITY\LocalService','NT AUTHORITY\LOCAL SERVICE') -or
             $configuration.StartMode -ne 'Manual' -or $configuration.State -ne 'Stopped') {
         throw 'Actual stopped SCM registration does not match the approved scope.'
     }
+    $receipt.eventSource=Confirm-ProbeEventSource -AllowFixtureRegistration
+    $eventIdentity=$receipt.eventSource.identity
     $receipt.configuration = Invoke-ProbeScm -Operation qc
     $receipt.recovery = Invoke-ProbeScm -Operation qfailure
     $delays = @([regex]::Matches($receipt.recovery, 'RESTART\s+--\s+Delay\s*=\s*(\d+)') |
@@ -197,4 +204,7 @@ try {
 }
 [pscustomobject]@{ service=$serviceName; path="$runRoot/clean-exit.json"; operation='CleanExit'
     qualified=$receipt.qualified; unregistered=$receipt.serviceUnregistered
-    ownedProcessesAbsent=$receipt.ownedProcessesAbsent; error=$errorMessage } | ConvertTo-Json -Compress
+    ownedProcessesAbsent=$receipt.ownedProcessesAbsent; eventSourceAbsent=$receipt.eventSourceAbsent
+    installExitCode=$receipt['installExitCode']
+    eventSourceActor=if ($receipt.Contains('eventSource')) { $receipt.eventSource.actor }
+    error=$errorMessage; cleanupError=$receipt['cleanupError'] } | ConvertTo-Json -Compress

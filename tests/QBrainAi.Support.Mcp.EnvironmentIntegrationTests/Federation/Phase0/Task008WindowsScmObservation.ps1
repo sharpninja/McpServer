@@ -174,20 +174,101 @@ function Get-ProbeEventSource {
     } finally { $logs.Dispose() }
 }
 
+function Get-ProbeExactEventSource {
+    <#
+    .SYNOPSIS
+    Selects an exact Application source or refuses contradictory ownership evidence.
+    .PARAMETER Name
+    Exact disposable SCM service and Event Log source name.
+    .PARAMETER Sources
+    Windows registrations observed under the exact name in every classic log.
+    .PARAMETER ExpectedIdentity
+    The captured typed settings fingerprint, if a cleanup is being authorized.
+    .NOTES
+    2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+    TR-MCP-FEDERATION-013 and TEST-MCP-234. Distinguish absence from unsafe ownership.
+    #>
+    param([string]$Name,[object[]]$Sources,[string]$ExpectedIdentity)
+
+    if (-not $Sources.Count) { return }
+    if ($Sources.Count -ne 1 -or $Sources[0].channel -cne 'Application' -or
+            $Sources[0].name -cne $Name -or
+            ($ExpectedIdentity -and $Sources[0].identity -cne $ExpectedIdentity)) {
+        throw "Refusing contradictory EventLog source ownership for $Name."
+    }
+    return $Sources[0]
+}
+
+function Wait-ProbeEventLogSource {
+    <#
+    .SYNOPSIS
+    Polls for the exact new Application source, failing closed on an inconsistent observation.
+    .PARAMETER Name
+    Exact fixture source name.
+    .NOTES
+    2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+    TR-MCP-FEDERATION-013 and TEST-MCP-234. Bound registry visibility readback.
+    #>
+    param([string]$Name)
+
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        $observed=Get-ProbeExactEventSource -Name $Name -Sources @(Get-ProbeEventSource -Name $Name)
+        if ($observed) { return $observed }
+        Start-Sleep -Milliseconds 125
+    } while ($clock.Elapsed.TotalSeconds -lt 2)
+}
+
+function Register-ProbeEventLogSource {
+    <#
+    .SYNOPSIS
+    Registers only the fixture's exact unused source in the existing Application log.
+    .PARAMETER Name
+    The exact name of the independently attributed stopped fixture service.
+    .NOTES
+    2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+    TR-MCP-FEDERATION-013 and TEST-MCP-234. Use Windows native EventLog installation.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([ValidatePattern('\AQBrainDoltPh0[a-f0-9]{12}[HAB]\z',Options=[Text.RegularExpressions.RegexOptions]::None)][string]$Name)
+
+    if (@(Get-ProbeEventSource -Name $Name).Count) {
+        throw "The source appeared before explicit fixture registration: $Name"
+    }
+    if ($PSCmdlet.ShouldProcess($Name,'Register exact disposable Application EventLog source')) {
+        [Diagnostics.EventLog]::CreateEventSource($Name,'Application')
+    }
+}
+
 function Confirm-ProbeEventSource {
     <#
     .SYNOPSIS
-    Pairs WinSW's newly created Application source with its exact SCM wrapper.
+    Pairs a new exact Application source with the stopped, exact SCM wrapper.
+    .PARAMETER AllowFixtureRegistration
+    Permit fallback registration only after successful WinSW installation and policy readback.
+    .NOTES
+    2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+    TR-MCP-FEDERATION-013 and TEST-MCP-234. Retain source creator and identity for cleanup.
     #>
+    param([switch]$AllowFixtureRegistration)
+
     $actual=Get-ProbeService
-    if (-not $actual -or [IO.Path]::GetFullPath($actual.PathName.Trim('"')) -ne [IO.Path]::GetFullPath($winSw)) {
-        throw "Cannot attribute the EventLog source for $serviceName to the copied wrapper."
+    if (-not $actual -or $actual.State -cne 'Stopped' -or
+            [IO.Path]::GetFullPath($actual.PathName.Trim('"')) -ne [IO.Path]::GetFullPath($winSw)) {
+        throw "Cannot attribute the EventLog source for $serviceName to the copied stopped wrapper."
     }
-    $sources=@(Get-ProbeEventSource -Name $serviceName)
-    if ($sources.Count -ne 1 -or $sources[0].channel -cne 'Application' -or $sources[0].name -cne $serviceName) {
-        throw "Expected the exact newly installed Application EventLog source for $serviceName."
+    $source=Wait-ProbeEventLogSource -Name $serviceName
+    if ($source) {
+        return [pscustomobject]@{name=$serviceName;channel=$source.channel;identity=$source.identity;actor='WinSW'}
     }
-    return $sources[0].identity
+    if (-not $AllowFixtureRegistration) { return }
+
+    Register-ProbeEventLogSource -Name $serviceName
+    $source=Wait-ProbeEventLogSource -Name $serviceName
+    if (-not $source) {
+        throw "The explicitly registered Application EventLog source was not observable for $serviceName."
+    }
+    return [pscustomobject]@{name=$serviceName;channel=$source.channel;identity=$source.identity;actor='FixtureAdapter'}
 }
 
 function Remove-ProbeEventSource {
@@ -207,11 +288,10 @@ function Remove-ProbeEventSource {
     }
     $sources=@(Get-ProbeEventSource -Name $serviceName)
     if (-not $sources.Count) { return }
-    if ([string]::IsNullOrWhiteSpace($Identity) -or $sources.Count -ne 1 -or
-            $sources[0].channel -cne 'Application' -or $sources[0].name -cne $serviceName -or
-            $sources[0].identity -cne $Identity) {
-        throw "Refusing to remove unattributed or changed EventLog source $serviceName."
+    if ([string]::IsNullOrWhiteSpace($Identity)) {
+        throw "Refusing to remove unattributed EventLog source $serviceName."
     }
+    [void](Get-ProbeExactEventSource -Name $serviceName -Sources $sources -ExpectedIdentity $Identity)
     if ($PSCmdlet.ShouldProcess($serviceName,'Retain owned events and remove exact Application EventLog source registration')) {
         $events=@(Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName=$serviceName} -ErrorAction SilentlyContinue |
             Select-Object TimeCreated,Id,LevelDisplayName,Message)

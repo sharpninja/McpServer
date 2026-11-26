@@ -119,6 +119,29 @@ public sealed class Phase0Task008WindowsScmPreflightTests(ITestOutputHelper outp
         Assert.Equal(["10 sec", "20 sec", "60 sec"], plan.Elements("onfailure").Select(action => (string?)action.Attribute("delay")));
         Assert.All(plan.Elements("onfailure"), action => Assert.Equal("restart", (string?)action.Attribute("action")));
     }
+
+    /// <summary>Uses independent source observations to distinguish absence, ownership, and refusal.</summary>
+    /// <remarks>2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+    /// TR-MCP-FEDERATION-013, TEST-MCP-234. Each refusal changes the observed ownership evidence.</remarks>
+    [Theory]
+    [InlineData("Absent", 0, "Absent", "", "")]
+    [InlineData("Exact", 1, "Owned", "Application", "old-native-fingerprint")]
+    [InlineData("Duplicate", 2, "Refused", "Application,System", "old-native-fingerprint,old-native-fingerprint")]
+    [InlineData("Changed", 1, "Refused", "Application", "changed-native-fingerprint")]
+    [InlineData("WrongChannel", 1, "Refused", "System", "old-native-fingerprint")]
+    public async Task SourceObservationSeparatesAbsenceOwnershipAndRefusalAsync(
+        string observation, int count, string disposition, string channels, string identities)
+    {
+        const string runId = "80bc2ed3b1f7";
+        using var receipt = await Phase0Task008WindowsScmScript.RunSourceContractAsync(runId, observation, output);
+        var result = receipt.RootElement;
+        Assert.Equal($"QBrainDoltPh0{runId}H", result.GetProperty("name").GetString());
+        Assert.Equal(observation, result.GetProperty("case").GetString());
+        Assert.Equal(count, result.GetProperty("count").GetInt32());
+        Assert.Equal(disposition, result.GetProperty("disposition").GetString());
+        Assert.Equal(channels, string.Join(",", result.GetProperty("channel").EnumerateArray().Select(item => item.GetString())));
+        Assert.Equal(identities, string.Join(",", result.GetProperty("identity").EnumerateArray().Select(item => item.GetString())));
+    }
 }
 
 /// <summary>Runs the reviewed test-only PowerShell scripts from the current checkout.</summary>
@@ -140,6 +163,10 @@ internal static class Phase0Task008WindowsScmScript
             : ["-Operation", operation, "-Peer", peer, "-Ports", ports];
         return InvokeAsync(runId, "Invoke-Task008WindowsScmSql.ps1", arguments, whatIf, output);
     }
+
+    /// <summary>Supplies an independent ownership observation to the Task008 safety contract.</summary>
+    internal static Task<JsonDocument> RunSourceContractAsync(string runId, string observation, ITestOutputHelper output)
+        => InvokeAsync(runId, "Test-Task008WindowsScmEventSourceContract.ps1", ["-Case", observation], false, output);
 
     /// <summary>Collects the script's single JSON receipt without invoking a shell command string.</summary>
     private static async Task<JsonDocument> InvokeAsync(string runId, string fileName, string[] args,
@@ -199,9 +226,9 @@ public sealed class Phase0Task008WindowsScmCleanExitTests(ITestOutputHelper outp
         Assert.False(string.IsNullOrWhiteSpace(runId));
         using var receipt = await Phase0Task008WindowsScmScript.RunAsync(runId, cleanExit: true, whatIf: false, output);
         var result = receipt.RootElement;
+        Assert.True(result.GetProperty("qualified").GetBoolean(), result.ToString());
         Assert.True(result.GetProperty("unregistered").GetBoolean(), result.ToString());
         Assert.True(result.GetProperty("ownedProcessesAbsent").GetBoolean(), result.ToString());
         Assert.True(result.GetProperty("eventSourceAbsent").GetBoolean(), result.ToString());
-        Assert.True(result.GetProperty("qualified").GetBoolean(), result.ToString());
     }
 }

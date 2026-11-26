@@ -217,7 +217,14 @@ function Remove-SqlPeerRegistration {
         throw "Terminal SCM cleanup is pending for $serviceName."
     }
     $sourceReceipt="$toolRoot/event-source-owned.json"
-    $eventIdentity=if (Test-Path -LiteralPath $sourceReceipt) { [IO.File]::ReadAllText($sourceReceipt) }
+    $eventIdentity=if (Test-Path -LiteralPath $sourceReceipt) {
+        $source=[IO.File]::ReadAllText($sourceReceipt) | ConvertFrom-Json
+        if ($source.name -cne $serviceName -or $source.channel -cne 'Application' -or
+                $source.actor -cnotin @('WinSW','FixtureAdapter')) {
+            throw "The retained EventLog owner does not match the exact disposed peer $serviceName."
+        }
+        $source.identity
+    }
     Remove-ProbeEventSource -Identity $eventIdentity -EventReceipt "$dataRoot/owned-service-events.json"
     if (@(Get-ProbeEventSource -Name $serviceName).Count) {
         throw "EventLog source cleanup is pending for $serviceName."
@@ -289,13 +296,24 @@ if ($Operation -eq 'Initialize') {
             $installOutput=& $winSw install 2>&1 | Out-String
             $installStatus=$LASTEXITCODE
             [IO.File]::WriteAllText("$dataRoot/winsw-install.log",$installOutput)
-            if (Get-ProbeService) {
-                $eventIdentity=Confirm-ProbeEventSource
-                [IO.File]::WriteAllText("$toolRoot/event-source-owned.json",$eventIdentity)
+            [IO.File]::WriteAllText("$toolRoot/winsw-install-exit.json", (ConvertTo-Json -InputObject ([int]$installStatus)))
+            if ($installStatus -ne 0) {
+                if (Get-ProbeService) {
+                    try {
+                        $priorSource=Confirm-ProbeEventSource
+                        if ($priorSource) {
+                            [IO.File]::WriteAllText("$toolRoot/event-source-owned.json",($priorSource | ConvertTo-Json -Compress))
+                        }
+                    } catch {
+                        [IO.File]::WriteAllText("$dataRoot/event-source-observation.txt",$_.Exception.Message)
+                    }
+                }
+                throw "WinSW failed to register $serviceName, exit $installStatus."
             }
-            if ($installStatus -ne 0) { throw "WinSW failed to register $serviceName, exit $installStatus." }
             $configuration=Get-VerifiedPeerRegistration
             if (-not $configuration -or $configuration.State -ne 'Stopped') { throw 'Missing stopped SCM registration.' }
+            $source=Confirm-ProbeEventSource -AllowFixtureRegistration
+            [IO.File]::WriteAllText("$toolRoot/event-source-owned.json",($source | ConvertTo-Json -Compress))
             [void](Invoke-ProbeScm -Operation sidtype -Arguments @('unrestricted'))
             $sidType=Invoke-ProbeScm -Operation qsidtype
             $sid=[Security.Principal.NTAccount]::new('NT SERVICE',$serviceName).Translate([Security.Principal.SecurityIdentifier])
