@@ -14,7 +14,7 @@ internal static class Program
     private static int Main(string[] arguments)
     {
         if (arguments.Length == 4 && arguments[0] == "--federation-owner" &&
-            arguments[3] is "edit" or "observe")
+            arguments[3] is "edit" or "observe" or "commit-before-history" or "commit-after-history" or "commit-after-receipt" or "commit-retry")
         {
             return FederationOwnerProcess.Run(arguments[1], arguments[2], arguments[3]);
         }

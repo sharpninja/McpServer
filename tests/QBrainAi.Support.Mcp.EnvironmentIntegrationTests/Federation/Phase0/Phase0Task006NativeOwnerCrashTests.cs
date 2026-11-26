@@ -124,6 +124,237 @@ public sealed class Phase0Task006NativeOwnerCrashTests(ITestOutputHelper output)
         Assert.Equal(before, Inspect(stores, project, common, feature, ownerHead));
     }
 
+    /// <summary>Crashes before history, after history, or after control commit and recovers exactly one result.</summary>
+    /// <param name="boundary">The actual point where the first process is forcibly stopped before acknowledging.</param>
+    [Theory]
+    [InlineData("commit-before-history")]
+    [InlineData("commit-after-history")]
+    [InlineData("commit-after-receipt")]
+    public async Task CommitRecoveryReturnsSingleOriginalHistoryAndReceipt(string boundary)
+    {
+        const string project = "commitcrash";
+        const string control = "commitledger";
+        const string request = "733477c8-974b-4877-9356-3a8b2ddcb948";
+        const string title = "payload-1";
+        var payload = HashPayload(title);
+        var run = Guid.NewGuid().ToString("N");
+        var root = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK006_EVIDENCE_ROOT");
+        Assert.False(string.IsNullOrWhiteSpace(root));
+        Assert.True(Path.IsPathFullyQualified(root));
+        var evidence = Directory.CreateDirectory(Path.Combine(root, "b9-commit-" + run));
+        var lockPath = Path.Combine(evidence.FullName, "atlas.owner.lock");
+        var mutexName = "Local\\QBrainAi.Phase0.Task006." + run;
+        var stores = Phase0Task006NativeSql.OpenOwnedStores();
+        stores.CreateDoltDatabase(project);
+
+        string connection;
+        string parent;
+        string feature;
+        string featureDraft;
+        using (var writer = stores.OpenDolt(project))
+        {
+            connection = writer.ConnectionString;
+            _sql.Read(writer, "CREATE TABLE todos (id varchar(64) NOT NULL PRIMARY KEY, title varchar(256) NOT NULL)");
+            _sql.Read(writer, "INSERT INTO todos VALUES ('T1','original'), ('T2','base')");
+            parent = _sql.Commit(writer, "C0");
+            _sql.Read(writer, "CALL DOLT_BRANCH('public', 'main')");
+            _sql.Read(writer, "CALL DOLT_CHECKOUT('-b', 'feature/unpublished')");
+            _sql.Read(writer, "UPDATE todos SET title='feature committed' WHERE id='T2'");
+            feature = _sql.Commit(writer, "F1");
+            _sql.Read(writer, "UPDATE todos SET title='another agent draft' WHERE id='T2'");
+            featureDraft = _sql.Cell(writer, "SELECT DOLT_HASHOF_DB('WORKING')");
+            _sql.Read(writer, "CALL DOLT_CHECKOUT('main')");
+            _sql.Read(writer, "UPDATE todos SET title=@p0 WHERE id='T1'", title);
+        }
+
+        string controlFile;
+        using (var setup = stores.OpenLocal(control, create: true))
+        {
+            controlFile = setup.DataSource;
+            Phase0Task004NativeStateStore.Execute(setup, """
+                CREATE TABLE receipts (request TEXT PRIMARY KEY, branch TEXT NOT NULL, parent TEXT NOT NULL, payload TEXT NOT NULL, hash TEXT NOT NULL);
+                CREATE TABLE intents (request TEXT PRIMARY KEY, branch TEXT NOT NULL, parent TEXT NOT NULL, payload TEXT NOT NULL, hash TEXT NOT NULL);
+                """);
+        }
+
+        var environment = new Dictionary<string, string>
+        {
+            ["QBRAIN_TEST_FEDERATION_COMMIT_PARENT"] = parent,
+            ["QBRAIN_TEST_FEDERATION_COMMIT_CONTROL"] = controlFile,
+            ["QBRAIN_TEST_FEDERATION_COMMIT_PAYLOAD"] = payload,
+        };
+        var message = $"A1\n\nRequestId: {request}\nBranch: main\nParent: {parent}\nPayloadHash: {payload}";
+        InspectCommit(stores, project, control, parent, feature, featureDraft, title, request, payload, message, null, false);
+
+        string? crashedHash;
+        using var first = StartOwner(boundary, lockPath, mutexName, connection, environment);
+        try
+        {
+            var marker = await ReadCommitBoundaryAsync(first, boundary);
+            crashedHash = marker.GetProperty("hash").GetString();
+            Assert.Equal(boundary != "commit-before-history", crashedHash is not null);
+            Assert.False(first.HasExited);
+            InspectCommit(stores, project, control, parent, feature, featureDraft, title, request, payload, message,
+                crashedHash, boundary == "commit-after-receipt");
+
+            first.Kill(entireProcessTree: true);
+            await WaitForExitAsync(first);
+            Assert.True(first.HasExited);
+            Assert.NotEqual(0, first.ExitCode);
+            Assert.Empty(await first.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken).WaitAsync(Deadline, TestContext.Current.CancellationToken));
+            InspectCommit(stores, project, control, parent, feature, featureDraft, title, request, payload, message,
+                crashedHash, boundary == "commit-after-receipt");
+        }
+        finally
+        {
+            await StopOwnedAsync(first);
+        }
+
+        var result = await RetryCommitAsync(lockPath, mutexName, connection, environment, first.Id, "acknowledged");
+        var hash = Assert.IsType<string>(result.GetProperty("hash").GetString());
+        Assert.Equal(crashedHash is null ? 0 : 1, result.GetProperty("scanned").GetInt32());
+        Assert.Equal(crashedHash is null, result.GetProperty("created").GetBoolean());
+        if (crashedHash is not null)
+        {
+            Assert.Equal(crashedHash, hash);
+        }
+
+        InspectCommit(stores, project, control, parent, feature, featureDraft, title, request, payload, message, hash, true);
+
+        var repeated = await RetryCommitAsync(lockPath, mutexName, connection, environment,
+            result.GetProperty("processId").GetInt32(), "acknowledged");
+        Assert.Equal(hash, repeated.GetProperty("hash").GetString());
+        Assert.Equal(1, repeated.GetProperty("scanned").GetInt32());
+        Assert.False(repeated.GetProperty("created").GetBoolean());
+
+        environment["QBRAIN_TEST_FEDERATION_COMMIT_PAYLOAD"] = HashPayload("payload-2");
+        var conflict = await RetryCommitAsync(lockPath, mutexName, connection, environment,
+            repeated.GetProperty("processId").GetInt32(), "request_id_conflict");
+        Assert.Equal(409, conflict.GetProperty("status").GetInt32());
+        Assert.Equal(1, conflict.GetProperty("scanned").GetInt32());
+        InspectCommit(stores, project, control, parent, feature, featureDraft, title, request, payload, message, hash, true);
+    }
+
+    /// <summary>Reads native main history, the protected branches and the exact operational tuples independently.</summary>
+    /// <param name="stores">The run's verified Dolt and SQLite store factory.</param>
+    /// <param name="project">The fixture database suffix.</param>
+    /// <param name="control">The fixture control store suffix.</param>
+    /// <param name="parent">The frozen original C0.</param>
+    /// <param name="feature">The frozen protected F1.</param>
+    /// <param name="featureDraft">The protected other agent's original working-set hash.</param>
+    /// <param name="title">The committed or still-dirty owner payload value.</param>
+    /// <param name="request">The exact immutable request ID.</param>
+    /// <param name="payload">The predeclared fixture payload hash.</param>
+    /// <param name="message">The complete expected commit trailer bytes.</param>
+    /// <param name="hash">The measured A1, if history creation has occurred.</param>
+    /// <param name="receipted">Whether receipt and intent have reached their durable boundary.</param>
+    private void InspectCommit(Phase0Task004NativeStateStore stores, string project, string control,
+        string parent, string feature, string featureDraft, string title, string request, string payload, string message,
+        string? hash, bool receipted)
+    {
+        using var observer = stores.OpenDolt(project);
+        Assert.Equal(hash ?? parent, _sql.Cell(observer, "SELECT HASHOF('HEAD')"));
+        Assert.Equal(title, _sql.Cell(observer, "SELECT title FROM todos WHERE id='T1'"));
+        Assert.Equal("base", _sql.Cell(observer, "SELECT title FROM todos WHERE id='T2'"));
+        var refs = _sql.Read(observer, "SELECT name, hash FROM dolt_branches ORDER BY name").Single();
+        Assert.Equal(new object?[][] { ["feature/unpublished", feature], ["main", hash ?? parent], ["public", parent] }, refs.ToArray());
+        var history = _sql.Read(observer, """
+            SELECT l.commit_hash, l.message, a.parent_hash
+            FROM dolt_log AS l
+            JOIN dolt_commit_ancestors AS a ON a.commit_hash=l.commit_hash
+            WHERE l.commit_hash<>@p0 AND a.parent_hash=@p0
+            """, parent).Single();
+        if (hash is null)
+        {
+            Assert.Empty(history);
+            Assert.NotEqual(_sql.Cell(observer, "SELECT DOLT_HASHOF_DB('HEAD')"), _sql.Cell(observer, "SELECT DOLT_HASHOF_DB('WORKING')"));
+        }
+        else
+        {
+            Assert.Equal(new object?[] { hash, message, parent }, Assert.Single(history));
+            Assert.Equal(_sql.Cell(observer, "SELECT DOLT_HASHOF_DB('HEAD')"), _sql.Cell(observer, "SELECT DOLT_HASHOF_DB('WORKING')"));
+        }
+
+        _sql.Read(observer, "CALL DOLT_CHECKOUT('feature/unpublished')");
+        Assert.Equal(featureDraft, _sql.Cell(observer, "SELECT DOLT_HASHOF_DB('WORKING')"));
+        Assert.Equal("another agent draft", _sql.Cell(observer, "SELECT title FROM todos WHERE id='T2'"));
+
+        using var database = stores.OpenLocal(control);
+        foreach (var table in new[] { "receipts", "intents" })
+        {
+            var sql = $"SELECT request,branch,parent,payload,hash FROM {table}";
+            using var command = Phase0Task004NativeStateStore.Command(database, sql);
+            using var rows = command.ExecuteReader();
+            var retained = new List<string[]>();
+            while (rows.Read())
+            {
+                retained.Add(Enumerable.Range(0, rows.FieldCount).Select(rows.GetString).ToArray());
+            }
+
+            output.WriteLine(JsonSerializer.Serialize(new { table, sql, rows = retained }));
+            if (receipted)
+            {
+                Assert.Equal(new[] { request, "main", parent, payload, hash }, Assert.Single(retained));
+            }
+            else
+            {
+                Assert.Empty(retained);
+            }
+        }
+    }
+
+    /// <summary>Launches a distinct owner to recover or refuse the requested payload and proves its exit.</summary>
+    /// <param name="lockPath">The retained ownership lock file.</param>
+    /// <param name="mutexName">The same project ownership mutex.</param>
+    /// <param name="connection">The owned loopback Dolt connection.</param>
+    /// <param name="environment">The fixed parent, control and payload tuple.</param>
+    /// <param name="previousPid">The prior owner that already exited.</param>
+    /// <param name="expected">The required native reply marker.</param>
+    /// <returns>The emitted acknowledgement or conflict.</returns>
+    private async Task<JsonElement> RetryCommitAsync(string lockPath, string mutexName, string connection,
+        IReadOnlyDictionary<string, string> environment, int previousPid, string expected)
+    {
+        using var replacement = StartOwner("commit-retry", lockPath, mutexName, connection, environment);
+        try
+        {
+            Assert.NotEqual(previousPid, replacement.Id);
+            var reply = await ReadCommitBoundaryAsync(replacement, expected);
+            await WaitForExitAsync(replacement);
+            Assert.Equal(0, replacement.ExitCode);
+            Assert.Empty(await replacement.StandardOutput.ReadToEndAsync().WaitAsync(Deadline));
+            return reply;
+        }
+        finally
+        {
+            await StopOwnedAsync(replacement);
+        }
+    }
+
+    /// <summary>Retains every native command observation until the owning process reaches the exact boundary.</summary>
+    /// <param name="process">The disposable process handle.</param>
+    /// <param name="boundary">The fixed result expected at that boundary.</param>
+    /// <returns>The verified result envelope.</returns>
+    private async Task<JsonElement> ReadCommitBoundaryAsync(Process process, string boundary)
+    {
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < Deadline)
+        {
+            using var observation = await ReadOwnerDocumentAsync(process);
+            Assert.Equal(process.Id, observation.RootElement.GetProperty("processId").GetInt32());
+            if (observation.RootElement.TryGetProperty("result", out _))
+            {
+                return AssertObservation(process, observation, boundary).Clone();
+            }
+        }
+
+        throw new TimeoutException($"Owner process {process.Id} did not reach {boundary}.");
+    }
+
+    /// <summary>Computes the digest of the fixed fixture's canonical row change before any commit runs.</summary>
+    /// <param name="title">The caller's intended title scalar.</param>
+    /// <returns>The exact SHA-256 written into the history trailer.</returns>
+    private static string HashPayload(string title) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("T1.title=" + title)));
     /// <summary>Independently checks the two protected refs, exact owner ancestry and current draft contents.</summary>
     /// <param name="stores">Factory for fresh connections to the Nuke-owned Dolt server.</param>
     /// <param name="project">The run-private database suffix.</param>
@@ -154,8 +385,10 @@ public sealed class Phase0Task006NativeOwnerCrashTests(ITestOutputHelper output)
     /// <param name="lockPath">The retained fixture lock file.</param>
     /// <param name="mutexName">The fixture's unique Windows mutex.</param>
     /// <param name="connection">Verified loopback fixture connection supplied outside the command arguments.</param>
+    /// <param name="environment">Additional fixed fixture parameters for commit attempts.</param>
     /// <returns>The owned child process handle.</returns>
-    private Process StartOwner(string mode, string lockPath, string mutexName, string connection)
+    private Process StartOwner(string mode, string lockPath, string mutexName, string connection,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         var helper = Path.Combine(AppContext.BaseDirectory, "QBrainAi.ProcessTree.TestHelper.dll");
         var testBase = Path.ChangeExtension(typeof(Phase0Task006NativeOwnerCrashTests).Assembly.Location, null);
@@ -174,6 +407,14 @@ public sealed class Phase0Task006NativeOwnerCrashTests(ITestOutputHelper output)
         }
 
         start.Environment["QBRAIN_TEST_FEDERATION_OWNER_CONNECTION"] = connection;
+        if (environment is not null)
+        {
+            foreach (var parameter in environment)
+            {
+                start.Environment[parameter.Key] = parameter.Value;
+            }
+        }
+
         var process = Process.Start(start) ?? throw new InvalidOperationException("Unable to start the disposable owner helper.");
         output.WriteLine(JsonSerializer.Serialize(new { processId = process.Id, executable = start.FileName, arguments = start.ArgumentList }));
         return process;

@@ -40,6 +40,11 @@ internal static class FederationOwnerProcess
 
                 using var connection = new MySqlConnection(settings.ConnectionString);
                 connection.Open();
+                if (command.StartsWith("commit-", StringComparison.Ordinal))
+                {
+                    return FederationCommitOwnerProcess.Run(connection, command);
+                }
+
                 using var checkout = new MySqlCommand("CALL DOLT_CHECKOUT('owner/draft')", connection);
                 checkout.ExecuteNonQuery();
                 if (command == "edit")
