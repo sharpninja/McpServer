@@ -25,15 +25,19 @@ internal sealed record Phase0RepositoryCall(string Method, string Rights, string
     IReadOnlyList<Phase0RepositorySelectors> Frames, IReadOnlyList<Phase0RepositoryBinding> Allowlist);
 
 /// <summary>Observed actual forwarding and physical repository selections, separate from public diagnostics.</summary>
-/// <param name="Status">Final gateway status.</param><param name="Code">Safe result code.</param>
+/// <param name="Status">Observed HTTP/2 status, independent of gRPC termination.</param>
+/// <param name="Code">Stable application result code.</param>
 /// <param name="Introspections">Uncached new-RPC identity checks.</param><param name="SelectorChecks">Per-message selector checks.</param>
 /// <param name="BackendCalls">Actual forwarded messages before rejection.</param><param name="Bindings">Actually selected physical targets.</param>
 /// <param name="ForeignObjects">Foreign-project transferred objects.</param><param name="PublicMutations">Public-ref changes.</param>
 /// <param name="Before">Independent public-state fingerprint before exchange.</param><param name="After">Read-back fingerprint.</param>
-/// <param name="PublicBody">Sanitized public error body; empty on success.</param>
-/// <remarks>2026-11-19: FR-MCP-185; TR-MCP-FEDERATION-012; TEST-MCP-233. Internal safe binding labels do not expose foreign existence publicly.</remarks>
-internal sealed record Phase0RepositoryObservation(int Status, string Code, int Introspections, int SelectorChecks,
-    int BackendCalls, IReadOnlyList<string> Bindings, int ForeignObjects, int PublicMutations, string Before, string After, string PublicBody);
+/// <param name="PublicDiagnostic">Public terminal diagnostic; empty on success.</param>
+/// <param name="Grpc">Actual terminal grpc-status, framing and payload count.</param>
+/// <remarks>2026-11-19: FR-MCP-185; TR-MCP-FEDERATION-012; TEST-MCP-233. Internal safe binding labels do not expose foreign existence publicly.
+/// 2026-11-26: Approved wire amendment retains actual HTTP/2 and native grpc-status separately for all repository-selector denials.</remarks>
+internal sealed record Phase0RepositoryObservation(int? Status, string Code, int Introspections, int SelectorChecks,
+    int BackendCalls, IReadOnlyList<string> Bindings, int ForeignObjects, int PublicMutations, string Before, string After,
+    string PublicDiagnostic, Phase0GrpcTermination? Grpc);
 
 /// <summary>Test-owned gateway observation boundary, later bound to actual protobuf serialization and backend capture.</summary>
 /// <remarks>2026-11-19: FR-MCP-185; TR-MCP-FEDERATION-012; TEST-MCP-233. No authorization implementation in the mock provider.</remarks>
@@ -56,12 +60,14 @@ internal static class Phase0RepositoryContract
     {
         var bindings = expected.Bindings.ToArray();
         var actual = probe.Evaluate(input); Assert.NotNull(actual);
-        Assert.Equal(expected.Status, actual.Status); Assert.Equal(expected.Code, actual.Code);
+        Assert.Equal(expected.Status, actual.Status);
+        Assert.Equal(expected.Code, actual.Code);
+        Assert.Equal(expected.Grpc, actual.Grpc);
         Assert.Equal(1, actual.Introspections); Assert.Equal(input.Frames.Count, actual.SelectorChecks);
         Assert.Equal(expected.BackendCalls, actual.BackendCalls); Assert.Equal(bindings, actual.Bindings);
         Assert.Equal(0, actual.ForeignObjects); Assert.Equal(0, actual.PublicMutations);
         Assert.False(string.IsNullOrWhiteSpace(actual.Before)); Assert.Equal(actual.Before, actual.After);
-        Assert.Equal(expected.Code, actual.PublicBody);
+        Assert.Equal(expected.Code, actual.PublicDiagnostic);
     }
 }
 
@@ -112,7 +118,8 @@ public sealed class Phase0RepositorySelectorMockGateTests
     /// <summary>Only these raw RPCs mutate storage; they can address private upload repositories only.</summary>
     private static readonly string[] Writes = ["GetUploadLocations", "Commit", "AddTableFiles"];
     /// <summary>All output invariants, including zero foreign objects and unchanged public state.</summary>
-    private static readonly string[] Fields = ["Missing", "Status", "Code", "Introspection", "Checks", "Backend", "Bindings",
+    private static readonly string[] Fields = ["Missing", "Status", "StatusMissing", "Code", "GrpcMissing",
+        "GrpcStatus", "GrpcStatusMissing", "GrpcFraming", "GrpcPayloads", "Introspection", "Checks", "Backend", "Bindings",
         "ExtraBinding", "ForeignObjects", "PublicMutation", "BeforeBlank", "After", "Disclosure"];
     /// <summary>Literal exact allowlist; two upload repositories deliberately share project and role but not identity.</summary>
     private static readonly Phase0RepositoryBinding[] Registry =
@@ -130,14 +137,14 @@ public sealed class Phase0RepositorySelectorMockGateTests
         var s = target.Selectors; var rights = write || uploadRead ? "publish" : "read";
         var frame = s with { Token = method == "Commit" ? null : s.Token };
         var owner = "A"; var publication = "pub42";
-        var status = 403; var code = "unauthorized_project"; var forwarded = 0; string[] bindings = [];
+        var grpcStatus = "PermissionDenied"; var code = "unauthorized_project"; var forwarded = 0; string[] bindings = [];
         switch (name)
         {
             case "IdOnly": frame = new(s.Org, s.Name, null, null); goto case "Allowed";
             case "PathOnly": frame = new(null, null, s.Path, null); goto case "Allowed";
             case "TokenOnly": frame = new(null, null, null, s.Token); goto case "Allowed";
             case "Combined": case "UploadRead": goto case "Allowed";
-            case "Allowed": status = 200; code = ""; forwarded = 1; bindings = [target.Project + "/" + target.Repository + "/" + target.Role]; break;
+            case "Allowed": grpcStatus = "OK"; code = ""; forwarded = 1; bindings = [target.Project + "/" + target.Repository + "/" + target.Role]; break;
             case "AllMissing": frame = new(null, null, null, null); break;
             case "PartialId": frame = new("atlas", null, null, null); break;
             case "UnknownPath": frame = new(null, null, "atlas/unknown", null); break;
@@ -150,7 +157,7 @@ public sealed class Phase0RepositorySelectorMockGateTests
             case "MixedToken": frame = new(s.Org, s.Name, s.Path, Registry[write ? 0 : 1].Selectors.Token); break;
             case "ReadOnlyMutation": rights = "read"; break;
             case "PublicMutation": frame = Registry[0].Selectors with { Token = method == "Commit" ? null : Registry[0].Selectors.Token };
-                status = 409; code = "publication_required"; break;
+                grpcStatus = "FailedPrecondition"; code = "publication_required"; break;
             case "WrongOwner": case "UploadReadWrongOwner": owner = "B"; break;
             case "WrongPublication": case "UploadReadWrongPublication": publication = "pub99"; break;
             case "ReadOnlyUpload": rights = "read"; break;
@@ -161,7 +168,8 @@ public sealed class Phase0RepositorySelectorMockGateTests
         // Commit's actual request schema cannot carry a repo_token; assert the input inventory obeys that fact.
         if (method == "Commit") Assert.All(frames, item => Assert.Null(item.Token));
         return (new(method, rights, owner, publication, frames, Registry.ToArray()),
-            new(status, code, 1, frames.Length, forwarded, bindings, 0, 0, "fixture-public-heads", "fixture-public-heads", code));
+            new(200, code, 1, frames.Length, forwarded, bindings, 0, 0, "fixture-public-heads", "fixture-public-heads",
+                code, new(grpcStatus, forwarded == 0, forwarded)));
     }
     /// <summary>Pure independent response scripts; no policy resolution or native implementation.</summary>
     /// <param name="expected">Literal fixture output.</param><param name="fault">Optional single wrong observation.</param>
@@ -179,7 +187,14 @@ public sealed class Phase0RepositorySelectorMockGateTests
             LastInput = input; Calls++; if (fault is null) return expected; Injected = true;
             return fault switch
             {
-                "Missing" => null, "Status" => expected with { Status = expected.Status + 1 },
+                "Missing" => null, "Status" => expected with { Status = 403 },
+                "StatusMissing" => expected with { Status = null },
+                "GrpcMissing" => expected with { Grpc = null },
+                "GrpcStatus" => expected with { Grpc = expected.Grpc! with { Status = "Unknown" } },
+                "GrpcStatusMissing" => expected with { Grpc = expected.Grpc! with { Status = "" } },
+                "GrpcFraming" => expected with { Grpc = expected.Grpc! with { TrailersOnly = !expected.Grpc.TrailersOnly } },
+                "GrpcPayloads" => expected with { Grpc = expected.Grpc! with
+                    { PayloadsBeforeStatus = expected.Grpc.PayloadsBeforeStatus == 0 ? 1 : 0 } },
                 "Code" => expected with { Code = "wrong" }, "Introspection" => expected with { Introspections = 0 },
                 "Checks" => expected with { SelectorChecks = input.Frames.Count - 1 },
                 "Backend" => expected with { BackendCalls = expected.BackendCalls + 1 },
@@ -187,7 +202,7 @@ public sealed class Phase0RepositorySelectorMockGateTests
                 "ExtraBinding" => expected with { Bindings = expected.Bindings.Append("Atlas/other/Upload").ToArray() },
                 "ForeignObjects" => expected with { ForeignObjects = 1 }, "PublicMutation" => expected with { PublicMutations = 1 },
                 "BeforeBlank" => expected with { Before = "" }, "After" => expected with { After = "changed" },
-                "Disclosure" => expected with { PublicBody = expected.Code + ": secret repository exists" },
+                "Disclosure" => expected with { PublicDiagnostic = expected.Code + ": secret repository exists" },
                 _ => throw new InvalidOperationException("Unknown repository fault.")
             };
         }

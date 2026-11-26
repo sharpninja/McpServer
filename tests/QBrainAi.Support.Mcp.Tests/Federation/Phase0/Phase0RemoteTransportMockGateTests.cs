@@ -5,7 +5,9 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// ac-ForeignProjectCloneDenied/ac-RevokedCredentialFailsFetchAndPublish; TR-MCP-FEDERATION-012; TEST-MCP-233.
 /// Fixtures never call the contract's expectation builder and contain no real credentials or network access.
 /// 2026-11-19: Same trace IDs: explicit subdomain/fragment refusal, relative GET/PUT redirects307/308,
-/// and uppercase-host/default443 valid observations supplement the retained transport assertion gate.</remarks>
+/// and uppercase-host/default443 valid observations supplement the retained transport assertion gate.
+/// 2026-11-26: Same FR/TR/ACs: independent raw HTTP and gRPC status/framing controls, including
+/// banned forwarding and preservation of the first authorized response before terminal status.</remarks>
 public sealed class Phase0RemoteTransportMockGateTests
 {
     /// <summary>All twelve RPCs plus object, redirect, retry, revocation and selector-boundary cases.</summary>
@@ -33,6 +35,17 @@ public sealed class Phase0RemoteTransportMockGateTests
                     foreach (var faultField in new[] { "Kind", "Status", "Code", "NodeNull", "AdmissionNull",
                         "BackendNull", "NodeExtra", "AdmissionExtra", "BackendExtra" })
                         yield return [pair.Key, "Receipt:" + faultField];
+                }
+                yield return [pair.Key, "Receipt:GrpcPresence"];
+                if (pair.Value.Grpc is not null)
+                {
+                    foreach (var faultField in new[] { "HttpStatusMissing", "GrpcStatusMissing", "GrpcStatus",
+                        "GrpcFraming", "GrpcPayloads", "GrpcExtraPayload" })
+                        yield return [pair.Key, "Receipt:" + faultField];
+                    if (pair.Value.Steps[^1].Code.Length > 0)
+                        yield return [pair.Key, "Receipt:CodeMissing"];
+                    if (pair.Value.Steps.Any(step => !step.Forward))
+                        yield return [pair.Key, "Receipt:DeniedForwarded"];
                 }
                 for (var i = 0; i < pair.Value.Steps.Length; i++)
                 {
@@ -107,7 +120,7 @@ public sealed class Phase0RemoteTransportMockGateTests
         foreach (var method in new[] { "GetRepoMetadata", "HasChunks", "GetDownloadLocations",
             "StreamDownloadLocations", "StreamChunkLocations", "GetUploadLocations", "Rebase",
             "Root", "Commit", "ListTableFiles", "RefreshTableFileUrl", "AddTableFiles" })
-            rows.Add("Rpc:" + method, new([new(method)]));
+            rows.Add("Rpc:" + method, new([new(method, Status: null)], Grpc: new("OK", false, 1)));
         rows.Add("RangeGet", new([new("GET", Status: 206, Ranged: true)], Downloads: 1));
         rows.Add("TableFileGet", new([new("GET")], Downloads: 1));
         rows.Add("CanonicalObjectOrigin", new([new("GET")], Downloads: 1));
@@ -131,13 +144,15 @@ public sealed class Phase0RemoteTransportMockGateTests
         rows.Add("UnavailableNext", new([new("GET", Status: 206, Ranged: true),
             new("GET", Status: 503, Ranged: true, Identity: "unavailable", Code: "identity_unavailable", Forward: false)], Downloads: 1));
         foreach (var selector in new[] { "RepoId", "RepoPath", "RepoToken" })
-            rows.Add("Foreign" + selector, new([new("GetDownloadLocations", Status: 403,
-                Project: "SecretProject", Code: "unauthorized_project", Forward: false)]));
+            rows.Add("Foreign" + selector, new([new("GetDownloadLocations", Status: null,
+                Project: "SecretProject", Code: "unauthorized_project", Forward: false)],
+                Grpc: new("PermissionDenied", true, 0)));
         foreach (var version in new[] { "V1", "V2" })
         {
             var method = version == "V1" ? "StreamDownloadLocations" : "StreamChunkLocations";
-            rows.Add("ForeignStream" + version, new([new(method), new(method, Status: 403,
-                Project: "SecretProject", Checks: 0, Code: "unauthorized_project", Forward: false)]));
+            rows.Add("ForeignStream" + version, new([new(method, Status: null), new(method, Status: null,
+                Project: "SecretProject", Checks: 0, Code: "unauthorized_project", Forward: false)],
+                Grpc: new("PermissionDenied", false, 1)));
         }
         rows.Add("ForeignObject", new([new("GET", Status: 403, Ranged: true,
             Project: "SecretProject", Code: "unauthorized_project", Forward: false)]));
@@ -150,12 +165,13 @@ public sealed class Phase0RemoteTransportMockGateTests
 
     /// <summary>Literal observation row, representing a request or one independently addressed stream message.</summary>
     /// <remarks>2026-11-18: FR-MCP-185; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
-    private sealed record Step(string Method, int Status = 200, bool Ranged = false, bool Put = false,
+    private sealed record Step(string Method, int? Status = 200, bool Ranged = false, bool Put = false,
         string Identity = "active", string Project = "Atlas", int Checks = 1, string Code = "", bool Forward = true);
 
     /// <summary>Explicit outcome timeline and transfer totals.</summary>
     /// <remarks>2026-11-18: FR-MCP-185; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
-    private sealed record Fixture(Step[] Steps, int Downloads = 0, int Uploads = 0, bool Refused = false);
+    private sealed record Fixture(Step[] Steps, int Downloads = 0, int Uploads = 0, bool Refused = false,
+        Phase0GrpcTermination? Grpc = null);
 
     /// <summary>Scripted observation provider, deliberately incapable of accessing the network.</summary>
     /// <param name="scenario">Independent fixture name.</param>
@@ -237,13 +253,15 @@ public sealed class Phase0RemoteTransportMockGateTests
                 if (row.Forward)
                     backend.Add(request with { Origin = variant ? "http://127.0.0.1:41235/" : "http://127.0.0.1:41234/",
                         Credential = "BackendOnly" });
-                var body = row.Status is 200 or 206 ? responseHash : "";
+                var body = row.Forward && (row.Status is null or 200 or 206) ? responseHash : "";
                 admissions.Add(new(i + 1, variant && row.Checks == 0 ? 1 : row.Checks,
                     row.Identity, row.Project, row.Status, row.Code, body, body));
             }
             var final = fixture.Steps.LastOrDefault();
-            var receipt = new Phase0TransportExchange(fixture.Refused ? "TransportFailure" : "Http",
-                fixture.Refused ? null : final?.Status, final?.Code ?? "", node, admissions, backend);
+            var receipt = new Phase0TransportExchange(fixture.Refused ? "TransportFailure" :
+                fixture.Grpc is null ? "Http" : "Grpc",
+                fixture.Refused ? null : fixture.Grpc is null ? final?.Status : 200,
+                final?.Code ?? "", node, admissions, backend, fixture.Grpc);
             if (fault is null || fault == "SharedAlias" || fault.StartsWith("Before:", StringComparison.Ordinal) ||
                 fault.StartsWith("After:", StringComparison.Ordinal)) return receipt;
             Injected = true;
@@ -255,6 +273,16 @@ public sealed class Phase0RemoteTransportMockGateTests
                     "Kind" => receipt with { Kind = "wrong" },
                     "Status" => receipt with { Status = 999 },
                     "Code" => receipt with { Code = "wrong" },
+                    "CodeMissing" => receipt with { Code = "" },
+                    "HttpStatusMissing" => receipt with { Status = null },
+                    "GrpcPresence" => receipt with { Grpc = fixture.Grpc is null ? new("OK", false, 0) : null },
+                    "GrpcStatusMissing" => receipt with { Grpc = fixture.Grpc! with { Status = "" } },
+                    "GrpcStatus" => receipt with { Grpc = fixture.Grpc! with { Status = "Unknown" } },
+                    "GrpcFraming" => receipt with { Grpc = fixture.Grpc! with { TrailersOnly = !fixture.Grpc.TrailersOnly } },
+                    "GrpcPayloads" => receipt with { Grpc = fixture.Grpc! with { PayloadsBeforeStatus = fixture.Grpc.PayloadsBeforeStatus == 0 ? 1 : 0 } },
+                    "GrpcExtraPayload" => receipt with { Grpc = fixture.Grpc! with { PayloadsBeforeStatus = 2 } },
+                    "DeniedForwarded" => receipt with { Backend = [..backend, node[^1] with
+                        { Origin = "http://127.0.0.1:41234/", Credential = "BackendOnly" }] },
                     "NodeNull" => receipt with { Node = null! },
                     "AdmissionNull" => receipt with { Admissions = null! },
                     "BackendNull" => receipt with { Backend = null! },

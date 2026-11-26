@@ -6,9 +6,10 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// <param name="Credential">Fixture credential identifier, never an actual secret.</param>
 /// <param name="IdentityAvailable">Whether the fixture identity service is reachable.</param>
 /// <param name="RevocationPoint">None, BeforeRequest or BeforeCommit; the adapter injects this fixture event.</param>
+/// <param name="NativeGrpc">Requests a real remotesapi call rather than the HTTP endpoint in later binding.</param>
 /// <remarks>2026-11-17: FR-MCP-185; TR-MCP-FEDERATION-012; TEST-MCP-233. Test-only design seam.</remarks>
 internal sealed record Phase0AuthorizationAttempt(string Operation, string Project, string Credential,
-    bool IdentityAvailable = true, string RevocationPoint = "None");
+    bool IdentityAvailable = true, string RevocationPoint = "None", bool NativeGrpc = false);
 
 /// <summary>Independent readbacks from the fixture after an operation.</summary>
 /// <param name="RemoteHead">Observed remote/main ref.</param>
@@ -24,13 +25,16 @@ internal sealed record Phase0AuthorizationState(string RemoteHead, int Transferr
     string LocalTitle, bool ClientEnabled, int PersistedReferenceGrants);
 
 /// <summary>Returned protocol outcome and ordered identity observations for the attempted request.</summary>
-/// <param name="Kind">NetworkFailure, Http, SqlPermissionDenied or LocalSaved.</param>
-/// <param name="Status">HTTP status when the boundary is HTTP; otherwise absent.</param>
+/// <param name="Kind">NetworkFailure, Http, Grpc, SqlPermissionDenied or LocalSaved.</param>
+/// <param name="Status">Actual HTTP transport status for HTTP or gRPC, otherwise absent.</param>
 /// <param name="Error">Contract error code when specified; otherwise absent.</param>
 /// <param name="IdentityChecks">Observed request/commit introspection outcomes, not configured intentions.</param>
-/// <remarks>2026-11-17: FR-MCP-185; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
+/// <param name="Grpc">Independent native terminal status, framing and preceding payload count.</param>
+/// <param name="BackendCalls">Observed private-backend forwards for the native attempt.</param>
+/// <remarks>2026-11-17: FR-MCP-185; TR-MCP-FEDERATION-012; TEST-MCP-233.
+/// 2026-11-26: Assert observed HTTP and native gRPC outcomes independently under the approved wire amendment.</remarks>
 internal sealed record Phase0AuthorizationOutcome(string Kind, int? Status, string? Error,
-    IReadOnlyList<string> IdentityChecks);
+    IReadOnlyList<string> IdentityChecks, Phase0GrpcTermination? Grpc = null, int? BackendCalls = null);
 
 /// <summary>Arrange, attempt and independently inspect a disposable authorization fixture.</summary>
 /// <remarks>
@@ -81,15 +85,17 @@ internal static class Phase0AuthorizationContract
         var expected = Expected(scenario);
         Assert.Equal(expected.Kind, outcome.Kind);
         Assert.Equal(expected.Status, outcome.Status);
+        Assert.Equal(expected.Grpc, outcome.Grpc);
+        Assert.Equal(expected.BackendCalls, outcome.BackendCalls);
         if (expected.Error is not null) Assert.Equal(expected.Error, outcome.Error);
         Assert.Equal(expected.IdentityChecks, outcome.IdentityChecks);
         var finalState = probe.ReadState();
         AssertState(finalState, scenario == "OfflineAuthorized" ? "edited" : "original",
             attempt.RevocationPoint != "None", baseline: false);
         // Only these ACs require zero transfer. A commit-time revocation may follow an upload.
-        if (scenario is "ForeignFetch" or "RevokedFetch" or "RevokedPublish")
+        if (attempt.NativeGrpc || scenario is "ForeignFetch" or "RevokedFetch" or "RevokedPublish")
             Assert.Equal(0, finalState!.TransferredObjects);
-        if (scenario is "SqlAdmin" or "SqlPublicWrite" or "RevokedFetch" or "RevokedPublish")
+        if (attempt.NativeGrpc || scenario is "SqlAdmin" or "SqlPublicWrite" or "RevokedFetch" or "RevokedPublish")
             Assert.Equal(0, finalState!.PublishedObjects);
     }
 
@@ -110,6 +116,13 @@ internal static class Phase0AuthorizationContract
         "RevokedAtCommit" => new("accept", "Atlas", "Atlas.publish", RevocationPoint: "BeforeCommit"),
         "IdentityUnavailableFetch" => new("fetch", "Atlas", "Atlas.read", IdentityAvailable: false),
         "IdentityUnavailablePublish" => new("publish", "Atlas", "Atlas.publish", IdentityAvailable: false),
+        "NativeReadOnlyRawPush" => new("raw-push", "Atlas", "Atlas.read", NativeGrpc: true),
+        "NativePublisherRawPush" => new("raw-push", "Atlas", "Atlas.publish", NativeGrpc: true),
+        "NativeForeignFetch" => new("fetch", "SecretProject", "Atlas.read", NativeGrpc: true),
+        "NativeRevokedFetch" => new("fetch", "Atlas", "Atlas.read", RevocationPoint: "BeforeRequest", NativeGrpc: true),
+        "NativeRevokedPublish" => new("publish", "Atlas", "Atlas.publish", RevocationPoint: "BeforeRequest", NativeGrpc: true),
+        "NativeIdentityUnavailableFetch" => new("fetch", "Atlas", "Atlas.read", IdentityAvailable: false, NativeGrpc: true),
+        "NativeIdentityUnavailablePublish" => new("publish", "Atlas", "Atlas.publish", IdentityAvailable: false, NativeGrpc: true),
         "OfflineAuthorized" => new("local-edit", "Atlas", "local-editor", IdentityAvailable: false),
         "OfflineUnauthorized" => new("local-edit", "Atlas", "local-denied", IdentityAvailable: false),
         _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, "Unknown authorization scenario.")
@@ -127,6 +140,14 @@ internal static class Phase0AuthorizationContract
         "RevokedAccept" or "RevokedFetch" or "RevokedPublish" => new("Http", 401, "invalid_token", ["request:inactive"]),
         "RevokedAtCommit" => new("Http", 401, "invalid_token", ["request:active", "commit:inactive"]),
         "IdentityUnavailableFetch" or "IdentityUnavailablePublish" => new("Http", 503, "identity_unavailable", ["request:unavailable"]),
+        "NativeReadOnlyRawPush" or "NativeForeignFetch" =>
+            new("Grpc", 200, "unauthorized_project", ["request:active"], new("PermissionDenied", true, 0), 0),
+        "NativePublisherRawPush" =>
+            new("Grpc", 200, "publication_required", ["request:active"], new("FailedPrecondition", true, 0), 0),
+        "NativeRevokedFetch" or "NativeRevokedPublish" =>
+            new("Grpc", 200, "invalid_token", ["request:inactive"], new("Unauthenticated", true, 0), 0),
+        "NativeIdentityUnavailableFetch" or "NativeIdentityUnavailablePublish" =>
+            new("Grpc", 200, "identity_unavailable", ["request:unavailable"], new("Unavailable", true, 0), 0),
         "OfflineAuthorized" => new("LocalSaved", null, null, []),
         "OfflineUnauthorized" => new("Http", 403, null, []),
         _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, "Unknown authorization scenario.")

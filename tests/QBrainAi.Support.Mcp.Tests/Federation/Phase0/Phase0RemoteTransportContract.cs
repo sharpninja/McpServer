@@ -20,14 +20,14 @@ internal sealed record Phase0TransportRequest(int Ordinal, string Origin, string
 /// <param name="IntrospectionCalls">Actual uncached introspections for this request.</param>
 /// <param name="Identity">active, inactive or unavailable.</param>
 /// <param name="Project">Project resolved before transfer or existence disclosure.</param>
-/// <param name="Status">Observed gateway HTTP status.</param>
+/// <param name="Status">Observed per-request HTTP status for an HTTP endpoint. Native gRPC frames have no individual HTTP status.</param>
 /// <param name="Code">Stable contract error code; empty on success.</param>
 /// <param name="ResponseHash">Exact response digest at the node, empty on denied/redirected requests.</param>
 /// <param name="BackendResponseHash">Independent response digest before gateway forwarding.</param>
 /// <remarks>2026-11-18: FR-MCP-185 ac-ForeignProjectCloneDenied/ac-RevokedCredentialFailsFetchAndPublish;
 /// TR-MCP-FEDERATION-012; TEST-MCP-233. No positive introspection cache is permitted.</remarks>
 internal sealed record Phase0TransportAdmission(int Ordinal, int IntrospectionCalls, string Identity,
-    string Project, int Status, string Code, string ResponseHash, string BackendResponseHash);
+    string Project, int? Status, string Code, string ResponseHash, string BackendResponseHash);
 
 /// <summary>Independent retained refs and byte-transfer counters around the complete exchange.</summary>
 /// <param name="PublicHeads">All public fixture refs, including unrelated project/branch refs.</param>
@@ -39,18 +39,28 @@ internal sealed record Phase0TransportAdmission(int Ordinal, int IntrospectionCa
 internal sealed record Phase0TransportState(IReadOnlyDictionary<string, string> PublicHeads,
     int AtlasObjects, int SecretObjects, int UploadedObjects);
 
+/// <summary>Terminal native gRPC facts observed independently of HTTP status and application code.</summary>
+/// <param name="Status">Canonical name decoded from the actual terminal grpc-status.</param>
+/// <param name="TrailersOnly">True when terminal status arrived in the initial response header block that ended the stream.</param>
+/// <param name="PayloadsBeforeStatus">Count of actual application messages received before terminal status.</param>
+/// <remarks>2026-11-26: TASK-FEDPH0-003; FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy,
+/// ac-ForeignProjectCloneDenied, ac-RevokedCredentialFailsFetchAndPublish; TR-MCP-FEDERATION-012; TEST-MCP-233.
+/// Preserve native terminal framing and response ordering under the approved wire amendment.</remarks>
+internal sealed record Phase0GrpcTermination(string Status, bool TrailersOnly, int PayloadsBeforeStatus);
+
 /// <summary>Safe exchange receipt from independent node, gateway and private-backend observation points.</summary>
-/// <param name="Kind">Http or TransportFailure.</param>
-/// <param name="Status">Final observed gateway status, absent when destination was refused locally.</param>
-/// <param name="Code">Stable HTTP contract error code, empty otherwise.</param>
+/// <param name="Kind">Http, Grpc or TransportFailure.</param>
+/// <param name="Status">Actual HTTP transport status, absent when the destination was refused locally.</param>
+/// <param name="Code">Stable application error code, empty on success.</param>
 /// <param name="Node">Actual node-to-gateway requests.</param>
 /// <param name="Admissions">Per-request gateway identity/authorization decisions.</param>
 /// <param name="Backend">Actual gateway-to-loopback-backend requests.</param>
+/// <param name="Grpc">Observed gRPC termination, absent on HTTP-only and locally refused exchanges.</param>
 /// <remarks>2026-11-18: TASK-FEDPH0-003; FR-MCP-185; TR-MCP-FEDERATION-012; TEST-MCP-233.
 /// These observations are not production response DTOs and contain no credential values.</remarks>
 internal sealed record Phase0TransportExchange(string Kind, int? Status, string Code,
     IReadOnlyList<Phase0TransportRequest> Node, IReadOnlyList<Phase0TransportAdmission> Admissions,
-    IReadOnlyList<Phase0TransportRequest> Backend);
+    IReadOnlyList<Phase0TransportRequest> Backend, Phase0GrpcTermination? Grpc);
 
 /// <summary>Isolated transport fixture seam shared by discriminating mocks and later native integration.</summary>
 /// <remarks>2026-11-18: TASK-FEDPH0-003; FR-MCP-185; TR-MCP-FEDERATION-012; TEST-MCP-233.
@@ -80,7 +90,8 @@ internal interface IPhase0RemoteTransportProbe
 /// upstream supports Proxy-Authorization bearer; the approved records do not mandate a relay header name.
 /// Header support alone establishes neither exact-origin containment nor native feasibility.
 /// 2026-11-19: Same FR/TR/ACs: add advertised subdomain/fragment refusal, redirect-fragment refusal,
-/// relative GET/PUT redirects and canonical host/default443 acceptance without weakening sealed-location checks.</remarks>
+/// relative GET/PUT redirects and canonical host/default443 acceptance without weakening sealed-location checks.
+/// 2026-11-26: Same FR/TR/ACs: assert native terminal status and framing separately from observed HTTP status.</remarks>
 internal static class Phase0RemoteTransportContract
 {
     /// <summary>Checks the scenario against independently frozen refs and explicit wire expectations.</summary>
@@ -101,9 +112,10 @@ internal static class Phase0RemoteTransportContract
         Assert.Equal(0, before.UploadedObjects);
         var receipt = probe.Exchange(scenario);
         Assert.NotNull(receipt);
-        Assert.Equal(spec.Refused ? "TransportFailure" : "Http", receipt.Kind);
+        Assert.Equal(spec.Refused ? "TransportFailure" : spec.Grpc is null ? "Http" : "Grpc", receipt.Kind);
         Assert.Equal(spec.Refused ? null : (int?)spec.FinalStatus, receipt.Status);
         Assert.Equal(spec.FinalCode, receipt.Code);
+        Assert.Equal(spec.Grpc, receipt.Grpc);
         Assert.NotNull(receipt.Node);
         Assert.NotNull(receipt.Admissions);
         Assert.NotNull(receipt.Backend);
@@ -114,7 +126,8 @@ internal static class Phase0RemoteTransportContract
         {
             var ordinal = index + 1;
             var denied = spec.DenyAt == ordinal;
-            var status = denied ? spec.FinalStatus :
+            int? status = spec.Grpc is not null ? null :
+                denied ? spec.FinalStatus :
                 index == 0 && spec.RedirectStatus != 0 ? spec.RedirectStatus :
                 index == 0 && spec.Retry ? 503 : spec.ObjectRead ? 206 : 200;
             var request = receipt.Node[index];
@@ -131,7 +144,7 @@ internal static class Phase0RemoteTransportContract
             Assert.Equal(request.Project, admission.Project);
             Assert.Equal(status, admission.Status);
             Assert.Equal(denied ? spec.FinalCode : "", admission.Code);
-            var transfersBody = !denied && status is 200 or 206;
+            var transfersBody = !denied && (spec.Grpc is not null || status is 200 or 206);
             if (transfersBody)
             {
                 Assert.Matches("^[0-9A-F]{64}$", admission.BackendResponseHash);
@@ -212,7 +225,7 @@ internal static class Phase0RemoteTransportContract
             Assert.Contains(method, new[] { "GetRepoMetadata", "HasChunks", "GetDownloadLocations",
                 "StreamDownloadLocations", "StreamChunkLocations", "GetUploadLocations", "Rebase",
                 "Root", "Commit", "ListTableFiles", "RefreshTableFileUrl", "AddTableFiles" });
-            return new(method);
+            return new(method, Grpc: new("OK", false, 1));
         }
         return scenario switch
         {
@@ -229,11 +242,12 @@ internal static class Phase0RemoteTransportContract
             "UnavailableNext" => new("GET", Requests: 2, ObjectRead: true, Downloads: 1,
                 DenyAt: 2, Identity: "unavailable", FinalStatus: 503, FinalCode: "identity_unavailable"),
             "ForeignRepoId" or "ForeignRepoPath" or "ForeignRepoToken" =>
-                new("GetDownloadLocations", DenyAt: 1, Foreign: true, FinalStatus: 403, FinalCode: "unauthorized_project"),
+                new("GetDownloadLocations", DenyAt: 1, Foreign: true, FinalCode: "unauthorized_project",
+                    Grpc: new("PermissionDenied", true, 0)),
             "ForeignStreamV1" => new("StreamDownloadLocations", Requests: 2, DenyAt: 2,
-                Foreign: true, FinalStatus: 403, FinalCode: "unauthorized_project"),
+                Foreign: true, FinalCode: "unauthorized_project", Grpc: new("PermissionDenied", false, 1)),
             "ForeignStreamV2" => new("StreamChunkLocations", Requests: 2, DenyAt: 2,
-                Foreign: true, FinalStatus: 403, FinalCode: "unauthorized_project"),
+                Foreign: true, FinalCode: "unauthorized_project", Grpc: new("PermissionDenied", false, 1)),
             "ForeignObject" => new("GET", ObjectRead: true, DenyAt: 1, Foreign: true,
                 FinalStatus: 403, FinalCode: "unauthorized_project"),
             "ObjectOtherHost" or "ObjectSubdomain" or "ObjectOtherPort" or "ObjectDowngrade" or "ObjectUserInfo" or "ObjectFragment" =>
@@ -254,5 +268,5 @@ internal static class Phase0RemoteTransportContract
     private sealed record Specification(string Method, int Requests = 1, bool ObjectRead = false,
         bool Upload = false, int Downloads = 0, int DenyAt = 0, string Identity = "active",
         bool Foreign = false, int RedirectStatus = 0, bool Retry = false, bool Refused = false,
-        int FinalStatus = 200, string FinalCode = "");
+        int FinalStatus = 200, string FinalCode = "", Phase0GrpcTermination? Grpc = null);
 }

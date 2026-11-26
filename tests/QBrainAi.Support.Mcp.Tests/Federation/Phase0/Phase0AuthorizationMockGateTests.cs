@@ -6,6 +6,8 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// ac-ForeignProjectCloneDenied, ac-RevokedNodeCannotPublish, ac-LocalAppUserCannotPush,
 /// ac-RevokedCredentialFailsFetchAndPublish, ac-OfflineLocalAuthorizationStillApplies;
 /// TR-MCP-FEDERATION-012; TEST-MCP-233. Mock-only evidence, never identity/network/runtime acceptance.
+/// 2026-11-26: Preserve the independently scripted HTTP cases and add native gRPC pre-payload deny
+/// mappings, testing wrong or absent wire status, terminal status, application code, framing and forwarding.
 /// </remarks>
 public sealed class Phase0AuthorizationMockGateTests
 {
@@ -32,14 +34,21 @@ public sealed class Phase0AuthorizationMockGateTests
                     yield return [name, "ChecksMissing"];
                     yield return [name, "ChecksWrong"];
                 }
+                var grpc = name.StartsWith("Native", StringComparison.Ordinal);
+                if (grpc)
+                {
+                    foreach (var fault in new[] { "StatusMissing", "GrpcMissing", "GrpcStatus", "GrpcStatusMissing",
+                        "GrpcFraming", "GrpcPayload", "ErrorMissing", "BackendForward", "BackendMissing" })
+                        yield return [name, fault];
+                }
                 if (name == "RevokedAtCommit")
                 {
                     yield return [name, "ChecksReordered"];
                     yield return [name, "CommitRecheckMissing"];
                 }
-                if (name is "ForeignFetch" or "RevokedFetch" or "RevokedPublish")
+                if (grpc || name is "ForeignFetch" or "RevokedFetch" or "RevokedPublish")
                     yield return [name, "After:Transferred"];
-                if (name is "SqlAdmin" or "SqlPublicWrite" or "RevokedFetch" or "RevokedPublish")
+                if (grpc || name is "SqlAdmin" or "SqlPublicWrite" or "RevokedFetch" or "RevokedPublish")
                     yield return [name, "After:Published"];
             }
         }
@@ -62,8 +71,11 @@ public sealed class Phase0AuthorizationMockGateTests
     [Theory]
     [MemberData(nameof(Faults))]
     public void WrongAuthorizationOutcomeIsRejected(string scenario, string fault)
-        => Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
-            Phase0AuthorizationContract.AssertScenario(new ScriptedProbe(scenario, fault), scenario));
+    {
+        var probe = new ScriptedProbe(scenario, fault);
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0AuthorizationContract.AssertScenario(probe, scenario));
+        Assert.True(probe.Injected, "The deliberate corruption did not reach the observation boundary.");
+    }
 
     /// <summary>Commit-time revocation may follow object upload, and unspecified local error details are allowed.</summary>
     [Fact]
@@ -78,7 +90,9 @@ public sealed class Phase0AuthorizationMockGateTests
     [
         "PrivateBackend", "ReadOnlyRawPush", "PublisherRawPush", "ForeignFetch", "RevokedAccept",
         "SqlAdmin", "SqlPublicWrite", "RevokedFetch", "RevokedPublish", "RevokedAtCommit",
-        "IdentityUnavailableFetch", "IdentityUnavailablePublish", "OfflineAuthorized", "OfflineUnauthorized"
+        "IdentityUnavailableFetch", "IdentityUnavailablePublish", "OfflineAuthorized", "OfflineUnauthorized",
+        "NativeReadOnlyRawPush", "NativePublisherRawPush", "NativeForeignFetch", "NativeRevokedFetch",
+        "NativeRevokedPublish", "NativeIdentityUnavailableFetch", "NativeIdentityUnavailablePublish"
     ];
 
     /// <summary>Independent scripted responses; no production authorization or transport logic is implemented.</summary>
@@ -91,6 +105,9 @@ public sealed class Phase0AuthorizationMockGateTests
         /// <summary>Actual fixture-boundary calls, checked by the positive controls.</summary>
         internal List<string> Calls { get; } = [];
 
+        /// <summary>Whether the requested fault was applied at the observation boundary.</summary>
+        internal bool Injected { get; private set; }
+
         /// <inheritdoc />
         public void Prepare()
         {
@@ -102,12 +119,14 @@ public sealed class Phase0AuthorizationMockGateTests
         public Phase0AuthorizationState? ReadState()
         {
             Calls.Add(attempted ? "read-after" : "read-before");
-            var revoked = attempted && scenario is "RevokedAccept" or "RevokedFetch" or "RevokedPublish" or "RevokedAtCommit";
+            var revoked = attempted && scenario is "RevokedAccept" or "RevokedFetch" or "RevokedPublish" or
+                "RevokedAtCommit" or "NativeRevokedFetch" or "NativeRevokedPublish";
             var state = new Phase0AuthorizationState("C0", 0, 0,
                 attempted && scenario == "OfflineAuthorized" ? "edited" : "original", !revoked, revoked ? 0 : 1);
             if (attempted && fault == "AllowedUpload") return state with { TransferredObjects = 2 };
             var prefix = attempted ? "After:" : "Before:";
             if (!fault.StartsWith(prefix, StringComparison.Ordinal)) return state;
+            Injected = true;
             return fault[prefix.Length..] switch
             {
                 "Missing" => null,
@@ -128,11 +147,22 @@ public sealed class Phase0AuthorizationMockGateTests
             Assert.Equal(RequestFixture(scenario), attempt);
             attempted = true;
             var outcome = OutcomeFixture(scenario);
+            if (fault.Length == 0 || fault.Contains(':')) return outcome;
+            Injected = true;
             return fault switch
             {
                 "MissingOutcome" => null,
                 "Kind" => outcome with { Kind = "Allowed" },
-                "Status" => outcome with { Status = 200 },
+                "Status" => outcome with { Status = outcome.Status == 200 ? 403 : 200 },
+                "StatusMissing" => outcome with { Status = null },
+                "GrpcMissing" => outcome with { Grpc = null },
+                "GrpcStatus" => outcome with { Grpc = outcome.Grpc! with { Status = "Unknown" } },
+                "GrpcStatusMissing" => outcome with { Grpc = outcome.Grpc! with { Status = "" } },
+                "GrpcFraming" => outcome with { Grpc = outcome.Grpc! with { TrailersOnly = false } },
+                "GrpcPayload" => outcome with { Grpc = outcome.Grpc! with { PayloadsBeforeStatus = 1 } },
+                "ErrorMissing" => outcome with { Error = null },
+                "BackendForward" => outcome with { BackendCalls = 1 },
+                "BackendMissing" => outcome with { BackendCalls = null },
                 "Error" => outcome with { Error = "wrong_error" },
                 "ChecksExtra" => outcome with { IdentityChecks = [..outcome.IdentityChecks, "unexpected:active"] },
                 "ChecksMissing" => outcome with { IdentityChecks = [] },
@@ -140,7 +170,8 @@ public sealed class Phase0AuthorizationMockGateTests
                 "ChecksReordered" => outcome with { IdentityChecks = ["commit:inactive", "request:active"] },
                 "CommitRecheckMissing" => outcome with { IdentityChecks = ["request:active"] },
                 "AllowedErrorDetail" => outcome with { Error = "local_access_denied" },
-                _ => outcome
+                "AllowedUpload" => outcome,
+                _ => throw new InvalidOperationException("Unknown outcome fault: " + fault)
             };
         }
 
@@ -161,6 +192,13 @@ public sealed class Phase0AuthorizationMockGateTests
             "RevokedAtCommit" => new("accept", "Atlas", "Atlas.publish", true, "BeforeCommit"),
             "IdentityUnavailableFetch" => new("fetch", "Atlas", "Atlas.read", false, "None"),
             "IdentityUnavailablePublish" => new("publish", "Atlas", "Atlas.publish", false, "None"),
+            "NativeReadOnlyRawPush" => new("raw-push", "Atlas", "Atlas.read", true, "None", true),
+            "NativePublisherRawPush" => new("raw-push", "Atlas", "Atlas.publish", true, "None", true),
+            "NativeForeignFetch" => new("fetch", "SecretProject", "Atlas.read", true, "None", true),
+            "NativeRevokedFetch" => new("fetch", "Atlas", "Atlas.read", true, "BeforeRequest", true),
+            "NativeRevokedPublish" => new("publish", "Atlas", "Atlas.publish", true, "BeforeRequest", true),
+            "NativeIdentityUnavailableFetch" => new("fetch", "Atlas", "Atlas.read", false, "None", true),
+            "NativeIdentityUnavailablePublish" => new("publish", "Atlas", "Atlas.publish", false, "None", true),
             "OfflineAuthorized" => new("local-edit", "Atlas", "local-editor", false, "None"),
             "OfflineUnauthorized" => new("local-edit", "Atlas", "local-denied", false, "None"),
             _ => throw new ArgumentOutOfRangeException(nameof(name))
@@ -183,6 +221,13 @@ public sealed class Phase0AuthorizationMockGateTests
             "RevokedAtCommit" => new("Http", 401, "invalid_token", new[] { "request:active", "commit:inactive" }),
             "IdentityUnavailableFetch" => new("Http", 503, "identity_unavailable", new[] { "request:unavailable" }),
             "IdentityUnavailablePublish" => new("Http", 503, "identity_unavailable", new[] { "request:unavailable" }),
+            "NativeReadOnlyRawPush" => new("Grpc", 200, "unauthorized_project", ["request:active"], new("PermissionDenied", true, 0), 0),
+            "NativePublisherRawPush" => new("Grpc", 200, "publication_required", ["request:active"], new("FailedPrecondition", true, 0), 0),
+            "NativeForeignFetch" => new("Grpc", 200, "unauthorized_project", ["request:active"], new("PermissionDenied", true, 0), 0),
+            "NativeRevokedFetch" => new("Grpc", 200, "invalid_token", ["request:inactive"], new("Unauthenticated", true, 0), 0),
+            "NativeRevokedPublish" => new("Grpc", 200, "invalid_token", ["request:inactive"], new("Unauthenticated", true, 0), 0),
+            "NativeIdentityUnavailableFetch" => new("Grpc", 200, "identity_unavailable", ["request:unavailable"], new("Unavailable", true, 0), 0),
+            "NativeIdentityUnavailablePublish" => new("Grpc", 200, "identity_unavailable", ["request:unavailable"], new("Unavailable", true, 0), 0),
             "OfflineAuthorized" => new("LocalSaved", null, null, Array.Empty<string>()),
             "OfflineUnauthorized" => new("Http", 403, null, Array.Empty<string>()),
             _ => throw new ArgumentOutOfRangeException(nameof(name))
