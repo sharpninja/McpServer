@@ -20,6 +20,9 @@ public sealed class Phase0AutomaticWriterMockGateTests
     }
 
     /// <summary>Enumerates every named state, cell and execution-receipt corruption at every before/after/reopen checkpoint.</summary>
+    /// <remarks>2026-11-24: FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch,
+    /// TR-MCP-FEDERATION-011, TEST-MCP-232. Proves missing, stale and misplaced automatic
+    /// capture are rejected after dispatch and reopening for either initial lease.</remarks>
     public static IEnumerable<object[]> Faults
     {
         get
@@ -28,6 +31,12 @@ public sealed class Phase0AutomaticWriterMockGateTests
             for (var checkpoint=0; checkpoint<=30; checkpoint++)
             {
                 var stage=(checkpoint+1)/2;
+                if (stage == 3)
+                {
+                    yield return [owned, checkpoint, "CaptureMissing"];
+                    yield return [owned, checkpoint, "CaptureStale"];
+                    yield return [owned, checkpoint, "CaptureInAuthoredStore"];
+                }
                 foreach(var fault in new[] { "StateMissing","Project","Branch","Head","Remote","WorkingSet","Lease","Protected","ProtectedMissing",
                     "AuthoredMissing","OperationalMissing","AuthoredExtra","OperationalExtra","EffectsMissing","EffectsExtra","TraceMissing","CompletedMissing","CompletedExtra","Reopens","ReceiptMissing","ReceiptEmpty" })
                     yield return [owned,checkpoint,fault];
@@ -101,6 +110,8 @@ public sealed class Phase0AutomaticWriterMockGateTests
         {
             Calls.Add("state"); var state=Snapshot(stage,owned,reverse); corruptTrace=reads++==checkpoint;
             if(!corruptTrace) return state;
+            if (fault is "CaptureMissing" or "CaptureStale" or "CaptureInAuthoredStore")
+                return CorruptCapture(state, fault);
             if(fault.StartsWith("Authored:",StringComparison.Ordinal)||fault.StartsWith("Operational:",StringComparison.Ordinal))
             {
                 var parts=fault.Split(':',3); var map=new Dictionary<string,string?>(parts[0]=="Authored"?state.Authored!:state.Operational!);
@@ -120,6 +131,31 @@ public sealed class Phase0AutomaticWriterMockGateTests
                 "EffectsMissing"=>state with {Effects=null},"EffectsExtra"=>state with {Effects=[..state.Effects!,"unexpected"]},"EffectsDrop"=>state with {Effects=[]},_=>state
             };
         }
+
+        /// <summary>Changes the session capture's persisted value or its owning projection.</summary>
+        /// <remarks>2026-11-24: FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch,
+        /// TR-MCP-FEDERATION-011, TEST-MCP-232. Models an old or missing row and a real
+        /// value written to the project store instead of operational storage.</remarks>
+        /// <param name="state">Correct post-capture state.</param>
+        /// <param name="fault">Selected capture fault.</param>
+        /// <returns>A scripted state with the selected evidence defect.</returns>
+        private static Phase0AutomaticWriterState CorruptCapture(Phase0AutomaticWriterState state, string fault)
+        {
+            const string key = "Session/auto/Dialog";
+            var operational = new Dictionary<string, string?>(state.Operational!);
+            if (fault == "CaptureStale")
+            {
+                operational[key] = "previous automatic capture";
+                return state with { Operational = operational };
+            }
+
+            var captured = operational[key];
+            operational.Remove(key);
+            return fault == "CaptureInAuthoredStore"
+                ? state with { Operational = operational, Authored = new Dictionary<string, string?>(state.Authored!) { [key] = captured } }
+                : state with { Operational = operational };
+        }
+
         /// <inheritdoc />
         public Phase0AutomaticWriterTrace? ReadTrace()
         {

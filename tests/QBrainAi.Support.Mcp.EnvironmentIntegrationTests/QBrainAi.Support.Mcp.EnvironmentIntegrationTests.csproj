@@ -269,6 +269,12 @@
     <!-- Task005's linked platform contract also uses the pinned lifecycle publication reply. -->
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityLifecycleContract.cs"
              Link="Shared/Federation/Phase0/Phase0IdentityLifecycleContract.cs" />
+    <!-- 2026-11-24: TASK-FEDPH0-004 B4; FR-MCP-182 ac-LegacyCollisionPreservesReferences and ac-DifferentIdsSameTodoDetected.
+         TR-MCP-FEDERATION-009; TEST-MCP-230. Reuse the unchanged reconciliation assertions with disposable native stores. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityReconciliationContract.cs"
+             Link="Shared/Federation/Phase0/Phase0IdentityReconciliationContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityDtoBoundaryContract.cs"
+             Link="Shared/Federation/Phase0/Phase0IdentityDtoBoundaryContract.cs" />
   </ItemGroup>
   <!-- 2026-11-24: TASK-FEDPH0-004 B2/B3; FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch;
        FR-MCP-182 ac-LegacyIdsRemainValid; TR-MCP-FEDERATION-009/011; TEST-MCP-230/232.

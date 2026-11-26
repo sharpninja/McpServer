@@ -5,6 +5,8 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// 2026-11-17: TASK-FEDPH0-005; B5; FR-MCP-185 ac-RevokedNodeCannotPublish;
 /// TR-MCP-FEDERATION-012; TEST-MCP-233. No real issuer, credentials, database or production adapter exists here.
 /// 2026-11-19: Current canonical scope plus abbreviated-scope negative controls at every active introspection.
+/// 2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish; TR-MCP-FEDERATION-012; TEST-MCP-233:
+/// reject missing or wrong revocation API/filter and an absent same-client non-reference grant at every durable read.
 /// </remarks>
 public sealed class Phase0IdentityPlatformMockGateTests
 {
@@ -34,6 +36,7 @@ public sealed class Phase0IdentityPlatformMockGateTests
             {
                 foreach (var facet in new[] { "Missing", "PackagesMissing", "StoresMissing", "NodeAEnabled", "NodeAGrants", "NodeBEnabled", "NodeBGrants", "PublicHead", "LocalTitle" })
                     yield return ["State:" + checkpoint + ":" + facet];
+                yield return ["State:" + checkpoint + ":NodeAControlGrant"];
                 foreach (var package in PackageIds)
                 foreach (var facet in new[] { "Missing", "Version" })
                     yield return ["State:" + checkpoint + ":Package:" + package + ":" + facet];
@@ -56,6 +59,8 @@ public sealed class Phase0IdentityPlatformMockGateTests
             }
             foreach (var facet in new[] { "Missing", "Status", "Code" })
                 yield return ["Publish:" + facet];
+            foreach (var facet in new[] { "Missing", "WrongMethod", "MissingClient", "WrongClient", "MissingType", "WrongType" })
+                yield return ["Revoke:" + facet];
         }
     }
 
@@ -63,8 +68,12 @@ public sealed class Phase0IdentityPlatformMockGateTests
     /// <param name="fault">Single independent corruption with its checkpoint.</param>
     [Theory, MemberData(nameof(PlatformFaults))]
     public void WrongPlatformOutcomeIsRejected(string fault)
-        => Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
-            Phase0IdentityPlatformContract.AssertRevocationLifecycle(new PlatformProbe(fault)));
+    {
+        var probe = new PlatformProbe(fault);
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0IdentityPlatformContract.AssertRevocationLifecycle(probe));
+        if (fault.StartsWith("Revoke:", StringComparison.Ordinal) || fault.EndsWith(":NodeAControlGrant", StringComparison.Ordinal))
+            Assert.True(probe.ScopeFaultReached, "The requested revocation corruption was not reached.");
+    }
 
     private static readonly string[] PackageIds = ["Duende.IdentityServer", "Duende.IdentityServer.Storage", "Duende.IdentityServer.AspNetIdentity", "Duende.IdentityServer.EntityFramework", "Duende.IdentityServer.EntityFramework.Storage"];
 
@@ -85,6 +94,8 @@ public sealed class Phase0IdentityPlatformMockGateTests
         internal int Revocations { get; private set; }
         /// <summary>Counts rejected publication attempts.</summary>
         internal int Publications { get; private set; }
+        /// <summary>Records that the new revocation or unrelated-grant control reached the shared assertion.</summary>
+        internal bool ScopeFaultReached { get; private set; }
         /// <inheritdoc />
         public void Prepare() { issued = false; revoked = false; }
         /// <inheritdoc />
@@ -103,9 +114,14 @@ public sealed class Phase0IdentityPlatformMockGateTests
                 ["Grant"] = "Duende.IdentityServer.EntityFramework.Stores.PersistedGrantStore"
             };
             var state = new Phase0IdentityPlatformState(packages, stores, !revoked, issued && !revoked ? 1 : 0,
-                true, issued ? 1 : 0, "C0", "offline draft café 雪");
+                true, issued ? 1 : 0, "C0", "offline draft café 雪", true);
             if (!fault.StartsWith(prefix, StringComparison.Ordinal)) return state;
             var facet = fault[prefix.Length..];
+            if (facet == "NodeAControlGrant")
+            {
+                ScopeFaultReached = true;
+                return state with { NodeAControlGrantPresent = false };
+            }
             if (facet.StartsWith("Package:", StringComparison.Ordinal))
             {
                 var parts = facet.Split(':');
@@ -170,7 +186,24 @@ public sealed class Phase0IdentityPlatformMockGateTests
         /// <inheritdoc />
         public void RestartIssuer() => Restarts++;
         /// <inheritdoc />
-        public void RevokeNodeA() { Revocations++; revoked = true; }
+        public Phase0IdentityGrantRevocation? RevokeNodeA()
+        {
+            Revocations++;
+            revoked = true;
+            var removal = new Phase0IdentityGrantRevocation("RemoveAllAsync", "fed.node.A", "reference_token");
+            if (!fault.StartsWith("Revoke:", StringComparison.Ordinal)) return removal;
+            ScopeFaultReached = true;
+            return fault switch
+            {
+                "Revoke:Missing" => null,
+                "Revoke:WrongMethod" => removal with { StoreMethod = "RemoveRange" },
+                "Revoke:MissingClient" => removal with { ClientId = null },
+                "Revoke:WrongClient" => removal with { ClientId = "fed.node.B" },
+                "Revoke:MissingType" => removal with { GrantType = null },
+                "Revoke:WrongType" => removal with { GrantType = "refresh_token" },
+                _ => throw new InvalidOperationException(fault),
+            };
+        }
         /// <inheritdoc />
         public Phase0IdentityPublishReply? PublishNodeA()
         {

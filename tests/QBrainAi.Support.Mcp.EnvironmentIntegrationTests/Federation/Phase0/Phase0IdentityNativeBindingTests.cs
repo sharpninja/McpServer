@@ -7,10 +7,13 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// <item><term>2026-11-19</term><description>TASK-FEDPH0-005 B5; FR-MCP-185
 /// ac-RevokedNodeCannotPublish and ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233:
 /// bound the unchanged platform, management and admission contracts to real Duende issuance, introspection and stores.</description></item>
+/// <item><term>2026-11-26</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: retain safe method and grant evidence for the existing native platform cases.</description></item>
 /// </list>
 /// </remarks>
+/// <param name="output">Per-case sink for safe platform observations.</param>
 [Trait("Category", "Integration")]
-public sealed class Phase0IdentityNativeBindingTests
+public sealed class Phase0IdentityNativeBindingTests(ITestOutputHelper output)
 {
     private static readonly string[] ManagementScenarios =
     [
@@ -18,7 +21,7 @@ public sealed class Phase0IdentityNativeBindingTests
         "Rotate", "RotateDenied", "StoreUnavailable", "ProvisionOwner", "ProvisionDenied",
     ];
     private static readonly string[] Actions = ["read", "publish", "control", "audit", "enroll"];
-    private static readonly string[] Conditions = ["None", "Issuer", "Audience", "Client", "Owner", "Scope", "Membership", "Branch", "Expired"];
+    private static readonly string[] Conditions = ["None", "Issuer", "Audience", "Client", "Owner", "Scope", "Membership", "Branch", "Revoked"];
 
     /// <summary>Retains both approved disabled-client status variants while the native server returns its actual one.</summary>
     public static IEnumerable<object[]> PlatformCases => new[] { 400, 401 }.Select(x => new object[] { x });
@@ -36,7 +39,7 @@ public sealed class Phase0IdentityNativeBindingTests
     public void NativeIdentityPlatformPasses(int approvedDisabledStatus)
     {
         _ = approvedDisabledStatus;
-        using var adapter = new Phase0IdentityPlatformNativeAdapter();
+        using var adapter = new Phase0IdentityPlatformNativeAdapter(message => output.WriteLine(message));
         Phase0IdentityPlatformContract.AssertRevocationLifecycle(adapter);
     }
 
@@ -55,15 +58,31 @@ public sealed class Phase0IdentityNativeBindingTests
         using var adapter = new Phase0IdentityAdmissionNativeAdapter();
         Phase0IdentityAdmissionContract.AssertScenario(adapter, action, condition);
     }
+
+    /// <summary>Lists every authorized action for native expiry of the same retained reference token.</summary>
+    /// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, Task 005 expiry amendment.</remarks>
+    public static IEnumerable<object[]> ExpiryCases => Actions.Select(action => new object[] { action });
+
+    /// <summary>Binds the same mock-proven expiry assertion to one real issued grant and three native introspection requests.</summary>
+    /// <param name="action">Canonical requested action.</param>
+    /// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, Task 005 expiry amendment.</remarks>
+    [Theory, MemberData(nameof(ExpiryCases))]
+    public void NativeReferenceTokenExpiryFollowsIssuerBoundary(string action)
+    {
+        using var adapter = new Phase0IdentityAdmissionNativeAdapter();
+        Phase0IdentityAdmissionContract.AssertReferenceTokenExpiry(adapter, action);
+    }
 }
 
 /// <summary>Runs the exact mock-proven worker and ordinary-editor SQL permission cases against disposable Dolt.</summary>
 /// <remarks>
 /// 2026-11-19: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
-/// TR-MCP-FEDERATION-012; TEST-MCP-233: bound the unchanged worker permission contract to the pinned native Dolt fixture.
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: bound the worker permission contract to the pinned native Dolt fixture.
+/// 2026-11-24: records typed authorization and fixture policy observations in the native test result.
 /// </remarks>
+/// <param name="output">Per-case sink for safe native permission observations.</param>
 [Trait("Category", "Integration")]
-public sealed class Phase0WorkerPermissionNativeBindingTests
+public sealed class Phase0WorkerPermissionNativeBindingTests(ITestOutputHelper output)
 {
     private static readonly string[] Operations =
         ["RemoteFetch", "RemotePush", "RemotePull", "WritePublicRef", "WriteLiveRef", "WriteIntegrationRef"];
@@ -72,11 +91,12 @@ public sealed class Phase0WorkerPermissionNativeBindingTests
     public static IEnumerable<object[]> PermissionCases => new[] { "OrdinaryEditor", "FederationWorker" }
         .SelectMany(principal => Operations.Select(operation => new object[] { principal + ":" + operation }));
 
-    /// <summary>Executes actual SQL grants and independently observes public, live, integration and object effects.</summary>
+    /// <summary>Checks pinned SQL authorization or pre-dispatch fixture policy and independently reads object and ref effects.</summary>
+    /// <param name="scenario">Approved worker or ordinary-editor operation.</param>
     [Theory, MemberData(nameof(PermissionCases))]
     public void NativeWorkerPermissionPasses(string scenario)
     {
-        using var adapter = new Phase0WorkerPermissionNativeAdapter();
+        using var adapter = new Phase0WorkerPermissionNativeAdapter(message => output.WriteLine(message));
         Phase0WorkerPermissionContract.AssertScenario(adapter, scenario);
     }
 }

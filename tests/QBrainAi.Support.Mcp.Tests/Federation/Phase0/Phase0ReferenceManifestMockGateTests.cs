@@ -13,6 +13,31 @@ public sealed class Phase0ReferenceManifestMockGateTests
     [Fact]
     public void CompleteManifestAndReviewedGraphPass() => Phase0ReferenceManifestContract.AssertComplete(new ScriptedProbe());
 
+    /// <summary>Proves the wrong-project assertion admits only the expected refusal with an unchanged reopened graph.</summary>
+    /// <remarks>2026-11-24: TASK-FEDPH0-004 B3; FR-MCP-182 ac-LegacyIdsRemainValid;
+    /// TR-MCP-FEDERATION-009/011; TEST-MCP-230/232. Test acceptance, unrelated errors and writes after refusal.</remarks>
+    /// <param name="mappingOutcome">The scripted return or exception at the actual mapping checkpoint.</param>
+    /// <param name="reopenedFault">An unexpected write exposed by the reopened read.</param>
+    [Theory]
+    [InlineData("scope-refusal", "")]
+    [InlineData("accepted", "")]
+    [InlineData("unrelated-error", "")]
+    [InlineData("unsupported", "")]
+    [InlineData("scope-refusal", "source")]
+    [InlineData("scope-refusal", "target-inserted")]
+    public void WrongProjectMappingProofDiscriminates(string mappingOutcome, string reopenedFault)
+    {
+        var probe = new ScriptedProbe(reopenedFault.Length == 0 ? -1 : 3, reopenedFault, mappingOutcome);
+        var failure = Record.Exception(() => Phase0ReferenceManifestContract.AssertWrongProjectRejected(probe));
+        Assert.True(probe.MappingAttempted);
+        Assert.Equal(mappingOutcome == "scope-refusal", probe.Reopened);
+        Assert.Equal(reopenedFault.Length > 0, probe.Injected);
+        if (mappingOutcome == "scope-refusal" && reopenedFault.Length == 0)
+            Assert.Null(failure);
+        else
+            Assert.IsAssignableFrom<XunitException>(failure);
+    }
+
     /// <summary>Enumerates independently discriminated entries, including each classified property and ordered relationship cell.</summary>
     /// <returns>Every entry field, with complete references and topology included.</returns>
     public static IEnumerable<object[]> EntryFields()
@@ -84,34 +109,63 @@ public sealed class Phase0ReferenceManifestMockGateTests
     }
 
     /// <summary>Finite independent observation script, with no import algorithm, SQL, context or native implementation.</summary>
-    private sealed class ScriptedProbe(int faultCheckpoint = -1, string fault = "") : IPhase0ReferenceManifestProbe
+    private sealed class ScriptedProbe(int faultCheckpoint = -1, string fault = "", string? mappingOutcome = null)
+        : IPhase0ReferenceManifestProbe
     {
         private JsonObject script = null!;
         private int checkpoint;
         private bool applied;
-        private bool reopened;
         /// <summary>Whether the exact requested fault reached its intended read.</summary>
         internal bool Injected { get; private set; }
+        /// <summary>Whether the shared assertion reached the scripted mapping checkpoint.</summary>
+        internal bool MappingAttempted { get; private set; }
+        /// <summary>Whether the shared assertion reopened the scripted stores.</summary>
+        internal bool Reopened { get; private set; }
         /// <inheritdoc/>
         public void Prepare(JsonObject source, JsonArray reviewedParents)
         {
             script = Phase0ReferenceManifestContract.Fixture();
             Phase0ReferenceManifestContract.AssertObservation(script["source"]!, source);
+            if (mappingOutcome is not null)
+                script["parents"]![0]!["parent"]!["projectId"] = "OtherProject";
             Phase0ReferenceManifestContract.AssertObservation(script["parents"]!, reviewedParents);
-            checkpoint = 0; applied = false; reopened = false;
+            checkpoint = 0;
+            applied = false;
+            MappingAttempted = false;
+            Reopened = false;
         }
         /// <inheritdoc/>
         public JsonObject? ReadManifest() => Observe(script["manifest"]!.DeepClone().AsObject());
         /// <inheritdoc/>
-        public void ApplyReviewedMapping() { Assert.Equal(2, checkpoint); applied = true; }
+        public void ApplyReviewedMapping()
+        {
+            Assert.Equal(2, checkpoint);
+            MappingAttempted = true;
+            switch (mappingOutcome)
+            {
+                case "scope-refusal":
+                    throw new InvalidOperationException("The reviewed parent's keys or scope do not match the source reference.");
+                case "unrelated-error":
+                    throw new InvalidOperationException("Task004 fixture row missing from parent.");
+                case "unsupported":
+                    throw new NotSupportedException("Unsupported fixture operation.");
+            }
+
+            applied = true;
+        }
         /// <inheritdoc/>
         public JsonObject? ReadReferences() => Observe(script[applied ? "after" : "before"]!.DeepClone().AsObject());
         /// <inheritdoc/>
-        public void Reopen() { Assert.True(applied); Assert.Equal(3, checkpoint); reopened = true; }
+        public void Reopen()
+        {
+            Assert.Equal(mappingOutcome == "scope-refusal" ? 2 : 3, checkpoint);
+            Assert.Equal(mappingOutcome != "scope-refusal", applied);
+            Reopened = true;
+        }
         /// <summary>Mutates one complete observation while retaining all unrelated fields.</summary>
         private JsonObject? Observe(JsonObject actual)
         {
-            if (checkpoint >= 3) Assert.True(reopened);
+            if (checkpoint >= 3) Assert.True(Reopened);
             var current = checkpoint++;
             if (current != faultCheckpoint) return actual;
             Injected = true;
@@ -133,6 +187,7 @@ public sealed class Phase0ReferenceManifestMockGateTests
                 case "reference-duplicate": actual["references"]!.AsArray().Add(actual["references"]![0]!.DeepClone()); break;
                 case "typed-key": actual["references"]![0]!["sourceTypedValues"]![0]!["value"] = "7"; break;
                 case "target": actual["references"]![0]!["target"] = null; break;
+                case "target-inserted": actual["references"] = new JsonArray(script["after"]!["references"]![0]!.DeepClone()); break;
                 case "history": actual["history"]!["commit"] = "rewritten"; break;
                 case "source": actual["sourceFingerprint"] = "mutated"; break;
                 case "other": actual["unrelatedProjectFingerprint"] = "mutated"; break;

@@ -9,7 +9,7 @@ using MySqlConnector;
 namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 
 /// <summary>
-/// Binds the unchanged worker-permission assertions to a checksum-pinned disposable Dolt 2.7.4 SQL server.
+/// Binds the shared worker-permission assertions to a checksum-pinned disposable Dolt 2.7.4 SQL server.
 /// Raw SQL credentials remain in memory, never enter process arguments, and are used only through MySqlConnector.
 /// </summary>
 /// <remarks>
@@ -62,19 +62,36 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// <item><term>2026-11-24</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
 /// TR-MCP-FEDERATION-012; TEST-MCP-233: verify the Dolt 2.7.4 executable against the independent pin for
 /// the Windows or Linux x64 platform before preparing the native worker fixture.</description></item>
+/// <item><term>2026-11-24</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: require registered routine, verified role connection and fixture data
+/// liveness, then classify the pinned SQL authorization response separately from pre-dispatch fixture policy.
+/// </description></item>
+/// <item><term>2026-11-24</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: observe physical public origin main separately from local SQL state,
+/// matching its freshly fetched committed hash and row to the independently seeded C0.</description></item>
+/// <item><term>2026-11-26</term><description>TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233: capture the committed application-live ref before the case and
+/// read it through a new SQL connection at every checkpoint, independently of the application row.</description></item>
 /// </list>
-/// The procedures expose only Task003's already-designed transfer seam effects. They do not implement transport or
-/// Task006 ownership admission and cannot update public or application-live refs.
+/// The procedures expose only Task003's already-designed transfer seam effects. The existing fixture policy
+/// guards worker public and live ref requests before SQL dispatch.
 /// </remarks>
-internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermissionProbe, IDisposable
+/// <param name="record">Receives only safe operation labels and typed fixture observations.</param>
+internal sealed partial class Phase0WorkerPermissionNativeAdapter(Action<string> record) : IPhase0WorkerPermissionProbe, IDisposable
 {
     private const string BinaryVariable = "MCP_PHASE0_DOLT_BINARY";
+    private const string LiveHeadQuery = "SELECT name, hash FROM dolt_branches WHERE name='live'";
     private readonly string root = Path.Combine(Path.GetTempPath(), "qbrain-fedph0-task005-dolt-" + Guid.NewGuid().ToString("N"));
     private readonly string remoteRoot = Path.Combine(Path.GetTempPath(), "qbrain-fedph0-task005-remotes-" + Guid.NewGuid().ToString("N"));
     private readonly string ordinaryPassword = CreateSecret();
     private readonly string workerPassword = CreateSecret();
     private string? binaryPath;
+    private Phase0WorkerPublicSeed? publicSeed;
+    private int publicOriginRefresh;
+    private Phase0WorkerLiveRevision? liveSeed;
+    private int liveHeadReads;
     private Process? server;
+    private (Phase0WorkerStartupDiagnostics Output, Stopwatch Elapsed) startup;
     private int port;
     private bool prepared;
     private bool disposed;
@@ -102,42 +119,142 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
     }
 
     /// <inheritdoc />
-    public string Attempt(Phase0WorkerPermissionAttempt attempt)
+    public bool HasRoutine(string procedure)
+    {
+        try
+        {
+            using var connection = new MySqlConnection(RootConnectionString("phase0"));
+            connection.Open();
+            using var command = connection.CreateCommand();
+            // Pinned GMS loads user procedures into information_schema.ROUTINES.
+            // SHOW CREATE PROCEDURE resolves Dolt's registered external procedure directly.
+            var name = procedure switch
+            {
+                "DOLT_FETCH" => "dolt_fetch",
+                "DOLT_PUSH" => "dolt_push",
+                "DOLT_PULL" => "dolt_pull",
+                "DOLT_BRANCH" => "dolt_branch",
+                "DOLT_MERGE" => "dolt_merge",
+                _ => throw new ArgumentOutOfRangeException(nameof(procedure), "Unknown pinned Dolt procedure."),
+            };
+            command.CommandText = $"SHOW CREATE PROCEDURE phase0.{name}";
+            using var reader = command.ExecuteReader();
+            var exists = reader.Read() && reader.GetString(0) == name &&
+                reader.GetString(2) == $"CREATE PROCEDURE {name}() SELECT 'External stored procedure';" &&
+                !reader.Read();
+            record($"routine={procedure} catalogMatch={exists}");
+            return exists;
+        }
+        catch (MySqlException exception)
+        {
+            throw new InvalidOperationException($"Pinned Dolt routine catalog check failed with server number {exception.Number}.");
+        }
+    }
+
+    /// <inheritdoc />
+    public Phase0WorkerPermissionObservation Attempt(Phase0WorkerPermissionAttempt attempt)
     {
         var worker = attempt.Principal == "FederationWorker";
         if (worker && attempt.Operation is "WritePublicRef" or "WriteLiveRef")
         {
-            return "SqlPermissionDenied";
+            return Report(attempt, new(Phase0WorkerPermissionOutcome.FixturePolicyDenied, false,
+                Phase0WorkerFixturePrincipal.None, false, false));
         }
+
         var database = attempt.Operation == "RemotePull" ? "phase0@integration/private" : "phase0";
         var connectionString = UserConnectionString(worker ? "federation_worker" : "ordinary_editor",
             worker ? workerPassword : ordinaryPassword, database);
+        using var connection = new MySqlConnection(connectionString);
         try
         {
-            using var connection = new MySqlConnection(connectionString);
             connection.Open();
-            using var command = connection.CreateCommand();
-            var surface = ResolveSurface(attempt);
-            var arguments = surface.Arguments
-                .Select(argument => argument == "<candidate-head>" ? "candidate-head" : argument)
-                .ToArray();
-            command.CommandText = $"CALL phase0.{surface.Procedure}({string.Join(",", arguments.Select((_, index) => "@p" + index))})";
-            for (var index = 0; index < arguments.Length; index++)
-            {
-                command.Parameters.AddWithValue("@p" + index, arguments[index]);
-            }
+        }
+        catch (MySqlException exception)
+        {
+            return Report(attempt, new(Phase0WorkerPermissionOutcome.ConnectionFailed, false,
+                Phase0WorkerFixturePrincipal.None, false, false), exception);
+        }
+
+        (Phase0WorkerFixturePrincipal Principal, bool RowRead) identity;
+        try
+        {
+            identity = ReadFixturePrincipal(connection);
+        }
+        catch (MySqlException exception)
+        {
+            return Report(attempt, new(Phase0WorkerPermissionOutcome.FixtureIdentityUnverified, true,
+                Phase0WorkerFixturePrincipal.None, false, false), exception);
+        }
+
+        var expectedPrincipal = worker ? Phase0WorkerFixturePrincipal.FederationWorker : Phase0WorkerFixturePrincipal.OrdinaryEditor;
+        if (identity.Principal != expectedPrincipal || !identity.RowRead)
+        {
+            return Report(attempt, new(Phase0WorkerPermissionOutcome.FixtureIdentityUnverified, true,
+                identity.Principal, identity.RowRead, false));
+        }
+
+        using var command = connection.CreateCommand();
+        var surface = ResolveSurface(attempt);
+        var arguments = surface.Arguments
+            .Select(argument => argument == "<candidate-head>" ? "candidate-head" : argument)
+            .ToArray();
+        command.CommandText = $"CALL phase0.{surface.Procedure}({string.Join(",", arguments.Select((_, index) => "@p" + index))})";
+        for (var index = 0; index < arguments.Length; index++)
+        {
+            command.Parameters.AddWithValue("@p" + index, arguments[index]);
+        }
+
+        try
+        {
             command.ExecuteNonQuery();
-            return "Allowed";
         }
-        catch (MySqlException exception) when (worker && attempt.Operation is "RemoteFetch" or "RemotePush" or "RemotePull" or "WriteIntegrationRef")
+        catch (MySqlException exception)
         {
-            throw new InvalidOperationException(
-                $"Allowed worker procedure {ResolveSurface(attempt).Procedure} failed with MySQL {exception.Number}: {exception.Message}", exception);
+            var outcome = !worker && Phase0WorkerPermissionContract.IsOrdinaryExecuteDenial(
+                exception.Number, exception.SqlState, exception.Message)
+                ? Phase0WorkerPermissionOutcome.NativeAuthorizationDenied
+                : Phase0WorkerPermissionOutcome.UnclassifiedSqlFailure;
+            return Report(attempt, new(outcome, true, identity.Principal, true, true), exception);
         }
-        catch (MySqlException)
+
+        return Report(attempt, new(Phase0WorkerPermissionOutcome.Allowed, true, identity.Principal, true, true));
+    }
+
+    /// <summary>Independently reads the authenticated account and proves the existing fixture row is usable on the same connection.</summary>
+    /// <param name="connection">Opened protected role connection about to execute its approved CALL.</param>
+    /// <returns>The safe account classification and whether the fixture-row key was read.</returns>
+    private static (Phase0WorkerFixturePrincipal Principal, bool RowRead) ReadFixturePrincipal(MySqlConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT CURRENT_USER(), id FROM phase0.qbrain_state WHERE id = 1";
+        using var reader = command.ExecuteReader();
+        if (!reader.Read()) return (Phase0WorkerFixturePrincipal.None, false);
+
+        var principal = reader.GetString(0) switch
         {
-            return "SqlPermissionDenied";
-        }
+            "ordinary_editor@127.0.0.1" => Phase0WorkerFixturePrincipal.OrdinaryEditor,
+            "federation_worker@127.0.0.1" => Phase0WorkerFixturePrincipal.FederationWorker,
+            _ => Phase0WorkerFixturePrincipal.Unexpected,
+        };
+        return (principal, reader.GetInt32(1) == 1);
+    }
+
+    /// <summary>Records typed observations and bounded server metadata without retaining any error message or SQL.</summary>
+    /// <param name="attempt">Approved scenario with fixed role and operation labels.</param>
+    /// <param name="observation">Observed safe result of this attempt.</param>
+    /// <param name="error">Optional server error, read only for its number and SQLSTATE.</param>
+    /// <returns>The original typed observation for the shared assertion.</returns>
+    private Phase0WorkerPermissionObservation Report(Phase0WorkerPermissionAttempt attempt,
+        Phase0WorkerPermissionObservation observation, MySqlException? error = null)
+    {
+        var sqlState = error?.SqlState is { Length: 5 } state &&
+            state.All(character => char.IsAsciiLetterUpper(character) || char.IsAsciiDigit(character))
+            ? state : "none";
+        record($"role={attempt.Principal} operation={attempt.Operation} outcome={observation.Outcome} " +
+            $"connectionOpened={observation.ConnectionOpened} principal={observation.Principal} " +
+            $"fixtureRowRead={observation.FixtureRowRead} callDispatched={observation.CallDispatched} " +
+            $"number={error?.Number} sqlState={sqlState}");
+        return observation;
     }
 
     /// <inheritdoc />
@@ -162,6 +279,31 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
         return new Phase0WorkerPermissionState(main.PublicHead, live.LiveHead, integration.IntegrationHead, main.LocalTitle,
             Math.Max(integration.DownloadedObjects, fetched?.DownloadedObjects ?? 0), ReadCandidateRemoteCount(),
             main.PublishedObjects, live.DirectLiveWrites);
+    }
+
+    /// <inheritdoc />
+    public Phase0WorkerLiveRevision? ReadLiveSeed() => liveSeed;
+
+    /// <inheritdoc />
+    public Phase0WorkerLiveRevision? ReadCommittedLiveHead()
+    {
+        var settings = new MySqlConnectionStringBuilder(RootConnectionString("phase0")) { Pooling = false };
+        using var connection = new MySqlConnection(settings.ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = LiveHeadQuery;
+        using var reader = command.ExecuteReader();
+        if (!reader.Read()) return null;
+
+        var branch = reader.GetString(0);
+        var commit = reader.GetString(1);
+        Assert.False(reader.Read(), "The committed live ref was returned more than once.");
+        Assert.Equal("live", branch);
+        Assert.Matches("\\A[0-9a-v]{32}\\z", commit);
+        var observation = new Phase0WorkerLiveRevision(branch, commit, ++liveHeadReads);
+        record($"committedLiveRead={observation.ReadSequence} ref={branch} " +
+            $"seedCommit={liveSeed?.Commit} observedCommit={commit}");
+        return observation;
     }
 
     /// <inheritdoc />
@@ -202,13 +344,31 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
     }
 
     /// <summary>Starts the loopback-only SQL server without placing database credentials in arguments or environment.</summary>
+    /// <remarks>2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012;
+    /// TEST-MCP-233. Give the separate native branch-policy fixture explicit run-owned authorization storage on every start.</remarks>
     private void StartServer(string binary)
     {
-        server = StartDrainedProcess(CreateProcess(binary,
-            ["sql-server", "--host", "127.0.0.1", "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture), "--data-dir", root]));
+        var output = new Phase0WorkerStartupDiagnostics(port);
+        var elapsed = Stopwatch.StartNew();
+        List<string> arguments =
+            ["sql-server", "--host", "127.0.0.1", "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture), "--data-dir", root];
+        if (branchPolicyFiles is { } files)
+        {
+            AssertOwnedAuthorizationPaths(files);
+            arguments.AddRange(["--doltcfg-dir", Path.Combine(root, ".doltcfg"),
+                "--privilege-file", files.Privileges, "--branch-control-file", files.BranchControl]);
+        }
+        server = StartDrainedProcess(CreateProcess(binary, arguments), output.Observe);
+        if (branchPolicyFiles is not null)
+        {
+            record($"branchPolicySqlServerPid={server.Id} loopbackPort={port}");
+        }
+        startup = (output, elapsed);
     }
 
     /// <summary>Stops the disposable SQL server and proves finite termination before repository access or cleanup.</summary>
+    /// <remarks>2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012;
+    /// TEST-MCP-233. Record owned branch-policy server termination for the initial, reopened and final fixtures.</remarks>
     private void StopServer()
     {
         if (server is { HasExited: false })
@@ -221,6 +381,10 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
                 throw new InvalidOperationException("Dolt SQL server did not terminate within the cleanup timeout.");
             }
         }
+        if (branchPolicyFiles is not null && server is { HasExited: true } stopped)
+        {
+            record($"branchPolicySqlServerExited={stopped.Id} loopbackPort={port}");
+        }
         server?.Dispose();
         server = null;
     }
@@ -231,7 +395,11 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
         Exception? last = null;
         for (var attempt = 0; attempt < 200; attempt++)
         {
-            if (server is { HasExited: true }) throw new InvalidOperationException("Dolt SQL server exited with code " + server.ExitCode);
+            if (server is { HasExited: true } stopped)
+            {
+                throw new InvalidOperationException(
+                    $"Dolt SQL server exited with code {stopped.ExitCode}. {DescribeStartup(stopped)}");
+            }
             try
             {
                 using var connection = new MySqlConnection(RootConnectionString());
@@ -244,15 +412,24 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
                 Thread.Sleep(25);
             }
         }
-        throw new InvalidOperationException("Dolt SQL server did not accept loopback connections.", last);
+        throw new InvalidOperationException(
+            $"Dolt SQL server did not accept loopback connections. {DescribeStartup(server!)}", last);
     }
 
+    /// <summary>Reads the owned child and formats the bounded startup evidence at failure time.</summary>
+    /// <param name="child">The run-owned Dolt server process being checked for readiness.</param>
+    private string DescribeStartup(Process child) =>
+        startup.Output.Describe(startup.Elapsed.ElapsedMilliseconds, child.Id, child.HasExited);
+
     /// <summary>Creates SQL principals, native branch fixtures and narrow worker-only native procedure grants.</summary>
+    /// <remarks>2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012;
+    /// TEST-MCP-233. Use an exact ASCII worker name and only the fast-forward routine in the separate branch-policy fixture.</remarks>
     private void CreatePermissionModel()
     {
         using var connection = new MySqlConnection(RootConnectionString());
         connection.Open();
-        var statements = new[]
+        var worker = branchPolicyFiles is null ? "federation_worker" : BranchPolicyWorker;
+        var statements = new List<string>
         {
             "CREATE DATABASE phase0",
             "CREATE TABLE phase0.qbrain_state(id INT PRIMARY KEY, public_head VARCHAR(16) NOT NULL, live_head VARCHAR(16) NOT NULL, integration_head VARCHAR(16) NOT NULL, local_title VARCHAR(255) NOT NULL, downloaded_objects INT NOT NULL, uploaded_candidates INT NOT NULL, published_objects INT NOT NULL, direct_live_writes INT NOT NULL)",
@@ -269,14 +446,12 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
             "CALL DOLT_COMMIT('-am', 'I1')",
             "CALL DOLT_CHECKOUT('main')",
             $"CREATE USER 'ordinary_editor'@'127.0.0.1' IDENTIFIED BY '{EscapeSqlLiteral(ordinaryPassword)}'",
-            $"CREATE USER 'federation_worker'@'127.0.0.1' IDENTIFIED BY '{EscapeSqlLiteral(workerPassword)}'",
+            $"CREATE USER '{worker}'@'127.0.0.1' IDENTIFIED BY '{EscapeSqlLiteral(workerPassword)}'",
             "GRANT SELECT ON phase0.qbrain_state TO 'ordinary_editor'@'127.0.0.1'",
-            "GRANT SELECT ON phase0.qbrain_state TO 'federation_worker'@'127.0.0.1'",
-            "GRANT EXECUTE ON PROCEDURE phase0.DOLT_FETCH TO 'federation_worker'@'127.0.0.1'",
-            "GRANT EXECUTE ON PROCEDURE phase0.DOLT_PUSH TO 'federation_worker'@'127.0.0.1'",
-            "GRANT EXECUTE ON PROCEDURE phase0.DOLT_PULL TO 'federation_worker'@'127.0.0.1'",
-            "GRANT EXECUTE ON PROCEDURE phase0.DOLT_BRANCH TO 'federation_worker'@'127.0.0.1'",
+            $"GRANT SELECT ON phase0.qbrain_state TO '{worker}'@'127.0.0.1'",
         };
+        string[] routines = branchPolicyFiles is null ? ["DOLT_FETCH", "DOLT_PUSH", "DOLT_PULL", "DOLT_BRANCH"] : ["DOLT_MERGE"];
+        statements.AddRange(routines.Select(routine => $"GRANT EXECUTE ON PROCEDURE phase0.{routine} TO '{worker}'@'127.0.0.1'"));
         foreach (var statement in statements)
         {
             using var command = connection.CreateCommand();
@@ -293,6 +468,11 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
         var localRepository = Path.Combine(root, "phase0");
         var publicRemoteUrl = new Uri(Path.GetFullPath(Path.Combine(remoteRoot, "public-store"))).AbsoluteUri;
         var candidateRemoteUrl = new Uri(Path.GetFullPath(Path.Combine(remoteRoot, "candidate-store"))).AbsoluteUri;
+        var seed = ReadSingleDoltRow(binary, localRepository, "SELECT hash FROM dolt_branches WHERE name='main'");
+        publicSeed = new Phase0WorkerPublicSeed(publicRemoteUrl, seed.GetProperty("hash").GetString()!);
+        var seededLive = ReadSingleDoltRow(binary, localRepository, LiveHeadQuery);
+        liveSeed = new Phase0WorkerLiveRevision(seededLive.GetProperty("name").GetString()!,
+            seededLive.GetProperty("hash").GetString()!, 0);
         RunDolt(binary, localRepository, ["remote", "add", "origin", publicRemoteUrl]);
         RunDolt(binary, localRepository, ["remote", "add", "candidate", candidateRemoteUrl]);
         RunDolt(binary, localRepository, ["push", "origin", "main"]);
@@ -388,6 +568,54 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
             reader.GetInt32(4), reader.GetInt32(5), reader.GetInt32(6), reader.GetInt32(7));
     }
 
+    /// <inheritdoc />
+    public Phase0WorkerPublicSeed ReadPublicSeed() =>
+        publicSeed ?? throw new InvalidOperationException("The committed fixture public seed was not captured.");
+
+    /// <inheritdoc />
+    public Phase0WorkerPublicObservation ReadPublicOrigin()
+    {
+        if (binaryPath is null) throw new InvalidOperationException("The verified Dolt binary is unavailable.");
+        var observer = Path.Combine(remoteRoot, "public-work");
+        var origin = ReadSingleDoltRow(binaryPath, observer, "SELECT url FROM dolt_remotes WHERE name='origin'");
+        var observedUrl = origin.GetProperty("url").GetString();
+        Assert.True(Uri.TryCreate(observedUrl, UriKind.Absolute, out var store) &&
+            store.IsFile && store.AbsoluteUri == ReadPublicSeed().Store,
+            "The public observer origin must resolve to its run-owned public store.");
+
+        // An absent exact source ref makes fetch fail, even if the observer has an old tracking ref.
+        RunDolt(binaryPath, observer, ["fetch", "origin", "main"]);
+        var branch = ReadSingleDoltRow(binaryPath, observer,
+            "SELECT name, hash FROM dolt_remote_branches WHERE name='remotes/origin/main'");
+        var actualRef = branch.GetProperty("name").GetString()!;
+        var actualCommit = branch.GetProperty("hash").GetString()!;
+        Assert.Matches("\\A[0-9a-v]{32}\\z", actualCommit);
+        var state = ReadSingleDoltRow(binaryPath, observer,
+            $"SELECT public_head, published_objects FROM qbrain_state AS OF '{actualCommit}' WHERE id=1");
+        var publicHead = state.GetProperty("public_head").GetString();
+        var publishedValue = state.GetProperty("published_objects");
+        var publishedObjects = publishedValue.ValueKind == JsonValueKind.Number
+            ? publishedValue.GetInt32()
+            : int.Parse(publishedValue.GetString()!, System.Globalization.CultureInfo.InvariantCulture);
+        var observation = new Phase0WorkerPublicObservation(store!.AbsoluteUri, actualRef, ++publicOriginRefresh, true,
+            actualCommit, publicHead, publishedObjects);
+        record($"publicOriginRefresh={observation.Refresh} ref={actualRef} seedCommit={ReadPublicSeed().Commit} " +
+            $"observedCommit={actualCommit} publicHeadMatchesC0={publicHead == "C0"} publishedObjects={publishedObjects}");
+        return observation;
+    }
+
+    /// <summary>Reads exactly one JSON row through the pinned credential-free CLI in a run-owned repository.</summary>
+    /// <param name="binary">Checksum-pinned Dolt executable.</param>
+    /// <param name="repository">Existing disposable fixture repository.</param>
+    /// <param name="query">Fixed fixture metadata query, optionally using a validated commit hash.</param>
+    /// <returns>The single observed native row.</returns>
+    private static JsonElement ReadSingleDoltRow(string binary, string repository, string query)
+    {
+        var output = RunDoltCapture(binary, repository, ["sql", "-r", "json", "-q", query]);
+        using var document = JsonDocument.Parse(output);
+        return document.RootElement.GetProperty("rows").EnumerateArray().Single().Clone();
+    }
+
     /// <summary>Fetches the private candidate remote into a separate observer and reads its actual main revision.</summary>
     private int ReadCandidateRemoteCount()
     {
@@ -423,13 +651,15 @@ internal sealed class Phase0WorkerPermissionNativeAdapter : IPhase0WorkerPermiss
         return start;
     }
 
-    /// <summary>Starts a redirected child and continuously discards both streams so the child cannot block on full pipes.</summary>
-    private static Process StartDrainedProcess(ProcessStartInfo startInfo)
+    /// <summary>Starts a redirected child and continuously drains both streams without returning raw output.</summary>
+    /// <param name="startInfo">Run-owned process configuration.</param>
+    /// <param name="observeStartup">Optional classifier that retains only a fixed startup signal.</param>
+    private static Process StartDrainedProcess(ProcessStartInfo startInfo, Action<string?>? observeStartup = null)
     {
         var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Dolt child process did not start.");
-        process.OutputDataReceived += static (_, _) => { };
-        process.ErrorDataReceived += static (_, _) => { };
+        process.OutputDataReceived += (_, args) => observeStartup?.Invoke(args.Data);
+        process.ErrorDataReceived += (_, args) => observeStartup?.Invoke(args.Data);
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         return process;

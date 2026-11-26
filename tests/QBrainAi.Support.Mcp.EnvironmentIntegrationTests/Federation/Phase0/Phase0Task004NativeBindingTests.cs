@@ -79,6 +79,20 @@ public sealed class Phase0Task004NativeReferenceTests(ITestOutputHelper output)
         output.WriteLine("Task004 retained control store directory: " + stores.ControlRoot);
         Phase0ReferenceManifestContract.AssertComplete(new Phase0Task004NativeFixture(stores));
     }
+
+    /// <summary>Proves a real SQLite control parent from another project cannot create a Dolt project reference.</summary>
+    /// <remarks>2026-11-24: TASK-FEDPH0-004 B3; FR-MCP-182 ac-LegacyIdsRemainValid;
+    /// TR-MCP-FEDERATION-009/011; TEST-MCP-230/232. The shared assertion independently reopens both stores.</remarks>
+    [Fact]
+    public void WrongProjectParentIsRejectedBeforeNativeInsert()
+    {
+        var ownership = Environment.GetEnvironmentVariable(Phase0Task004NativeStateStore.OwnershipVariable);
+        Assert.False(string.IsNullOrWhiteSpace(ownership), "Start and supply the run-owned Task004 Dolt test instance first.");
+        var stores = new Phase0Task004NativeStateStore(ownership);
+        output.WriteLine("Task004 retained control store directory: " + stores.ControlRoot);
+        Phase0ReferenceManifestContract.AssertWrongProjectRejected(new Phase0Task004NativeFixture(stores));
+        output.WriteLine("Task004 wrong-project Actor-to-Workspace scope rejected; reopened graph unchanged.");
+    }
 }
 
 /// <summary>Runs the eight selected background writers through actual hosted operational storage.</summary>
