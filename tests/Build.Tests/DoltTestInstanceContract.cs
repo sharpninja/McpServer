@@ -496,3 +496,129 @@ internal static class DoltOwnershipJournalContract
         Assert.Equal(2, root.EnumerateObject().Count());
     }
 }
+
+/// <summary>Checks native Windows result deletion and the exact compensation that follows it.</summary>
+/// <remarks>2026-11-26, FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+/// F03 measures the existing result handoff without a new public fault switch.</remarks>
+internal static class DoltPrivateResultDeleteContract
+{
+    /// <summary>The Windows sharing-violation HRESULT pinned by the ordinary-user filesystem control.</summary>
+    internal const int SharingViolation = unchecked((int)0x80070020);
+
+    /// <summary>Independent fixture scope, caller process identity and authenticated user.</summary>
+    internal sealed record Scope(string FixtureRoot, string InvocationId, string ResultPath, int CallerId, long CallerBirth, string Owner);
+
+    /// <summary>A process instance distinguished from later reuse of its numeric PID.</summary>
+    internal sealed record Member(int Id, long Birth);
+
+    /// <summary>State read from the retained ownership journal for one operation.</summary>
+    internal sealed record Journal(string RunId, string RunRoot, string InvocationId, int CallerId, long CallerBirth,
+        string Owner, string State, bool Published, string? Failure, int Port, int ProcessId, long ProcessBirth);
+
+    /// <summary>Actual runner operation and arguments at the production handoff boundary.</summary>
+    internal sealed record Request(string Operation, string FixtureRoot, string InvocationId, string? ResultPath, int CallerId);
+
+    /// <summary>File sharing, deletion attempt, original failure and before/after file bytes.</summary>
+    internal sealed record Deletion(string Path, FileAccess HolderAccess, FileShare HolderShare, bool HolderOpenAtFailure,
+        string PreparedBytes, string HeldBytesAtFailure, string PathBytesAfterAbandon, Exception? DeleteError,
+        Exception? HandoffError, bool RemovedAfterRelease);
+
+    /// <summary>Measured identity and SQL readback from the sibling before and after compensation.</summary>
+    internal sealed record Sibling(string RunId, Member Process, int Port, int SqlResult);
+
+    /// <summary>Independent process-list and accounting results for the exact Windows fixture job.</summary>
+    internal sealed record KernelJobInventory(int[] ProcessIds, int ActiveCount);
+
+    /// <summary>Filesystem identity, physical presence and measured size of the Windows Dolt server log.</summary>
+    internal sealed record ServerLogObservation(string Path, long Length, bool IsReparsePoint);
+
+    /// <summary>Independent runner, filesystem, publication, process and sibling observations.</summary>
+    internal sealed record Observation(string[] Steps, Request[] Requests, Journal? Prepared, Journal? Ready, Journal? Terminal,
+        Deletion File, string[] PublishedResults, Member[] JobMembersBefore, Member[] ExitedMembers,
+        bool JobGone, int? ReadyListenerOwner, int[] SelectedListenersAfter, bool RetainedData, ServerLogObservation? RetainedServerLog,
+        Sibling SiblingBefore, Sibling SiblingAfter, KernelJobInventory? KernelJob = null);
+
+    /// <summary>Requires actual Ready before deletion denial and a single exact, fully drained compensation.</summary>
+    internal static void AssertDeleteDenial(Scope expected, Observation actual)
+    {
+        Assert.True(Path.IsPathFullyQualified(expected.FixtureRoot));
+        Assert.Matches("^[0-9a-f]{32}$", expected.InvocationId);
+        Assert.True(expected.CallerId > 0 && expected.CallerBirth > 0);
+        Assert.False(string.IsNullOrWhiteSpace(expected.Owner));
+        Assert.Equal(Path.GetFullPath(Path.Combine(expected.FixtureRoot, "private-result.tmp")), expected.ResultPath);
+        Assert.Equal(["Start", "Read", "Confirm", "Delete", "Abandon"], actual.Steps);
+        Assert.Equal(new[]
+        {
+            new Request("Start", expected.FixtureRoot, expected.InvocationId, expected.ResultPath, expected.CallerId),
+            new Request("Confirm", expected.FixtureRoot, expected.InvocationId, expected.ResultPath, expected.CallerId),
+            new Request("Abandon", expected.FixtureRoot, expected.InvocationId, null, expected.CallerId)
+        }, actual.Requests);
+
+        var prepared = Assert.IsType<Journal>(actual.Prepared);
+        Assert.Matches("^[0-9a-f]{32}$", prepared.RunId);
+        Assert.Equal(Path.GetFullPath(Path.Combine(expected.FixtureRoot, "TestResults", "dolt-test-instances", prepared.RunId)),
+            prepared.RunRoot, ignoreCase: OperatingSystem.IsWindows());
+        Assert.Equal(expected.InvocationId, prepared.InvocationId);
+        Assert.Equal(expected.CallerId, prepared.CallerId);
+        Assert.Equal(expected.CallerBirth, prepared.CallerBirth);
+        Assert.Equal(expected.Owner, prepared.Owner);
+        Assert.Equal("Prepared", prepared.State);
+        Assert.False(prepared.Published);
+        Assert.Null(prepared.Failure);
+        var ready = prepared with { State = "Ready", Published = true };
+        Assert.Equal(ready, actual.Ready);
+        Assert.Equal(ready with { State = "Failed", Failure = "invalid-result" }, actual.Terminal);
+        Assert.InRange(prepared.Port, 1024, 65535);
+        Assert.True(prepared.ProcessId > 0 && prepared.ProcessBirth > 0);
+        Assert.NotEqual(expected.CallerId, prepared.ProcessId);
+        Assert.Equal(prepared.ProcessId, actual.ReadyListenerOwner);
+
+        var file = actual.File;
+        Assert.Equal(expected.ResultPath, file.Path);
+        Assert.Equal(FileAccess.Read, file.HolderAccess);
+        Assert.Equal(FileShare.ReadWrite, file.HolderShare);
+        Assert.True(file.HolderOpenAtFailure);
+        var error = Assert.IsType<IOException>(file.DeleteError);
+        Assert.Equal(SharingViolation, error.HResult);
+        Assert.Same(error, file.HandoffError);
+        Assert.False(string.IsNullOrWhiteSpace(file.PreparedBytes));
+        Assert.Equal(file.PreparedBytes, file.HeldBytesAtFailure);
+        Assert.Equal(file.PreparedBytes, file.PathBytesAfterAbandon);
+        using var payload = JsonDocument.Parse(Convert.FromBase64String(file.PreparedBytes));
+        var result = payload.RootElement;
+        Assert.Equal(2, result.EnumerateObject().Count());
+        Assert.Equal(prepared.Port, result.GetProperty("port").GetInt32());
+        Assert.Equal(prepared.ProcessId, result.GetProperty("processId").GetInt32());
+        Assert.True(file.RemovedAfterRelease);
+        Assert.Empty(actual.PublishedResults);
+
+        var kernelJob = Assert.IsType<KernelJobInventory>(actual.KernelJob);
+        Assert.Equal(kernelJob.ProcessIds.Length, kernelJob.ActiveCount);
+        Assert.Equal(kernelJob.ProcessIds.Order(), actual.JobMembersBefore.Select(member => member.Id).Order());
+        Assert.True(actual.JobMembersBefore.Length >= 2);
+        Assert.Equal(actual.JobMembersBefore.Length, actual.JobMembersBefore.Select(member => member.Id).Distinct().Count());
+        Assert.All(actual.JobMembersBefore, member => Assert.True(member.Id > 0 && member.Birth > 0));
+        Assert.Contains(new Member(prepared.ProcessId, prepared.ProcessBirth), actual.JobMembersBefore);
+        Assert.DoesNotContain(actual.JobMembersBefore, member => member.Id == expected.CallerId);
+        Assert.Equal(actual.JobMembersBefore.OrderBy(member => member.Id), actual.ExitedMembers.OrderBy(member => member.Id));
+        Assert.True(actual.JobGone);
+        Assert.Empty(actual.SelectedListenersAfter);
+        Assert.True(actual.RetainedData);
+        // Windows starts the supervisor in a detached hidden console. The server log is the durable run-owned diagnostic.
+        var serverLog = Assert.IsType<ServerLogObservation>(actual.RetainedServerLog);
+        Assert.Equal(Path.GetFullPath(Path.Combine(prepared.RunRoot, "server.log")), serverLog.Path, ignoreCase: OperatingSystem.IsWindows());
+        Assert.True(serverLog.Length > 0);
+        Assert.False(serverLog.IsReparsePoint);
+
+        var sibling = actual.SiblingBefore;
+        Assert.Matches("^[0-9a-f]{32}$", sibling.RunId);
+        Assert.NotEqual(prepared.RunId, sibling.RunId);
+        Assert.InRange(sibling.Port, 1024, 65535);
+        Assert.NotEqual(prepared.Port, sibling.Port);
+        Assert.True(sibling.Process.Id > 0 && sibling.Process.Birth > 0);
+        Assert.NotEqual(expected.CallerId, sibling.Process.Id);
+        Assert.DoesNotContain(actual.JobMembersBefore, member => member.Id == sibling.Process.Id);
+        Assert.Equal(1, sibling.SqlResult);
+        Assert.Equal(sibling, actual.SiblingAfter);
+    }
+}
