@@ -8,7 +8,7 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 /// <summary>Binds the B11 subscription-state assertions to freshly opened Windows SQLite and Dolt stores.</summary>
 /// <remarks>2026-11-26: FR-MCP-179 ac-PollReadDoesNotAcknowledge, ac-AckOldGenerationPreservesNewRequest,
 /// ac-MissedNotificationReconciles; TR-MCP-FEDERATION-006 and TEST-MCP-227. Uses the existing Nuke-owned Dolt instance.</remarks>
-[Trait("Category", "EnvironmentIntegration")]
+[Trait("Category", "Integration")]
 [Trait("Platform", "Windows")]
 public sealed class Phase0Task007WindowsSubscriptionStateTests(ITestOutputHelper output)
 {

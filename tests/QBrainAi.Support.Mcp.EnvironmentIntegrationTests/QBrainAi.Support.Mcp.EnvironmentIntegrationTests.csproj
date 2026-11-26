@@ -353,6 +353,8 @@
              Link="Shared/Federation/Phase0/Phase0SubscriptionStateContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SubscriptionPolicyContract.cs"
              Link="Shared/Federation/Phase0/Phase0SubscriptionPolicyContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0ReviewOperationsContract.cs"
+             Link="Shared/Federation/Phase0/Phase0ReviewOperationsContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/TestSupport/SettableTimeProvider.cs"
              Link="Shared/TestSupport/SettableTimeProvider.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/TestSupport/TriggeredTimerTimeProvider.cs"

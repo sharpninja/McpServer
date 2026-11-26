@@ -11,7 +11,7 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 /// <summary>Exercises actual controlled timer dispatch and durable worker and branch state on Windows.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-007 B11, FR-MCP-179 timing, FR-MCP-181 ac-OldWorkerEpochCannotReportSuccess,
 /// FR-MCP-183 ac-StaleBranchReportedNotDeleted, TR-MCP-FEDERATION-006/008/010 and TEST-MCP-227/229/231.</remarks>
-[Trait("Category", "EnvironmentIntegration")]
+[Trait("Category", "Integration")]
 [Trait("Platform", "Windows")]
 public sealed class Phase0Task007WindowsSubscriptionPolicyTests(ITestOutputHelper output)
 {
