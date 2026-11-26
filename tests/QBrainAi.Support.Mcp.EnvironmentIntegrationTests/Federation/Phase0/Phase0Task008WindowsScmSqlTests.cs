@@ -13,7 +13,8 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Verifies the approved disposable Windows service lifecycle and H/A/B provisioning through the common oracles.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix;
-/// TR-MCP-FEDERATION-013 and TEST-MCP-234. This opt-in integration case is gated on the retained LocalService clean exit.</remarks>
+/// TR-MCP-FEDERATION-013 and TEST-MCP-234. This opt-in case requires the retained LocalService clean exit.
+/// 2026-11-26: require the approved WinSW 2.14.0 x64 hash for the clean gate and each native peer.</remarks>
 [Trait("Category", "Integration")]
 [Trait("Platform", "Windows")]
 public sealed class Phase0Task008WindowsScmSqlTests(ITestOutputHelper output)
@@ -28,6 +29,8 @@ public sealed class Phase0Task008WindowsScmSqlTests(ITestOutputHelper output)
         Assert.Matches(@"\A[a-f0-9]{12}\z", sqlId ?? "");
         Assert.NotEqual(cleanId, sqlId);
         using var gate = JsonDocument.Parse(File.ReadAllText($"{ScmSqlProbe.Results}/{cleanId}/clean-exit.json"));
+        Assert.Equal(Phase0Task008WindowsScmCandidateContract.WinSwSha256,
+            gate.RootElement.GetProperty("winSwSha256").GetString());
         Assert.True(gate.RootElement.GetProperty("qualified").GetBoolean());
         Assert.True(gate.RootElement.GetProperty("serviceUnregistered").GetBoolean());
         Assert.True(gate.RootElement.GetProperty("ownedProcessesAbsent").GetBoolean());
@@ -39,7 +42,7 @@ public sealed class Phase0Task008WindowsScmSqlTests(ITestOutputHelper output)
             probe.Select(peer);
             Phase0HostLifecycleContract.AssertLifecycle(probe,
                 new Phase0HostPolicy(sqlId!, peer.Service, "NT AUTHORITY/LocalService", "Manual",
-                    "05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA",
+                    Phase0Task008WindowsScmCandidateContract.WinSwSha256,
                     [10000, 20000, 60000], 60000, ["seed-observation.json", "initial-dolt-output.log"]));
         }
     }

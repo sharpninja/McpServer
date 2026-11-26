@@ -26,7 +26,7 @@ public sealed class Phase0Task008WindowsScmPreflightTests(ITestOutputHelper outp
         Assert.Equal(runId, root.GetProperty("runId").GetString());
         Assert.Equal(runRoot, root.GetProperty("runRoot").GetString());
         Assert.False(Directory.Exists(runRoot));
-        Assert.Equal("05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA",
+        Assert.Equal(Phase0Task008WindowsScmCandidateContract.WinSwSha256,
             root.GetProperty("winSwSha256").GetString());
         Assert.Equal("6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A",
             root.GetProperty("doltSha256").GetString());
@@ -58,6 +58,8 @@ public sealed class Phase0Task008WindowsScmPreflightTests(ITestOutputHelper outp
             "53101,53102,53103", whatIf: true, output);
         var root = receipt.RootElement;
         Assert.True(root.GetProperty("readOnly").GetBoolean());
+        Assert.Equal(Phase0Task008WindowsScmCandidateContract.WinSwSha256,
+            root.GetProperty("winSwSha256").GetString());
         var runRoot = root.GetProperty("root").GetString();
         Assert.NotNull(runRoot);
         Assert.False(Directory.Exists(runRoot));
@@ -104,6 +106,8 @@ public sealed class Phase0Task008WindowsScmPreflightTests(ITestOutputHelper outp
         var service = $"QBrainDoltPh0{runId}H";
         Assert.Equal(service, root.GetProperty("service").GetString());
         Assert.True(root.GetProperty("readOnly").GetBoolean());
+        Assert.Equal(Phase0Task008WindowsScmCandidateContract.WinSwSha256,
+            root.GetProperty("winSwSha256").GetString());
         var runRoot = root.GetProperty("runRoot").GetString();
         Assert.NotNull(runRoot);
         Assert.False(Directory.Exists(runRoot));
@@ -152,7 +156,7 @@ public sealed class Phase0Task008WindowsScmPreflightTests(ITestOutputHelper outp
 
 /// <summary>Proves the pinned WinSW XML validation with independent in-memory configurations.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
-/// TR-MCP-FEDERATION-013, TEST-MCP-234. WinSW v2.12.0 XmlServiceConfig uses required lookups
+/// TR-MCP-FEDERATION-013, TEST-MCP-234. WinSW v2.14.0 XmlServiceConfig retains required lookups
 /// for id, name, description and executable. Each negative control removes one of those fields.</remarks>
 [Trait("Category", "Integration")]
 [Trait("Platform", "Windows")]
@@ -180,7 +184,7 @@ public sealed class Phase0Task008WindowsScmXmlContractTests
 
         var failure = Record.Exception(() => Phase0Task008WindowsScmXmlContract.AssertRequiredFields(example));
         Assert.NotNull(failure);
-        Assert.Contains($"WinSW 2.12.0 requires a nonempty <{missing}> element.", failure.Message, StringComparison.Ordinal);
+        Assert.Contains($"WinSW requires a nonempty <{missing}> element.", failure.Message, StringComparison.Ordinal);
     }
 }
 
@@ -197,7 +201,77 @@ internal static class Phase0Task008WindowsScmXmlContract
         {
             var values = service.Elements(field).ToArray();
             Assert.True(values.Length == 1 && !string.IsNullOrWhiteSpace(values[0].Value),
-                $"WinSW 2.12.0 requires a nonempty <{field}> element.");
+                $"WinSW requires a nonempty <{field}> element.");
+        }
+    }
+}
+
+/// <summary>Exercises candidate qualification without starting SCM or any process.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+/// TR-MCP-FEDERATION-013, TEST-MCP-234. Every failure changes one required observation.</remarks>
+[Trait("Category", "Integration")]
+[Trait("Platform", "Windows")]
+public sealed class Phase0Task008WindowsScmCandidateContractTests
+{
+    /// <summary>Checks the expected outcome and independently rejects each changed field.</summary>
+    [Theory]
+    [InlineData("winSwSha256")]
+    [InlineData("qualified")]
+    [InlineData("terminalScmState")]
+    [InlineData("childExitedZero")]
+    [InlineData("restrictedStopSignalError")]
+    [InlineData("unregistered")]
+    [InlineData("ownedProcessesAbsent")]
+    [InlineData("eventSourceAbsent")]
+    public void QualificationRejectsEachChangedObservation(string field)
+    {
+        var fixture = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            ["winSwSha256"] = "4EBD9DC3E817F80B2BD8C18F5BFE0D550241C1D08B57BD9694777A6E56A7B24F",
+            ["qualified"] = true,
+            ["terminalScmState"] = "Stopped",
+            ["childExitedZero"] = true,
+            ["restrictedStopSignalError"] = false,
+            ["unregistered"] = true,
+            ["ownedProcessesAbsent"] = true,
+            ["eventSourceAbsent"] = true,
+        };
+        Phase0Task008WindowsScmCandidateContract.AssertQualifies(JsonSerializer.SerializeToElement(fixture));
+
+        fixture[field] = field switch
+        {
+            "winSwSha256" => "05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA",
+            "terminalScmState" => "Running",
+            "restrictedStopSignalError" => true,
+            _ => false,
+        };
+        var failure = Record.Exception(() => Phase0Task008WindowsScmCandidateContract.AssertQualifies(
+            JsonSerializer.SerializeToElement(fixture)));
+        Assert.NotNull(failure);
+        Assert.Contains(field, failure.Message, StringComparison.Ordinal);
+    }
+}
+
+/// <summary>Asserts the same receipt contract for a fixture observation and real SCM readback.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+/// TR-MCP-FEDERATION-013, TEST-MCP-234. Qualify only the approved WinSW 2.14.0 x64 pin.</remarks>
+internal static class Phase0Task008WindowsScmCandidateContract
+{
+    /// <summary>Publisher SHA-256 for the approved WinSW 2.14.0 x64 release asset.</summary>
+    internal const string WinSwSha256 = "4EBD9DC3E817F80B2BD8C18F5BFE0D550241C1D08B57BD9694777A6E56A7B24F";
+
+    /// <summary>Requires the correct binary, native stopped result, child exit, and terminal cleanup.</summary>
+    internal static void AssertQualifies(JsonElement result)
+    {
+        Assert.True(result.GetProperty("winSwSha256").GetString() == WinSwSha256,
+            $"winSwSha256 must match the approved candidate. {result}");
+        Assert.True(result.GetProperty("terminalScmState").GetString() == "Stopped",
+            $"terminalScmState must be Stopped. {result}");
+        Assert.False(result.GetProperty("restrictedStopSignalError").GetBoolean(),
+            $"restrictedStopSignalError must be absent. {result}");
+        foreach (var field in new[] { "childExitedZero", "unregistered", "ownedProcessesAbsent", "eventSourceAbsent", "qualified" })
+        {
+            Assert.True(result.GetProperty(field).GetBoolean(), $"{field} must be true. {result}");
         }
     }
 }
@@ -284,9 +358,6 @@ public sealed class Phase0Task008WindowsScmCleanExitTests(ITestOutputHelper outp
         Assert.False(string.IsNullOrWhiteSpace(runId));
         using var receipt = await Phase0Task008WindowsScmScript.RunAsync(runId, cleanExit: true, whatIf: false, output);
         var result = receipt.RootElement;
-        Assert.True(result.GetProperty("qualified").GetBoolean(), result.ToString());
-        Assert.True(result.GetProperty("unregistered").GetBoolean(), result.ToString());
-        Assert.True(result.GetProperty("ownedProcessesAbsent").GetBoolean(), result.ToString());
-        Assert.True(result.GetProperty("eventSourceAbsent").GetBoolean(), result.ToString());
+        Phase0Task008WindowsScmCandidateContract.AssertQualifies(result);
     }
 }

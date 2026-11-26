@@ -35,7 +35,7 @@ $ErrorActionPreference='Stop'
 
 $artifactRoot = 'E:/CodexArtifacts/McpServer/task008-windows-scm-20261126T155527'
 $originalDolt = 'E:/CodexArtifacts/McpServer/task001-b6-native-20261126T194352-r4/TestResults/dolt-test-instances/runtime/dolt-windows-amd64/bin/dolt.exe'
-$winSha = '05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA'
+$winSha = '4EBD9DC3E817F80B2BD8C18F5BFE0D550241C1D08B57BD9694777A6E56A7B24F'
 $doltSha = '6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A'
 $runRoot = "$artifactRoot/TestResults/$RunId"
 
@@ -252,7 +252,7 @@ if ($Operation -eq 'Initialize') {
             port=$numbers[$i]; previewXml=$xml.OuterXml }
     }
     if (-not $PSCmdlet.ShouldProcess($runRoot,'Provision three isolated LocalService SQL peers')) {
-        [pscustomobject]@{ readOnly=$true; root=$runRoot; peers=@($planned) } | ConvertTo-Json -Depth 4 -Compress
+        [pscustomobject]@{ readOnly=$true; root=$runRoot; winSwSha256=$plan.winSwSha256; peers=@($planned) } | ConvertTo-Json -Depth 4 -Compress
         return
     }
 } elseif ($WhatIfPreference) {
@@ -283,7 +283,7 @@ if ($Operation -eq 'Initialize') {
             foreach ($directory in $toolRoot,$dataRoot,"$dataRoot/store","$dataRoot/profile",$logRoot) {
                 [void](New-Item -ItemType Directory -Path $directory)
             }
-            Copy-Item -LiteralPath "$artifactRoot/pins/WinSW-x64.exe" -Destination $winSw
+            Copy-Item -LiteralPath $plan.winSwPath -Destination $winSw
             Copy-Item -LiteralPath $originalDolt -Destination $dolt
             if ((Get-FileHash -LiteralPath $winSw).Hash -cne $plan.winSwSha256 -or
                     (Get-FileHash -LiteralPath $dolt).Hash -cne $doltSha) {

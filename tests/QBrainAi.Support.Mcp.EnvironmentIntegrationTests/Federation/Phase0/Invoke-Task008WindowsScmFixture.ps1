@@ -62,7 +62,9 @@ if (-not $WhatIfPreference) {
 
 $artifactRoot = 'E:/CodexArtifacts/McpServer/task008-windows-scm-20261126T155527'
 $runnerRoot = 'E:/CodexArtifacts/McpServer/task001-b6-native-20261126T194352-r4/TestResults/dolt-test-instances/runtime'
-$winSwPin = Get-VerifiedFixturePin -Path "$artifactRoot/pins/WinSW-x64.exe" -SHA256 '05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA'
+# 2026-11-26, TR-MCP-FEDERATION-013 and TEST-MCP-234: stage only the approved v2.14.0 x64 asset.
+$winSwPath = "$artifactRoot/pins/WinSW-2.14.0-x64.exe"
+$winSwPin = Get-VerifiedFixturePin -Path $winSwPath -SHA256 '4EBD9DC3E817F80B2BD8C18F5BFE0D550241C1D08B57BD9694777A6E56A7B24F'
 $doltPin = Get-VerifiedFixturePin -Path "$runnerRoot/dolt-windows-amd64/bin/dolt.exe" -SHA256 '6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A'
 $runRoot = "$artifactRoot/TestResults/$RunId"
 if (Test-Path -LiteralPath $runRoot) {
@@ -98,6 +100,7 @@ if ($PSCmdlet.ShouldProcess($runRoot, 'Initialize three disposable service fixtu
 [pscustomobject]@{
     runId = $RunId
     runRoot = $runRoot
+    winSwPath = $winSwPath
     winSwSha256 = $winSwPin
     doltSha256 = $doltPin
     peers = @($peers)

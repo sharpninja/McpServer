@@ -107,6 +107,7 @@ function Get-ProbeCleanEvidence {
         qualified=[bool]$document['qualified']; scmState=$scmState; cleanChildExitZero=[bool]$document['childExitedZero']
         outputPresent=[bool]$document['output']; outputMatchedPinnedVersion=$document['output'] -match 'dolt version 2\.7\.4\b'
         restrictedScmDatabaseError=$document['wrapperLog'] -match 'Failed to open the service control manager database'
+        restrictedStopSignalError=[bool]$document['restrictedStopSignalError']; winSwSha256=$document['winSwSha256']
         serviceUnregistered=[bool]$document['serviceUnregistered']; ownedProcessesAbsent=[bool]$document['ownedProcessesAbsent']
         eventSourceAbsent=[bool]$document['eventSourceAbsent']
     }
@@ -143,8 +144,11 @@ $dirty=@(git -C $checkout status --porcelain)
 if ($LASTEXITCODE -ne 0 -or $dirty.Count) { throw 'The selected proof checkout must be clean.' }
 if ((Get-PSDrive F).Free -lt 10000000000) { throw 'F: below operator free-space floor.' }
 
-[void](& "$PSScriptRoot/Invoke-Task008WindowsScmCleanExit.ps1" -RunId $CleanId -WhatIf)
-[void](& "$PSScriptRoot/Invoke-Task008WindowsScmSql.ps1" -Operation Initialize -RunId $SqlId -Ports '53101,53102,53103' -WhatIf)
+# 2026-11-26, TR-MCP-FEDERATION-013 and TEST-MCP-234: both staged fixtures must use the same approved pin.
+$cleanPreview=(& "$PSScriptRoot/Invoke-Task008WindowsScmCleanExit.ps1" -RunId $CleanId -WhatIf) | ConvertFrom-Json
+$sqlPreview=(& "$PSScriptRoot/Invoke-Task008WindowsScmSql.ps1" -Operation Initialize -RunId $SqlId -Ports '53101,53102,53103' -WhatIf) | ConvertFrom-Json
+if ($cleanPreview.winSwSha256 -cne $sqlPreview.winSwSha256) { throw 'Windows preview pins differ.' }
+$hostProof.winSwSha256=$cleanPreview.winSwSha256
 if (-not $PSCmdlet.ShouldProcess($checkout, 'Run the gated native clean-exit and H/A/B Nuke TestGroups batch')) {
     [pscustomobject]@{ source=$gitHead; readOnly=$true; proof=$hostProof; eventSources=$beforeEventSources
         sourceProvisioning='Observe WinSW source first. Only a successful install and exact stopped wrapper allow fallback to a new run-owned Application source.'

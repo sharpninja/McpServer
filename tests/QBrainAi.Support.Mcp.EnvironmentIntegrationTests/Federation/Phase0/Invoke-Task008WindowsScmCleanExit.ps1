@@ -68,7 +68,8 @@ $privateProfile.SetAttribute('value',"$dataRoot/profile")
 [void]$root.AppendChild($privateProfile)
 
 if (-not $PSCmdlet.ShouldProcess($serviceName, 'Stage, register, start, observe and unregister the clean-exit fixture')) {
-    [pscustomobject]@{ service=$serviceName; runRoot=$runRoot; readOnly=$true; xml=$xml.OuterXml } |
+    [pscustomobject]@{ service=$serviceName; runRoot=$runRoot; readOnly=$true
+        winSwSha256=$plan.winSwSha256; xml=$xml.OuterXml } |
         ConvertTo-Json -Compress
     return
 }
@@ -93,7 +94,7 @@ if ((Get-Item -LiteralPath $parent).Attributes -band [IO.FileAttributes]::Repars
 foreach ($directory in $toolRoot, $dataRoot, "$dataRoot/profile", $logRoot) {
     [void](New-Item -ItemType Directory -Path $directory)
 }
-Copy-Item -LiteralPath "$artifactRoot/pins/WinSW-x64.exe" -Destination $winSw
+Copy-Item -LiteralPath $plan.winSwPath -Destination $winSw
 Copy-Item -LiteralPath $originalDolt -Destination $dolt
 if ((Get-FileHash -LiteralPath $winSw).Hash -cne $plan.winSwSha256 -or
         (Get-FileHash -LiteralPath $dolt).Hash -cne $plan.doltSha256) {
@@ -162,10 +163,13 @@ try {
         [IO.File]::ReadAllText("$logRoot/$serviceName.wrapper.log")
     }
     $receipt.childExitedZero = @($events | Where-Object Message -Match 'Child process .*dolt\.exe.* finished with 0\b').Count -gt 0
-    $receipt.qualified = $receipt.cleanExitScm.state -eq 'Stopped' -and $receipt.wrapper.Count -eq 0 -and
+    # 2026-11-26, TR-MCP-FEDERATION-013 and TEST-MCP-234: include v2.14.0's exact failed-stop signal.
+    $receipt.terminalScmState = $receipt.cleanExitScm.state
+    $receipt.restrictedStopSignalError = $receipt.wrapperLog -match 'Failed to signal service stopped status|Failed to open the service control manager database|Thread failed unexpectedly'
+    $receipt.qualified = $receipt.terminalScmState -eq 'Stopped' -and $receipt.wrapper.Count -eq 0 -and
         $receipt.child.Count -eq 0 -and $receipt.childExitedZero -and
         $receipt.output -match 'dolt version 2\.7\.4\b' -and
-        $receipt.wrapperLog -notmatch 'Failed to open the service control manager database|Thread failed unexpectedly'
+        -not $receipt.restrictedStopSignalError
 } catch {
     $errorMessage = $_.Exception.Message
 } finally {
@@ -205,6 +209,8 @@ try {
     [IO.File]::WriteAllText("$runRoot/clean-exit.json", ($receipt | ConvertTo-Json -Depth 7))
 }
 [pscustomobject]@{ service=$serviceName; path="$runRoot/clean-exit.json"; operation='CleanExit'
+    winSwSha256=$receipt.winSwSha256; terminalScmState=$receipt['terminalScmState']
+    childExitedZero=[bool]$receipt['childExitedZero']; restrictedStopSignalError=[bool]$receipt['restrictedStopSignalError']
     qualified=$receipt.qualified; unregistered=$receipt.serviceUnregistered
     ownedProcessesAbsent=$receipt.ownedProcessesAbsent; eventSourceAbsent=$receipt.eventSourceAbsent
     installExitCode=$receipt['installExitCode']
