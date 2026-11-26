@@ -15,7 +15,10 @@ internal static class FederationOwnerProcess
     /// <summary>Attempts exclusive ownership before opening SQL, reporting concrete process and SQL observations.</summary>
     /// <param name="lockPath">The lock file under the calling test's owned evidence directory.</param>
     /// <param name="mutexName">The caller's unique local mutex name.</param>
-    /// <param name="command">Whether to hold an uncommitted edit or observe the reopened store.</param>
+    /// <param name="command">The disposable edit, observation, commit, or admission guard operation.</param>
+    /// <remarks>2026-11-26: TASK-FEDPH0-006 B9, FR-MCP-189 ac-LeaseLostDuringWriteRejected and
+    /// ac-CommitRetryReturnsSameHash, TR-MCP-FEDERATION-016 and TEST-MCP-237. Guard requests and reopened
+    /// observations use the same exclusive file handle, mutex and loopback connection checks.</remarks>
     /// <returns>Zero on success or the owned fixture's lock-denial code.</returns>
     internal static int Run(string lockPath, string mutexName, string command)
     {
@@ -43,6 +46,11 @@ internal static class FederationOwnerProcess
                 if (command.StartsWith("commit-", StringComparison.Ordinal))
                 {
                     return FederationCommitOwnerProcess.Run(connection, command);
+                }
+
+                if (command is "guard" or "guard-reopen")
+                {
+                    return FederationGuardOwnerProcess.Run(connection, command == "guard-reopen");
                 }
 
                 using var checkout = new MySqlCommand("CALL DOLT_CHECKOUT('owner/draft')", connection);
