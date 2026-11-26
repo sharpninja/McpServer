@@ -303,6 +303,8 @@
     <!-- 2026-11-26: TASK-FEDPH0-006 B6, TEST-MCP-228. Reuse the shared retention payload oracle. -->
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0CandidateRetentionContract.cs"
              Link="Shared/Federation/Phase0/Phase0CandidateRetentionContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0ReviewTransportContract.cs"
+             Link="Shared/Federation/Phase0/Phase0ReviewTransportContract.cs" />
     <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/proposed-storage-classification.json"
                       LogicalName="Federation.Phase0.proposed-storage-classification.json" />
     <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/relational-mcp-sqlite-model-r2.json"
