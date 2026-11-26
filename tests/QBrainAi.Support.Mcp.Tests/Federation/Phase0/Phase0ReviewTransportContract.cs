@@ -67,6 +67,22 @@ internal static class Phase0ReviewTransportContract
     /// <param name="role">Base, local, incoming or candidate.</param><returns>Full physical ref name.</returns>
     internal static string Ref(string role) => "refs/heads/review/" + ReviewId + "/" + role;
 
+    /// <summary>Checks the process environment for transport/setup or the offline retention phase.</summary>
+    /// <param name="environment">Child environment captured before process launch.</param>
+    /// <param name="offlineRetention">Whether stock GC or a required post-GC read opens a retained store.</param>
+    /// <remarks>2026-11-26 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
+    /// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview. Stock GC and its verification reads use the installed
+    /// default journal mode on the stopped stores. Transport and setup continue to use the compatible override.</remarks>
+    internal static void AssertJournalEnvironment(IDictionary<string, string?> environment, bool offlineRetention)
+    {
+        var overrides = environment.Where(pair =>
+            pair.Key.Equals("DOLT_DISABLE_CHUNK_JOURNAL", StringComparison.OrdinalIgnoreCase));
+        if (offlineRetention)
+            Assert.Empty(overrides);
+        else
+            Assert.Equal("true", Assert.Single(overrides).Value);
+    }
+
     /// <summary>Checks fixture authorization and precise physical before/after observations.</summary>
     /// <param name="scope">Dedicated test-run scope.</param><param name="pins">Four independently pinned source/candidate hashes.</param>
     /// <param name="remoteMain">Original private repository default head.</param>

@@ -175,3 +175,42 @@ public sealed class Phase0ReviewTransportMockGateTests
     private static Phase0ReviewTransferRead Change(Phase0ReviewTransferRead read, string name, string hash) =>
         read with { Refs = new Dictionary<string, string>(read.Refs) { [name] = hash } };
 }
+
+/// <summary>Discriminates the process environment before and after the offline GC boundary.</summary>
+/// <remarks>2026-11-26 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
+/// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview. Rejects the environment that blocked R3
+/// and refuses to drop the transport/setup override before the GC phase.</remarks>
+public sealed class Phase0ReviewRetentionJournalMockTests
+{
+    /// <summary>Accepts the expected environment for setup/transport and offline stock retention.</summary>
+    /// <param name="offlineRetention">Whether the child opens an owned stopped store for GC or its readback.</param>
+    /// <param name="journalOverride">The simulated compatible override before GC, or null for the engine default.</param>
+    [Theory]
+    [InlineData(false, "true")]
+    [InlineData(true, null)]
+    public void ExactJournalEnvironmentAccepts(bool offlineRetention, string? journalOverride) =>
+        Phase0ReviewTransportContract.AssertJournalEnvironment(EnvironmentFor(journalOverride), offlineRetention);
+
+    /// <summary>Rejects a leaked override in the GC phase or a missing or wrong transport compatibility override.</summary>
+    /// <param name="offlineRetention">Whether the observed descriptor belongs to the offline GC boundary.</param>
+    /// <param name="journalOverride">The deliberately incorrect value or its deliberate absence.</param>
+    [Theory]
+    [InlineData(true, "true")]
+    [InlineData(true, "")]
+    [InlineData(false, null)]
+    [InlineData(false, "false")]
+    public void IncorrectJournalEnvironmentIsRejected(bool offlineRetention, string? journalOverride) =>
+        Assert.ThrowsAny<XunitException>(() =>
+            Phase0ReviewTransportContract.AssertJournalEnvironment(EnvironmentFor(journalOverride), offlineRetention));
+
+    /// <summary>Builds an independent child environment descriptor, including the case-insensitive Windows key.</summary>
+    /// <param name="journalOverride">The value for the mock key, or null to omit the key.</param>
+    /// <returns>Simulated process variables alongside an unrelated version-check control.</returns>
+    private static Dictionary<string, string?> EnvironmentFor(string? journalOverride)
+    {
+        var result = new Dictionary<string, string?> { ["DOLT_DISABLE_VERSION_CHECKS"] = "true" };
+        if (journalOverride is not null)
+            result.Add("dolt_disable_chunk_journal", journalOverride);
+        return result;
+    }
+}
