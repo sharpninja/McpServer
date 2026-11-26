@@ -335,4 +335,11 @@
                               ../../docs/receipts/federation/20261117-phase0-source-catalog/relational-mcp-sqlserver-model-r2.json"
                       LogicalName="Federation.Phase0.%(Filename)%(Extension)" />
   </ItemGroup>
+  <!-- 2026-11-26: TASK-FEDPH0-006 B7; TEST-MCP-229 and TEST-MCP-234. The disposable native adapter
+       invokes the exact baseline and mixed-version assertion contracts from the approved mock gate. -->
+  <ItemGroup>
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SchemaReadinessContract.cs" Link="Shared/Federation/Phase0/Phase0SchemaReadinessContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SchemaEvolutionContract.cs" Link="Shared/Federation/Phase0/Phase0SchemaEvolutionContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SchemaSyncContract.cs" Link="Shared/Federation/Phase0/Phase0SchemaSyncContract.cs" />
+  </ItemGroup>
 </Project>
