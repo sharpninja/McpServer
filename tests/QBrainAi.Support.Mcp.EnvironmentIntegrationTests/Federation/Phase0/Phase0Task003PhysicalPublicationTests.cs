@@ -181,6 +181,83 @@ public sealed class Phase0Task003PhysicalPublicationTests
             new(request, candidate, before, refusal, refusal, storage, storage, storage, reference.Reply, observations));
     }
 
+    /// <summary>Confirms the real precision loss is refused before changing the protected native store.</summary>
+    [Fact]
+    public void NativeAlignedPrecisionLossRequiresCanonicalRefusal()
+    {
+        const string original = "ngj452vj3r85p2h89uf4g8oaomeinm3a";
+        const string targetHead = "qpqnhlrt2ocntn2vf7tlr6okp7ug5v5a";
+        const string align = "qkl8reuqgc03m7rcbn0oqku44imedf7h";
+        const string staged = "qhldd15v5qiq27p3peaduldnb14itp7o";
+        var path = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK003_PRECISION_DENIAL_EVIDENCE");
+        Assert.False(string.IsNullOrWhiteSpace(path));
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        var native = document.RootElement;
+        Assert.Equal("PhysicalPrecisionLoss", native.GetProperty("case").GetString());
+        Assert.True(native.GetProperty("passed").GetBoolean());
+        Assert.True(native.GetProperty("ownedChildrenExited").GetBoolean());
+
+        var events = native.GetProperty("events").EnumerateArray().ToArray();
+        var aligned = Assert.Single(events, item => item.GetProperty("kind").GetString() == "sender-native-precision-alignment");
+        var originalRead = aligned.GetProperty("original");
+        var alignedRead = aligned.GetProperty("read");
+        Assert.Equal("UPDATE fixture SET amount=2.257 WHERE id=2", aligned.GetProperty("originalOperation").GetString());
+        Assert.Equal(original, Assert.Single(aligned.GetProperty("parents").EnumerateArray()).GetString());
+        var independentlyStaged = Assert.Single(events, item => item.GetProperty("kind").GetString() == "staged-native-read");
+        var stagedRead = independentlyStaged.GetProperty("read");
+        Assert.All(events.Where(item => item.GetProperty("kind").GetString() == "state"), state =>
+            Assert.Empty(state.GetProperty("durable").GetProperty("intents").EnumerateArray()));
+
+        const string root = "8vmdrnloagd2roorc5kbu9nf76maami5";
+        const string common = "aq54onf4epi36n0f6dtm48qkvdnp3gbe";
+        var reference = FrozenExpectation(false);
+        var request = reference.Request with { CandidateHead = staged, ExpectedPublishedHead = targetHead };
+        var target = new Phase0PublicationSchemaTarget(targetHead, 1, "C2AF3CA2E0127EA6B14D8CE9E0001E490796F8DD24D9C8F13CDC9751F1350B16");
+        var rows = reference.BeforeStorage.CommittedRows;
+        var sourceRows = new[] { rows[0], rows[1] with { Amount = 2.257m } };
+        var narrowedRows = new[] { rows[0], rows[1] with { Amount = 2.26m } };
+        var candidate = new Phase0PublicationCandidate(original, 1, [new(2, "Update", ["Amount"])], sourceRows);
+        var before = reference.Before with
+        {
+            SourceHead = original, SourceHistory = [new(root, []), new(common, [root]), new(original, [common])],
+            HubHead = targetHead, PublicRefs = Refs(targetHead, targetHead, targetHead),
+            PublicHistory = [new(root, []), new(common, [root]), new(targetHead, [common])],
+            Intent = request
+        };
+        var refusal = before with { UploadHead = staged, RecoveryRoots = [staged] };
+        var storage = new Phase0PublicationStoredState(target, rows, rows);
+        var admission = new Phase0PublicationAdmissionEvent[]
+        {
+            new("Authorization", "allowed"),
+            new("Verify", "loss", new(original, target, "loss", narrowedRows)),
+            new("Fence", "allowed")
+        };
+        var probe = new NativePublicationProbe(native);
+        var sent = events.Where(item => item.GetProperty("kind").GetString() == "request-sent").ToArray();
+        var replies = events.Where(item => item.GetProperty("kind").GetString() == "request").ToArray();
+        Assert.Equal(2, sent.Length);
+        Assert.Equal(sent.Length, replies.Length);
+        foreach (var (wire, reply) in sent.Zip(replies))
+        {
+            Assert.Equal(request, probe.ReadRequest(wire.GetProperty("tuple")));
+            Assert.Equal(wire.GetProperty("publisherPid").GetInt32(), reply.GetProperty("publisherPid").GetInt32());
+            Assert.Equal(wire.GetProperty("clientPid").GetInt32(), reply.GetProperty("clientPid").GetInt32());
+        }
+        var expected = new Phase0AlignedPublicationObservation(original, align, staged,
+            [new(root, []), new(common, [root]), new(targetHead, [common]), new(original, [common]),
+                new(align, [original]), new(staged, [align, targetHead])], sourceRows, narrowedRows, narrowedRows);
+        var observed = new Phase0AlignedPublicationObservation(Head(originalRead), Head(alignedRead), Head(stagedRead),
+            NativePublicationProbe.History(stagedRead.GetProperty("history").GetString()!),
+            StoredRows(originalRead), StoredRows(alignedRead), StoredRows(stagedRead));
+        Phase0RemotePublicationContract.AssertLossyAlignedPublication(probe,
+            new(request, candidate, before, refusal, refusal, storage, storage, storage, reference.Reply, admission),
+            expected, observed);
+
+        static string Head(JsonElement read) => read.GetProperty("head").GetString()!;
+        static Phase0PublicationStoredRow[] StoredRows(JsonElement read) =>
+            NativePublicationProbe.Rows(read.GetProperty("committed").GetString()!);
+    }
+
     /// <summary>Fixes expected post-race data from the fixture's intended independent write.</summary>
     private static Phase0MixedPublicationExpectation FrozenStaleExpectation(string competing)
     {
@@ -544,10 +621,12 @@ public sealed class Phase0Task003PhysicalPublicationTests
             Assert.Single(rows, row => row.Id == 2);
         private static Phase0PublicationStoredRow[] Typed(JsonElement value) => value.Deserialize<Phase0PublicationStoredRow[]>(ReadJson)!;
         private static string Text(JsonElement value, string property) => value.GetProperty(property).GetString()!;
-        private static Phase0HistoryPoint[] History(string csv) => Csv(csv).Skip(1).GroupBy(row => row[0], StringComparer.Ordinal)
+        /// <summary>Reads exact native commit parents from the independently captured Dolt result.</summary>
+        public static Phase0HistoryPoint[] History(string csv) => Csv(csv).Skip(1).GroupBy(row => row[0], StringComparer.Ordinal)
             .Select(group => new Phase0HistoryPoint(group.Key, group.Select(row => row[1]).Where(parent => parent.Length != 0).ToArray())).ToArray();
 
-        private static Phase0PublicationStoredRow[] Rows(string csv)
+        /// <summary>Reads complete typed rows from the independently captured Dolt result.</summary>
+        public static Phase0PublicationStoredRow[] Rows(string csv)
         {
             var entries = Csv(csv).ToArray();
             var annotation = entries[0].Length == 6;

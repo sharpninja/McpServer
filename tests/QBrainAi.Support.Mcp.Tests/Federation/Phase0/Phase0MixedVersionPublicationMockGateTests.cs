@@ -242,6 +242,75 @@ public sealed partial class Phase0RemotePublicationMockGateTests
             new(target, beforeRows, beforeRows), new(applyTarget, applyRows, applyRows), final, response, observations);
     }
 
+    /// <summary>Accepts the independently typed immutable original and the separately staged lossy alignment.</summary>
+    [Fact]
+    public void CorrectLossyAlignedPublicationIsRefusedWithoutMutation()
+    {
+        var (publication, expected) = LossyAlignedPrecisionScript();
+        var (sample, observed) = LossyAlignedPrecisionScript();
+        Phase0RemotePublicationContract.AssertLossyAlignedPublication(new MixedVersionProbe(sample), publication, expected, observed);
+    }
+
+    /// <summary>Rejects a single corrupted ancestry, stored value or unrelated retained field.</summary>
+    /// <param name="fault">The independently observed field to modify.</param>
+    [Theory]
+    [InlineData("SourceLabel")]
+    [InlineData("AlignmentLabel")]
+    [InlineData("StageLabel")]
+    [InlineData("RawParent")]
+    [InlineData("AlignmentParent")]
+    [InlineData("StagedAlignmentParent")]
+    [InlineData("StagedTargetParent")]
+    [InlineData("OriginalRounded")]
+    [InlineData("AlignmentUnrounded")]
+    [InlineData("StageUnrounded")]
+    [InlineData("StageUnrelated")]
+    public void WrongLossyAlignmentObservationIsRejected(string fault)
+    {
+        var (publication, expected) = LossyAlignedPrecisionScript();
+        var (sample, observed) = LossyAlignedPrecisionScript();
+        observed = fault switch
+        {
+            "SourceLabel" => observed with { SourceHead = "B1" },
+            "AlignmentLabel" => observed with { AlignmentHead = "A1" },
+            "StageLabel" => observed with { StagedHead = "A1" },
+            "RawParent" => observed with { History = ChangedParents("A1", ["C0"]) },
+            "AlignmentParent" => observed with { History = ChangedParents("B1", ["C0"]) },
+            "StagedAlignmentParent" => observed with { History = ChangedParents("M2", ["C0", "A1"]) },
+            "StagedTargetParent" => observed with { History = ChangedParents("M2", ["root", "B1"]) },
+            "OriginalRounded" => observed with { SourceRows = [observed.SourceRows[0], observed.SourceRows[1] with { Amount = 2.26m }] },
+            "AlignmentUnrounded" => observed with { AlignedRows = [observed.AlignedRows[0], observed.AlignedRows[1] with { Amount = 2.257m }] },
+            "StageUnrounded" => observed with { StagedRows = [observed.StagedRows[0], observed.StagedRows[1] with { Amount = 2.257m }] },
+            "StageUnrelated" => observed with { StagedRows = [observed.StagedRows[0] with { Title = "unexpected" }, observed.StagedRows[1]] },
+            _ => throw new ArgumentOutOfRangeException(nameof(fault))
+        };
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            Phase0RemotePublicationContract.AssertLossyAlignedPublication(new MixedVersionProbe(sample), publication, expected, observed));
+
+        Phase0HistoryPoint[] ChangedParents(string head, string[] parents) =>
+            observed.History.Select(point => point.Hash == head ? point with { Parents = parents } : point).ToArray();
+    }
+
+    /// <summary>Freezes an independently reconciled precision loss and the exact unchanged data it must protect.</summary>
+    private static (Phase0MixedPublicationExpectation, Phase0AlignedPublicationObservation) LossyAlignedPrecisionScript()
+    {
+        var original = MixedVersionScript("PhysicalPrecisionLoss");
+        var request = original.Request with { CandidateHead = "M2" };
+        var before = original.Before with
+        {
+            SourceHistory = [new("root", []), new("A1", ["root"])],
+            PublicHistory = [new("root", []), new("C0", ["root"])],
+            Intent = request
+        };
+        var unchanged = before with { UploadHead = "M2", RecoveryRoots = ["M2"] };
+        var publication = original with { Request = request, Before = before, AtApply = unchanged, After = unchanged };
+        var raw = publication.Candidate.Rows;
+        var aligned = new[] { raw[0], raw[1] with { Amount = 2.26m } };
+        return (publication, new("A1", "B1", "M2",
+            [new("root", []), new("C0", ["root"]), new("A1", ["root"]), new("B1", ["A1"]), new("M2", ["C0", "B1"])],
+            raw, aligned, aligned));
+    }
+
     /// <summary>Gets the approved publication interruption boundaries.</summary>
     public static IEnumerable<object[]> MixedLifecycleCases =>
         new[] { "DropReply", "BeforeRef", "AfterRef", "AfterReceipt" }.Select(fault => new object[] { fault });

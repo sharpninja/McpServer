@@ -41,6 +41,11 @@ internal sealed record Phase0MixedPublicationLifecycleExpectation(Phase0MixedPub
     string Fault, Phase0RemotePublicationState Interrupted, Phase0PublicationStoredState InterruptedStorage,
     IReadOnlyList<Phase0PublicationAdmissionEvent> InterruptedAdmission, string ConflictingCandidateHead);
 
+/// <summary>Independent immutable ancestry and typed row reads of a deliberately lossy sender-aligned result.</summary>
+internal sealed record Phase0AlignedPublicationObservation(string SourceHead, string AlignmentHead, string StagedHead,
+    IReadOnlyList<Phase0HistoryPoint> History, IReadOnlyList<Phase0PublicationStoredRow> SourceRows,
+    IReadOnlyList<Phase0PublicationStoredRow> AlignedRows, IReadOnlyList<Phase0PublicationStoredRow> StagedRows);
+
 /// <summary>Extends the guarded publication seam with independent typed storage and admission observations.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-003 mixed-version Planning. The native observer is a later binding.</remarks>
 internal interface IPhase0MixedVersionPublicationProbe : IPhase0RemotePublicationProbe
@@ -77,6 +82,24 @@ internal static partial class Phase0RemotePublicationContract
         Assert.Equal(expected.Reply, retried);
         var retryState = CheckMixedCheckpoint(probe, "Retried", expected.After, expected.AfterStorage);
         if (expected.Reply.Status == 200) AssertSuccess(retried, Assert.Single(retryState.Receipts));
+    }
+
+    /// <summary>Verifies the lossy aligned candidate retains source ancestry before applying the same publication oracle.</summary>
+    internal static void AssertLossyAlignedPublication(IPhase0MixedVersionPublicationProbe probe,
+        Phase0MixedPublicationExpectation publication, Phase0AlignedPublicationObservation expected,
+        Phase0AlignedPublicationObservation observed)
+    {
+        Assert.NotNull(observed);
+        Assert.Equal(publication.Candidate.Head, observed.SourceHead);
+        Assert.Equal(publication.Request.CandidateHead, observed.StagedHead);
+        Assert.Equal(expected.SourceHead, observed.SourceHead);
+        Assert.Equal(expected.AlignmentHead, observed.AlignmentHead);
+        Assert.Equal(expected.StagedHead, observed.StagedHead);
+        AssertHistory(expected.History, observed.History);
+        CheckStoredRows(expected.SourceRows, observed.SourceRows);
+        CheckStoredRows(expected.AlignedRows, observed.AlignedRows);
+        CheckStoredRows(expected.StagedRows, observed.StagedRows);
+        AssertMixedVersionPublication(probe, publication);
     }
 
     /// <summary>Applies the same typed and guarded checks at every physical mixed-schema durability boundary.</summary>
