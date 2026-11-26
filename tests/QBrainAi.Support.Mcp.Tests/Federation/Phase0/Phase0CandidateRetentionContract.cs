@@ -93,10 +93,7 @@ internal static class Phase0CandidateRetentionContract
                 {
                     var name = "refs/heads/review/" + id + "/" + pair.Item1;
                     Assert.True(refs.TryGetValue(name, out var target)); Assert.Equal(pair.Item2, target);
-                    var observed = probe.ReadObject(side, pair.Item2);
-                    var expected = Expected(kind, pair.Item2);
-                    Assert.NotNull(observed); Assert.Equal(expected.Hash, observed.Hash); Assert.Equal(expected.Schema, observed.Schema); Assert.Equal(expected.Rows, observed.Rows);
-                    Assert.NotNull(observed.Artifacts); Assert.Equal<Phase0RetainedArtifact>(expected.Artifacts!, observed.Artifacts);
+                    AssertObject(kind, pair.Item2, pair.Item2, probe.ReadObject(side, pair.Item2));
                 }
             }
             Assert.Equal(expectedOperations[operationIndex++], probe.ReadOperations());
@@ -107,6 +104,25 @@ internal static class Phase0CandidateRetentionContract
                 foreach (var flag in new[] { "automatic", "allowConflicts", "forceTransaction" })
                 { Assert.True(settings.TryGetValue(scope + "." + flag, out var value)); Assert.Equal(0, value); }
         }
+    }
+
+    /// <summary>Checks the exact source or candidate projection with the independently pinned revision.</summary>
+    /// <param name="kind">Contract-derived fixture.</param>
+    /// <param name="label">The fixture role C0, B1, A1 or K1.</param>
+    /// <param name="expectedHash">The independently pinned revision or mock label.</param>
+    /// <param name="observed">The independently read object.</param>
+    /// <remarks>2026-11-26: TASK-FEDPH0-006 B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228
+    /// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview. Shares the exact payload check
+    /// with the Windows local retention experiment. The full oracle still checks every lifecycle boundary.</remarks>
+    internal static void AssertObject(string kind, string label, string expectedHash, Phase0RetainedObject? observed)
+    {
+        var expected = Expected(kind, label);
+        Assert.NotNull(observed);
+        Assert.Equal(expectedHash, observed.Hash);
+        Assert.Equal(expected.Schema, observed.Schema);
+        Assert.Equal(expected.Rows, observed.Rows);
+        Assert.NotNull(observed.Artifacts);
+        Assert.Equal<Phase0RetainedArtifact>(expected.Artifacts!, observed.Artifacts);
     }
 
     /// <summary>Literal requirement/experiment-derived oracle, never supplied by the implementation under test.</summary>
