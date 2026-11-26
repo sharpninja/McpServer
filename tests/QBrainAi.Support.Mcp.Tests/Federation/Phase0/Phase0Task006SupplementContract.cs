@@ -243,3 +243,114 @@ internal static class Phase0Task006SupplementContract
         }
     }
 }
+
+/// <summary>Uses the frozen native leaves to address all operational backup observations at Q1.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-006 B8, FR-MCP-187 ac-FullProjectRecoveryPreservesAllDomains,
+/// TR-MCP-FEDERATION-014 and TEST-MCP-235. Test-owned data only.</remarks>
+internal sealed record Phase0Task006Q1Scope(string Project, string Boundary, string MainHead,
+    string FeatureHead, string FeatureWorkingRoot);
+
+/// <summary>Retains independently observed original, backup and restored identities and typed data.</summary>
+internal sealed record Phase0Task006Q1Store(string Kind, string Original, string Backup, string Restored,
+    string OriginalBefore, string OriginalAfter, string BackupBefore, string BackupAfter,
+    string OriginalRows, string RestoredRows, Phase0Task006Q1Scope ReopenedScope);
+
+/// <summary>Represents one exact recoverable fixture audit payload and its independently recorded digest.</summary>
+internal sealed record Phase0Task006Q1Event(string Id, string Domain, string PayloadBase64, string Sha256);
+
+/// <summary>Records attempted, actually inserted and verified already-present receipts for one pass.</summary>
+internal sealed record Phase0Task006Q1Resend(string[] Attempted, string[] Inserted, string[] AlreadyPresent);
+
+/// <summary>Combines actual archive, operational-store and event observations for the existing recovery cases.</summary>
+internal sealed record Phase0Task006Q1Evidence(Phase0Task006Q1Scope OriginalScope, Phase0Task006Q1Scope ArchiveScope,
+    string Provider, bool WriteOpen, string Derived, string Outcome, string Error, long Dispatches, long NewSourceCommits,
+    bool ArchiveVerified, Phase0Task006Q1Store[] Stores, Phase0Task006Q1Event[] SourceEvents,
+    Phase0Task006Q1Event[] HubBefore, string[] PendingBefore, Phase0Task006Q1Resend First, Phase0Task006Q1Resend Retry,
+    Phase0Task006Q1Event[] HubAfter, string[] PendingAfter, Phase0Task006Q1Event[] HubReopened, string[] PendingReopened);
+
+/// <summary>Checks compound Q1 backup and receipt evidence at the same existing recovery boundaries.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-006 B8, FR-MCP-187 ac-FullProjectRecoveryPreservesAllDomains,
+/// TR-MCP-FEDERATION-014 and TEST-MCP-235. Refines the existing Q1 observations from raw fixture facts.</remarks>
+internal static class Phase0Task006RecoveryQ1Contract
+{
+    /// <summary>Requires exact original retention, independent Q1 restoration and idempotent audit readback.</summary>
+    /// <param name="omission">The existing intact, memory-loss or missing-branch fixture.</param>
+    /// <param name="evidence">Independent observations made by the fixture adapter or its scripted mock.</param>
+    internal static void AssertRecovery(string omission, Phase0Task006Q1Evidence evidence)
+    {
+        Assert.Contains(omission, new[] { "none", "missing-memory", "missing-branch" });
+        Assert.Equal("Atlas", evidence.OriginalScope.Project);
+        Assert.Equal("Q1", evidence.OriginalScope.Boundary);
+        Assert.False(string.IsNullOrWhiteSpace(evidence.OriginalScope.MainHead));
+        Assert.False(string.IsNullOrWhiteSpace(evidence.OriginalScope.FeatureHead));
+        Assert.False(string.IsNullOrWhiteSpace(evidence.OriginalScope.FeatureWorkingRoot));
+        Assert.NotEqual(evidence.OriginalScope.MainHead, evidence.OriginalScope.FeatureHead);
+        Assert.Equal(evidence.OriginalScope, evidence.ArchiveScope);
+        Assert.Equal("dolt", evidence.Provider);
+        Assert.False(evidence.WriteOpen);
+        Assert.Equal("rebuild-required", evidence.Derived);
+        Assert.Equal(0L, evidence.Dispatches);
+        Assert.Equal(0L, evidence.NewSourceCommits);
+
+        var verified = omission == "none";
+        Assert.Equal(verified, evidence.ArchiveVerified);
+        Assert.Equal(verified ? "verified" : "blocked", evidence.Outcome);
+        Assert.Equal(verified ? "none" : "migration_verification_failed", evidence.Error);
+        AssertStores(evidence);
+        AssertAudit(evidence, verified);
+    }
+
+    /// <summary>Checks the exact three stores have independent retained identities, untouched bytes and matching reopened data.</summary>
+    /// <param name="evidence">A complete Q1 observation.</param>
+    private static void AssertStores(Phase0Task006Q1Evidence evidence)
+    {
+        Assert.Equal(new[] { "auditOutbox", "control", "nodeIdentity" },
+            evidence.Stores.Select(store => store.Kind).Order(StringComparer.Ordinal));
+        var paths = evidence.Stores.SelectMany(store => new[] { store.Original, store.Backup, store.Restored }).ToArray();
+        Assert.All(paths, path => Assert.False(string.IsNullOrWhiteSpace(path)));
+        Assert.Equal(paths.Length, paths.Distinct(StringComparer.Ordinal).Count());
+        Assert.All(evidence.Stores, store =>
+        {
+            Assert.Equal(evidence.OriginalScope, store.ReopenedScope);
+            Assert.Matches("^[0-9A-F]{64}$", store.OriginalBefore);
+            Assert.Matches("^[0-9A-F]{64}$", store.BackupBefore);
+            Assert.Matches("^[0-9A-F]{64}$", store.OriginalRows);
+            Assert.Equal(store.OriginalBefore, store.OriginalAfter);
+            Assert.Equal(store.BackupBefore, store.BackupAfter);
+            Assert.Equal(store.OriginalRows, store.RestoredRows);
+        });
+    }
+
+    /// <summary>Compares exact event identities and bytes at the resend, retry and reopened receipt barriers.</summary>
+    /// <param name="evidence">Independent source, outbox and receipt observations.</param>
+    /// <param name="verified">Whether the unchanged case should permit reconciliation.</param>
+    private static void AssertAudit(Phase0Task006Q1Evidence evidence, bool verified)
+    {
+        Assert.Equal(120, evidence.SourceEvents.Length);
+        for (var index = 0; index < evidence.SourceEvents.Length; index++)
+        {
+            var item = evidence.SourceEvents[index];
+            Assert.Equal($"LA/audit/{index + 1:D3}", item.Id);
+            Assert.Equal(index < 100 ? "todo" : "generic", item.Domain);
+            var payload = Convert.FromBase64String(item.PayloadBase64);
+            Assert.NotEmpty(payload);
+            Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)), item.Sha256);
+        }
+
+        var prior = evidence.SourceEvents[..^1];
+        var pending = new[] { "LA/audit/119", "LA/audit/120" };
+        Assert.Equal(prior, evidence.HubBefore);
+        Assert.Equal(pending, evidence.PendingBefore);
+        var expectedHub = verified ? evidence.SourceEvents : prior;
+        Assert.Equal(expectedHub, evidence.HubAfter);
+        Assert.Equal(expectedHub, evidence.HubReopened);
+        Assert.Equal(verified ? [] : pending, evidence.PendingAfter);
+        Assert.Equal(verified ? [] : pending, evidence.PendingReopened);
+        Assert.Equal(verified ? pending : [], evidence.First.Attempted);
+        Assert.Equal(verified ? ["LA/audit/120"] : [], evidence.First.Inserted);
+        Assert.Equal(verified ? ["LA/audit/119"] : [], evidence.First.AlreadyPresent);
+        Assert.Equal(verified ? pending : [], evidence.Retry.Attempted);
+        Assert.Empty(evidence.Retry.Inserted);
+        Assert.Equal(verified ? pending : [], evidence.Retry.AlreadyPresent);
+    }
+}
