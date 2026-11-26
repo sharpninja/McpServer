@@ -140,11 +140,8 @@ internal static class Phase0SchemaEvolutionContract
     {
         var state = probe.ReadState();
         Assert.NotNull(state);
-        var upgrade = kind is "clean" or "conflict" or "compatible";
+        var upgrade = IsUpgrade(kind);
         var mainMerged = upgrade && stage >= 3;
-        var featureMerged = kind == "clean" && stage >= 5;
-        var draftBranch = kind == "unsupported" && stage >= 3 ? "main"
-            : (kind == "compatible" && stage >= 4) || (kind == "clean" && stage >= 6) ? "feature" : null;
         Assert.Equal("Atlas", state.Project);
         Assert.Equal(upgrade && stage >= 2 ? "binary-2" : "binary-1", state.Binary);
         Assert.Equal("S1", state.PublicHead);
@@ -156,11 +153,43 @@ internal static class Phase0SchemaEvolutionContract
             Assert.Equal(baseline, state.Protected);
         }
 
-        Assert.NotNull(state.Branches);
-        Assert.Equal(2, state.Branches.Length);
+        AssertEngineState(kind, stage, state.Branches, state.Review);
+
+        var trace = probe.ReadTrace();
+        Assert.NotNull(trace);
+        Assert.False(string.IsNullOrWhiteSpace(trace.Receipts));
+        Assert.Equal(kind == "startup" ? stage : stage > 0 ? 1 : 0, trace.Starts);
+        Assert.Equal(upgrade && stage >= 2 ? 1 : 0, trace.Preflights);
+        Assert.Equal(upgrade && stage >= 2 ? 1 : 0, trace.Swaps);
+        Assert.Equal(mainMerged ? 1 : 0, trace.MainMerges);
+        Assert.Equal(upgrade && stage >= (kind == "compatible" ? 6 : 5) ? 1 : 0, trace.FeatureMerges);
+        var rejected = (kind == "unsupported" && stage >= 2) || (upgrade && stage >= (kind == "compatible" ? 5 : 4));
+        Assert.Equal(rejected ? 1 : 0, trace.RejectedWrites);
+        Assert.Equal(DraftBranch(kind, stage) is null ? 0 : 1, trace.AppliedWrites);
+        var reopened = kind switch { "startup" => false, "unsupported" => stage == 4, "conflict" => stage == 6, _ => stage == 7 };
+        Assert.Equal(reopened ? 1 : 0, trace.Reopens);
+        return state.Protected;
+    }
+
+    /// <summary>Checks the shared branch history, typed rows, draft, exact S1 operation and conflict findings.</summary>
+    /// <param name="kind">The existing evolution fixture key.</param>
+    /// <param name="stage">The existing transition index in the complete evolution contract.</param>
+    /// <param name="branches">Independently read branch observations with native identities bound to the fixture symbols.</param>
+    /// <param name="review">The exact independently read review projection when a conflict was retained.</param>
+    /// <remarks>2026-11-26: TASK-FEDPH0-006 B7, FR-MCP-186 ac-OldSchemaUnpublishedCommitMergesAfterUpgrade
+    /// and ac-FeatureBranchSchemaCatchUp, TR-MCP-FEDERATION-013, TEST-MCP-234. This portion can bind to the
+    /// engine while the complete assertion still requires application starts, preflight, swap and process reopen.</remarks>
+    internal static void AssertEngineState(string kind, int stage, Phase0SchemaEvolutionBranch[]? branches,
+        Phase0SchemaEvolutionReview? review)
+    {
+        var mainMerged = IsUpgrade(kind) && stage >= 3;
+        var featureMerged = kind == "clean" && stage >= 5;
+        var draftBranch = DraftBranch(kind, stage);
+        Assert.NotNull(branches);
+        Assert.Equal(2, branches.Length);
         foreach (var name in new[] { "main", "feature" })
         {
-            var branch = Assert.Single(state.Branches, value => value.Name == name);
+            var branch = Assert.Single(branches, value => value.Name == name);
             var merged = name == "main" ? mainMerged : featureMerged;
             var schema = kind == "unsupported" || merged ? 2 : 1;
             var head = kind == "unsupported" ? (name == "main" ? "S1" : "F2") : merged ? (name == "main" ? "M1" : "F2") : name == "main" ? "B1" : "F1";
@@ -189,28 +218,20 @@ internal static class Phase0SchemaEvolutionContract
 
         if (kind == "conflict" && stage >= 5)
         {
-            Assert.Equal(new("feature", "needs_review", "TODO-008", "Title", "legacy-feature", "feature-title", "hub-title"), state.Review);
+            Assert.Equal(new("feature", "needs_review", "TODO-008", "Title", "legacy-feature", "feature-title", "hub-title"), review);
         }
         else
         {
-            Assert.Null(state.Review);
+            Assert.Null(review);
         }
-
-        var trace = probe.ReadTrace();
-        Assert.NotNull(trace);
-        Assert.False(string.IsNullOrWhiteSpace(trace.Receipts));
-        Assert.Equal(kind == "startup" ? stage : stage > 0 ? 1 : 0, trace.Starts);
-        Assert.Equal(upgrade && stage >= 2 ? 1 : 0, trace.Preflights);
-        Assert.Equal(upgrade && stage >= 2 ? 1 : 0, trace.Swaps);
-        Assert.Equal(mainMerged ? 1 : 0, trace.MainMerges);
-        Assert.Equal(upgrade && stage >= (kind == "compatible" ? 6 : 5) ? 1 : 0, trace.FeatureMerges);
-        var rejected = (kind == "unsupported" && stage >= 2) || (upgrade && stage >= (kind == "compatible" ? 5 : 4));
-        Assert.Equal(rejected ? 1 : 0, trace.RejectedWrites);
-        Assert.Equal(draftBranch is null ? 0 : 1, trace.AppliedWrites);
-        var reopened = kind switch { "startup" => false, "unsupported" => stage == 4, "conflict" => stage == 6, _ => stage == 7 };
-        Assert.Equal(reopened ? 1 : 0, trace.Reopens);
-        return state.Protected;
     }
+
+    /// <summary>Identifies the existing fixtures that perform a guarded application upgrade.</summary>
+    private static bool IsUpgrade(string kind) => kind is "clean" or "conflict" or "compatible";
+
+    /// <summary>Identifies the one existing branch that holds the exact persisted draft, when present.</summary>
+    private static string? DraftBranch(string kind, int stage) => kind == "unsupported" && stage >= 3 ? "main"
+        : (kind == "compatible" && stage >= 4) || (kind == "clean" && stage >= 6) ? "feature" : null;
 
     /// <summary>Checks actual operation disposition using the existing incompatible-schema diagnostic.</summary>
     /// <param name="reply">Result observed at the bounded write seam.</param>
