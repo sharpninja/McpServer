@@ -3199,8 +3199,3 @@ Scope: layer-1+
 - [ ] Saving hourly and daily caps persists on the agent configuration.
 - [ ] When the hourly cap is exceeded, a new dispatch for that agent fails closed and the TODO stays pending or failed, not silently running.
 - [ ] Clearing caps restores unlimited dispatch for that agent.
-
-## FR-WF-005 FR-WF-005
-
-Placeholder requirement backfilled for TODO link FR-WF-005.
-Scope: layer-1+

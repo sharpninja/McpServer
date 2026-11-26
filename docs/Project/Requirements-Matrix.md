@@ -1496,7 +1496,6 @@ Traceability policy: see `Requirements-Traceability-Policy.md`.
 | FR-MCP-FED-BACKFILL-001 | Tracked | Functional-Requirements.md |
 | FR-MCP-FED-ROUTE-001 | Tracked | Functional-Requirements.md |
 | FR-MCP-FED-WSSYNC-001 | Tracked | Functional-Requirements.md |
-| FR-WF-005 | Tracked | Functional-Requirements.md |
 | [] | Tracked | Technical-Requirements.md |
 | TR-MCP-AGENT-PARITY-020-027 | Tracked | Technical-Requirements.md |
 | TR-MCP-FED-BACKFILL-001 | Tracked | Technical-Requirements.md |
