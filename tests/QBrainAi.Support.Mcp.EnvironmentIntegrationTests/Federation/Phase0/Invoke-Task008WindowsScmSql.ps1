@@ -1,0 +1,397 @@
+<#
+.SYNOPSIS
+Supplies native SCM observations for Task008's disposable H/A/B verification.
+.DESCRIPTION
+Run-owned service names and paths derive from the same approved plan as the
+restricted-account probe. The test case owns all operations and exact cleanup.
+.PARAMETER RunId
+Fresh 12-character lowercase hexadecimal ID of this test-run root.
+.PARAMETER Operation
+Fixed operation selected by the Task008 TestGroups adapter.
+.PARAMETER Peer
+The logical H, A, or B peer; ignored during initialization.
+.PARAMETER Ports
+Three loopback ports reserved by the test before initialization.
+.NOTES
+2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+TR-MCP-FEDERATION-013, TEST-MCP-234. Bind the existing fixture and host assertions.
+#>
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [Parameter(Mandatory)]
+    [ValidatePattern('\A[a-f0-9]{12}\z', Options = [Text.RegularExpressions.RegexOptions]::None)]
+    [string]$RunId,
+    [Parameter(Mandatory)]
+    [ValidateSet('Initialize','Read','Start','Stop','Recover','Unregister','Unrelated')]
+    [string]$Operation,
+    [ValidateSet('H','A','B')]
+    [string]$Peer='H',
+    [ValidatePattern('\A\d{1,5},\d{1,5},\d{1,5}\z')]
+    [string]$Ports
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+. "$PSScriptRoot/Task008WindowsScmObservation.ps1"
+
+$artifactRoot = 'E:/CodexArtifacts/McpServer/task008-windows-scm-20261126T155527'
+$originalDolt = 'E:/CodexArtifacts/McpServer/task001-b6-native-20261126T194352-r4/TestResults/dolt-test-instances/runtime/dolt-windows-amd64/bin/dolt.exe'
+$winSha = '05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA'
+$doltSha = '6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A'
+$runRoot = "$artifactRoot/TestResults/$RunId"
+
+function Resolve-PeerLocation {
+    <#
+    .SYNOPSIS
+    Selects the derived, exact service, data and binary paths for one peer.
+    .PARAMETER Suffix
+    Validated logical peer suffix H, A or B.
+    #>
+    param([string]$Suffix)
+    $script:serviceName = 'QBrainDoltPh0' + $RunId + $Suffix
+    $script:dataRoot = "$runRoot/FED-ATLAS-$Suffix"
+    $script:toolRoot = "$runRoot/tools/$Suffix"
+    $script:winSw = "$toolRoot/$serviceName.exe"
+    $script:dolt = "$toolRoot/dolt.exe"
+    $script:configurationPath = "$toolRoot/$serviceName.xml"
+    $script:logRoot = "$dataRoot/logs"
+}
+
+function ConvertTo-PeerConfiguration {
+    <#
+    .SYNOPSIS
+    Constructs the stock WinSW XML without exposing the fixture-only SQL secret.
+    .PARAMETER Port
+    Selected distinct loopback listener port.
+    .PARAMETER SqlSecret
+    Random backend-only test secret for the actual execution path.
+    #>
+    param([int]$Port,[string]$SqlSecret)
+    $xml = [Xml.XmlDocument]::new()
+    $root = $xml.CreateElement('service')
+    [void]$xml.AppendChild($root)
+    $items = [ordered]@{
+        id=$serviceName; name=$serviceName; executable=$dolt
+        arguments="sql-server --host 127.0.0.1 --port $Port --data-dir $dataRoot/store --loglevel info"
+        workingdirectory="$dataRoot/store"; logpath=$logRoot; startmode='Manual'; stoptimeout='60sec'
+    }
+    foreach ($item in $items.GetEnumerator()) {
+        $element=$xml.CreateElement($item.Key)
+        $element.InnerText=$item.Value
+        [void]$root.AppendChild($element)
+    }
+    $account=$xml.CreateElement('serviceaccount')
+    foreach ($value in @(@('domain','NT AUTHORITY'),@('user','LocalService'))) {
+        $element=$xml.CreateElement($value[0])
+        $element.InnerText=$value[1]
+        [void]$account.AppendChild($element)
+    }
+    [void]$root.AppendChild($account)
+    $log=$xml.CreateElement('log')
+    $log.SetAttribute('mode','append')
+    [void]$root.AppendChild($log)
+    foreach ($delay in 10,20,60) {
+        $failure=$xml.CreateElement('onfailure')
+        $failure.SetAttribute('action','restart')
+        $failure.SetAttribute('delay',"$delay sec")
+        [void]$root.AppendChild($failure)
+    }
+    $privateProfile = $xml.CreateElement('env')
+    $privateProfile.SetAttribute('name','DOLT_ROOT_PATH')
+    $privateProfile.SetAttribute('value',"$dataRoot/profile")
+    [void]$root.AppendChild($privateProfile)
+    if ($SqlSecret) {
+        $backend=$xml.CreateElement('env')
+        $backend.SetAttribute('name','DOLT_ROOT_PASSWORD')
+        $backend.SetAttribute('value',$SqlSecret)
+        [void]$root.AppendChild($backend)
+    }
+    return $xml
+}
+
+function Get-VerifiedPeerRegistration {
+    <#
+    .SYNOPSIS
+    Confirms exact on-disk wrapper bytes before interpreting the named SCM record.
+    #>
+    $configuration=Get-ProbeService
+    if (-not $configuration) { return }
+    if ([IO.Path]::GetFullPath($configuration.PathName.Trim('"')) -ne [IO.Path]::GetFullPath($winSw) -or
+            $configuration.StartName -notin @('NT AUTHORITY\LocalService','NT AUTHORITY\LOCAL SERVICE') -or
+            $configuration.StartMode -ne 'Manual' -or (Get-FileHash -LiteralPath $winSw).Hash -cne $winSha) {
+        throw "Unexpected registration for $serviceName. No service mutation was issued."
+    }
+    return $configuration
+}
+
+function Get-PeerProcessOwner {
+    <#
+    .SYNOPSIS
+    Verifies executable, parent when specified, birth and actual LocalService token.
+    .PARAMETER Process
+    CIM process retrieved by exact image path.
+    #>
+    param($Process)
+    $value=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$($Process.ProcessId)"
+    if (-not $value -or $value.CreationDate -ne $Process.CreationDate) { return }
+    $sid=(Invoke-CimMethod -InputObject $value -MethodName GetOwnerSid).Sid
+    if ($sid -cne 'S-1-5-19') { throw 'Actual fixture process token is not LocalService.' }
+    return [pscustomobject]@{ pid=$value.ProcessId; birth=$value.CreationDate.ToUniversalTime().ToString('o')
+        parentPid=$value.ParentProcessId; account='NT AUTHORITY/LocalService'; owner=$RunId; sid=$sid }
+}
+
+function Get-PeerNativeState {
+    <#
+    .SYNOPSIS
+    Reports independent exact SCM, PID/birth and bound listener observations.
+    #>
+    $registration=Get-VerifiedPeerRegistration
+    $wrappers=@(Get-ProbeImageProcess -Executable $winSw)
+    $children=@(Get-ProbeImageProcess -Executable $dolt)
+    $owner=if ($wrappers.Count -eq 1) { Get-PeerProcessOwner -Process $wrappers[0] }
+    $child=if ($children.Count -eq 1) { Get-PeerProcessOwner -Process $children[0] }
+    $listeners=if ($child) {
+        @(Get-NetTCPConnection -State Listen -OwningProcess $child.pid -ErrorAction SilentlyContinue |
+            Select-Object LocalAddress, LocalPort, OwningProcess)
+    }
+    $status=if ($registration) { $registration.State } else { 'Absent' }
+    $running=$registration -and $status -eq 'Running' -and $owner -and $child -and
+        $owner.pid -eq $registration.ProcessId -and $child.parentPid -eq $owner.pid
+    [pscustomobject]@{ registered=[bool]$registration; state=$status; ready=[bool]$running; wrapper=$owner; child=$child
+        wrapperCount=$wrappers.Count; childCount=$children.Count; listeners=@($listeners) }
+}
+
+function Wait-SqlPeerState {
+    <#
+    .SYNOPSIS
+    Waits for exact configured listener ownership or the release of both executable copies.
+    .PARAMETER Port
+    Expected listener port on the ready path.
+    .PARAMETER Seconds
+    Maximum observation interval.
+    .PARAMETER Stopped
+    Require the registered stopped state and no owned process.
+    #>
+    param([int]$Port,[int]$Seconds,[switch]$Stopped)
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        $state=Get-PeerNativeState
+        if ($Stopped) {
+            if ($state.state -eq 'Stopped' -and $state.wrapperCount -eq 0 -and $state.childCount -eq 0) { return $state }
+        } elseif ($state.ready -and $state.listeners.Count -eq 1 -and $state.listeners[0].LocalPort -eq $Port -and
+                $state.listeners[0].LocalAddress -eq '127.0.0.1' -and $state.listeners[0].OwningProcess -eq $state.child.pid) {
+            return $state
+        }
+        Start-Sleep -Milliseconds 200
+    } while ($clock.Elapsed.TotalSeconds -lt $Seconds)
+    throw "Timed out waiting for the exact owned state of $serviceName."
+}
+
+function Remove-SqlPeerRegistration {
+    <#
+    .SYNOPSIS
+    Releases only the known run-owned service and verifies its independent absence.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param()
+    $registration=Get-VerifiedPeerRegistration
+    if ($registration -and $PSCmdlet.ShouldProcess($serviceName,'Stop and unregister owned SQL peer')) {
+        if ($registration.State -ne 'Stopped') {
+            try {
+                [void](Invoke-ProbeScm -Operation stop)
+                [void](Wait-SqlPeerState -Stopped -Seconds 62)
+            } catch {
+                $failure=$_.Exception.Message
+                [IO.File]::WriteAllText("$dataRoot/scm-compensation.txt", $failure)
+                [void](Invoke-ProbeScm -Operation config -Arguments @('start=','disabled'))
+                Stop-ProbeExactImage -Executable $dolt
+                Stop-ProbeExactImage -Executable $winSw
+                if ((Wait-ProbeScmState -Expected Stopped -Seconds 15).state -ne 'Stopped') {
+                    throw "Exact SCM compensation is pending for $serviceName."
+                }
+            }
+        }
+        [void](Invoke-ProbeScm -Operation delete)
+    }
+    $gone=(Wait-ProbeScmState -Expected Absent -Seconds 12).state -eq 'Absent'
+    if (-not $gone -or @(Get-ProbeImageProcess -Executable $winSw).Count -or @(Get-ProbeImageProcess -Executable $dolt).Count) {
+        throw "Terminal SCM cleanup is pending for $serviceName."
+    }
+}
+
+if (-not $IsWindows -or $env:COMPUTERNAME -ne 'PAYTON-LEGION2') {
+    throw 'Task008 SCM verification is scoped to PAYTON-LEGION2.'
+}
+
+$planned = $null
+if ($Operation -eq 'Initialize') {
+    $numbers=@($Ports.Split(',') | ForEach-Object { [int]$_ })
+    if (($numbers | Sort-Object -Unique).Count -ne 3 -or @($numbers | Where-Object { $_ -lt 1024 -or $_ -gt 65535 }).Count) {
+        throw 'Provide exactly three distinct reserved loopback ports.'
+    }
+    $plan=(& "$PSScriptRoot/Invoke-Task008WindowsScmFixture.ps1" -RunId $RunId -WhatIf) | ConvertFrom-Json
+    $suffixes=@('H','A','B')
+    $planned=for ($i=0; $i -lt $suffixes.Count; $i++) {
+        Resolve-PeerLocation -Suffix $suffixes[$i]
+        $xml=ConvertTo-PeerConfiguration -Port $numbers[$i]
+        [pscustomobject]@{ suffix=$suffixes[$i]; service=$serviceName; root=$dataRoot
+            port=$numbers[$i]; previewXml=$xml.OuterXml }
+    }
+    if (-not $PSCmdlet.ShouldProcess($runRoot,'Provision three isolated LocalService SQL peers')) {
+        [pscustomobject]@{ readOnly=$true; root=$runRoot; peers=@($planned) } | ConvertTo-Json -Depth 4 -Compress
+        return
+    }
+} elseif ($WhatIfPreference) {
+    throw 'Preview the complete SQL plan with Initialize -WhatIf before selecting native TestGroups.'
+}
+
+if ($env:McpTask008ScmProof -cne 'true' -or $env:QBRAIN_PHASE0_TASK008_SQL_RUN_ID -cne $RunId) {
+    throw 'Select the reviewed Task008 SQL native TestGroups class and its exact run ID.'
+}
+$identity=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Actual Task008 service proof requires the authorized elevated TestGroups invocation.'
+}
+
+if ($Operation -eq 'Initialize') {
+    $parent=Get-Item -LiteralPath "$artifactRoot/TestResults"
+    if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse fixture parent.' }
+    [void](New-Item -ItemType Directory -Path $runRoot)
+    [void](Set-ProbeAcl -Directory $runRoot)
+    [void](New-Item -ItemType Directory -Path "$runRoot/tools")
+    [IO.File]::WriteAllText("$runRoot/unrelated.witness", 'Task008 unrelated project witness ' + [guid]::NewGuid())
+    [IO.File]::WriteAllText("$runRoot/ports.json", ($planned | Select-Object suffix,port | ConvertTo-Json -Compress))
+    $owns=[Collections.Generic.List[string]]::new()
+    $installed=[Collections.Generic.List[object]]::new()
+    try {
+        foreach ($definition in $planned) {
+            Resolve-PeerLocation -Suffix $definition.suffix
+            foreach ($directory in $toolRoot,$dataRoot,"$dataRoot/store","$dataRoot/profile",$logRoot) {
+                [void](New-Item -ItemType Directory -Path $directory)
+            }
+            Copy-Item -LiteralPath "$artifactRoot/pins/WinSW-x64.exe" -Destination $winSw
+            Copy-Item -LiteralPath $originalDolt -Destination $dolt
+            if ((Get-FileHash -LiteralPath $winSw).Hash -cne $plan.winSwSha256 -or
+                    (Get-FileHash -LiteralPath $dolt).Hash -cne $doltSha) {
+                throw "Pinned binary copy mismatch for $serviceName."
+            }
+            $secret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
+            (ConvertTo-PeerConfiguration -Port $definition.port -SqlSecret $secret).Save($configurationPath)
+            if (Get-ProbeService) { throw "Expected fresh exact service name $serviceName." }
+            $owns.Add($definition.suffix)
+            $installOutput=& $winSw install 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { throw "WinSW failed to register $serviceName, exit $LASTEXITCODE." }
+            $configuration=Get-VerifiedPeerRegistration
+            if (-not $configuration -or $configuration.State -ne 'Stopped') { throw 'Missing stopped SCM registration.' }
+            [void](Invoke-ProbeScm -Operation sidtype -Arguments @('unrestricted'))
+            $sidType=Invoke-ProbeScm -Operation qsidtype
+            $sid=[Security.Principal.NTAccount]::new('NT SERVICE',$serviceName).Translate([Security.Principal.SecurityIdentifier])
+            $binaryAcl=Set-ProbeAcl -Directory $toolRoot -ServiceSid $sid
+            $dataAcl=Set-ProbeAcl -Directory $dataRoot -ServiceSid $sid -Rights Modify
+            $recovery=Invoke-ProbeScm -Operation qfailure
+            $delays=@([regex]::Matches($recovery,'RESTART\s+--\s+Delay\s*=\s*(\d+)') | ForEach-Object {
+                [int]$_.Groups[1].Value
+            })
+            if ($sidType -notmatch '\bUNRESTRICTED\b' -or ($delays -join ',') -cne '10000,20000,60000' -or
+                    $recovery -match '\bREBOOT\b|\bRUN PROCESS\b') {
+                throw "Actual service SID or recovery policy differed for $serviceName."
+            }
+            $installed.Add([pscustomobject]@{ service=$serviceName; executable=$configuration.PathName
+                account=$configuration.StartName.Replace('\','/'); startMode=$configuration.StartMode
+                binaryHash=(Get-FileHash -LiteralPath $winSw).Hash; recoveryDelaysMs=$delays
+                rebootsMachine=$recovery -match '\bREBOOT\b'; sidType=$sidType; serviceSid=$sid.Value
+                dataAcl=$dataAcl; binaryAcl=$binaryAcl; install=$installOutput; recovery=$recovery
+                scm=Invoke-ProbeScm -Operation qc })
+        }
+    } catch {
+        $initialError=$_.Exception.Message
+        $cleanup=[Collections.Generic.List[string]]::new()
+        foreach ($suffix in $owns) {
+            Resolve-PeerLocation -Suffix $suffix
+            try { Remove-SqlPeerRegistration }
+            catch { $cleanup.Add($_.Exception.Message) }
+        }
+        throw ($initialError + ' Cleanup findings: ' + ($cleanup -join ', '))
+    }
+    $installedReceipt=[pscustomobject]@{ root=$runRoot; peers=@($installed.ToArray()) }
+    [IO.File]::WriteAllText("$runRoot/scm-registration.json", ($installedReceipt | ConvertTo-Json -Depth 5))
+    $installedReceipt | ConvertTo-Json -Depth 5 -Compress
+    return
+}
+
+$runDirectory=Get-Item -LiteralPath $runRoot
+if ($runDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse run root.' }
+Resolve-PeerLocation -Suffix $Peer
+if ($Operation -eq 'Unrelated') {
+    $original=Get-CimInstance -ClassName Win32_Service -Filter "Name='QBrainAi'"
+    $scm=if ($original) { "$($original.State)|$($original.StartMode)|$($original.ProcessId)" } else { 'Absent' }
+    [pscustomobject]@{ unrelatedProject=(Get-FileHash -LiteralPath "$runRoot/unrelated.witness").Hash; qbrainScm=$scm } |
+        ConvertTo-Json -Compress
+    return
+}
+foreach ($directory in $toolRoot,$dataRoot) {
+    if ((Get-Item -LiteralPath $directory).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Reparse peer directory $directory."
+    }
+}
+$port=@([IO.File]::ReadAllText("$runRoot/ports.json") | ConvertFrom-Json | Where-Object suffix -CEQ $Peer)
+if ($port.Count -ne 1) { throw 'Port ownership metadata missing.' }
+$portNumber=[int]$port[0].port
+$registration=Get-VerifiedPeerRegistration
+if ($Operation -notin @('Unregister','Read') -and -not $registration) { throw 'No exact owned service.' }
+
+switch ($Operation) {
+    'Read' { Get-PeerNativeState | ConvertTo-Json -Depth 5 -Compress }
+    'Start' {
+        if ($registration.State -ne 'Stopped') { throw "Expected $serviceName stopped before Start." }
+        if ($PSCmdlet.ShouldProcess($serviceName,'Start owned SQL peer')) {
+            [void](Invoke-ProbeScm -Operation start)
+            Wait-SqlPeerState -Port $portNumber -Seconds 40 | ConvertTo-Json -Depth 5 -Compress
+        }
+    }
+    'Stop' {
+        $running=Get-PeerNativeState
+        if (-not $running.ready) { throw "Expected running exact owned peer tier for $serviceName." }
+        if ($PSCmdlet.ShouldProcess($serviceName,'Request graceful stop of owned SQL peer')) {
+            $began=Get-Date
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            [void](Invoke-ProbeScm -Operation stop)
+            $state=Wait-SqlPeerState -Stopped -Seconds 60
+            $clock.Stop()
+            $events=@(Get-WinEvent -FilterHashtable @{
+                LogName='Application'; ProviderName=$serviceName; StartTime=$began
+            } -ErrorAction SilentlyContinue | Where-Object Message -Match 'Child process .* terminated with 0\b')
+            $expected=[regex]::Escape('[' + [string]$running.child.pid + ' - ')
+            $receipt=[pscustomobject]@{ state=$state; stoppedChild=$running.child; elapsed=$clock.ElapsedMilliseconds
+                forced=@($events | Where-Object Message -Match $expected).Count -eq 0 }
+            $receipt | ConvertTo-Json -Depth 6 -Compress
+        }
+    }
+    'Recover' {
+        $before=Get-PeerNativeState
+        if (-not $before.ready) { throw "Expected an owned running Dolt child for $serviceName." }
+        if ($PSCmdlet.ShouldProcess($serviceName,'Observe recovery from exact owned Dolt process exit')) {
+            $process=[Diagnostics.Process]::GetProcessById($before.child.pid)
+            try {
+                $handle=$process.SafeHandle
+                $birth=[datetime]::Parse($before.child.birth).ToUniversalTime()
+                if ($handle.IsInvalid -or $process.HasExited -or
+                        [Math]::Abs(($process.StartTime.ToUniversalTime()-$birth).TotalMilliseconds) -gt 1 -or
+                        $process.MainModule.FileName -ne [IO.Path]::GetFullPath($dolt)) {
+                    throw 'The exact Dolt process handle no longer matches its SCM process birth.'
+                }
+                $process.Kill()
+                if (-not $process.WaitForExit(10000)) { throw 'The exact fixture child did not exit.' }
+                $exited=$process.ExitTime.ToUniversalTime()
+            } finally { $process.Dispose() }
+            $after=Wait-SqlPeerState -Port $portNumber -Seconds 95
+            $newBirth=[datetime]::Parse($after.wrapper.birth).ToUniversalTime()
+            if ($after.child.birth -ceq $before.child.birth -or $newBirth -le $exited) { throw 'Replacement creation identity not established.' }
+            [pscustomobject]@{ state=$after; failedChild=$before.child
+                elapsed=[long]($newBirth-$exited).TotalMilliseconds } | ConvertTo-Json -Depth 6 -Compress
+        }
+    }
+    'Unregister' {
+        Remove-SqlPeerRegistration
+        Get-PeerNativeState | ConvertTo-Json -Depth 5 -Compress
+    }
+}

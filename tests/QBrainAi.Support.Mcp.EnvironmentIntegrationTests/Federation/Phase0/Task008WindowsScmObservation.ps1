@@ -1,0 +1,146 @@
+<#
+.SYNOPSIS
+Shared exact-name SCM, ACL and process observations for the two Windows Task008 verification adapters.
+.NOTES
+2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+TR-MCP-FEDERATION-013, TEST-MCP-234. Keep the native fixtures on one observation boundary.
+#>
+
+function Get-ProbeService {
+    <#
+    .SYNOPSIS
+    Reads only the derived run-owned SCM record.
+    #>
+    Get-CimInstance -ClassName Win32_Service -Filter "Name='$serviceName'"
+}
+
+function Invoke-ProbeScm {
+    <#
+    .SYNOPSIS
+    Runs one selected SCM operation for the derived service only.
+    .PARAMETER Operation
+    Selected exact-name SCM operation.
+    .PARAMETER Arguments
+    Additional arguments for the SCM operation.
+    #>
+    param(
+        [ValidateSet('qc','qfailure','qsidtype','sidtype','start','stop','config','delete')]
+        [string] $Operation,
+        [string[]] $Arguments = @()
+    )
+    $result = & "$env:SystemRoot/System32/sc.exe" $Operation $serviceName @Arguments 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "SCM $Operation failed for $serviceName (exit $LASTEXITCODE). $result" }
+    return $result
+}
+
+function Set-ProbeAcl {
+    <#
+    .SYNOPSIS
+    Applies and reads back a scoped directory ACL.
+    .PARAMETER Directory
+    A regular directory freshly created by this probe.
+    .PARAMETER ServiceSid
+    Exact service SID, when staged files are ready for LocalService.
+    .PARAMETER Rights
+    Selected access rights for the run-owned service.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [string] $Directory, [Security.Principal.SecurityIdentifier] $ServiceSid,
+        [Security.AccessControl.FileSystemRights] $Rights = 'ReadAndExecute'
+    )
+    $item = Get-Item -LiteralPath $Directory
+    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Not a regular fixture directory: $Directory"
+    }
+
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    $entries = [ordered]@{'S-1-5-18'='FullControl'; 'S-1-5-32-544'='FullControl'}
+    if ($ServiceSid) { $entries[$ServiceSid.Value] = $Rights }
+    foreach ($entry in $entries.GetEnumerator()) {
+        $sid = [Security.Principal.SecurityIdentifier]::new($entry.Key)
+        $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+            $sid, $entry.Value, 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+        $acl.AddAccessRule($rule)
+    }
+    if ($PSCmdlet.ShouldProcess($Directory, 'Apply exact fixture ACL')) {
+        Set-Acl -LiteralPath $Directory -AclObject $acl
+    }
+    $actual = Get-Acl -LiteralPath $Directory
+    $rules = @($actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+    if (-not $actual.AreAccessRulesProtected -or $rules.Count -ne $entries.Count) {
+        throw "Unexpected fixture ACL at $Directory."
+    }
+    foreach ($rule in $rules) {
+        if (-not $entries.Contains($rule.IdentityReference.Value) -or $rule.AccessControlType -ne 'Allow' -or
+                $rule.IsInherited -or ($rule.FileSystemRights -band ([Security.AccessControl.FileSystemRights]$entries[$rule.IdentityReference.Value])) -ne
+                ([Security.AccessControl.FileSystemRights]$entries[$rule.IdentityReference.Value])) {
+            throw "Unexpected fixture access rule at $Directory."
+        }
+    }
+    return $actual.Sddl
+}
+
+function Get-ProbeImageProcess {
+    <#
+    .SYNOPSIS
+    Reads birth identities only for processes using the exact staged executable.
+    .PARAMETER Executable
+    Exact copied fixture executable path.
+    #>
+    param([string] $Executable)
+    $native = [IO.Path]::GetFullPath($Executable)
+    $escaped = $native.Replace('\','\\')
+    Get-CimInstance -ClassName Win32_Process -Filter "ExecutablePath='$escaped'" |
+        Where-Object ExecutablePath -EQ $native |
+        Select-Object ProcessId, ParentProcessId, CreationDate
+}
+
+function Wait-ProbeScmState {
+    <#
+    .SYNOPSIS
+    Polls actual SCM state for at most the requested observation period.
+    .PARAMETER Expected
+    Exact expected SCM state or Absent if unregistered.
+    .PARAMETER Seconds
+    Time window for this observation.
+    #>
+    param([string] $Expected,[int] $Seconds)
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $found = Get-ProbeService
+        $state = if ($found) { $found.State } else { 'Absent' }
+        if ($state -eq $Expected) { break }
+        Start-Sleep -Milliseconds 200
+    } while ($watch.Elapsed.TotalSeconds -lt $Seconds)
+    return [pscustomobject]@{ state=$state; elapsedMilliseconds=$watch.ElapsedMilliseconds }
+}
+
+function Stop-ProbeExactImage {
+    <#
+    .SYNOPSIS
+    Compensates for a failed SCM stop by terminating only the verified fixture image birth.
+    .PARAMETER Executable
+    Exact copied test image in the already-verified scoped root.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Executable)
+
+    $observed=@(Get-ProbeImageProcess -Executable $Executable)
+    if ($observed.Count -eq 0) { return }
+    if ($observed.Count -ne 1) { throw "Unexpected process count for $Executable." }
+    $process=[Diagnostics.Process]::GetProcessById($observed[0].ProcessId)
+    try {
+        $handle=$process.SafeHandle
+        $birthDelta=$process.StartTime.ToUniversalTime() - $observed[0].CreationDate.ToUniversalTime()
+        if ($handle.IsInvalid -or $process.HasExited -or [Math]::Abs($birthDelta.TotalMilliseconds) -gt 1 -or
+                $process.MainModule.FileName -ne [IO.Path]::GetFullPath($Executable)) {
+            throw "Exact fixture birth changed before compensation: $Executable."
+        }
+        if ($PSCmdlet.ShouldProcess($Executable,'Stop stranded fixture process with the matching process birth')) {
+            $process.Kill()
+            if (-not $process.WaitForExit(10000)) { throw "Exact fixture process still live: $Executable." }
+        }
+    } finally { $process.Dispose() }
+}

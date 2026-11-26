@@ -1,0 +1,206 @@
+using System.Diagnostics;
+using System.Text.Json;
+using QBrainAi.Tests.Shared;
+
+namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
+
+/// <summary>Checks the safe configuration preview for the disposable Windows service-host proof.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix;
+/// TR-MCP-FEDERATION-013 and TEST-MCP-234. Verify fixture scope and executable pins before
+/// the separately authorized native SCM case can run.</remarks>
+[Trait("Category", "Integration")]
+[Trait("Platform", "Windows")]
+public sealed class Phase0Task008WindowsScmPreflightTests(ITestOutputHelper output)
+{
+    /// <summary>Uses the same Nuke test entry point with WhatIf to verify fresh, disjoint fixture targets.</summary>
+    [Fact]
+    public async Task CheckedPinsAndUniqueNamesPreviewWithoutCreatingFixtureAsync()
+    {
+        const string artifactRoot = "E:/CodexArtifacts/McpServer/task008-windows-scm-20261126T155527";
+        var runId = Guid.NewGuid().ToString("N")[..12];
+        var runRoot = $"{artifactRoot}/TestResults/{runId}";
+        Assert.False(Directory.Exists(runRoot));
+
+        using var json = await Phase0Task008WindowsScmScript.RunAsync(runId, cleanExit: false, whatIf: true, output);
+        var root = json.RootElement;
+        Assert.Equal(runId, root.GetProperty("runId").GetString());
+        Assert.Equal(runRoot, root.GetProperty("runRoot").GetString());
+        Assert.False(Directory.Exists(runRoot));
+        Assert.Equal("05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA",
+            root.GetProperty("winSwSha256").GetString());
+        Assert.Equal("6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A",
+            root.GetProperty("doltSha256").GetString());
+        var peers = root.GetProperty("peers").EnumerateArray().ToArray();
+        Assert.Equal(3, peers.Length);
+        var suffixes = new[] { "H", "A", "B" };
+        for (var i = 0; i < suffixes.Length; i++)
+        {
+            var peer = peers[i];
+            var suffix = suffixes[i];
+            Assert.Equal($"FED-ATLAS-{suffix}", peer.GetProperty("peer").GetString());
+            Assert.Equal($"QBrainDoltPh0{runId}{suffix}", peer.GetProperty("service").GetString());
+            Assert.Equal($"{runRoot}/FED-ATLAS-{suffix}", peer.GetProperty("dataRoot").GetString());
+            Assert.Equal("127.0.0.1", peer.GetProperty("address").GetString());
+            Assert.Equal("NT AUTHORITY/LocalService", peer.GetProperty("account").GetString());
+            Assert.Equal("Manual", peer.GetProperty("startMode").GetString());
+            Assert.Equal("UNRESTRICTED", peer.GetProperty("serviceSidType").GetString());
+            Assert.Equal([10, 20, 60], peer.GetProperty("recoverySeconds").EnumerateArray().Select(delay => delay.GetInt32()));
+            Assert.Equal(60, peer.GetProperty("stopSeconds").GetInt32());
+        }
+    }
+
+    /// <summary>Previews the three LocalService SQL child configurations and distinct loopback endpoints.</summary>
+    [Fact]
+    public async Task NativeSqlPeersPreviewTheirScopedLoopbackConfigurationsAsync()
+    {
+        var runId = Guid.NewGuid().ToString("N")[..12];
+        using var receipt = await Phase0Task008WindowsScmScript.RunSqlAsync(runId, "Initialize", "H",
+            "53101,53102,53103", whatIf: true, output);
+        var root = receipt.RootElement;
+        Assert.True(root.GetProperty("readOnly").GetBoolean());
+        var runRoot = root.GetProperty("root").GetString();
+        Assert.NotNull(runRoot);
+        Assert.False(Directory.Exists(runRoot));
+        var peers = root.GetProperty("peers").EnumerateArray().ToArray();
+        Assert.Equal(3, peers.Length);
+        var suffixes = new[] { "H", "A", "B" };
+        for (var i = 0; i < suffixes.Length; i++)
+        {
+            var suffix = suffixes[i];
+            var peer = peers[i];
+            var service = $"QBrainDoltPh0{runId}{suffix}";
+            var dataRoot = $"{runRoot}/FED-ATLAS-{suffix}";
+            var expectedPort = 53101 + i;
+            Assert.Equal(suffix, peer.GetProperty("suffix").GetString());
+            Assert.Equal(service, peer.GetProperty("service").GetString());
+            Assert.Equal(dataRoot, peer.GetProperty("root").GetString());
+            Assert.Equal(expectedPort, peer.GetProperty("port").GetInt32());
+            var xml = peer.GetProperty("previewXml").GetString();
+            Assert.NotNull(xml);
+            var plan = Assert.IsType<System.Xml.Linq.XElement>(System.Xml.Linq.XDocument.Parse(xml).Root);
+            Assert.Equal(service, plan.Element("id")?.Value);
+            Assert.Equal($"{runRoot}/tools/{suffix}/dolt.exe", plan.Element("executable")?.Value);
+            Assert.Equal($"sql-server --host 127.0.0.1 --port {expectedPort} --data-dir {dataRoot}/store --loglevel info",
+                plan.Element("arguments")?.Value);
+            Assert.Equal("LocalService", plan.Element("serviceaccount")?.Element("user")?.Value);
+            Assert.Equal("Manual", plan.Element("startmode")?.Value);
+            Assert.Equal("60sec", plan.Element("stoptimeout")?.Value);
+            var scope = Assert.Single(plan.Elements("env"));
+            Assert.Equal("DOLT_ROOT_PATH", (string?)scope.Attribute("name"));
+            Assert.Equal($"{dataRoot}/profile", (string?)scope.Attribute("value"));
+        }
+    }
+
+    /// <summary>Previews the independently scoped restricted-account probe and verifies the exact WinSW XML.</summary>
+    [Fact]
+    public async Task FiniteLocalServiceProbePreviewsWithoutRegisteringOrStartingAsync()
+    {
+        var runId = Guid.NewGuid().ToString("N")[..12];
+        using var receipt = await Phase0Task008WindowsScmScript.RunAsync(runId, cleanExit: true, whatIf: true, output);
+        var root = receipt.RootElement;
+        var service = $"QBrainDoltPh0{runId}H";
+        Assert.Equal(service, root.GetProperty("service").GetString());
+        Assert.True(root.GetProperty("readOnly").GetBoolean());
+        var runRoot = root.GetProperty("runRoot").GetString();
+        Assert.NotNull(runRoot);
+        Assert.False(Directory.Exists(runRoot));
+
+        var xml = root.GetProperty("xml").GetString();
+        Assert.NotNull(xml);
+        var plan = Xunit.Assert.IsType<System.Xml.Linq.XElement>(System.Xml.Linq.XDocument.Parse(xml).Root);
+        Assert.Equal(service, plan.Element("id")?.Value);
+        Assert.Equal($"{runRoot}/tools/dolt.exe", plan.Element("executable")?.Value);
+        Assert.Equal("version", plan.Element("arguments")?.Value);
+        Assert.Equal($"{runRoot}/FED-ATLAS-H", plan.Element("workingdirectory")?.Value);
+        Assert.Equal("Manual", plan.Element("startmode")?.Value);
+        Assert.Equal("60sec", plan.Element("stoptimeout")?.Value);
+        Assert.Equal("NT AUTHORITY", plan.Element("serviceaccount")?.Element("domain")?.Value);
+        Assert.Equal("LocalService", plan.Element("serviceaccount")?.Element("user")?.Value);
+        Assert.Equal(["10 sec", "20 sec", "60 sec"], plan.Elements("onfailure").Select(action => (string?)action.Attribute("delay")));
+        Assert.All(plan.Elements("onfailure"), action => Assert.Equal("restart", (string?)action.Attribute("action")));
+    }
+}
+
+/// <summary>Runs the reviewed test-only PowerShell scripts from the current checkout.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix;
+/// TR-MCP-FEDERATION-013 and TEST-MCP-234. Both cases use the same script path for native and WhatIf.</remarks>
+internal static class Phase0Task008WindowsScmScript
+{
+    /// <summary>Returns the single structured receipt for either of the two owned scripts.</summary>
+    internal static Task<JsonDocument> RunAsync(string runId, bool cleanExit, bool whatIf, ITestOutputHelper output)
+        => InvokeAsync(runId, cleanExit
+            ? "Invoke-Task008WindowsScmCleanExit.ps1"
+            : "Invoke-Task008WindowsScmFixture.ps1", [], whatIf, output);
+
+    /// <summary>Invokes a named SQL fixture operation against an exact logical peer.</summary>
+    internal static Task<JsonDocument> RunSqlAsync(string runId, string operation, string peer,
+        string? ports, bool whatIf, ITestOutputHelper output)
+    {
+        string[] arguments = ports is null ? ["-Operation", operation, "-Peer", peer]
+            : ["-Operation", operation, "-Peer", peer, "-Ports", ports];
+        return InvokeAsync(runId, "Invoke-Task008WindowsScmSql.ps1", arguments, whatIf, output);
+    }
+
+    /// <summary>Collects the script's single JSON receipt without invoking a shell command string.</summary>
+    private static async Task<JsonDocument> InvokeAsync(string runId, string fileName, string[] args,
+        bool whatIf, ITestOutputHelper output)
+    {
+        var source = Path.Combine(TestRepositoryRoot.Resolve(), "tests",
+            "QBrainAi.Support.Mcp.EnvironmentIntegrationTests", "Federation", "Phase0", fileName);
+        var start = new ProcessStartInfo("pwsh.exe")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-File", source, "-RunId", runId })
+        {
+            start.ArgumentList.Add(argument);
+        }
+        foreach (var argument in args)
+        {
+            start.ArgumentList.Add(argument);
+        }
+        if (whatIf)
+        {
+            start.ArgumentList.Add("-WhatIf");
+        }
+        start.Environment["DOTNET_GENERATE_ASPNET_CERTIFICATE"] = "false";
+        start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+
+        using var process = Process.Start(start);
+        Assert.NotNull(process);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
+        var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
+        await process.WaitForExitAsync(timeout.Token);
+        var text = await stdout;
+        Assert.True(process.ExitCode == 0, await stderr);
+        output.WriteLine(text);
+        var receipt = Assert.Single(text.Split('\n', StringSplitOptions.TrimEntries),
+            line => line.StartsWith('{'));
+        return JsonDocument.Parse(receipt);
+    }
+}
+
+/// <summary>Checks that the pinned WinSW SCM service reports the successful finite Dolt exit.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix;
+/// TR-MCP-FEDERATION-013 and TEST-MCP-234. This is the LocalService half of the candidate qualification.</remarks>
+[Trait("Category", "Integration")]
+[Trait("Platform", "Windows")]
+public sealed class Phase0Task008WindowsScmCleanExitTests(ITestOutputHelper output)
+{
+    /// <summary>Requires the actual bounded clean exit and exact terminal cleanup before the SQL-host verification.</summary>
+    [Fact]
+    public async Task RestrictedServiceReportsCleanChildExitToScmAsync()
+    {
+        var runId = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK008_CLEAN_RUN_ID");
+        Assert.False(string.IsNullOrWhiteSpace(runId));
+        using var receipt = await Phase0Task008WindowsScmScript.RunAsync(runId, cleanExit: true, whatIf: false, output);
+        var result = receipt.RootElement;
+        Assert.True(result.GetProperty("unregistered").GetBoolean(), result.ToString());
+        Assert.True(result.GetProperty("ownedProcessesAbsent").GetBoolean(), result.ToString());
+        Assert.True(result.GetProperty("qualified").GetBoolean(), result.ToString());
+    }
+}
