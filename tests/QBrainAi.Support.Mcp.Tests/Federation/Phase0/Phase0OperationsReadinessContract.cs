@@ -313,3 +313,72 @@ internal static class Phase0WindowsGitPreviewContract
         Assert.False(value.Contains(canary, StringComparison.Ordinal), "A Git or preview field exposed the protected fixture.");
     }
 }
+
+/// <summary>Actual logger and separately connected refusal-reader state for one ordinary fixture operation.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-007 B12; FR-MCP-184 ac-ReceiptsAndLogsContainNoCredentials,
+/// TR-MCP-FEDERATION-011, TEST-MCP-232. Empty output and an unavailable observer are distinct observations.</remarks>
+internal sealed record Phase0PreviewBoundaryObservation(string Operation, int Status, bool ScannerObserverEnabled,
+    int ScannerCountBefore, int ScannerCountAfter, string[]? ScannerEvents, bool PreviewReaderConnected,
+    long PreviewOffsetBefore, long PreviewOffsetAfter, string? PreviewBody);
+
+/// <summary>Validates normal-run scanner silence and measured refusal output independently.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-007 B12; FR-MCP-184 ac-ReceiptsAndLogsContainNoCredentials,
+/// ac-CommitPreviewBlocksSecret, TR-MCP-FEDERATION-011, TEST-MCP-232. Retains exact scoped fixture observations;
+/// Phase0RecoverySecurityContract retains the full paired-host criterion.</remarks>
+internal static class Phase0WindowsPreviewBoundaryContract
+{
+    internal const string BeforeCalibration = "fixture scanner observer before operations";
+    internal const string AfterCalibration = "fixture scanner observer after operations";
+    internal const string Rejection = "{\"status\":422,\"code\":\"secret_detected\"}";
+
+    /// <summary>Checks connected observations without counting logger calibration in any operation window.</summary>
+    /// <param name="rows">Chronological observations from the active scanner and refusal sinks.</param>
+    /// <param name="calibration">Logger events captured directly before and after the operation windows.</param>
+    /// <param name="canary">Invocation-private synthetic value that assertion diagnostics never expose.</param>
+    internal static void AssertCaptured(IReadOnlyList<Phase0PreviewBoundaryObservation>? rows,
+        IReadOnlyList<string>? calibration, string canary)
+    {
+        Assert.False(string.IsNullOrEmpty(canary), "The protected fixture value is missing.");
+        Assert.NotNull(rows);
+        Assert.NotNull(calibration);
+        Assert.Equal(3, rows.Count);
+        foreach (var value in calibration)
+            AssertSafe(value, canary);
+        Assert.Equal(new[] { BeforeCalibration, AfterCalibration }, calibration);
+
+        foreach (var row in rows)
+        {
+            Assert.NotNull(row);
+            Assert.True(row.ScannerObserverEnabled, "The scanner observer was disabled during an operation.");
+            Assert.True(row.PreviewReaderConnected, "The refusal response observer was disconnected during an operation.");
+            AssertSafe(row.Operation, canary);
+            AssertSafe(row.PreviewBody, canary);
+            Assert.NotNull(row.ScannerEvents);
+            foreach (var value in row.ScannerEvents)
+                AssertSafe(value, canary);
+            Assert.Empty(row.ScannerEvents);
+            Assert.Equal(1, row.ScannerCountBefore);
+            Assert.Equal(1, row.ScannerCountAfter);
+        }
+
+        Assert.Equal(new[] { "command", "retry", "failure" }, rows.Select(row => row.Operation));
+        Assert.Equal(new[] { 200, 200, 422 }, rows.Select(row => row.Status));
+        foreach (var row in rows.Take(2))
+        {
+            Assert.Equal(0, row.PreviewOffsetBefore);
+            Assert.Equal(0, row.PreviewOffsetAfter);
+            Assert.Empty(row.PreviewBody!);
+        }
+        var failure = rows[2];
+        Assert.Equal(0, failure.PreviewOffsetBefore);
+        Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(Rejection), failure.PreviewOffsetAfter);
+        Assert.Equal(Rejection, failure.PreviewBody);
+    }
+
+    /// <summary>Checks presence and containment without displaying captured material.</summary>
+    private static void AssertSafe(string? text, string canary)
+    {
+        Assert.True(text is not null, "No observation was available at an expected output boundary.");
+        Assert.False(text.Contains(canary, StringComparison.Ordinal), "An observed output exposed the protected fixture.");
+    }
+}
