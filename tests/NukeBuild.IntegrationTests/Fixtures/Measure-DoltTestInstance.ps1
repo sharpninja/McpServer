@@ -1,6 +1,7 @@
 #Requires -Version 7.4
 [CmdletBinding(SupportsShouldProcess)]
-param([Parameter(Mandatory)][string]$RepositoryRoot,[Parameter(Mandatory)][string]$EvidenceRoot,[ValidateSet("port-lost","process-exited","sql-timeout")][string]$Failure,[switch]$InterruptedStart)
+param([Parameter(Mandatory)][string]$RepositoryRoot,[Parameter(Mandatory)][string]$EvidenceRoot,[ValidateSet("port-lost","process-exited","sql-timeout")][string]$Failure,[switch]$InterruptedStart,
+    [switch]$ConfirmedCallerLoss,[ValidatePattern('^[a-f0-9]{32}$')][string]$ConfirmedInvocation)
 
 <#
 .SYNOPSIS
@@ -8,6 +9,8 @@ Measures real public Nuke fixture results against independent process and SQL ob
 .DESCRIPTION
 2026-11-24, TR-MCP-FEDERATION-013 and TEST-MCP-234. Feeds the same contract shared by scripted tests.
 2026-11-24, ac-DoltTestInstanceStartupCleansUp. Share read-only journal handles with the atomic writer during native failure observations.
+2026-11-26, FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance.
+Measure Windows known-selector recovery after a registered private caller exits post-Confirm.
 2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.
 Correlates the live image, arguments, physical data root, and OS-assigned reservation with each public start.
 Retains ordinary bounded failure diagnostics from the actual command's error stream for shared assertions.
@@ -614,9 +617,16 @@ function Invoke-NativeDoltInterruptedStartBinding {
 
 $repo=(Resolve-Path -LiteralPath $RepositoryRoot).ProviderPath
 $evidence=[IO.Path]::GetFullPath($EvidenceRoot)
+$evidenceName=if ($ConfirmedCallerLoss) { '^dolt-confirmed-caller-loss-[0-9a-f]{32}$' } else { '^dolt-native-binding-[0-9a-f]{32}$' }
 if (-not $evidence.StartsWith((Join-Path $repo 'TestResults')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::Ordinal) -or
-    (Split-Path -Leaf $evidence) -notmatch '^dolt-native-binding-[0-9a-f]{32}$' -or (Test-Path -LiteralPath $evidence)) {
+    (Split-Path -Leaf $evidence) -notmatch $evidenceName -or (Test-Path -LiteralPath $evidence)) {
     throw 'Unexpected native Dolt binding evidence scope.'
+}
+if ([bool]$ConfirmedCallerLoss -ne [bool]$ConfirmedInvocation -or ($ConfirmedCallerLoss -and
+        (-not $IsWindows -or $Failure -or $InterruptedStart -or
+         $env:MCP_TASK001_NATIVE_FIXTURE_A -or $env:MCP_TASK001_NATIVE_FIXTURE_B -or
+         [IO.Path]::GetDirectoryName($evidence) -ine (Join-Path $repo 'TestResults')))) {
+    throw 'Confirmed registered caller recovery requires a new disposable Windows fixture scope.'
 }
 if ($InterruptedStart -and (-not $IsLinux -or $Failure -or $env:MCP_TASK001_NATIVE_FIXTURE_A -or $env:MCP_TASK001_NATIVE_FIXTURE_B)) {
     throw 'Public caller interruption requires the disposable Linux test roots.'
@@ -657,6 +667,11 @@ if ($roots[0] -ceq $roots[1]) { throw 'The two native Nuke invocations need sepa
 $before=@(foreach ($fixtureRoot in $roots) { Get-NativeDoltRecord -Root $fixtureRoot | ForEach-Object runId })
 if($Failure){ Invoke-NativeDoltFailureBinding -FixtureRoots $roots -Baseline $before -Reason $Failure; return }
 if ($InterruptedStart) { Invoke-NativeDoltInterruptedStartBinding -FixtureRoots $roots; return }
+if ($ConfirmedCallerLoss) {
+    . (Join-Path $PSScriptRoot 'Measure-DoltConfirmedCallerLoss.ps1')
+    Invoke-NativeDoltConfirmedCallerLoss -Roots $roots -Invocation $ConfirmedInvocation
+    return
+}
 $first=$second=$null
 $foreignListener=$null
 try {

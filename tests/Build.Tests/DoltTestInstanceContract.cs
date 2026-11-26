@@ -622,3 +622,127 @@ internal static class DoltPrivateResultDeleteContract
         Assert.Equal(sibling, actual.SiblingAfter);
     }
 }
+
+/// <summary>Checks recovery of an already-confirmed Dolt run after the registered caller exits.</summary>
+/// <remarks>2026-11-26, FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance.
+/// The recovery entry point is public Stop. The caller uses the private Start and Confirm protocol.</remarks>
+internal static class DoltConfirmedCallerLossContract
+{
+    /// <summary>Scoped fixture and the test-created caller identity independently captured at launch.</summary>
+    internal sealed record Scope(string FixtureRoot, string InvocationId,
+        DoltTestInstanceContract.InterruptedCallerIdentity Caller, int ExpectedExitCode);
+
+    /// <summary>Exact journal state and recorded caller/server identities at a handoff boundary.</summary>
+    internal sealed record Journal(string RunId, string InvocationId, string RunRoot, string State, bool Published,
+        DoltTestInstanceContract.InterruptedCallerIdentity Caller, int ProcessId, long ProcessBirth, int Port, string? Failure);
+
+    /// <summary>Measured live server incarnation, physical scope, loopback listener and SQL response.</summary>
+    internal sealed record LiveFixture(string RunRoot, int ProcessId, long ProcessBirth, string Owner, string ListeningAddress,
+        int Port, int[] ListenerOwners, int SqlResult, int SupervisorId, long SupervisorBirth, int[] OwnedProcessIds);
+
+    /// <summary>Stable tracked child exit and capture of its emitted selector records.</summary>
+    internal sealed record CallerExit(DoltTestInstanceContract.InterruptedCallerIdentity Identity, bool Exited, int ExitCode,
+        string[] PublishedSelectors);
+
+    /// <summary>The ordinary public recovery request, its result, terminal journal and owned teardown.</summary>
+    internal sealed record Recovery(string Target, string FixtureRoot, int? PortSelector, int? ProcessIdSelector, int Calls,
+        string[] Results, Journal? Terminal, DoltTestInstanceContract.StopObservation Teardown);
+
+    /// <summary>Chronological witnesses for the private caller, persisted Ready run and public known-selector recovery.</summary>
+    internal sealed record Observation(Journal? Prepared, Journal? BeforeExit, bool CallerWasAliveAtConfirmation,
+        CallerExit? CallerAfter, Journal? AfterExit, LiveFixture? LiveBeforeExit, LiveFixture? LiveAfterExit,
+        Recovery? Stop, LiveFixture SiblingBefore, LiveFixture SiblingAfter);
+
+    /// <summary>Requires Ready to survive the exact caller's exit and a single verified public Stop to clean the run.</summary>
+    internal static void AssertConfirmedCallerLoss(Scope expected, Observation actual)
+    {
+        Assert.True(Path.IsPathFullyQualified(expected.FixtureRoot));
+        Assert.Matches("^[0-9a-f]{32}$", expected.InvocationId);
+        Assert.True(expected.Caller.ProcessId > 0 && expected.Caller.Birth > 0);
+        Assert.False(string.IsNullOrWhiteSpace(expected.Caller.Owner));
+        Assert.NotEqual(0, expected.ExpectedExitCode);
+        var prepared = Assert.IsType<Journal>(actual.Prepared);
+        Assert.Matches("^[0-9a-f]{32}$", prepared.RunId);
+        Assert.NotEqual(expected.InvocationId, prepared.RunId);
+        Assert.Equal(expected.InvocationId, prepared.InvocationId);
+        Assert.Equal(expected.Caller, prepared.Caller);
+        Assert.Equal(Path.GetFullPath(Path.Combine(expected.FixtureRoot, "TestResults", "dolt-test-instances", prepared.RunId)),
+            prepared.RunRoot, ignoreCase: OperatingSystem.IsWindows());
+        Assert.Equal("Prepared", prepared.State);
+        Assert.False(prepared.Published);
+        Assert.Null(prepared.Failure);
+        Assert.True(prepared.ProcessId > 0 && prepared.ProcessBirth > 0);
+        Assert.NotEqual(expected.Caller.ProcessId, prepared.ProcessId);
+        Assert.InRange(prepared.Port, 1024, 65535);
+
+        var confirmed = prepared with { State = "Ready", Published = true };
+        Assert.Equal(confirmed, actual.BeforeExit);
+        Assert.True(actual.CallerWasAliveAtConfirmation);
+        var beforeExit = AssertSelectedFixture(confirmed, actual.LiveBeforeExit);
+
+        var caller = Assert.IsType<CallerExit>(actual.CallerAfter);
+        Assert.Equal(expected.Caller, caller.Identity);
+        Assert.True(caller.Exited);
+        Assert.Equal(expected.ExpectedExitCode, caller.ExitCode);
+        Assert.Empty(caller.PublishedSelectors);
+        Assert.Equal(confirmed, actual.AfterExit);
+        var afterExit = AssertSelectedFixture(confirmed, actual.LiveAfterExit);
+        Assert.Equal(beforeExit.SupervisorId, afterExit.SupervisorId);
+        Assert.Equal(beforeExit.SupervisorBirth, afterExit.SupervisorBirth);
+
+        var stop = Assert.IsType<Recovery>(actual.Stop);
+        Assert.Equal("StopDoltTestInstance", stop.Target);
+        Assert.Equal(expected.FixtureRoot, stop.FixtureRoot);
+        Assert.Equal(1, stop.Calls);
+        Assert.Equal(confirmed.Port, stop.PortSelector);
+        Assert.Null(stop.ProcessIdSelector);
+        Assert.Equal(confirmed with { State = "Stopped" }, stop.Terminal);
+        using var response = JsonDocument.Parse(Assert.Single(stop.Results));
+        var result = response.RootElement;
+        Assert.Equal(2, result.EnumerateObject().Count());
+        Assert.Equal(confirmed.Port, result.GetProperty("port").GetInt32());
+        Assert.Equal(confirmed.ProcessId, result.GetProperty("processId").GetInt32());
+
+        var sibling = actual.SiblingBefore;
+        Assert.True(Path.IsPathFullyQualified(sibling.RunRoot));
+        Assert.NotEqual(prepared.RunRoot, sibling.RunRoot);
+        Assert.NotEqual(confirmed.Port, sibling.Port);
+        Assert.InRange(sibling.Port, 1024, 65535);
+        Assert.True(sibling.ProcessId > 0 && sibling.ProcessBirth > 0);
+        Assert.NotEqual(expected.Caller.ProcessId, sibling.ProcessId);
+        Assert.NotEqual(confirmed.ProcessId, sibling.ProcessId);
+        Assert.Equal(expected.Caller.Owner, sibling.Owner);
+        Assert.Equal("127.0.0.1", sibling.ListeningAddress);
+        Assert.Equal([sibling.ProcessId], sibling.ListenerOwners);
+        Assert.Equal(1, sibling.SqlResult);
+        var siblingAfter = actual.SiblingAfter;
+        Assert.Equal(sibling.ListenerOwners, siblingAfter.ListenerOwners);
+        Assert.Equal(sibling.OwnedProcessIds.Order(), siblingAfter.OwnedProcessIds.Order());
+        Assert.Equal(sibling with { ListenerOwners = siblingAfter.ListenerOwners, OwnedProcessIds = siblingAfter.OwnedProcessIds }, siblingAfter);
+        Assert.Equal(confirmed.ProcessId, stop.Teardown.SelectedProcessId);
+        Assert.Equal(afterExit.OwnedProcessIds.Order(), stop.Teardown.OwnedBefore.Order());
+        Assert.DoesNotContain(expected.Caller.ProcessId, stop.Teardown.OwnedBefore);
+        Assert.DoesNotContain(sibling.ProcessId, stop.Teardown.OwnedBefore);
+        DoltTestInstanceContract.AssertStop(stop.Teardown);
+    }
+
+    /// <summary>Correlates a fresh live operating-system and SQL sample to an exact journal.</summary>
+    private static LiveFixture AssertSelectedFixture(Journal journal, LiveFixture? observation)
+    {
+        var live = Assert.IsType<LiveFixture>(observation);
+        Assert.Equal(journal.RunRoot, live.RunRoot);
+        Assert.Equal(journal.ProcessId, live.ProcessId);
+        Assert.Equal(journal.ProcessBirth, live.ProcessBirth);
+        Assert.Equal(journal.Caller.Owner, live.Owner);
+        Assert.Equal("127.0.0.1", live.ListeningAddress);
+        Assert.Equal(journal.Port, live.Port);
+        Assert.Equal([journal.ProcessId], live.ListenerOwners);
+        Assert.Equal(1, live.SqlResult);
+        Assert.True(live.SupervisorId > 0 && live.SupervisorBirth > 0);
+        Assert.NotEqual(journal.ProcessId, live.SupervisorId);
+        Assert.NotEqual(journal.Caller.ProcessId, live.SupervisorId);
+        Assert.Contains(live.SupervisorId, live.OwnedProcessIds);
+        Assert.Contains(journal.ProcessId, live.OwnedProcessIds);
+        return live;
+    }
+}

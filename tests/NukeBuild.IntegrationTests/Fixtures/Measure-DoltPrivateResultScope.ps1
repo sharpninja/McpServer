@@ -12,6 +12,8 @@ Reads Windows ownership of one disposable F03 fixture's job and listener.
 2026-11-26, FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234,
 ac-DoltTestInstanceStartupCleansUp. Reads exact, bounded run evidence. Never signals
 a process or changes a file, and closes its own job handle before returning.
+2026-11-26, ac-StopOwnedDoltTestInstance. Also recognizes the exact disposable
+confirmed registered-caller evidence scope for the same complete job observation.
 #>
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -21,9 +23,11 @@ $repository=(Resolve-Path -LiteralPath $RepositoryRoot).ProviderPath
 $fixture=(Resolve-Path -LiteralPath $FixtureRoot).ProviderPath
 $evidence=Split-Path -LiteralPath $fixture
 $results=Join-Path $repository 'TestResults'
-if ((Split-Path -LiteralPath $evidence) -ine $results -or
-        [IO.Path]::GetFileName($evidence) -cnotmatch '^dolt-private-result-denial-[a-f0-9]{32}$' -or
-        [IO.Path]::GetFileName($fixture) -cnotin @('selected','sibling')) {
+$evidenceName=[IO.Path]::GetFileName($evidence)
+$fixtureName=[IO.Path]::GetFileName($fixture)
+$deleteDenial=$evidenceName -cmatch '^dolt-private-result-denial-[a-f0-9]{32}$' -and $fixtureName -cin @('selected','sibling')
+$confirmedCaller=$evidenceName -cmatch '^dolt-confirmed-caller-loss-[a-f0-9]{32}$' -and $fixtureName -cin @('a','b')
+if ((Split-Path -LiteralPath $evidence) -ine $results -or (-not $deleteDenial -and -not $confirmedCaller)) {
     throw 'The fixture path is outside the unique F03 test evidence directory.'
 }
 $fixtureResults=Join-Path $fixture 'TestResults'
