@@ -134,6 +134,7 @@ internal sealed class ScmSqlProbe : IPhase0FixtureProvisioningProbe, IPhase0Host
             SeedStore(selected);
             using var receipt = Run("Read");
             var state = receipt.RootElement;
+            _ = AssertOwnedProcessChain(state);
             var listener = Assert.Single(state.GetProperty("listeners").EnumerateArray());
             using var connection = OpenSql(selected, selected.Database);
             var database = Assert.IsType<string>(Query(connection, "SELECT DATABASE()"));
@@ -179,14 +180,9 @@ internal sealed class ScmSqlProbe : IPhase0FixtureProvisioningProbe, IPhase0Host
         using var receipt = Run("Read");
         var actual = receipt.RootElement;
         var state = actual.GetProperty("state").GetString()!;
-        var processes = new List<Phase0HostProcess>();
-        if (string.Equals(state, "Running", StringComparison.Ordinal))
-        {
-            Assert.True(actual.GetProperty("ready").GetBoolean());
-            var host = ToProcess(actual.GetProperty("wrapper"), "host", null);
-            processes.Add(host);
-            processes.Add(ToProcess(actual.GetProperty("child"), "dolt", host.Identity));
-        }
+        var processes = string.Equals(state, "Running", StringComparison.Ordinal)
+            ? AssertOwnedProcessChain(actual)
+            : [];
         Assert.Equal(processes.Count,
             actual.GetProperty("wrapperCount").GetInt32() + actual.GetProperty("childCount").GetInt32());
         var store = processes.Count > 0 ? ReadOnlineStore(selected) : ReadOfflineStore(selected);
@@ -203,7 +199,7 @@ internal sealed class ScmSqlProbe : IPhase0FixtureProvisioningProbe, IPhase0Host
     public void Start()
     {
         using var receipt = Run("Start");
-        Assert.True(receipt.RootElement.GetProperty("ready").GetBoolean());
+        _ = AssertOwnedProcessChain(receipt.RootElement);
     }
 
     /// <inheritdoc />
@@ -221,7 +217,9 @@ internal sealed class ScmSqlProbe : IPhase0FixtureProvisioningProbe, IPhase0Host
         using var receipt = Run("Recover");
         var result = receipt.RootElement;
         recoveryElapsed = result.GetProperty("elapsed").GetInt64();
-        failedChild = ToProcess(result.GetProperty("failedChild"), "dolt", null).Identity;
+        _ = AssertOwnedProcessChain(result.GetProperty("state"));
+        failedChild = Phase0Task008WindowsScmAncestryContract.ToProcess(
+            ReadProcessObservation(result.GetProperty("failedChild")), "dolt", null).Identity;
     }
 
     /// <inheritdoc />
@@ -250,11 +248,25 @@ internal sealed class ScmSqlProbe : IPhase0FixtureProvisioningProbe, IPhase0Host
         => Phase0Task008WindowsScmScript.RunSqlAsync(runId, operation, selected.Suffix, ports: null,
             whatIf: false, output).GetAwaiter().GetResult();
 
-    /// <summary>Builds a creation-aware identity only from the independent CIM and token readback.</summary>
-    private static Phase0HostProcess ToProcess(JsonElement process, string role, string? parent)
-        => new(process.GetProperty("pid").GetInt32().ToString(CultureInfo.InvariantCulture) + ":" +
-            process.GetProperty("birth").GetString(), parent, role, process.GetProperty("owner").GetString()!,
-            process.GetProperty("account").GetString()!);
+    /// <summary>Binds the exact staged-image process graph captured for the current SCM observation.</summary>
+    /// <remarks>2026-11-26: TASK-FEDPH0-008, TR-MCP-FEDERATION-013 and TEST-MCP-234.
+    /// Retain a naturally nested WinSW process as a real helper in the shared lifecycle graph.</remarks>
+    private IReadOnlyList<Phase0HostProcess> AssertOwnedProcessChain(JsonElement state)
+    {
+        Assert.True(state.GetProperty("ready").GetBoolean(), state.ToString());
+        var wrappers = state.GetProperty("wrappers").EnumerateArray().Select(ReadProcessObservation).ToArray();
+        Assert.Equal(state.GetProperty("wrapperCount").GetInt32(), wrappers.Length);
+        Assert.Equal(1, state.GetProperty("childCount").GetInt32());
+        var toolRoot = $"{Root}/tools/{selected.Suffix}";
+        return Phase0Task008WindowsScmAncestryContract.Bind(state.GetProperty("scmPid").GetInt32(),
+            wrappers, ReadProcessObservation(state.GetProperty("child")), runId,
+            $"{toolRoot}/{selected.Service}.exe", $"{toolRoot}/dolt.exe");
+    }
+
+    /// <summary>Reads the checked process identity and original parent PID from the native receipt.</summary>
+    private static Task008ProcessObservation ReadProcessObservation(JsonElement observation)
+        => observation.Deserialize<Task008ProcessObservation>(JsonSerializerOptions.Web)
+            ?? throw new InvalidDataException("Missing exact process observation.");
 
     /// <summary>Creates original committed fixture data and an unpublished local reference, then checks an independent read.</summary>
     private void SeedStore(Peer peer)

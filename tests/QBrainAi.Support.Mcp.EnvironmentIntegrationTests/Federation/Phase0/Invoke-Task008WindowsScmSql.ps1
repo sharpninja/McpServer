@@ -128,17 +128,72 @@ function Get-VerifiedPeerRegistration {
 function Get-PeerProcessOwner {
     <#
     .SYNOPSIS
-    Verifies executable, parent when specified, birth and actual LocalService token.
+    Checks the staged executable, parent, birth and LocalService token against one retained process handle.
     .PARAMETER Process
     CIM process retrieved by exact image path.
+    .PARAMETER Image
+    Expected staged wrapper or Dolt executable.
+    .NOTES
+    2026-11-26: TASK-FEDPH0-008, TR-MCP-FEDERATION-013 and TEST-MCP-234.
+    Refuse stale or replaced PID readings and keep the actual parent edge.
     #>
-    param($Process)
-    $value=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$($Process.ProcessId)"
-    if (-not $value -or $value.CreationDate -ne $Process.CreationDate) { return }
-    $sid=(Invoke-CimMethod -InputObject $value -MethodName GetOwnerSid).Sid
-    if ($sid -cne 'S-1-5-19') { throw 'Actual fixture process token is not LocalService.' }
-    return [pscustomobject]@{ pid=$value.ProcessId; birth=$value.CreationDate.ToUniversalTime().ToString('o')
-        parentPid=$value.ParentProcessId; account='NT AUTHORITY/LocalService'; owner=$RunId; sid=$sid }
+    param($Process,[string]$Image)
+    $native=[IO.Path]::GetFullPath($Image)
+    $filter="ProcessId=$($Process.ProcessId)"
+    $held=Get-Process -Id $Process.ProcessId -ErrorAction SilentlyContinue
+    if (-not $held) { return }
+    try {
+        if ($held.SafeHandle.IsInvalid -or $held.HasExited) { return }
+        $value=Get-CimInstance -ClassName Win32_Process -Filter $filter
+        if (-not $value -or $value.ExecutablePath -ne $native -or
+                $value.CreationDate -ne $Process.CreationDate -or $value.ParentProcessId -ne $Process.ParentProcessId -or
+                [Math]::Abs(($held.StartTime.ToUniversalTime()-$value.CreationDate.ToUniversalTime()).TotalMilliseconds) -gt 1) {
+            return
+        }
+        $token=Invoke-CimMethod -InputObject $value -MethodName GetOwnerSid -ErrorAction SilentlyContinue
+        $after=Get-CimInstance -ClassName Win32_Process -Filter $filter
+        if (-not $token -or $token.ReturnValue -ne 0 -or -not $after -or $held.HasExited -or
+                $after.CreationDate -ne $value.CreationDate -or $after.ExecutablePath -ne $native -or
+                $after.ParentProcessId -ne $value.ParentProcessId) {
+            return
+        }
+        if ($token.Sid -cne 'S-1-5-19') { throw 'Actual fixture process token is not LocalService.' }
+        [pscustomobject]@{ pid=$value.ProcessId; birth=$value.CreationDate.ToUniversalTime().ToString('o')
+            parentPid=$value.ParentProcessId; image=$value.ExecutablePath.Replace('\','/')
+            account='NT AUTHORITY/LocalService'; owner=$RunId; sid=$token.Sid }
+    } catch [InvalidOperationException] {
+        $current=Get-CimInstance -ClassName Win32_Process -Filter $filter
+        if ($current -and $current.CreationDate -eq $Process.CreationDate) { throw }
+    } finally { $held.Dispose() }
+}
+
+function Get-PeerScmProcessRoot {
+    <#
+    .SYNOPSIS
+    Selects the SCM PID only if every exact wrapper belongs to the direct or single-helper Dolt ancestry.
+    .PARAMETER ScmPid
+    Actual running Windows SCM process ID for the selected fixture.
+    .PARAMETER Wrappers
+    Independently verified staged wrapper images and actual parent edges.
+    .PARAMETER Child
+    Independently verified staged Dolt image and actual parent edge.
+    .NOTES
+    2026-11-26: TASK-FEDPH0-008, TR-MCP-FEDERATION-013 and TEST-MCP-234.
+    WinSW 2.14.0 can launch another process using the same staged wrapper image.
+    #>
+    param([int]$ScmPid,[object[]]$Wrappers,$Child)
+    if ($Wrappers.Count -notin 1,2 -or -not $Child) { return }
+    $root=@($Wrappers | Where-Object pid -EQ $ScmPid)
+    $allPids=@($Wrappers.pid) + $Child.pid
+    if ($root.Count -ne 1 -or $allPids -contains $root[0].parentPid -or
+            @($allPids | Sort-Object -Unique).Count -ne $allPids.Count) { return }
+    $parent=$root[0]
+    if ($Wrappers.Count -eq 2) {
+        $helper=@($Wrappers | Where-Object pid -NE $ScmPid)[0]
+        if ($helper.parentPid -ne $parent.pid -or $helper.birth -cle $parent.birth) { return }
+        $parent=$helper
+    }
+    if ($Child.parentPid -eq $parent.pid -and $Child.birth -cgt $parent.birth) { return $root[0] }
 }
 
 function Get-PeerNativeState {
@@ -149,16 +204,29 @@ function Get-PeerNativeState {
     $registration=Get-VerifiedPeerRegistration
     $wrappers=@(Get-ProbeImageProcess -Executable $winSw)
     $children=@(Get-ProbeImageProcess -Executable $dolt)
-    $owner=if ($wrappers.Count -eq 1) { Get-PeerProcessOwner -Process $wrappers[0] }
-    $child=if ($children.Count -eq 1) { Get-PeerProcessOwner -Process $children[0] }
-    $listeners=if ($child) {
+    $status=if ($registration) { $registration.State } else { 'Absent' }
+    $scmPid=if ($registration) { [int]$registration.ProcessId } else { 0 }
+    $ownedWrappers=@()
+    $owner=$null
+    $child=$null
+    $running=$false
+    if ($status -ceq 'Running' -and $wrappers.Count -in 1,2 -and $children.Count -eq 1) {
+        $ownedWrappers=@($wrappers | ForEach-Object { Get-PeerProcessOwner -Process $_ -Image $winSw })
+        $child=Get-PeerProcessOwner -Process $children[0] -Image $dolt
+        if ($ownedWrappers.Count -eq $wrappers.Count -and $child) {
+            $owner=Get-PeerScmProcessRoot -ScmPid $scmPid -Wrappers $ownedWrappers -Child $child
+            if ($owner) {
+                $confirmed=Get-VerifiedPeerRegistration
+                $running=$confirmed -and $confirmed.State -ceq 'Running' -and $confirmed.ProcessId -eq $scmPid
+            }
+        }
+    }
+    $listeners=if ($running) {
         @(Get-NetTCPConnection -State Listen -OwningProcess $child.pid -ErrorAction SilentlyContinue |
             Select-Object LocalAddress, LocalPort, OwningProcess)
     }
-    $status=if ($registration) { $registration.State } else { 'Absent' }
-    $running=$registration -and $status -eq 'Running' -and $owner -and $child -and
-        $owner.pid -eq $registration.ProcessId -and $child.parentPid -eq $owner.pid
-    [pscustomobject]@{ registered=[bool]$registration; state=$status; ready=[bool]$running; wrapper=$owner; child=$child
+    [pscustomobject]@{ registered=[bool]$registration; state=$status; ready=[bool]$running
+        scmPid=$scmPid; wrapper=$owner; wrappers=$ownedWrappers; child=$child
         wrapperCount=$wrappers.Count; childCount=$children.Count; listeners=@($listeners) }
 }
 
@@ -215,9 +283,9 @@ function Remove-SqlPeerRegistration {
         [void](Invoke-ProbeScm -Operation delete)
     }
     $gone=(Wait-ProbeScmState -Expected Absent -Seconds 12).state -eq 'Absent'
-    if (-not $gone -or @(Get-ProbeImageProcess -Executable $winSw).Count -or @(Get-ProbeImageProcess -Executable $dolt).Count) {
-        throw "Terminal SCM cleanup is pending for $serviceName."
-    }
+    if (-not $gone) { throw "Terminal SCM cleanup is pending for $serviceName." }
+    $drained=Wait-ProbeOwnedImageDrain -WrapperImage $winSw -ChildImage $dolt
+    if ($drained.state -cne 'Drained') { throw "Terminal image drain was $($drained.state) for $serviceName." }
     $sourceReceipt="$toolRoot/event-source-owned.json"
     $eventIdentity=if (Test-Path -LiteralPath $sourceReceipt) {
         $source=[IO.File]::ReadAllText($sourceReceipt) | ConvertFrom-Json
