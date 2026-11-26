@@ -77,7 +77,7 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// guards worker public and live ref requests before SQL dispatch.
 /// </remarks>
 /// <param name="record">Receives only safe operation labels and typed fixture observations.</param>
-internal sealed class Phase0WorkerPermissionNativeAdapter(Action<string> record) : IPhase0WorkerPermissionProbe, IDisposable
+internal sealed partial class Phase0WorkerPermissionNativeAdapter(Action<string> record) : IPhase0WorkerPermissionProbe, IDisposable
 {
     private const string BinaryVariable = "MCP_PHASE0_DOLT_BINARY";
     private const string LiveHeadQuery = "SELECT name, hash FROM dolt_branches WHERE name='live'";
@@ -134,6 +134,7 @@ internal sealed class Phase0WorkerPermissionNativeAdapter(Action<string> record)
                 "DOLT_PUSH" => "dolt_push",
                 "DOLT_PULL" => "dolt_pull",
                 "DOLT_BRANCH" => "dolt_branch",
+                "DOLT_MERGE" => "dolt_merge",
                 _ => throw new ArgumentOutOfRangeException(nameof(procedure), "Unknown pinned Dolt procedure."),
             };
             command.CommandText = $"SHOW CREATE PROCEDURE phase0.{name}";
@@ -343,17 +344,31 @@ internal sealed class Phase0WorkerPermissionNativeAdapter(Action<string> record)
     }
 
     /// <summary>Starts the loopback-only SQL server without placing database credentials in arguments or environment.</summary>
+    /// <remarks>2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012;
+    /// TEST-MCP-233. Give the separate native branch-policy fixture explicit run-owned authorization storage on every start.</remarks>
     private void StartServer(string binary)
     {
         var output = new Phase0WorkerStartupDiagnostics(port);
         var elapsed = Stopwatch.StartNew();
-        server = StartDrainedProcess(CreateProcess(binary,
-            ["sql-server", "--host", "127.0.0.1", "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture), "--data-dir", root]),
-            output.Observe);
+        List<string> arguments =
+            ["sql-server", "--host", "127.0.0.1", "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture), "--data-dir", root];
+        if (branchPolicyFiles is { } files)
+        {
+            AssertOwnedAuthorizationPaths(files);
+            arguments.AddRange(["--doltcfg-dir", Path.Combine(root, ".doltcfg"),
+                "--privilege-file", files.Privileges, "--branch-control-file", files.BranchControl]);
+        }
+        server = StartDrainedProcess(CreateProcess(binary, arguments), output.Observe);
+        if (branchPolicyFiles is not null)
+        {
+            record($"branchPolicySqlServerPid={server.Id} loopbackPort={port}");
+        }
         startup = (output, elapsed);
     }
 
     /// <summary>Stops the disposable SQL server and proves finite termination before repository access or cleanup.</summary>
+    /// <remarks>2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012;
+    /// TEST-MCP-233. Record owned branch-policy server termination for the initial, reopened and final fixtures.</remarks>
     private void StopServer()
     {
         if (server is { HasExited: false })
@@ -365,6 +380,10 @@ internal sealed class Phase0WorkerPermissionNativeAdapter(Action<string> record)
                 server = null;
                 throw new InvalidOperationException("Dolt SQL server did not terminate within the cleanup timeout.");
             }
+        }
+        if (branchPolicyFiles is not null && server is { HasExited: true } stopped)
+        {
+            record($"branchPolicySqlServerExited={stopped.Id} loopbackPort={port}");
         }
         server?.Dispose();
         server = null;
@@ -403,11 +422,14 @@ internal sealed class Phase0WorkerPermissionNativeAdapter(Action<string> record)
         startup.Output.Describe(startup.Elapsed.ElapsedMilliseconds, child.Id, child.HasExited);
 
     /// <summary>Creates SQL principals, native branch fixtures and narrow worker-only native procedure grants.</summary>
+    /// <remarks>2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012;
+    /// TEST-MCP-233. Use an exact ASCII worker name and only the fast-forward routine in the separate branch-policy fixture.</remarks>
     private void CreatePermissionModel()
     {
         using var connection = new MySqlConnection(RootConnectionString());
         connection.Open();
-        var statements = new[]
+        var worker = branchPolicyFiles is null ? "federation_worker" : BranchPolicyWorker;
+        var statements = new List<string>
         {
             "CREATE DATABASE phase0",
             "CREATE TABLE phase0.qbrain_state(id INT PRIMARY KEY, public_head VARCHAR(16) NOT NULL, live_head VARCHAR(16) NOT NULL, integration_head VARCHAR(16) NOT NULL, local_title VARCHAR(255) NOT NULL, downloaded_objects INT NOT NULL, uploaded_candidates INT NOT NULL, published_objects INT NOT NULL, direct_live_writes INT NOT NULL)",
@@ -424,14 +446,12 @@ internal sealed class Phase0WorkerPermissionNativeAdapter(Action<string> record)
             "CALL DOLT_COMMIT('-am', 'I1')",
             "CALL DOLT_CHECKOUT('main')",
             $"CREATE USER 'ordinary_editor'@'127.0.0.1' IDENTIFIED BY '{EscapeSqlLiteral(ordinaryPassword)}'",
-            $"CREATE USER 'federation_worker'@'127.0.0.1' IDENTIFIED BY '{EscapeSqlLiteral(workerPassword)}'",
+            $"CREATE USER '{worker}'@'127.0.0.1' IDENTIFIED BY '{EscapeSqlLiteral(workerPassword)}'",
             "GRANT SELECT ON phase0.qbrain_state TO 'ordinary_editor'@'127.0.0.1'",
-            "GRANT SELECT ON phase0.qbrain_state TO 'federation_worker'@'127.0.0.1'",
-            "GRANT EXECUTE ON PROCEDURE phase0.DOLT_FETCH TO 'federation_worker'@'127.0.0.1'",
-            "GRANT EXECUTE ON PROCEDURE phase0.DOLT_PUSH TO 'federation_worker'@'127.0.0.1'",
-            "GRANT EXECUTE ON PROCEDURE phase0.DOLT_PULL TO 'federation_worker'@'127.0.0.1'",
-            "GRANT EXECUTE ON PROCEDURE phase0.DOLT_BRANCH TO 'federation_worker'@'127.0.0.1'",
+            $"GRANT SELECT ON phase0.qbrain_state TO '{worker}'@'127.0.0.1'",
         };
+        string[] routines = branchPolicyFiles is null ? ["DOLT_FETCH", "DOLT_PUSH", "DOLT_PULL", "DOLT_BRANCH"] : ["DOLT_MERGE"];
+        statements.AddRange(routines.Select(routine => $"GRANT EXECUTE ON PROCEDURE phase0.{routine} TO '{worker}'@'127.0.0.1'"));
         foreach (var statement in statements)
         {
             using var command = connection.CreateCommand();

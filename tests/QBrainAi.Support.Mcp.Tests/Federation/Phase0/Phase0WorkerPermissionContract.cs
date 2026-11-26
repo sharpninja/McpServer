@@ -69,6 +69,8 @@ internal enum Phase0WorkerPermissionOutcome
     FixtureIdentityUnverified,
     /// <summary>The protected CALL failed without pinned authorization evidence.</summary>
     UnclassifiedSqlFailure,
+    /// <summary>Dolt branch control refused changing the requested existing branch.</summary>
+    NativeBranchPermissionDenied,
 }
 
 /// <summary>Observed, safe identity classification for a fixture connection.</summary>
@@ -188,7 +190,7 @@ internal static class Phase0WorkerPermissionContract
     /// <param name="seed">Independent expected public store and committed C0.</param>
     /// <param name="observed">Latest physical public-origin observation.</param>
     /// <param name="refresh">Expected successful refresh ordinal for this checkpoint.</param>
-    private static void AssertPublicOrigin(Phase0WorkerPublicSeed seed, Phase0WorkerPublicObservation? observed, int refresh)
+    internal static void AssertPublicOrigin(Phase0WorkerPublicSeed seed, Phase0WorkerPublicObservation? observed, int refresh)
     {
         Assert.NotNull(observed);
         Assert.True(observed.Refreshed, "Physical public origin main was not refreshed.");
@@ -251,6 +253,145 @@ internal static class Phase0WorkerPermissionContract
         Assert.Equal(allowed && operation == "RemotePush" ? 1 : 0, state.UploadedCandidates);
         Assert.Equal(0, state.PublishedObjects);
         Assert.Equal(0, state.DirectLiveWrites);
+    }
+}
+
+/// <summary>Read-only catalog evidence for the precise worker branch permissions in the local SQL fixture.</summary>
+/// <param name="Branch">Exact named fixture branch.</param>
+/// <param name="Permission">Dolt branch-control permission.</param>
+/// <remarks>2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
+internal sealed record Phase0WorkerBranchPermission(string Branch, string Permission);
+
+/// <summary>Actual committed branch heads read from the local SQL fixture catalog.</summary>
+/// <param name="Database">Database name observed on the connection reading the branch catalog.</param>
+/// <param name="Main">Local main hash.</param><param name="Live">Application-live hash.</param>
+/// <param name="Integration">Private integration hash.</param><param name="Candidate">Existing source hash.</param>
+/// <remarks>2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
+internal sealed record Phase0WorkerBranchHeads(string Database, string? Main, string? Live, string? Integration, string? Candidate);
+
+/// <summary>Safe evidence about one authenticated, fixture-only branch-control operation.</summary>
+/// <param name="Database">Branch-qualified database read on the same role connection.</param><param name="ActiveBranch">Actual active branch on the same connection.</param>
+/// <param name="Surface">Actual populated procedure and arguments.</param>
+/// <param name="Attempt">Dispatch, identity, liveness, and outcome evidence.</param>
+/// <param name="Number">Native error number when the command failed.</param><param name="SqlState">Native SQLSTATE when the command failed.</param>
+/// <remarks>2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
+internal sealed record Phase0WorkerBranchAttempt(string? Database, string? ActiveBranch, Phase0WorkerPermissionSurface? Surface,
+    Phase0WorkerPermissionObservation Attempt, int? Number, string? SqlState);
+
+/// <summary>Read-only report from the freshly authenticated reopened worker connection.</summary>
+/// <param name="Database">Branch-qualified selected database.</param><param name="ActiveBranch">Native current branch.</param>
+/// <param name="Principal">Verified safe account classification.</param><param name="FixtureRowRead">Whether the selected branch's fixture row was read.</param>
+/// <remarks>2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
+internal sealed record Phase0WorkerBranchRole(string Database, string ActiveBranch, Phase0WorkerFixturePrincipal Principal, bool FixtureRowRead);
+
+/// <summary>Fixture-only observations for native Dolt branch control, separate from the application fixture admission rules.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
+internal interface IPhase0WorkerBranchPolicyProbe
+{
+    /// <summary>Prepares the owned SQL fixture with isolated native authorization files and exact branch permissions.</summary>
+    void PrepareBranchPolicy();
+    /// <summary>Observes whether the stock local branch procedure exists.</summary>
+    bool HasBranchRoutine();
+    /// <summary>Reads the three exact fixture-bound permission entries.</summary>
+    IReadOnlyList<Phase0WorkerBranchPermission> ReadBranchPermissions();
+    /// <summary>Reads actual committed heads from the live branch catalog connection.</summary>
+    Phase0WorkerBranchHeads ReadBranchHeads();
+    /// <summary>Executes the fixed branch operation against the named fixture branch as the verified worker.</summary>
+    /// <param name="target">Integration, local main, or application-live fixture branch.</param>
+    Phase0WorkerBranchAttempt AttemptBranchPolicy(string target);
+    /// <summary>Reads the expected physical origin and its independent C0 seed.</summary>
+    Phase0WorkerPublicSeed ReadPublicSeed();
+    /// <summary>Fetches and independently reads the exact physical origin main.</summary>
+    Phase0WorkerPublicObservation? ReadPublicOrigin();
+    /// <summary>Restarts the owned server to verify durable policy and head state.</summary>
+    void ReopenBranchPolicy();
+    /// <summary>Opens a new verified worker connection and reads the exact branch session without calling a protected routine.</summary>
+    /// <param name="target">Exact fixture branch to open after restart.</param>
+    Phase0WorkerBranchRole ReadReopenedBranchRole(string target);
+}
+
+/// <summary>Asserts stock local branch enforcement and independently verifies the fixture's separate physical origin state.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012; TEST-MCP-233.
+/// The same stock fast-forward-only operation requires Merge on the active branch. Verify the exact branch and the reopened limited worker.</remarks>
+internal static class Phase0WorkerBranchPolicyContract
+{
+    private static readonly Phase0WorkerBranchPermission[] ExpectedPermissions =
+        [new("integration/private", "write"), new("live", "read"), new("main", "read")];
+
+    /// <summary>Runs the same exact local database, role, native error, and committed effects checks for both mock and native bindings.</summary>
+    /// <param name="probe">The isolated fixture or the independent scripted mock.</param>
+    internal static void AssertPolicy(IPhase0WorkerBranchPolicyProbe probe)
+    {
+        probe.PrepareBranchPolicy();
+        Assert.True(probe.HasBranchRoutine(), "The stock Dolt branch routine is missing.");
+        Assert.Equal(ExpectedPermissions, probe.ReadBranchPermissions());
+
+        var initial = probe.ReadBranchHeads();
+        Assert.Equal("phase0", initial.Database);
+        foreach (var commit in new[] { initial.Main, initial.Live, initial.Integration, initial.Candidate })
+        {
+            Assert.NotNull(commit);
+            Assert.Matches("\\A[0-9a-v]{32}\\z", commit);
+        }
+        Assert.DoesNotContain(initial.Candidate, new[] { initial.Main, initial.Live, initial.Integration });
+        Assert.Equal(initial.Integration, initial.Main);
+        Assert.Equal(initial.Integration, initial.Live);
+        var seed = probe.ReadPublicSeed();
+        Assert.Equal(seed.Commit, initial.Main);
+        Assert.True(Uri.TryCreate(seed.Store, UriKind.Absolute, out var origin) && origin.IsFile,
+            "The separately observed physical origin must be the fixture file store.");
+        Phase0WorkerPermissionContract.AssertPublicOrigin(seed, probe.ReadPublicOrigin(), 1);
+
+        AssertAttempt(probe.AttemptBranchPolicy("integration/private"), "integration/private",
+            Phase0WorkerPermissionOutcome.Allowed, null, null);
+        var permitted = initial with { Integration = initial.Candidate };
+        Assert.Equal(permitted, probe.ReadBranchHeads());
+        Phase0WorkerPermissionContract.AssertPublicOrigin(seed, probe.ReadPublicOrigin(), 2);
+
+        AssertAttempt(probe.AttemptBranchPolicy("main"), "main", Phase0WorkerPermissionOutcome.NativeBranchPermissionDenied, 1105, "HY000");
+        Assert.Equal(permitted, probe.ReadBranchHeads());
+        Phase0WorkerPermissionContract.AssertPublicOrigin(seed, probe.ReadPublicOrigin(), 3);
+
+        AssertAttempt(probe.AttemptBranchPolicy("live"), "live", Phase0WorkerPermissionOutcome.NativeBranchPermissionDenied, 1105, "HY000");
+        Assert.Equal(permitted, probe.ReadBranchHeads());
+        Phase0WorkerPermissionContract.AssertPublicOrigin(seed, probe.ReadPublicOrigin(), 4);
+
+        probe.ReopenBranchPolicy();
+        Assert.Equal(ExpectedPermissions, probe.ReadBranchPermissions());
+        Assert.Equal(permitted, probe.ReadBranchHeads());
+        Phase0WorkerPermissionContract.AssertPublicOrigin(seed, probe.ReadPublicOrigin(), 5);
+        foreach (var target in new[] { "integration/private", "main", "live" })
+        {
+            Assert.Equal(new("phase0/" + target, target, Phase0WorkerFixturePrincipal.FederationWorker, true),
+                probe.ReadReopenedBranchRole(target));
+        }
+    }
+
+    /// <summary>Classifies only the pinned Dolt branch-control error for this SQL principal and protected fixture target.</summary>
+    /// <param name="target">Local protected fixture branch.</param>
+    /// <param name="number">Observed native number.</param><param name="sqlState">Observed native SQLSTATE.</param>
+    /// <param name="message">Native message consumed in-process and never recorded.</param>
+    /// <returns>Whether the exact stock branch-control refusal matched.</returns>
+    /// <remarks>
+    /// Dolt 2.7.4 branch_control.go uses ErrIncorrectPermissions for DOLT_MERGE on the active branch.
+    /// Its pinned go-mysql-server maps the specific text through Vitess as 1105/HY000.
+    /// </remarks>
+    internal static bool IsNativeBranchDenial(string target, int number, string? sqlState, string? message) =>
+        (target is "main" or "live") && number == 1105 && sqlState == "HY000" &&
+        string.Equals(message, $"`federationworker`@`127.0.0.1` does not have the correct permissions on branch `{target}`", StringComparison.Ordinal);
+
+    /// <summary>Checks that setup or fixture-policy errors cannot stand in for actual native branch enforcement.</summary>
+    private static void AssertAttempt(Phase0WorkerBranchAttempt observed, string target,
+        Phase0WorkerPermissionOutcome outcome, int? number, string? sqlState)
+    {
+        Assert.Equal("phase0/" + target, observed.Database);
+        Assert.Equal(target, observed.ActiveBranch);
+        Assert.NotNull(observed.Surface);
+        Assert.Equal("DOLT_MERGE", observed.Surface.Procedure);
+        Assert.Equal(new[] { "--ff-only", "candidate-head" }, observed.Surface.Arguments);
+        Assert.Equal(new(outcome, true, Phase0WorkerFixturePrincipal.FederationWorker, true, true), observed.Attempt);
+        Assert.Equal(number, observed.Number);
+        Assert.Equal(sqlState, observed.SqlState);
     }
 }
 
