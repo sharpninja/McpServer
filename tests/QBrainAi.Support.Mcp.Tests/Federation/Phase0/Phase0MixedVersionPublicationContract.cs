@@ -36,6 +36,11 @@ internal sealed record Phase0MixedPublicationExpectation(Phase0PublicationReques
     Phase0PublicationStoredState AfterStorage, Phase0PublicationReply Reply,
     IReadOnlyList<Phase0PublicationAdmissionEvent> Admission);
 
+/// <summary>Independently fixed mixed-schema state at one ordinary interruption and after recovery.</summary>
+internal sealed record Phase0MixedPublicationLifecycleExpectation(Phase0MixedPublicationExpectation Nominal,
+    string Fault, Phase0RemotePublicationState Interrupted, Phase0PublicationStoredState InterruptedStorage,
+    IReadOnlyList<Phase0PublicationAdmissionEvent> InterruptedAdmission, string ConflictingCandidateHead);
+
 /// <summary>Extends the guarded publication seam with independent typed storage and admission observations.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-003 mixed-version Planning. The native observer is a later binding.</remarks>
 internal interface IPhase0MixedVersionPublicationProbe : IPhase0RemotePublicationProbe
@@ -58,6 +63,67 @@ internal static partial class Phase0RemotePublicationContract
     internal static void AssertMixedVersionPublication(IPhase0MixedVersionPublicationProbe probe,
         Phase0MixedPublicationExpectation expected)
     {
+        CheckMixedPreparation(probe, expected);
+
+        var reply = probe.Publish(expected.Request, "None");
+        Assert.Equal(expected.Reply, reply);
+        CheckMixedCheckpoint(probe, "AtApply", expected.AtApply, expected.AtApplyStorage);
+        CheckAdmission(expected.Admission, probe.ReadAdmission());
+        CheckMixedCheckpoint(probe, "Attempted", expected.After, expected.AfterStorage);
+
+        AssertRestart(probe.Restart());
+        CheckMixedCheckpoint(probe, "Reopened", expected.After, expected.AfterStorage);
+        var retried = probe.Recover(expected.Request);
+        Assert.Equal(expected.Reply, retried);
+        var retryState = CheckMixedCheckpoint(probe, "Retried", expected.After, expected.AfterStorage);
+        if (expected.Reply.Status == 200) AssertSuccess(retried, Assert.Single(retryState.Receipts));
+    }
+
+    /// <summary>Applies the same typed and guarded checks at every physical mixed-schema durability boundary.</summary>
+    internal static void AssertMixedVersionPublicationLifecycle(IPhase0MixedVersionPublicationProbe probe,
+        Phase0MixedPublicationLifecycleExpectation expected)
+    {
+        var nominal = expected.Nominal;
+        CheckMixedPreparation(probe, nominal);
+        Assert.Contains(expected.Fault, new[] { "DropReply", "BeforeRef", "AfterRef", "AfterReceipt" });
+        var first = probe.Publish(nominal.Request, expected.Fault);
+        Assert.NotNull(first);
+        Assert.Equal("TransportFailure", first.Kind);
+        Assert.Null(first.Status);
+        Assert.Null(first.Code);
+        Assert.Null(first.Receipt);
+        Assert.Equal(expected.Fault, first.ReachedFault);
+        Assert.Equal(expected.Fault != "DropReply", first.ProcessTerminated);
+        CheckMixedCheckpoint(probe, "AtApply", nominal.AtApply, nominal.AtApplyStorage);
+        CheckAdmission(expected.InterruptedAdmission, probe.ReadAdmission());
+        var attempted = CheckMixedCheckpoint(probe, "Attempted", expected.Interrupted, expected.InterruptedStorage);
+
+        AssertRestart(probe.Restart());
+        var restarted = CheckMixedCheckpoint(probe, "Restarted", expected.Interrupted, expected.InterruptedStorage);
+        Assert.Equal(attempted.Receipts, restarted.Receipts);
+
+        var recovered = probe.Recover(nominal.Request);
+        Assert.Equal(nominal.Reply, recovered);
+        var converged = CheckMixedCheckpoint(probe, "Recovered", nominal.After, nominal.AfterStorage);
+        var receipt = Assert.Single(converged.Receipts);
+        AssertSuccess(recovered, receipt);
+        if (attempted.Receipts.Count != 0) Assert.Equal(Assert.Single(attempted.Receipts), receipt);
+
+        var replay = probe.Publish(nominal.Request, "None");
+        AssertSuccess(replay, receipt);
+        CheckMixedCheckpoint(probe, "Retried", nominal.After, nominal.AfterStorage);
+        AssertRestart(probe.Restart());
+        CheckMixedCheckpoint(probe, "Reopened", nominal.After, nominal.AfterStorage);
+
+        Assert.NotEqual(nominal.Request.CandidateHead, expected.ConflictingCandidateHead);
+        var reused = probe.Publish(nominal.Request with { CandidateHead = expected.ConflictingCandidateHead }, "None");
+        Assert.Equal(new Phase0PublicationReply("Http", 409, "request_id_conflict", null, "None", false), reused);
+        CheckMixedCheckpoint(probe, "Conflict", nominal.After, nominal.AfterStorage);
+    }
+
+    /// <summary>Reads and checks the same exact raw source effect and committed upload in both paths.</summary>
+    private static void CheckMixedPreparation(IPhase0MixedVersionPublicationProbe probe, Phase0MixedPublicationExpectation expected)
+    {
         probe.Prepare(sourceDirty: true, hubDirty: true);
         var candidate = probe.ReadCandidate();
         Assert.NotNull(candidate);
@@ -76,19 +142,6 @@ internal static partial class Phase0RemotePublicationContract
         probe.Upload(expected.Request);
         var uploaded = expected.Before with { UploadHead = expected.Request.CandidateHead, RecoveryRoots = [expected.Request.CandidateHead] };
         CheckMixedCheckpoint(probe, "Uploaded", uploaded, expected.BeforeStorage);
-
-        var reply = probe.Publish(expected.Request, "None");
-        Assert.Equal(expected.Reply, reply);
-        CheckMixedCheckpoint(probe, "AtApply", expected.AtApply, expected.AtApplyStorage);
-        CheckAdmission(expected.Admission, probe.ReadAdmission());
-        CheckMixedCheckpoint(probe, "Attempted", expected.After, expected.AfterStorage);
-
-        AssertRestart(probe.Restart());
-        CheckMixedCheckpoint(probe, "Reopened", expected.After, expected.AfterStorage);
-        var retried = probe.Recover(expected.Request);
-        Assert.Equal(expected.Reply, retried);
-        var retryState = CheckMixedCheckpoint(probe, "Retried", expected.After, expected.AfterStorage);
-        if (expected.Reply.Status == 200) AssertSuccess(retried, Assert.Single(retryState.Receipts));
     }
 
     /// <summary>Validates the protected refs, typed rows and controls at a named independent read.</summary>

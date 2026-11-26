@@ -92,6 +92,107 @@ public sealed class Phase0Task003PhysicalPublicationTests
         };
     }
 
+    /// <summary>Runs the shared two-parent lifecycle assertion on each actual interruption capture.</summary>
+    /// <param name="fault">The actual physical publication interruption.</param>
+    [Theory]
+    [InlineData("DropReply")]
+    [InlineData("BeforeRef")]
+    [InlineData("AfterRef")]
+    [InlineData("AfterReceipt")]
+    public void NativeMixedPublicationRecoversTheExactSameRequest(string fault)
+    {
+        var root = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK003_LIFECYCLE_EVIDENCE");
+        Assert.False(string.IsNullOrWhiteSpace(root));
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, $"windows-native-physical-lifecycle-{fault}-r5.json")));
+        var native = document.RootElement;
+        Assert.Equal(fault, native.GetProperty("fault").GetString());
+        Assert.True(native.GetProperty("passed").GetBoolean());
+        Assert.True(native.GetProperty("ownedChildrenExited").GetBoolean());
+
+        var nominal = FrozenExpectation(true);
+        var afterRef = fault != "BeforeRef";
+        var receiptPersisted = fault is "DropReply" or "AfterReceipt";
+        var interrupted = (afterRef ? nominal.After : nominal.AtApply) with
+        {
+            Generation = receiptPersisted ? 8 : 7,
+            IntentCompleted = false,
+            Receipts = receiptPersisted ? nominal.After.Receipts : []
+        };
+        var admission = nominal.Admission.Take(fault switch { "BeforeRef" => 7, "AfterRef" => 8, _ => 9 }).ToArray();
+        var frozen = new Phase0MixedPublicationLifecycleExpectation(nominal, fault, interrupted,
+            afterRef ? nominal.AfterStorage : nominal.AtApplyStorage, admission, nominal.Candidate.Head);
+        Phase0RemotePublicationContract.AssertMixedVersionPublicationLifecycle(new NativeLifecycleProbe(native), frozen);
+    }
+
+    /// <summary>Reads only captured fixture events for an actual publication recovery sequence.</summary>
+    private sealed class NativeLifecycleProbe(JsonElement transcript) : IPhase0MixedVersionPublicationProbe
+    {
+        private readonly NativePublicationProbe captured = new(transcript);
+        private readonly JsonElement phase = Assert.Single(transcript.GetProperty("checks").EnumerateArray());
+        private readonly JsonElement[] events = transcript.GetProperty("events").EnumerateArray().ToArray();
+        private int restartIndex;
+
+        public void Prepare(bool sourceDirty, bool hubDirty) => captured.Prepare(sourceDirty, hubDirty);
+        public Phase0PublicationCandidate ReadCandidate() => captured.ReadCandidate();
+        public Phase0RemotePublicationState Read(string checkpoint) => captured.Read(checkpoint);
+        public Phase0PublicationStoredState ReadStorage(string checkpoint) => captured.ReadStorage(checkpoint);
+        public IReadOnlyList<Phase0PublicationAdmissionEvent> ReadAdmission() => captured.ReadAdmission();
+        public void Upload(Phase0PublicationRequest request) => captured.Upload(request);
+
+        public Phase0PublicationReply Publish(Phase0PublicationRequest request, string fault)
+        {
+            if (fault != "None")
+            {
+                var result = ActualWire(request, 0);
+                Assert.True(result.GetProperty("connectionLost").GetBoolean());
+                Assert.False(result.TryGetProperty("status", out _));
+                Assert.False(result.TryGetProperty("reply", out _));
+                var boundary = phase.GetProperty("actualBoundary").GetString() switch
+                {
+                    "ReplyLost" => "DropReply",
+                    "BeforeMove" => "BeforeRef",
+                    "AfterMove" => "AfterRef",
+                    "AfterReceipt" => "AfterReceipt",
+                    _ => throw new InvalidOperationException("Unrecognized actual interruption boundary.")
+                };
+                Assert.Equal(boundary == "DropReply" ? 0 : 85, phase.GetProperty("firstExit").GetInt32());
+                return new("TransportFailure", null, null, null, boundary, phase.GetProperty("firstTerminatedAtFault").GetBoolean());
+            }
+            var stable = captured.Read("Retried").Intent;
+            return request == stable ? MeasuredReply(request, 2, "Retried") : MeasuredReply(request, 3, "Conflict");
+        }
+
+        public Phase0PublicationReply Recover(Phase0PublicationRequest request) => MeasuredReply(request, 1, "Recovered");
+
+        public Phase0PublicationRestart Restart()
+        {
+            var pids = phase.GetProperty("publisherPids").EnumerateArray().Select(pid => pid.GetInt32()).ToArray();
+            Assert.Equal(3, pids.Distinct().Count());
+            var secondRestart = restartIndex++ != 0;
+            var checkpoint = secondRestart ? "Reopened" : "Restarted";
+            var independent = captured.State(checkpoint);
+            return new(pids[secondRestart ? 1 : 0], pids[secondRestart ? 2 : 1],
+                phase.GetProperty(secondRestart ? "recoveryPublisherExited" : "firstPublisherExited").GetBoolean(),
+                independent.GetProperty("durable").ValueKind == JsonValueKind.Object);
+        }
+
+        private Phase0PublicationReply MeasuredReply(Phase0PublicationRequest request, int index, string checkpoint)
+        {
+            _ = ActualWire(request, index);
+            return captured.ReadReply(index, checkpoint);
+        }
+
+        private JsonElement ActualWire(Phase0PublicationRequest request, int index)
+        {
+            var sent = events.Where(entry => entry.GetProperty("kind").GetString() == "request-sent").ElementAt(index);
+            var response = events.Where(entry => entry.GetProperty("kind").GetString() == "request").ElementAt(index);
+            Assert.Equal(sent.GetProperty("clientPid").GetInt32(), response.GetProperty("clientPid").GetInt32());
+            Assert.Equal(sent.GetProperty("publisherPid").GetInt32(), response.GetProperty("publisherPid").GetInt32());
+            Assert.Equal(request, captured.ReadRequest(sent.GetProperty("tuple")));
+            return response.GetProperty("result");
+        }
+    }
+
     /// <summary>Defines expected native fixture values without reading the publication transcript.</summary>
     private static Phase0MixedPublicationExpectation FrozenExpectation(bool reconciled)
     {
@@ -219,7 +320,17 @@ public sealed class Phase0Task003PhysicalPublicationTests
             var durable = state.GetProperty("durable");
             var actualRequest = ReadRequest(state.GetProperty("senderIntent"));
             var root = state.GetProperty("upload").GetString();
-            var receipts = durable.GetProperty("intents").EnumerateArray().Select(ReadDurableReceipt).ToArray();
+            var intents = durable.GetProperty("intents").EnumerateArray().ToArray();
+            if (transcript.TryGetProperty("fault", out _) && checkpoint is "Attempted" or "Restarted")
+                Assert.Equal(actualRequest, ReadDurableRequest(Assert.Single(intents)));
+            foreach (var intent in intents.Where(row => Text(row, "state") != "Completed"))
+            {
+                Assert.Equal("Prepared", Text(intent, "state"));
+                Assert.Equal(actualRequest, ReadDurableRequest(intent));
+                foreach (var empty in new[] { "receiptId", "generation", "publishedHead" })
+                    Assert.Equal(JsonValueKind.Null, intent.GetProperty(empty).ValueKind);
+            }
+            var receipts = intents.Where(row => Text(row, "state") == "Completed").Select(ReadDurableReceipt).ToArray();
             return new(actualRequest.HubEpoch, Text(source, "head"), Row2(Rows(Text(source, "committed"))).Title,
                 Row2(Rows(Text(source, "working"))).Title, History(Text(source, "history")),
                 Text(hub, "head"), Row2(Rows(Text(hub, "working"))).Title,
@@ -256,7 +367,7 @@ public sealed class Phase0Task003PhysicalPublicationTests
         {
             Assert.Equal("None", fault);
             Assert.Equal(request, ReadRequest(State("Attempted").GetProperty("senderIntent")));
-            return ReadReply(0);
+            return ReadReply(0, "Attempted");
         }
 
         public Phase0PublicationRestart Restart() => new(lifecycle.GetProperty("initialPublisher").GetInt32(),
@@ -266,19 +377,19 @@ public sealed class Phase0Task003PhysicalPublicationTests
         public Phase0PublicationReply Recover(Phase0PublicationRequest request)
         {
             Assert.Equal(request, ReadRequest(State("Retried").GetProperty("senderIntent")));
-            return ReadReply(1);
+            return ReadReply(1, "Retried");
         }
 
-        private JsonElement State(string checkpoint) =>
+        public JsonElement State(string checkpoint) =>
             Assert.Single(events.Where(item => Text(item, "kind") == "state"), item => Text(item, "name") == checkpoint);
 
-        private Phase0PublicationReply ReadReply(int index)
+        public Phase0PublicationReply ReadReply(int index, string checkpoint)
         {
             var response = events.Where(item => Text(item, "kind") == "request").ElementAt(index).GetProperty("result");
             Assert.Equal("2.0", Text(response, "version"));
             var body = response.GetProperty("reply");
             var status = response.GetProperty("status").GetInt32();
-            var request = ReadRequest(State(index == 0 ? "Attempted" : "Retried").GetProperty("senderIntent"));
+            var request = ReadRequest(State(checkpoint).GetProperty("senderIntent"));
             Phase0PublicationReceipt? receipt = null;
             if (status == 200)
             {
@@ -290,18 +401,17 @@ public sealed class Phase0Task003PhysicalPublicationTests
             return new("Http", status, body.TryGetProperty("code", out var code) ? code.GetString() : null, receipt, "None", false);
         }
 
-        private Phase0PublicationRequest ReadRequest(JsonElement input) => new(input.GetProperty("requestId").GetGuid(),
+        public Phase0PublicationRequest ReadRequest(JsonElement input) => new(input.GetProperty("requestId").GetGuid(),
             authenticatedNode, input.GetProperty("projectId").GetGuid(), Text(input, "branch"),
             input.GetProperty("hubEpoch").GetGuid(), Text(input, "candidateHead"), Text(input, "expectedPublishedHead"));
 
-        private static Phase0PublicationReceipt ReadDurableReceipt(JsonElement intent)
-        {
-            var stored = new Phase0PublicationRequest(intent.GetProperty("requestId").GetGuid(), intent.GetProperty("nodeId").GetGuid(),
+        private static Phase0PublicationRequest ReadDurableRequest(JsonElement intent) =>
+            new(intent.GetProperty("requestId").GetGuid(), intent.GetProperty("nodeId").GetGuid(),
                 intent.GetProperty("projectId").GetGuid(), Text(intent, "branch"), intent.GetProperty("epoch").GetGuid(),
                 Text(intent, "candidate"), Text(intent, "expected"));
-            return new(Text(intent, "receiptId"), stored, Text(intent, "publishedHead"),
+        private static Phase0PublicationReceipt ReadDurableReceipt(JsonElement intent) =>
+            new(Text(intent, "receiptId"), ReadDurableRequest(intent), Text(intent, "publishedHead"),
                 intent.GetProperty("generation").GetInt64(), Text(intent, "state") == "Completed");
-        }
 
         private static Phase0PublicationStoredRow Row2(IEnumerable<Phase0PublicationStoredRow> rows) =>
             Assert.Single(rows, row => row.Id == 2);

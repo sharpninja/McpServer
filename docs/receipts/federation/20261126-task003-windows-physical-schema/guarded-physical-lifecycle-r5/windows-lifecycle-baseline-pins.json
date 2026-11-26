@@ -1,0 +1,72 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "os": "Windows",
+  "scope": "matched physical two-parent draft lifecycle baseline",
+  "cases": [
+    {
+      "fault": "DropReply",
+      "receipt": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-lifecycle-baseline-r1\\windows-native-physical-lifecycle-DropReply-r1.json",
+      "sha256": "259F6A81BE05D225114E89CA8FEC5BACDA62D05FCD0A0315569C8C97C750DC1F",
+      "exit": 0,
+      "passed": true,
+      "phase": "idempotent-retry-reopen-and-tuple-conflict",
+      "failure": null,
+      "publisherPids": [
+        4304,
+        40444,
+        36368
+      ],
+      "allChildrenExited": true
+    },
+    {
+      "fault": "BeforeRef",
+      "receipt": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-lifecycle-baseline-r1\\windows-native-physical-lifecycle-BeforeRef-r1.json",
+      "sha256": "3CE086011A3F4019D7B054B8B0C62DE7EF733C4F07A14BDA1FBE908C81CFF606",
+      "exit": 0,
+      "passed": true,
+      "phase": "idempotent-retry-reopen-and-tuple-conflict",
+      "failure": null,
+      "publisherPids": [
+        29960,
+        21700,
+        7384
+      ],
+      "allChildrenExited": true
+    },
+    {
+      "fault": "AfterRef",
+      "receipt": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-lifecycle-baseline-r1\\windows-native-physical-lifecycle-AfterRef-r1.json",
+      "sha256": "819E45D29EF35670864FA8BB73F658D5611BCDE13A595D9149831CB9C60448AC",
+      "exit": 1,
+      "passed": false,
+      "phase": "reopen-and-recover-same-request",
+      "failure": "Unexpected canonical recovery response: {\"status\":409,\"version\":\"2.0\",\"reply\":{\"code\":\"incompatible_schema\"}}",
+      "publisherPids": [
+        37312,
+        35308
+      ],
+      "allChildrenExited": true
+    },
+    {
+      "fault": "AfterReceipt",
+      "receipt": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-lifecycle-baseline-r1\\windows-native-physical-lifecycle-AfterReceipt-r1.json",
+      "sha256": "D85CF4D3955D85CDBE86AFFA063343262D9A105BA6F8C2431BE5D9EEAE16AD77",
+      "exit": 0,
+      "passed": true,
+      "phase": "idempotent-retry-reopen-and-tuple-conflict",
+      "failure": null,
+      "publisherPids": [
+        10592,
+        48776,
+        32328
+      ],
+      "allChildrenExited": true
+    }
+  ],
+  "signedSource": "21d9ca6b3d27aff2f613b7829b8a91c07e7960b0",
+  "hostSha256": "69E7241182A091CE887DA4808EA7F13191F9D0BDE3B563E8E68C61D3F55D6FBD",
+  "runner": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-lifecycle-baseline-r1\\Invoke-PhysicalPublicationLifecycle.ps1",
+  "runnerSha256": "45CD7ACF291F654E0DE6B88823ABF5DE9D07B94BF16671181AD6057C1E32B938",
+  "ownerSession": "Codex-20261126T144553Z-task003-windows-20261126t120951z",
+  "ownerRequest": "req-20261126T144552Z-task003-mixed-schema-native-prestart"
+}

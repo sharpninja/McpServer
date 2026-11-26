@@ -1,0 +1,70 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "os": "Windows",
+  "priorCheckpoint": "21d9ca6b3d27aff2f613b7829b8a91c07e7960b0",
+  "testGroup": "QBrainAi.Support.Mcp.Tests:Phase0RemotePublicationMockGateTests",
+  "runId": "20261126T094745-fedph0-task003-two-parent-lifecycle-mock-r1",
+  "artifacts": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\20261126T094745-fedph0-task003-two-parent-lifecycle-mock-r1\\dotnet-artifacts",
+  "total": 366,
+  "passed": 366,
+  "failed": 0,
+  "skipped": 0,
+  "exit": 0,
+  "lifecyclePositiveCount": 4,
+  "lifecycleNegativeGroupCount": 4,
+  "controlsPerGroup": 24,
+  "exactRejectedControls": 96,
+  "namedRows": [
+    {
+      "testName": "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0RemotePublicationMockGateTests.CorrectMixedVersionLifecyclePasses(fault: \"AfterRef\")",
+      "outcome": "Passed"
+    },
+    {
+      "testName": "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0RemotePublicationMockGateTests.WrongMixedVersionLifecycleObservationsAreRejected(fault: \"AfterReceipt\")",
+      "outcome": "Passed"
+    },
+    {
+      "testName": "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0RemotePublicationMockGateTests.WrongMixedVersionLifecycleObservationsAreRejected(fault: \"BeforeRef\")",
+      "outcome": "Passed"
+    },
+    {
+      "testName": "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0RemotePublicationMockGateTests.WrongMixedVersionLifecycleObservationsAreRejected(fault: \"DropReply\")",
+      "outcome": "Passed"
+    },
+    {
+      "testName": "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0RemotePublicationMockGateTests.CorrectMixedVersionLifecyclePasses(fault: \"DropReply\")",
+      "outcome": "Passed"
+    },
+    {
+      "testName": "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0RemotePublicationMockGateTests.WrongMixedVersionLifecycleObservationsAreRejected(fault: \"AfterRef\")",
+      "outcome": "Passed"
+    },
+    {
+      "testName": "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0RemotePublicationMockGateTests.CorrectMixedVersionLifecyclePasses(fault: \"AfterReceipt\")",
+      "outcome": "Passed"
+    },
+    {
+      "testName": "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0RemotePublicationMockGateTests.CorrectMixedVersionLifecyclePasses(fault: \"BeforeRef\")",
+      "outcome": "Passed"
+    }
+  ],
+  "source": [
+    {
+      "path": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\tests\\QBrainAi.Support.Mcp.Tests\\Federation\\Phase0\\Phase0MixedVersionPublicationContract.cs",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-lifecycle-r5\\Phase0MixedVersionPublicationContract.cs.txt",
+      "sha256": "AB72A7E08981A3B979599CD79941217F332A530E4AE570FF7AADFF371D52C21A",
+      "gitBlob": "393dca909870a8188089c5e435ab08e6ff375174"
+    },
+    {
+      "path": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\tests\\QBrainAi.Support.Mcp.Tests\\Federation\\Phase0\\Phase0MixedVersionPublicationMockGateTests.cs",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-lifecycle-r5\\Phase0MixedVersionPublicationMockGateTests.cs.txt",
+      "sha256": "E67045E2B9AFF5F5F9F8E9F928EDEA131050BAC0CE7003E76BBAE509BE66E000",
+      "gitBlob": "d90f2682cb733bb16112a6b31903f8717da73955"
+    }
+  ],
+  "trx": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-lifecycle-r5\\windows-two-parent-lifecycle-mock.trx",
+  "trxSha256": "25FC5EF7F2BABA96A575A369367006A1A964425131D5CCA9DB6096E4AD288D88",
+  "unchangedFixtureScope": "R4 host behavior still unchanged when this receipt was minted",
+  "ownerSession": "Codex-20261126T144553Z-task003-windows-20261126t120951z",
+  "ownerTurn": "req-20261126T144552Z-task003-mixed-schema-native-prestart"
+}

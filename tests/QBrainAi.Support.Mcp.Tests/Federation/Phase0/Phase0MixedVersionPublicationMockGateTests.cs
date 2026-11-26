@@ -225,6 +225,174 @@ public sealed partial class Phase0RemotePublicationMockGateTests
             new(target, beforeRows, beforeRows), new(applyTarget, applyRows, applyRows), final, response, observations);
     }
 
+    /// <summary>Gets the approved publication interruption boundaries.</summary>
+    public static IEnumerable<object[]> MixedLifecycleCases =>
+        new[] { "DropReply", "BeforeRef", "AfterRef", "AfterReceipt" }.Select(fault => new object[] { fault });
+
+    /// <summary>Accepts four independently fixed two-parent interruption and recovery transcripts.</summary>
+    /// <param name="fault">The approved fault boundary.</param>
+    [Theory, MemberData(nameof(MixedLifecycleCases))]
+    public void CorrectMixedVersionLifecyclePasses(string fault)
+    {
+        var expected = MixedLifecycleScript(fault);
+        Phase0RemotePublicationContract.AssertMixedVersionPublicationLifecycle(new MixedLifecycleProbe(MixedLifecycleScript(fault)), expected);
+    }
+
+    /// <summary>Rejects each individually corrupted interruption, ancestry, durable or wire observation.</summary>
+    /// <param name="fault">The approved fault boundary.</param>
+    [Theory, MemberData(nameof(MixedLifecycleCases))]
+    public void WrongMixedVersionLifecycleObservationsAreRejected(string fault)
+    {
+        var expected = MixedLifecycleScript(fault);
+        string[] controls =
+        [
+            "FirstKind", "FirstStatus", "FirstCode", "FirstReceipt", "FaultBoundary", "Termination",
+            "AttemptedHead", "AttemptedGeneration", "AttemptedReceipt", "EarlySenderCompletion", "RestartedGeneration",
+            "RestartedProcess", "MissingIncomingParent", "UnexpectedParent", "RecoveredTypedValue",
+            "RecoveredCode", "RecoveredReceipt", "RetriedReceipt", "RetriedGeneration", "ReopenedProcess",
+            "ConflictStatus", "ConflictCode", "ConflictMutatesRef", "UnexpectedAdmissionMove"
+        ];
+        Assert.Equal(24, controls.Distinct(StringComparer.Ordinal).Count());
+        foreach (var control in controls)
+        {
+            var probe = new MixedLifecycleProbe(MixedLifecycleScript(fault), control);
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+                Phase0RemotePublicationContract.AssertMixedVersionPublicationLifecycle(probe, expected));
+            Assert.True(probe.Injected, control);
+        }
+    }
+
+    /// <summary>Pins the expected native phase boundaries without using lifecycle assertion decisions.</summary>
+    private static Phase0MixedPublicationLifecycleExpectation MixedLifecycleScript(string fault)
+    {
+        var nominal = SenderReconciledScript();
+        var afterRef = fault != "BeforeRef";
+        var completed = fault is "DropReply" or "AfterReceipt";
+        var interrupted = (afterRef ? nominal.After : nominal.AtApply) with
+        {
+            Generation = completed ? 13 : 7,
+            IntentCompleted = false,
+            Receipts = completed ? nominal.After.Receipts : []
+        };
+        var admission = nominal.Admission.Take(fault switch { "BeforeRef" => 7, "AfterRef" => 8, _ => 9 }).ToArray();
+        return new(nominal, fault, interrupted, afterRef ? nominal.AfterStorage : nominal.AtApplyStorage, admission, "A1");
+    }
+
+    /// <summary>Plays the scripted Windows two-parent lifecycle with one optional observation corruption.</summary>
+    private sealed class MixedLifecycleProbe(Phase0MixedPublicationLifecycleExpectation script, string? mutation = null)
+        : IPhase0MixedVersionPublicationProbe
+    {
+        private int restarts;
+        public bool Injected { get; private set; }
+
+        private bool Active(string key)
+        {
+            if (mutation != key) return false;
+            Injected = true;
+            return true;
+        }
+
+        public void Prepare(bool sourceDirty, bool hubDirty) => Assert.True(sourceDirty && hubDirty);
+
+        public Phase0PublicationCandidate ReadCandidate() => script.Nominal.Candidate;
+
+        public Phase0RemotePublicationState Read(string checkpoint)
+        {
+            var nominal = script.Nominal;
+            var state = checkpoint switch
+            {
+                "Before" => nominal.Before,
+                "Uploaded" or "AtApply" => nominal.AtApply,
+                "Attempted" or "Restarted" => script.Interrupted,
+                "Recovered" or "Retried" or "Reopened" or "Conflict" => nominal.After,
+                _ => throw new InvalidOperationException(checkpoint)
+            };
+            if (checkpoint == "Attempted")
+            {
+                if (Active("AttemptedHead")) return ChangedRef(state);
+                if (Active("AttemptedGeneration")) return state with { Generation = state.Generation + 1 };
+                if (Active("AttemptedReceipt")) return state with { Receipts = state.Receipts.Count == 0 ? nominal.After.Receipts : [] };
+                if (Active("EarlySenderCompletion")) return state with { IntentCompleted = true };
+            }
+            if (checkpoint == "Restarted" && Active("RestartedGeneration")) return state with { Generation = state.Generation + 1 };
+            if (checkpoint == "Recovered")
+            {
+                if (Active("MissingIncomingParent")) return ChangedParents(state, ["C0"]);
+                if (Active("UnexpectedParent")) return ChangedParents(state, ["C0", "A1", "wrong"]);
+            }
+            if (checkpoint == "Retried" && Active("RetriedGeneration")) return state with { Generation = state.Generation + 1 };
+            if (checkpoint == "Conflict" && Active("ConflictMutatesRef")) return ChangedRef(state);
+            return state;
+        }
+
+        public Phase0PublicationStoredState ReadStorage(string checkpoint)
+        {
+            var nominal = script.Nominal;
+            var storage = checkpoint switch
+            {
+                "Before" or "Uploaded" => nominal.BeforeStorage,
+                "AtApply" => nominal.AtApplyStorage,
+                "Attempted" or "Restarted" => script.InterruptedStorage,
+                _ => nominal.AfterStorage
+            };
+            if (checkpoint != "Recovered" || !Active("RecoveredTypedValue")) return storage;
+            return storage with { CommittedRows = [storage.CommittedRows[0], storage.CommittedRows[1] with { Amount = 0.001m }] };
+        }
+
+        public IReadOnlyList<Phase0PublicationAdmissionEvent> ReadAdmission() =>
+            Active("UnexpectedAdmissionMove") ? [..script.InterruptedAdmission, new("MoveRef", "wrong")] : script.InterruptedAdmission;
+
+        public void Upload(Phase0PublicationRequest request) => Assert.Equal(script.Nominal.Request, request);
+
+        public Phase0PublicationReply Publish(Phase0PublicationRequest request, string fault)
+        {
+            var nominal = script.Nominal;
+            if (fault != "None")
+            {
+                Assert.Equal(nominal.Request, request);
+                Assert.Equal(script.Fault, fault);
+                return new(Active("FirstKind") ? "Http" : "TransportFailure", Active("FirstStatus") ? 200 : null,
+                    Active("FirstCode") ? "head_changed" : null, Active("FirstReceipt") ? nominal.Reply.Receipt : null,
+                    Active("FaultBoundary") ? "wrong" : script.Fault, Active("Termination") == (fault == "DropReply"));
+            }
+            if (request.CandidateHead == script.ConflictingCandidateHead)
+            {
+                Assert.Equal(nominal.Request with { CandidateHead = script.ConflictingCandidateHead }, request);
+                return new("Http", Active("ConflictStatus") ? 200 : 409,
+                    Active("ConflictCode") ? "head_changed" : "request_id_conflict", null, "None", false);
+            }
+            Assert.Equal(nominal.Request, request);
+            return Active("RetriedReceipt") ? DifferentReceipt(nominal.Reply) : nominal.Reply;
+        }
+
+        public Phase0PublicationRestart Restart()
+        {
+            var old = 400 + restarts++;
+            var same = Active(restarts == 1 ? "RestartedProcess" : "ReopenedProcess");
+            return new(old, same ? old : old + 1, true, true);
+        }
+
+        public Phase0PublicationReply Recover(Phase0PublicationRequest request)
+        {
+            Assert.Equal(script.Nominal.Request, request);
+            var reply = script.Nominal.Reply;
+            if (Active("RecoveredCode")) return reply with { Code = "incompatible_schema" };
+            return Active("RecoveredReceipt") ? DifferentReceipt(reply) : reply;
+        }
+
+        private static Phase0RemotePublicationState ChangedRef(Phase0RemotePublicationState state) =>
+            state with { PublicRefs = new Dictionary<string, string>(state.PublicRefs) { ["main"] = "wrong" } };
+
+        private static Phase0RemotePublicationState ChangedParents(Phase0RemotePublicationState state, string[] parents) =>
+            state with
+            {
+                PublicHistory = state.PublicHistory.Select(point => point.Hash == "M1" ? point with { Parents = parents } : point).ToArray()
+            };
+
+        private static Phase0PublicationReply DifferentReceipt(Phase0PublicationReply reply) =>
+            reply with { Receipt = reply.Receipt! with { Id = "different-receipt-id" } };
+    }
+
     /// <summary>Lists single-field negatives for every checkpoint and verification, plus forbidden live effects.</summary>
     private static IEnumerable<string> MixedFaults(Phase0MixedPublicationExpectation sample, string[] checkpoints)
     {
