@@ -16,6 +16,8 @@ internal static class FederationCommitOwnerProcess
     /// <param name="dolt">The open nonpooled native Dolt connection.</param>
     /// <param name="mode">The targeted crash point or recovery operation.</param>
     /// <returns>Fixture process exit status after completion or application refusal.</returns>
+    /// <remarks>2026-11-26: TEST-MCP-237, ac-CommitRetryReturnsSameHash. The optional
+    /// supervisor barrier holds the actual owner before any history scan or ledger write.</remarks>
     internal static int Run(MySqlConnection dolt, string mode)
     {
         var parent = RequiredEnvironment("QBRAIN_TEST_FEDERATION_COMMIT_PARENT");
@@ -31,6 +33,15 @@ internal static class FederationCommitOwnerProcess
         using var control = new SqliteConnection(settings.ConnectionString);
         control.Open();
         ExecuteControl(control, null, "PRAGMA synchronous=FULL");
+
+        if (Environment.GetEnvironmentVariable("QBRAIN_TEST_FEDERATION_COMMIT_BARRIER") == "required")
+        {
+            Report(new { processId = Environment.ProcessId, result = "owner-ready", mode });
+            if (Console.ReadLine() != "go")
+            {
+                throw new InvalidOperationException("The disposable supervisor did not release the initial commit barrier.");
+            }
+        }
 
         if (mode == "commit-before-history")
         {
