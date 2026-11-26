@@ -8,7 +8,9 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 /// <summary>Runs the existing archive restore success and omission shapes over the full classified fixture.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-006 B8, FR-MCP-187 ac-FullProjectRecoveryPreservesAllDomains,
 /// TR-MCP-FEDERATION-014 and TEST-MCP-235. This is the classified archive leg of recovery; the original
-/// engine continues running while a separate owned engine restores a separate repository.</remarks>
+/// engine continues running while a separate owned engine restores a separate repository.
+/// 2026-11-26: Bind the same Q1 scope to actual control, outbox and node identity database copies and
+/// an independent fixture receipt store before interpreting recovery verification.</remarks>
 [Trait("Category", "Integration")]
 public sealed class Phase0Task006NativeClassifiedArchiveTests(ITestOutputHelper output)
 {
@@ -57,6 +59,7 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
             Assert.Equal("feature F1", ArchiveTitle(originalFeature.Committed.Raw, "canonical-B"));
             Assert.Equal("draft", ArchiveTitle(originalFeature.Working.Raw, "canonical-B"));
 
+            var q1 = CaptureQ1(original);
             restore.CreateDoltDatabase("restoreroute");
             var archive = Directory.CreateDirectory(Path.Combine(_directory!, "dolt-archive"));
             var archiveUrl = new Uri(archive.FullName).AbsoluteUri;
@@ -78,6 +81,7 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
                 .Order(StringComparer.Ordinal).ToDictionary(path => path, FileHash, StringComparer.Ordinal);
             Assert.NotEmpty(files);
 
+            var archiveScope = ObserveArchiveScope(restore, restoredName);
             if (omission != "none")
             {
                 using var damaged = restore.OpenDolt(null);
@@ -120,10 +124,14 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
             {
                 Assert.Equal("main", Assert.Single(restored).Name);
             }
-            Assert.Equal(expectedProjection, JsonSerializer.Serialize(ReadArchiveBranches(_stores, Target)));
+            var originalAgain = ReadArchiveBranches(_stores, Target);
+            Assert.Equal(expectedProjection, JsonSerializer.Serialize(originalAgain));
+            var newSourceCommits = originalAgain.SelectMany(branch => branch.History)
+                .Except(original.SelectMany(branch => branch.History), StringComparer.Ordinal).LongCount();
             Assert.Equal(_original, ObserveInputs());
             Assert.All(files, file => Assert.Equal(file.Value, FileHash(file.Key)));
 
+            var q1Evidence = VerifyQ1(q1, archiveScope, verified, newSourceCommits, omission);
             var ownership = new[] { "QBRAIN_PHASE0_TASK006_DOLT_OWNERSHIP", "QBRAIN_PHASE0_TASK006_DOLT_RESTORE_OWNERSHIP" }
                 .Select(variable => Environment.GetEnvironmentVariable(variable)!).Select(path =>
                     new { path, sha256 = FileHash(path) }).ToArray();
@@ -131,7 +139,7 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
             {
                 command, omission, quiescentBoundary = "Q1", originalRepository = originalName, restoredRepository = restoredName,
                 sourcePort, restorePort, ownership, files, sourceSnapshot = _sourceCopy, sourceSnapshotSha256 = _sourceHash,
-                original, restored, verified, nativeOriginalServerRestarted = false,
+                original, restored, verified, operationalOutcome = q1Evidence.Outcome, nativeOriginalServerRestarted = false,
                 fullRecoveryOrchestrationExercised = false
             });
         }
@@ -187,7 +195,9 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
                 {
                     Host.AssertLinks(connection, _plan!);
                 }
-                return new ArchiveBranch(name, head, Parents(connection, head),
+                var history = ReadRows(connection, "SELECT commit_hash FROM dolt_log ORDER BY commit_hash")
+                    .Select(row => Assert.IsType<string>(Assert.Single(row))).ToArray();
+                return new ArchiveBranch(name, head, Parents(connection, head), history,
                     Host._sql.Cell(connection, "SELECT DOLT_HASHOF_DB('HEAD')"),
                     Host._sql.Cell(connection, "SELECT DOLT_HASHOF_DB('STAGED')"),
                     Host._sql.Cell(connection, "SELECT DOLT_HASHOF_DB('WORKING')"),
@@ -218,7 +228,7 @@ public sealed partial class Phase0Task006NativeClassifiedProjectionTests
                 CultureInfo.InvariantCulture);
 
         /// <summary>Retains the actual independent branch identities and complete typed data at Q1 or restore.</summary>
-        private sealed record ArchiveBranch(string Name, string Head, string[] Parents, string CommittedRoot,
+        private sealed record ArchiveBranch(string Name, string Head, string[] Parents, string[] History, string CommittedRoot,
             string StagedRoot, string WorkingRoot, TargetCapture Committed, TargetCapture Working);
     }
 }
