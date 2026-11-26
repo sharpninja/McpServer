@@ -13,7 +13,7 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 /// ac-FullProjectRecoveryPreservesAllDomains. Covers the fixed B2 ProjectVersioned property inventory.
 /// Conditional session promotion, aliases, operational stores and archive restoration have separate evidence.</remarks>
 [Trait("Category", "Integration")]
-public sealed class Phase0Task006NativeClassifiedProjectionTests(ITestOutputHelper output)
+public sealed partial class Phase0Task006NativeClassifiedProjectionTests(ITestOutputHelper output)
 {
     private const string ProjectDatabase = "classproject";
     private const string OriginalDatabase = "classoriginal";
@@ -21,6 +21,12 @@ public sealed class Phase0Task006NativeClassifiedProjectionTests(ITestOutputHelp
     private const string FeatureExport = "classfeature";
     private const string Feature = "feature/unpublished";
     private readonly Phase0Task006NativeSql _sql = new(output);
+
+    /// <summary>Writes the independently verified native seed receipt identity into the Nuke TRX.</summary>
+    /// <param name="receipt">The absolute retained path and exact digest.</param>
+    /// <remarks>2026-11-26: TASK-FEDPH0-006 B8, FR-MCP-187 ac-SeedPhaseRejectsJoin,
+    /// TR-MCP-FEDERATION-014 and TEST-MCP-235. Captures seed verification and missing audit membership.</remarks>
+    private void ReportSeed(string receipt) => output.WriteLine(receipt);
 
     /// <summary>Exports all selected native fields into independently reopened SQLite snapshots, including a draft.</summary>
     [Theory]
