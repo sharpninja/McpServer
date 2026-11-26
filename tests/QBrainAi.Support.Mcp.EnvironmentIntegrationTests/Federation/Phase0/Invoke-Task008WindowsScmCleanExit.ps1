@@ -150,8 +150,9 @@ try {
     try { $receipt.start = Invoke-ProbeScm -Operation start }
     catch { $receipt.start = $_.Exception.Message }
     $receipt.cleanExitScm = Wait-ProbeScmState -Expected Stopped -Seconds 15
-    $receipt.wrapper = @(Get-ProbeImageProcess -Executable $winSw)
-    $receipt.child = @(Get-ProbeImageProcess -Executable $dolt)
+    if ($receipt.cleanExitScm.state -eq 'Stopped') {
+        $receipt.qualificationImageDrain = Wait-ProbeOwnedImageDrain -WrapperImage $winSw -ChildImage $dolt
+    }
     $events = @(Get-WinEvent -FilterHashtable @{
         LogName='Application'; ProviderName=$serviceName; StartTime=$began
     } -ErrorAction SilentlyContinue)
@@ -166,8 +167,8 @@ try {
     # 2026-11-26, TR-MCP-FEDERATION-013 and TEST-MCP-234: include v2.14.0's exact failed-stop signal.
     $receipt.terminalScmState = $receipt.cleanExitScm.state
     $receipt.restrictedStopSignalError = $receipt.wrapperLog -match 'Failed to signal service stopped status|Failed to open the service control manager database|Thread failed unexpectedly'
-    $receipt.qualified = $receipt.terminalScmState -eq 'Stopped' -and $receipt.wrapper.Count -eq 0 -and
-        $receipt.child.Count -eq 0 -and $receipt.childExitedZero -and
+    $receipt.qualified = $receipt.terminalScmState -eq 'Stopped' -and
+        $receipt.qualificationImageDrain.state -ceq 'Drained' -and $receipt.childExitedZero -and
         $receipt.output -match 'dolt version 2\.7\.4\b' -and
         -not $receipt.restrictedStopSignalError
 } catch {
@@ -196,8 +197,10 @@ try {
             $receipt.cleanupDelete = Invoke-ProbeScm -Operation delete
         }
         $receipt.serviceUnregistered = (Wait-ProbeScmState -Expected Absent -Seconds 10).state -eq 'Absent'
-        $receipt.ownedProcessesAbsent = @(Get-ProbeImageProcess -Executable $winSw).Count -eq 0 -and
-            @(Get-ProbeImageProcess -Executable $dolt).Count -eq 0
+        if ($receipt.serviceUnregistered) {
+            $receipt.cleanupImageDrain = Wait-ProbeOwnedImageDrain -WrapperImage $winSw -ChildImage $dolt
+            $receipt.ownedProcessesAbsent = $receipt.cleanupImageDrain.state -ceq 'Drained'
+        }
         if ($receipt.serviceUnregistered -and $receipt.ownedProcessesAbsent) {
             Remove-ProbeEventSource -Identity $eventIdentity -EventReceipt "$runRoot/owned-service-events.json"
             $receipt.eventSourceAbsent=@(Get-ProbeEventSource -Name $serviceName).Count -eq 0
@@ -211,6 +214,8 @@ try {
 [pscustomobject]@{ service=$serviceName; path="$runRoot/clean-exit.json"; operation='CleanExit'
     winSwSha256=$receipt.winSwSha256; terminalScmState=$receipt['terminalScmState']
     childExitedZero=[bool]$receipt['childExitedZero']; restrictedStopSignalError=[bool]$receipt['restrictedStopSignalError']
+    qualificationImageDrain=($receipt['qualificationImageDrain'] | Select-Object state,elapsedMilliseconds,consecutiveEmptySamples,samples,wrapperRemaining,childRemaining)
+    cleanupImageDrain=($receipt['cleanupImageDrain'] | Select-Object state,elapsedMilliseconds,consecutiveEmptySamples,samples,wrapperRemaining,childRemaining)
     qualified=$receipt.qualified; unregistered=$receipt.serviceUnregistered
     ownedProcessesAbsent=$receipt.ownedProcessesAbsent; eventSourceAbsent=$receipt.eventSourceAbsent
     installExitCode=$receipt['installExitCode']

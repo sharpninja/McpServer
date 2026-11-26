@@ -276,6 +276,98 @@ internal static class Phase0Task008WindowsScmCandidateContract
     }
 }
 
+/// <summary>Discriminates natural image drain, a terminal timeout and an image reappearing after absence.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+/// TR-MCP-FEDERATION-013, TEST-MCP-234. SCM Stopped may precede WinSW process exit.</remarks>
+[Trait("Category", "Integration")]
+[Trait("Platform", "Windows")]
+public sealed class Phase0Task008WindowsScmDrainContractTests(ITestOutputHelper output)
+{
+    /// <summary>Runs the real polling observer with exact scripted image identities and bounded timing.</summary>
+    [Theory]
+    [InlineData("Delayed", "Drained", 3, 2)]
+    [InlineData("Timeout", "Timeout", -1, 0)]
+    [InlineData("Reappeared", "Reappeared", 3, 1)]
+    public async Task ExactImageDrainBindsScriptedProcessReadsAsync(
+        string observation, string expectedState, int expectedSamples, int expectedEmptySamples)
+    {
+        using var receipt = await Phase0Task008WindowsScmScript.RunDrainContractAsync("291d13c05734", observation, output);
+        var result = receipt.RootElement;
+        Assert.Equal(expectedState, result.GetProperty("state").GetString());
+        Assert.Equal(expectedEmptySamples, result.GetProperty("consecutiveEmptySamples").GetInt32());
+        var samples = result.GetProperty("samples").GetInt32();
+        Assert.Equal(samples, result.GetProperty("fixtureSamples").GetInt32());
+        var firstWrapper = Assert.Single(result.GetProperty("firstWrappers").EnumerateArray());
+        Assert.Equal(6201, firstWrapper.GetProperty("ProcessId").GetInt32());
+
+        if (expectedSamples > 0)
+        {
+            Assert.Equal(expectedSamples, samples);
+        }
+        if (observation == "Delayed")
+        {
+            Phase0Task008WindowsScmDrainContract.AssertDrained(result);
+            Assert.Equal(6203, Assert.Single(result.GetProperty("firstChildren").EnumerateArray())
+                .GetProperty("ProcessId").GetInt32());
+        }
+        else
+        {
+            var rejected = Record.Exception(() => Phase0Task008WindowsScmDrainContract.AssertDrained(result));
+            Assert.NotNull(rejected);
+            Assert.Contains("state", rejected.Message, StringComparison.Ordinal);
+            var remaining = Assert.Single(result.GetProperty("finalWrappers").EnumerateArray());
+            Assert.Equal(observation == "Timeout" ? 6201 : 6202, remaining.GetProperty("ProcessId").GetInt32());
+        }
+    }
+
+    /// <summary>Accepts two stable exact-image empty samples and rejects each distinct unsafe outcome.</summary>
+    [Theory]
+    [InlineData("Drained", 2, 0, 0, null)]
+    [InlineData("Timeout", 0, 1, 0, "state")]
+    [InlineData("Reappeared", 1, 1, 0, "state")]
+    [InlineData("Drained", 1, 0, 0, "consecutiveEmptySamples")]
+    [InlineData("Drained", 2, 1, 0, "wrapperRemaining")]
+    [InlineData("Drained", 2, 0, 1, "childRemaining")]
+    public void ExactImageDrainRejectsUnsafeTerminalObservations(
+        string state, int emptySamples, int wrapperRemaining, int childRemaining, string? expectedField)
+    {
+        var fixture = JsonSerializer.SerializeToElement(new
+        {
+            state,
+            consecutiveEmptySamples = emptySamples,
+            wrapperRemaining,
+            childRemaining,
+        });
+        var failure = Record.Exception(() => Phase0Task008WindowsScmDrainContract.AssertDrained(fixture));
+        if (expectedField is null)
+        {
+            Assert.Null(failure);
+            return;
+        }
+
+        Assert.NotNull(failure);
+        Assert.Contains(expectedField, failure.Message, StringComparison.Ordinal);
+    }
+}
+
+/// <summary>Requires stable natural absence of both exact staged images before proceeding.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+/// TR-MCP-FEDERATION-013, TEST-MCP-234. Reuse the same contract for mocks and Windows SCM receipts.</remarks>
+internal static class Phase0Task008WindowsScmDrainContract
+{
+    /// <summary>Rejects timeout, reappearance and incomplete or inconsistent empty-sample claims.</summary>
+    internal static void AssertDrained(JsonElement result)
+    {
+        Assert.True(result.GetProperty("state").GetString() == "Drained", $"state must be Drained. {result}");
+        Assert.True(result.GetProperty("consecutiveEmptySamples").GetInt32() == 2,
+            $"consecutiveEmptySamples must be 2. {result}");
+        foreach (var field in new[] { "wrapperRemaining", "childRemaining" })
+        {
+            Assert.True(result.GetProperty(field).GetInt32() == 0, $"{field} must be zero. {result}");
+        }
+    }
+}
+
 /// <summary>Runs the reviewed test-only PowerShell scripts from the current checkout.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix;
 /// TR-MCP-FEDERATION-013 and TEST-MCP-234. Both cases use the same script path for native and WhatIf.</remarks>
@@ -299,6 +391,10 @@ internal static class Phase0Task008WindowsScmScript
     /// <summary>Supplies an independent ownership observation to the Task008 safety contract.</summary>
     internal static Task<JsonDocument> RunSourceContractAsync(string runId, string observation, ITestOutputHelper output)
         => InvokeAsync(runId, "Test-Task008WindowsScmEventSourceContract.ps1", ["-Case", observation], false, output);
+
+    /// <summary>Runs the exact-image drain observer with isolated scripted process reads.</summary>
+    internal static Task<JsonDocument> RunDrainContractAsync(string runId, string observation, ITestOutputHelper output)
+        => InvokeAsync(runId, "Test-Task008WindowsScmImageDrainContract.ps1", ["-Case", observation], false, output);
 
     /// <summary>Collects the script's single JSON receipt without invoking a shell command string.</summary>
     private static async Task<JsonDocument> InvokeAsync(string runId, string fileName, string[] args,
@@ -359,5 +455,7 @@ public sealed class Phase0Task008WindowsScmCleanExitTests(ITestOutputHelper outp
         using var receipt = await Phase0Task008WindowsScmScript.RunAsync(runId, cleanExit: true, whatIf: false, output);
         var result = receipt.RootElement;
         Phase0Task008WindowsScmCandidateContract.AssertQualifies(result);
+        Phase0Task008WindowsScmDrainContract.AssertDrained(result.GetProperty("qualificationImageDrain"));
+        Phase0Task008WindowsScmDrainContract.AssertDrained(result.GetProperty("cleanupImageDrain"));
     }
 }

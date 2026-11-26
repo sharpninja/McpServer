@@ -117,6 +117,54 @@ function Wait-ProbeScmState {
     return [pscustomobject]@{ state=$state; elapsedMilliseconds=$watch.ElapsedMilliseconds }
 }
 
+function Wait-ProbeOwnedImageDrain {
+    <#
+    .SYNOPSIS
+    Observes natural exit of both exact staged images after SCM reaches a terminal state.
+    .PARAMETER WrapperImage
+    The exact staged WinSW executable path.
+    .PARAMETER ChildImage
+    The exact staged Dolt executable path.
+    .PARAMETER Seconds
+    The bounded observation interval. Never signals or enumerates unrelated processes.
+    .NOTES
+    2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+    TR-MCP-FEDERATION-013 and TEST-MCP-234. SCM Stopped can precede natural wrapper image exit.
+    #>
+    param([string]$WrapperImage,[string]$ChildImage,[ValidateRange(1,10)][int]$Seconds=10)
+
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    $state='Timeout'
+    $emptySamples=0
+    $samples=0
+    do {
+        $wrappers=@(Get-ProbeImageProcess -Executable $WrapperImage)
+        $children=@(Get-ProbeImageProcess -Executable $ChildImage)
+        if ($samples -eq 0) {
+            $firstWrappers=$wrappers
+            $firstChildren=$children
+        }
+        $samples++
+        if ($wrappers.Count -eq 0 -and $children.Count -eq 0) {
+            $emptySamples++
+            if ($emptySamples -eq 2) {
+                $state='Drained'
+                break
+            }
+        } elseif ($emptySamples -gt 0) {
+            $state='Reappeared'
+            break
+        }
+        Start-Sleep -Milliseconds 200
+    } while ($watch.Elapsed.TotalSeconds -lt $Seconds)
+
+    [pscustomobject]@{ state=$state; elapsedMilliseconds=$watch.ElapsedMilliseconds
+        consecutiveEmptySamples=$emptySamples; samples=$samples
+        wrapperRemaining=$wrappers.Count; childRemaining=$children.Count
+        firstWrappers=$firstWrappers; firstChildren=$firstChildren
+        finalWrappers=$wrappers; finalChildren=$children }
+}
+
 function Stop-ProbeExactImage {
     <#
     .SYNOPSIS

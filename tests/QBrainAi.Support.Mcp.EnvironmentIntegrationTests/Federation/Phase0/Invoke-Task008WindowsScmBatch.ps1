@@ -108,6 +108,8 @@ function Get-ProbeCleanEvidence {
         outputPresent=[bool]$document['output']; outputMatchedPinnedVersion=$document['output'] -match 'dolt version 2\.7\.4\b'
         restrictedScmDatabaseError=$document['wrapperLog'] -match 'Failed to open the service control manager database'
         restrictedStopSignalError=[bool]$document['restrictedStopSignalError']; winSwSha256=$document['winSwSha256']
+        qualificationImageDrain=($document['qualificationImageDrain'] | Select-Object state,elapsedMilliseconds,consecutiveEmptySamples,samples,wrapperRemaining,childRemaining)
+        cleanupImageDrain=($document['cleanupImageDrain'] | Select-Object state,elapsedMilliseconds,consecutiveEmptySamples,samples,wrapperRemaining,childRemaining)
         serviceUnregistered=[bool]$document['serviceUnregistered']; ownedProcessesAbsent=[bool]$document['ownedProcessesAbsent']
         eventSourceAbsent=[bool]$document['eventSourceAbsent']
     }
