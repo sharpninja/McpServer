@@ -1,6 +1,6 @@
 # Federation schema compatibility amendment
 
-Status is proposed for operator approval. Applies to PLAN-FEDDOLT-001.
+Approved by the operator on 2026-11-26. Applies to PLAN-FEDDOLT-001.
 
 ## Operator requirement
 
