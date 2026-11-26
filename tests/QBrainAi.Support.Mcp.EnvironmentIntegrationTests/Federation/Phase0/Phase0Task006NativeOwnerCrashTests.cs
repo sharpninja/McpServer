@@ -9,10 +9,14 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 /// TEST-MCP-237. Runs the disposable writer process without changing the Nuke-owned Dolt server.</remarks>
 [Trait("Category", "Integration")]
 [Trait("Platform", "Windows")]
-public sealed class Phase0Task006NativeOwnerCrashTests(ITestOutputHelper output)
+public sealed partial class Phase0Task006NativeOwnerCrashTests(ITestOutputHelper output)
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(15);
     private readonly Phase0Task006NativeSql _sql = new(output);
+
+    /// <summary>Writes a verified supplemental receipt reference into the raw xUnit output.</summary>
+    /// <param name="value">The absolute receipt path and digest.</param>
+    private void ReportSupplement(string value) => output.WriteLine(value);
 
     /// <summary>Denies a competing Windows owner, then reopens the draft after forced owner death.</summary>
     [Fact]
