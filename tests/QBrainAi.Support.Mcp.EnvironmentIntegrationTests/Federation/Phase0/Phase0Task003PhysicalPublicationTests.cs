@@ -111,6 +111,76 @@ public sealed class Phase0Task003PhysicalPublicationTests
         Phase0RemotePublicationContract.AssertMixedVersionPublication(new NativePublicationProbe(native), expectation);
     }
 
+    /// <summary>Checks guarded rejection of a physically changed persisted default after sender reconciliation.</summary>
+    [Fact]
+    public void NativeChangedDefaultRequiresCanonicalRefusal()
+    {
+        const string raw = "4hkl3nm8gdu1j6f2tlh7aa0h1bm0ul84";
+        const string targetHead = "vr0rvmpnifhon9b2darrr0h3vpip59iu";
+        const string staged = "7abdvp1lokd3mb3su15m2iglavd47pej";
+        var path = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK003_DEFAULT_DENIAL_EVIDENCE");
+        Assert.False(string.IsNullOrWhiteSpace(path));
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        var native = document.RootElement;
+        Assert.Equal("PhysicalChangedDefault", native.GetProperty("case").GetString());
+        Assert.True(native.GetProperty("passed").GetBoolean());
+        Assert.True(native.GetProperty("ownedChildrenExited").GetBoolean());
+
+        var events = native.GetProperty("events").EnumerateArray().ToArray();
+        var prepared = Assert.Single(events, item => item.GetProperty("kind").GetString() == "sender-native-projection");
+        Assert.Equal("3177EF0B36F3D58F66D67746FEC52E5097ADA7342DB7F3440A809EB6538257F5",
+            prepared.GetProperty("independentOperandsSha256").GetString());
+        Assert.Equal("BB640F8D5BB12C4279E2BA34278985C77EABB6DED7A2ACC2609C630965DD9DEF",
+            prepared.GetProperty("independentOperandSourceSha256").GetString());
+        Assert.Equal(raw, prepared.GetProperty("source").GetProperty("head").GetString());
+        Assert.Equal(targetHead, prepared.GetProperty("preexistingTarget").GetProperty("head").GetString());
+        Assert.Equal(staged, prepared.GetProperty("result").GetProperty("head").GetString());
+        Assert.Equal(new[] { raw, targetHead }, prepared.GetProperty("parents").EnumerateArray().Select(parent => parent.GetString()));
+
+        var candidateUpload = Assert.Single(events, item => item.GetProperty("kind").GetString() == "staged-native-read");
+        Assert.Equal(staged, candidateUpload.GetProperty("read").GetProperty("head").GetString());
+        Assert.Contains("3,1,new row,3.750,9", candidateUpload.GetProperty("read").GetProperty("committed").GetString());
+        Assert.All(events.Where(item => item.GetProperty("kind").GetString() == "state"), state =>
+            Assert.Empty(state.GetProperty("durable").GetProperty("intents").EnumerateArray()));
+
+        var reference = FrozenExpectation(false);
+        var request = reference.Request with { CandidateHead = staged, ExpectedPublishedHead = targetHead };
+        var target = new Phase0PublicationSchemaTarget(targetHead, 1, "9D4CCA7F5DA9E603CCCB65F2C2DB52BC83D983A61FBA6051C19BAB323F323EF2");
+        var rows = reference.BeforeStorage.CommittedRows;
+        var intended = new Phase0PublicationStoredRow(3, 1, "new row", 3.75m, 7, false, null);
+        var candidate = new Phase0PublicationCandidate(raw, 1,
+            [new(3, "Insert", ["Id", "ParentId", "Title", "Amount"])], [.. rows, intended]);
+        const string common = "aq54onf4epi36n0f6dtm48qkvdnp3gbe";
+        var before = reference.Before with
+        {
+            SourceHead = raw, SourceHistory = [.. reference.Before.PublicHistory, new(raw, [common])],
+            HubHead = targetHead, PublicRefs = Refs(targetHead, targetHead, targetHead),
+            PublicHistory = [.. reference.Before.PublicHistory, new(targetHead, [common])],
+            Intent = request
+        };
+        var refusal = before with { UploadHead = staged, RecoveryRoots = [staged] };
+        var storage = new Phase0PublicationStoredState(target, rows, rows);
+        var observations = new Phase0PublicationAdmissionEvent[]
+        {
+            new("Authorization", "allowed"),
+            new("Verify", "persisted_default", new(raw, target, "persisted_default", [.. rows, intended with { StoredRank = 9 }])),
+            new("Fence", "allowed")
+        };
+        var probe = new NativePublicationProbe(native);
+        var sent = events.Where(item => item.GetProperty("kind").GetString() == "request-sent").ToArray();
+        var responses = events.Where(item => item.GetProperty("kind").GetString() == "request").ToArray();
+        Assert.Equal(2, sent.Length);
+        Assert.Equal(sent.Length, responses.Length);
+        foreach (var (wire, reply) in sent.Zip(responses))
+        {
+            Assert.Equal(request, probe.ReadRequest(wire.GetProperty("tuple")));
+            Assert.Equal(wire.GetProperty("publisherPid").GetInt32(), reply.GetProperty("publisherPid").GetInt32());
+            Assert.Equal(wire.GetProperty("clientPid").GetInt32(), reply.GetProperty("clientPid").GetInt32());
+        }
+        Phase0RemotePublicationContract.AssertMixedVersionPublication(probe,
+            new(request, candidate, before, refusal, refusal, storage, storage, storage, reference.Reply, observations));
+    }
+
     /// <summary>Fixes expected post-race data from the fixture's intended independent write.</summary>
     private static Phase0MixedPublicationExpectation FrozenStaleExpectation(string competing)
     {
@@ -317,10 +387,20 @@ public sealed class Phase0Task003PhysicalPublicationTests
             var source = State("Before").GetProperty("source");
             var rows = Rows(Text(source, "committed"));
             var before = Rows(Text(Assert.Single(events, row => Text(row, "kind") == "source-candidate-base"), "rows"));
-            Assert.Equal(before.Select(row => row.Id), rows.Select(row => row.Id));
+            Assert.All(before, old => Assert.Contains(rows, current => current.Id == old.Id));
+            var previous = before.ToDictionary(row => row.Id);
             var changes = new List<Phase0PublicationRowChange>();
-            foreach (var (old, current) in before.Zip(rows))
+            foreach (var current in rows)
             {
+                if (!previous.TryGetValue(current.Id, out var old))
+                {
+                    Assert.Equal("PhysicalChangedDefault", Text(transcript, "case"));
+                    var operation = Assert.Single(events, entry => Text(entry, "kind") == "sender-native-projection");
+                    Assert.Equal("INSERT INTO fixture (id,parent_id,title,amount) VALUES (3,1,'new row',3.75)",
+                        Text(operation, "operation"));
+                    changes.Add(new(current.Id, "Insert", ["Id", "ParentId", "Title", "Amount"]));
+                    continue;
+                }
                 var fields = new List<string>();
                 if (old.ParentId != current.ParentId) fields.Add("ParentId");
                 if (old.Title != current.Title) fields.Add("Title");

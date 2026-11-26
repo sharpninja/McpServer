@@ -1,0 +1,232 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "kind": "Windows physical-schema guarded publication",
+  "case": "PhysicalPrecisionLoss",
+  "passed": false,
+  "stage": "sender-native-projection",
+  "failure": "Fixture command failed. Exit=1; text=error: failed to resolve\ncause: error resolving conflicts for table fixture: Unable to automatically resolve schema conflicts since data changes may not have been fully merged yet. To continue, abort this merge (dolt merge --abort) then apply ALTER TABLE statements to one side of this merge to get the two schemas in sync with the desired schema, then rerun the merge. To track resolution of this limitation, follow https://github.com/dolthub/dolt/issues/6616\n",
+  "run": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-scalar-denial-r7\\run-PhysicalPrecisionLoss-8b90f3e9e2dd",
+  "expected": {
+    "raw": "ngj452vj3r85p2h89uf4g8oaomeinm3a",
+    "target": "qpqnhlrt2ocntn2vf7tlr6okp7ug5v5a",
+    "staged": null,
+    "originalTitle": "original",
+    "publishedTitle": "original",
+    "row2": "2,1,original,1.25,7",
+    "originalRow1": "1,,parent,9.25,7",
+    "originalRow2": "2,1,original,1.25,7",
+    "result": "loss",
+    "sourceRow": "2,1,original,2.257,7",
+    "projectedRow": "2,1,original,2.26,7",
+    "parents": [
+      "ngj452vj3r85p2h89uf4g8oaomeinm3a",
+      "qpqnhlrt2ocntn2vf7tlr6okp7ug5v5a"
+    ]
+  },
+  "fixtureIdentity": {
+    "nodeId": "a129208d-3fb4-43ee-987b-a09bc673643a",
+    "projectId": "e16f1602-07df-4438-9e20-3495a8262ef1",
+    "hubEpoch": "6aaa06b7-1862-4858-8f38-92d8a8a71deb",
+    "incomingHead": "ngj452vj3r85p2h89uf4g8oaomeinm3a",
+    "receiptId": "35c913bc-4e24-4692-8837-284630272305"
+  },
+  "publisherProcesses": [],
+  "ownedChildrenExited": true,
+  "doltSha256": "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820",
+  "hostSha256": "A8CB6C3CD72C56343743798188C737B29C7DCD84054CF865D7A42D21D92057BC",
+  "captureSha256": "C3A90E576106E41250846660003647C9308481EB89FF2477319922B011E0394D",
+  "checks": [],
+  "events": [
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 8256,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 28860,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'ngj452vj3r85p2h89uf4g8oaomeinm3a' ORDER BY id"
+      ],
+      "pid": 5656,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 37592,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 16496,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 10808,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 49060,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'qpqnhlrt2ocntn2vf7tlr6okp7ug5v5a' ORDER BY id"
+      ],
+      "pid": 19976,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 22400,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 16532,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "remote",
+      "arguments": [
+        "remote",
+        "add",
+        "owned-incoming",
+        "file:///E:/Temp/McpServer-task003-windows-20261126T120951Z/mixed-native-geometry-20261126T0852/guarded-physical-scalar-denial-r7/run-PhysicalPrecisionLoss-8b90f3e9e2dd/source/.dolt/noms"
+      ],
+      "pid": 28464,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "fetch",
+      "arguments": [
+        "fetch",
+        "owned-incoming",
+        "main"
+      ],
+      "pid": 21588,
+      "exit": 0
+    },
+    {
+      "kind": "sender-native-merge-conflict",
+      "pid": 37944,
+      "exit": 1,
+      "stdout": "Updating qpqnhlrt2ocntn2vf7tlr6okp7ug5v5a..ngj452vj3r85p2h89uf4g8oaomeinm3a\nAutomatic merge went well; stopped before committing as requested\nAuto-merging fixture\nCONFLICT (schema): Merge conflict in fixture\nAutomatic merge failed; 1 table(s) are unmerged.\nUse 'dolt conflicts' to investigate and resolve conflicts.\n",
+      "stderr": ""
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "merge",
+      "arguments": [
+        "merge",
+        "--no-ff",
+        "--no-commit",
+        "ngj452vj3r85p2h89uf4g8oaomeinm3a"
+      ],
+      "pid": 37944,
+      "exit": 1
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "status",
+      "arguments": [
+        "status"
+      ],
+      "pid": 29136,
+      "exit": 0
+    }
+  ]
+}
