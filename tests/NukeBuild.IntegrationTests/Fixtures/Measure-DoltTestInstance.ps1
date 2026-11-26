@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 [CmdletBinding(SupportsShouldProcess)]
-param([Parameter(Mandatory)][string]$RepositoryRoot,[Parameter(Mandatory)][string]$EvidenceRoot,[ValidateSet("port-lost","process-exited","sql-timeout")][string]$Failure)
+param([Parameter(Mandatory)][string]$RepositoryRoot,[Parameter(Mandatory)][string]$EvidenceRoot,[ValidateSet("port-lost","process-exited","sql-timeout")][string]$Failure,[switch]$InterruptedStart)
 
 <#
 .SYNOPSIS
@@ -423,11 +423,203 @@ function Invoke-NativeDoltFailureBinding {
     }
 }
 
+
+# 2026-11-26, FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+# Reads an exact Linux process identity from the OS, including birth and current owner.
+function Get-NativeDoltCallerIdentity {
+    param([int]$Identifier)
+    $before = Get-DoltLinuxStat -Identifier $Identifier
+    if (-not $before -or $before.state -in @('Z','X')) { return }
+    $owner = Get-DoltProcessOwner -Identifier $Identifier
+    $after = Get-DoltLinuxStat -Identifier $Identifier
+    if ($owner -and $after -and $after.state -notin @('Z','X') -and $before.birth -eq $after.birth) {
+        [ordered]@{processId=$Identifier;birth=$after.birth;owner=$owner}
+    }
+}
+
+# 2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+# Samples a live unpublished registry entry and signals only the verified, distinct public Nuke caller.
+function Invoke-NativeDoltCallerInterruption {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Root,[object]$Run,[object]$Launcher)
+
+    $expectedRoot = Join-Path $Root "TestResults/dolt-test-instances/$($Run.runId)"
+    if ($Run.schema -ne 2 -or $Run.state -cne 'Starting' -or $Run.published -or $Run.root -cne $expectedRoot -or
+        $Run.runId -cnotmatch '^[0-9a-f]{32}$' -or $Run.invocation -cnotmatch '^[0-9a-f]{32}$' -or
+        $Run.owner -cne $Launcher.owner -or $Run.processId -le 0 -or $Run.callerId -le 0 -or
+        $Run.callerId -eq $Launcher.processId -or $Run.callerId -eq $Run.processId) { return }
+    if (-not (Test-NativeDoltBoundSocket -ProcessId $Run.processId -Port $Run.port)) { return }
+
+    $authority = Read-DoltRunState -Path (Join-Path $expectedRoot 'worker.json')
+    $supervisor = Get-DoltLinuxStat -Identifier $authority.id
+    $dolt = Get-DoltLinuxStat -Identifier $Run.processId
+    $doltDirectory = [IO.DirectoryInfo]::new("/proc/$($Run.processId)/cwd").LinkTarget
+    if (-not $supervisor -or -not $dolt -or $supervisor.state -in @('Z','X') -or $dolt.state -in @('Z','X') -or
+        $supervisor.birth -ne $authority.birth -or $supervisor.session -ne $authority.id -or $authority.owner -cne $Run.owner -or
+        $Run.processId -ne $authority.processId -or $Run.birth -ne $authority.processBirth -or
+        $dolt.parent -ne $authority.id -or $dolt.session -ne $authority.id -or $dolt.birth -ne $Run.birth -or
+        (Get-DoltProcessOwner -Identifier $authority.id) -cne $Run.owner -or
+        (Get-DoltProcessOwner -Identifier $Run.processId) -cne $Run.owner -or
+        [IO.FileInfo]::new("/proc/$($Run.processId)/exe").LinkTarget -cne $Run.binary -or
+        $doltDirectory -cne (Join-Path $expectedRoot 'data')) { return }
+
+    $owned = @(Get-NativeDoltTree -Run $Run | Sort-Object)
+    if ($Run.callerId -in $owned -or $Launcher.processId -in $owned) { return }
+    $fd = [DoltTestNativeContainment]::OpenPid([int]$Run.callerId,0)
+    if ($fd -lt 0) { return }
+    $handle = [Microsoft.Win32.SafeHandles.SafeFileHandle]::new([IntPtr]$fd,$true)
+    try {
+        $caller = Get-NativeDoltCallerIdentity -Identifier $Run.callerId
+        if (-not $caller -or $caller.birth -ne $Run.callerBirth -or $caller.owner -cne $Run.owner -or
+            [IO.DirectoryInfo]::new("/proc/$($Run.callerId)/cwd").LinkTarget -cne $Root) { return }
+        try {
+            $argv = [IO.File]::ReadAllText("/proc/$($Run.callerId)/cmdline").Split([char]0)
+        } catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException] { return }
+        if ($argv.Count -lt 2 -or [IO.Path]::GetFileName($argv[0]) -cnotin @('_build','dotnet') -or
+            'StartDoltTestInstance' -cnotin $argv) { return }
+
+        $ancestor = $Run.callerId
+        $ancestry = @(for ($hop=0; $hop -lt 16; $hop++) {
+            $entry = Get-DoltLinuxStat -Identifier $ancestor
+            if (-not $entry -or $entry.parent -le 1) { break }
+            $ancestor = $entry.parent
+            $identity = Get-NativeDoltCallerIdentity -Identifier $ancestor
+            if (-not $identity -or $identity.owner -cne $Launcher.owner) { break }
+            $identity
+            if ($ancestor -eq $Launcher.processId) { break }
+        })
+        if (-not $ancestry.Count -or $ancestry[-1].processId -ne $Launcher.processId -or
+            $ancestry[-1].birth -ne $Launcher.birth -or $ancestry[-1].owner -cne $Launcher.owner) { return }
+
+        $latest = Read-DoltRunState -Path (Join-Path $expectedRoot 'ownership.json')
+        if ($latest.state -cne 'Starting' -or $latest.published -or $latest.runId -cne $Run.runId -or
+            $latest.invocation -cne $Run.invocation -or $latest.callerId -ne $Run.callerId -or
+            $latest.callerBirth -ne $caller.birth -or $latest.owner -cne $caller.owner -or
+            $latest.processId -ne $Run.processId -or $latest.birth -ne $Run.birth -or $latest.port -ne $Run.port -or
+            -not (Test-NativeDoltBoundSocket -ProcessId $Run.processId -Port $Run.port)) { return }
+        if (-not $PSCmdlet.ShouldProcess("$expectedRoot caller $($caller.processId)",'interrupt only the exact public Nuke Start caller')) { return }
+        if ([DoltTestNativeContainment]::SignalPid($handle,9,[IntPtr]::Zero,0) -ne 0) { return }
+        [ordered]@{
+            journal=$latest;authority=$authority;caller=$caller;ancestry=$ancestry;owned=$owned
+            dolt=$dolt;observedRoot=(Split-Path -Parent $doltDirectory)
+            time=Get-Date -Format o;operation='pidfd-SIGKILL';ownedListener=$Run.processId
+        }
+    } finally { $handle.Dispose() }
+}
+
+# 2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+# Exercises one public interruption followed by ordinary Stop, retaining both successful and missed observations.
+function Invoke-NativeDoltInterruptedStartBinding {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string[]]$FixtureRoots)
+    if (-not $PSCmdlet.ShouldProcess($FixtureRoots[0],'measure public caller interruption in the disposable LAB fixture')) { return }
+    Initialize-DoltContainment
+    $root,$siblingRoot = $FixtureRoots
+    $sibling = $launch = $launcher = $sample = $start = $null
+    try {
+        $siblingStart = Invoke-NativeDoltNuke -Root $siblingRoot -Label 'interrupt-sibling-start' -Arguments 'StartDoltTestInstance'
+        $siblingRecords = @(Get-NativeDoltRecord -Root $siblingRoot)
+        if ($siblingStart.exit -ne 0 -or $siblingStart.count -ne 1 -or $siblingRecords.Count -ne 1 -or
+            $siblingRecords[0].state -cne 'Ready') { throw 'Interrupted Start binding sibling failed to start.' }
+        $sibling = $siblingRecords[0]
+        $launch = Start-NativeDoltCommand -Root $root -Label 'interrupt-start' -Script (Join-Path $root 'build.ps1') -Arguments 'StartDoltTestInstance'
+        $launcher = Get-NativeDoltCallerIdentity -Identifier $launch.process.Id
+        while ($launcher -and -not $sample -and -not $launch.process.HasExited -and $launch.watch.Elapsed.TotalSeconds -lt 120) {
+            $candidates = @(Get-NativeDoltRecord -Root $root)
+            if ($candidates.Count -gt 1) { break }
+            if ($candidates.Count -eq 1) {
+                $sample = Invoke-NativeDoltCallerInterruption -Root $root -Run $candidates[0] -Launcher $launcher
+            }
+            if (-not $sample) { Start-Sleep -Milliseconds 5 }
+        }
+        $pending = $launch
+        $launch = $null
+        $start = Receive-NativeDoltCommand -Invocation $pending
+        $afterCaller = @(Get-NativeDoltRecord -Root $root)
+        $gone = if ($sample) { Get-DoltLinuxStat -Identifier $sample.caller.processId }
+        $boundary = [ordered]@{launcher=$launcher;sample=$sample;start=$start;afterCaller=$afterCaller;callerStatAfter=$gone}
+        [IO.File]::WriteAllText((Join-Path $EvidenceRoot 'native-interruption-boundary.json'),($boundary | ConvertTo-Json -Depth 12))
+        if (-not $sample -or $afterCaller.Count -ne 1) { throw 'No uniquely witnessed pre-confirm public caller interruption.' }
+        $run = $sample.journal
+        if (($gone -and $gone.birth -eq $sample.caller.birth -and $gone.state -notin @('Z','X')) -or
+            $afterCaller[0].state -cnotin @('Starting','Prepared') -or $afterCaller[0].published -or
+            $afterCaller[0].runId -cne $run.runId -or $afterCaller[0].invocation -cne $run.invocation -or
+            $start.exit -eq 0 -or $start.count -ne 0) {
+            throw 'Caller exit, exact unpublished boundary or public output could not be established.'
+        }
+
+        $stop = Invoke-NativeDoltNuke -Root $root -Label 'interrupt-recovery-stop' -Arguments @('StopDoltTestInstance','--dolt-test-process-id',"$($run.processId)")
+        $terminal = @(Get-NativeDoltRecord -Root $root)
+        if ($terminal.Count -ne 1 -or $terminal[0].state -cne 'Failed') { throw 'Public Stop did not reconcile the exact interrupted run.' }
+        $active = @(foreach ($identifier in $sample.owned) {
+            $stat = Get-DoltLinuxStat -Identifier $identifier
+            if ($stat -and $stat.state -notin @('Z','X')) { $identifier }
+        })
+        $remainingGroup = @(Get-DoltGroupMember -GroupId $sample.authority.id)
+        $listeners = @(Get-NativeDoltListener -Port $run.port)
+        $failure = Get-NativeDoltFailureObservation -Command $start -Runs $terminal -Sibling $sibling
+        $failure.activeOwnedProcesses = @((@($failure.activeOwnedProcesses) + $active + @($remainingGroup | ForEach-Object id)) | Sort-Object -Unique)
+        $summary = [ordered]@{
+            fixtureRoot=$root;launcher=$launcher;exitedCaller=$sample.caller;startup=$failure
+            checkpoint=[ordered]@{runId=$run.runId;invocationId=$run.invocation;runRoot=$run.root;state=$run.state;published=$run.published
+                caller=[ordered]@{processId=$run.callerId;birth=$run.callerBirth;owner=$run.owner}
+                doltProcessId=$run.processId;doltBirth=$run.birth;port=$run.port}
+            live=[ordered]@{caller=$sample.caller;callerAncestors=$sample.ancestry;callerAlive=$true;runRoot=$sample.observedRoot
+                doltProcessId=$sample.ownedListener;doltBirth=$sample.dolt.birth;supervisorProcessId=$sample.authority.id
+                port=$run.port;listenerOwners=@($sample.ownedListener)}
+            recovery=[ordered]@{target='StopDoltTestInstance';fixtureRoot=$stop.root;runId=$terminal[0].runId;invocationId=$terminal[0].invocation
+                selectedProcessId=$run.processId;exitCode=$stop.exit;resultCount=$stop.count;state=$terminal[0].state;reason=$terminal[0].failure
+                published=$terminal[0].published;checkedOwnedProcessIds=$sample.owned;checkedListenerPort=$run.port;remainingListeners=$listeners.Count}
+        }
+        [IO.File]::WriteAllText((Join-Path $EvidenceRoot 'native-interruption.json'),($summary | ConvertTo-Json -Depth 12))
+    } finally {
+        $cleanupProblems = [Collections.Generic.List[string]]::new()
+        if ($launch) {
+            try { $null = Receive-NativeDoltCommand -Invocation $launch }
+            catch { $cleanupProblems.Add($_.Exception.Message) }
+        }
+        $fixtureOwner = Get-DoltProcessOwner -Identifier $PID
+        $cleanup = @(foreach ($fixtureRoot in $FixtureRoots) {
+            foreach ($ownedRun in @(Get-NativeDoltRecord -Root $fixtureRoot | Where-Object { $_.state -cin @('Starting','Prepared','Ready') })) {
+                if ($ownedRun.processId -le 0 -or $ownedRun.owner -cne $fixtureOwner -or
+                    $ownedRun.root -cne (Join-Path $fixtureRoot "TestResults/dolt-test-instances/$($ownedRun.runId)")) {
+                    $cleanupProblems.Add('The disposable journal has no verified cleanup selector.')
+                    continue
+                }
+                try {
+                    Invoke-NativeDoltNuke -Root $fixtureRoot -Label "interrupt-cleanup-$($ownedRun.runId)" -Arguments @('StopDoltTestInstance','--dolt-test-process-id',"$($ownedRun.processId)")
+                } catch { $cleanupProblems.Add($_.Exception.Message) }
+            }
+        })
+        $teardown = @(foreach ($fixtureRoot in $FixtureRoots) {
+            foreach ($ended in @(Get-NativeDoltRecord -Root $fixtureRoot)) {
+                $workerFile = Join-Path $ended.root 'worker.json'
+                $worker = if (Test-Path -LiteralPath $workerFile) { Read-DoltRunState -Path $workerFile }
+                $identifiers = @($ended.processId; if ($worker) { $worker.id; Get-DoltGroupMember -GroupId $worker.id | ForEach-Object id })
+                $remaining = @(foreach ($identifier in $identifiers) {
+                    if ($identifier -le 0) { continue }
+                    $stat = Get-DoltLinuxStat -Identifier $identifier
+                    if ($stat -and $stat.state -notin @('Z','X')) { $identifier }
+                })
+                [ordered]@{runId=$ended.runId;state=$ended.state;processIds=$identifiers;remaining=$remaining
+                    port=$ended.port;listeners=@(Get-NativeDoltListener -Port $ended.port)}
+            }
+        })
+        [IO.File]::WriteAllText((Join-Path $EvidenceRoot 'native-interruption-teardown.json'),([ordered]@{commands=$cleanup;runs=$teardown;problems=$cleanupProblems.ToArray()} | ConvertTo-Json -Depth 12))
+        if ($cleanupProblems.Count -or @($teardown | Where-Object { $_.remaining.Count -or $_.listeners.Count -or $_.state -cnotin @('Failed','Stopped') }).Count) {
+            throw 'The exact disposable interruption fixtures did not settle cleanly.'
+        }
+    }
+}
+
 $repo=(Resolve-Path -LiteralPath $RepositoryRoot).ProviderPath
 $evidence=[IO.Path]::GetFullPath($EvidenceRoot)
 if (-not $evidence.StartsWith((Join-Path $repo 'TestResults')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::Ordinal) -or
     (Split-Path -Leaf $evidence) -notmatch '^dolt-native-binding-[0-9a-f]{32}$' -or (Test-Path -LiteralPath $evidence)) {
     throw 'Unexpected native Dolt binding evidence scope.'
+}
+if ($InterruptedStart -and (-not $IsLinux -or $Failure -or $env:MCP_TASK001_NATIVE_FIXTURE_A -or $env:MCP_TASK001_NATIVE_FIXTURE_B)) {
+    throw 'Public caller interruption requires the disposable Linux test roots.'
 }
 $envPair=@($env:MCP_TASK001_NATIVE_FIXTURE_A,$env:MCP_TASK001_NATIVE_FIXTURE_B)
 if ([bool]$envPair[0] -ne [bool]$envPair[1]) { throw 'Provide both separate native worktrees or neither.' }
@@ -464,6 +656,7 @@ $roots=if ($envPair[0]) {
 if ($roots[0] -ceq $roots[1]) { throw 'The two native Nuke invocations need separate roots.' }
 $before=@(foreach ($fixtureRoot in $roots) { Get-NativeDoltRecord -Root $fixtureRoot | ForEach-Object runId })
 if($Failure){ Invoke-NativeDoltFailureBinding -FixtureRoots $roots -Baseline $before -Reason $Failure; return }
+if ($InterruptedStart) { Invoke-NativeDoltInterruptedStartBinding -FixtureRoots $roots; return }
 $first=$second=$null
 $foreignListener=$null
 try {

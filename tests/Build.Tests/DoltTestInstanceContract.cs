@@ -220,6 +220,90 @@ internal static class DoltTestInstanceContract
         Assert.True(actual.ForeignProcessAlive);
     }
 
+    /// <summary>Process identity independently read from the OS and pinned to a run journal or an owned launcher.</summary>
+    /// <remarks>2026-11-25, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp. Compare birth and owner as well as PID.</remarks>
+    internal sealed record InterruptedCallerIdentity(int ProcessId, long Birth, string Owner);
+
+    /// <summary>Run journal sampled before public startup confirmed its private result.</summary>
+    /// <remarks>2026-11-25, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp. Keep the run and invocation identifiers distinct.</remarks>
+    internal sealed record InterruptedStartCheckpoint(string RunId, string InvocationId, string RunRoot, string State,
+        bool Published, InterruptedCallerIdentity Caller, int DoltProcessId, long DoltBirth, int Port);
+
+    /// <summary>Independent caller ancestry and live fixture observations at the sampled startup checkpoint.</summary>
+    /// <remarks>2026-11-25, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp. The launcher is an ancestor of the actual Nuke caller.</remarks>
+    internal sealed record InterruptedStartLiveWitness(InterruptedCallerIdentity Caller,
+        InterruptedCallerIdentity[] CallerAncestors, bool CallerAlive, string RunRoot, int DoltProcessId,
+        long DoltBirth, int SupervisorProcessId, int Port, int[] ListenerOwners);
+
+    /// <summary>Public Stop and exact terminal journal, PID, and listener observations for the interrupted run.</summary>
+    /// <remarks>2026-11-25, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp. Recovery reconciles the pending startup and rejects the unpublished selector.</remarks>
+    internal sealed record InterruptedStartRecovery(string Target, string FixtureRoot, string RunId, string InvocationId,
+        int SelectedProcessId, int ExitCode, int ResultCount, string State, string Reason, bool Published,
+        int[] CheckedOwnedProcessIds, int CheckedListenerPort, int RemainingListeners);
+
+    /// <summary>Complete test-owned observation of one disposable public Start interruption before confirmation.</summary>
+    /// <remarks>2026-11-25, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp. The observer must capture a live, unpublished Starting fixture.</remarks>
+    internal sealed record InterruptedStartObservation(string FixtureRoot, InterruptedCallerIdentity Launcher,
+        InterruptedStartCheckpoint? Checkpoint, InterruptedStartLiveWitness? Live, InterruptedCallerIdentity? ExitedCaller,
+        InterruptedStartRecovery? Recovery, FailedStartObservation Startup);
+
+    /// <summary>Requires exact public caller provenance, an unpublished startup and scoped resource reconciliation.</summary>
+    /// <param name="actual">Independently observed launcher, caller, owned run and public recovery results.</param>
+    /// <remarks>2026-11-25, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp. A late or missed checkpoint supplies no interruption evidence.</remarks>
+    internal static void AssertInterruptedStart(InterruptedStartObservation actual)
+    {
+        AssertFailedStart(actual.Startup, "interrupted-start");
+        var checkpoint = actual.Checkpoint;
+        var live = actual.Live;
+        var recovery = actual.Recovery;
+        Assert.NotNull(checkpoint);
+        Assert.NotNull(live);
+        Assert.NotNull(recovery);
+
+        Assert.Matches("^[0-9a-f]{32}$", checkpoint.RunId);
+        Assert.Matches("^[0-9a-f]{32}$", checkpoint.InvocationId);
+        Assert.NotEqual(checkpoint.RunId, checkpoint.InvocationId);
+        Assert.True(Path.IsPathFullyQualified(actual.FixtureRoot));
+        var expectedRoot = Path.GetFullPath(Path.Combine(actual.FixtureRoot, "TestResults", "dolt-test-instances", checkpoint.RunId));
+        Assert.Equal(expectedRoot, checkpoint.RunRoot);
+        Assert.Equal("Starting", checkpoint.State);
+        Assert.False(checkpoint.Published);
+
+        Assert.True(actual.Launcher.ProcessId > 0 && actual.Launcher.Birth > 0);
+        Assert.False(string.IsNullOrWhiteSpace(actual.Launcher.Owner));
+        Assert.True(live.Caller.ProcessId > 0 && live.Caller.Birth > 0);
+        Assert.Equal(actual.Launcher.Owner, live.Caller.Owner);
+        Assert.Equal(checkpoint.Caller, live.Caller);
+        Assert.NotEqual(actual.Launcher.ProcessId, live.Caller.ProcessId);
+        Assert.Contains(actual.Launcher, live.CallerAncestors);
+        Assert.True(live.CallerAlive);
+        Assert.Equal(live.Caller, actual.ExitedCaller);
+
+        Assert.Equal(expectedRoot, live.RunRoot);
+        Assert.True(live.DoltProcessId > 0 && live.DoltBirth > 0 && live.SupervisorProcessId > 0);
+        Assert.Equal(4, new[] { live.DoltProcessId, live.SupervisorProcessId, live.Caller.ProcessId, actual.Launcher.ProcessId }.Distinct().Count());
+        Assert.Equal(checkpoint.DoltProcessId, live.DoltProcessId);
+        Assert.Equal(checkpoint.DoltBirth, live.DoltBirth);
+        Assert.InRange(live.Port, 1024, 65535);
+        Assert.Equal(checkpoint.Port, live.Port);
+        Assert.Equal([live.DoltProcessId], live.ListenerOwners);
+
+        Assert.Equal("StopDoltTestInstance", recovery.Target);
+        Assert.Equal(actual.FixtureRoot, recovery.FixtureRoot);
+        Assert.Equal(checkpoint.RunId, recovery.RunId);
+        Assert.Equal(checkpoint.InvocationId, recovery.InvocationId);
+        Assert.Equal(live.DoltProcessId, recovery.SelectedProcessId);
+        Assert.NotEqual(0, recovery.ExitCode);
+        Assert.Equal(0, recovery.ResultCount);
+        Assert.Equal("Failed", recovery.State);
+        Assert.Equal(actual.Startup.Reason, recovery.Reason);
+        Assert.False(recovery.Published);
+        Assert.Contains(live.DoltProcessId, recovery.CheckedOwnedProcessIds);
+        Assert.Contains(live.SupervisorProcessId, recovery.CheckedOwnedProcessIds);
+        Assert.Equal(live.Port, recovery.CheckedListenerPort);
+        Assert.Equal(0, recovery.RemainingListeners);
+    }
+
     /// <summary>Correlates a readiness request and observed reply with one verified run supervisor.</summary>
     /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.</remarks>
     internal sealed record ReadinessAuthority(string RunId, int WorkerId, long WorkerBirth);

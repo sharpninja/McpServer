@@ -127,7 +127,7 @@ public sealed class DoltTestInstanceNativeBindingTests
     private sealed record NativeForeignListener(bool StillOwnedByController);
 
     /// <summary>Finds the actual checkout, including tests run from redirected SDK artifacts.</summary>
-    private static string FindRepositoryRoot()
+    internal static string FindRepositoryRoot()
     {
         var explicitRoot = Environment.GetEnvironmentVariable("MCP_TASK001_NATIVE_REPOSITORY");
         foreach (var directory in new[] { explicitRoot, Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
@@ -149,4 +149,34 @@ public sealed class DoltTestInstanceNativeBindingTests
 
     /// <summary>Pairs the exact running image and allocator observations with the physical data directory for one live PID.</summary>
     private sealed record NativeLaunch(StartLaunchProvenance Provenance, StartDataDirectoryObservation DataDirectory);
+}
+
+
+/// <summary>Binds the pre-confirm public Nuke caller interruption to the shared F03 assertions on LAB.</summary>
+/// <remarks>2026-11-26, FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+[Trait("Category", "Integration")]
+[Trait("Platform", "Linux")]
+public sealed class DoltInterruptedStartNativeBindingTests
+{
+    /// <summary>Interrupts one independently witnessed public caller, reconciles its owned run, and preserves a sibling.</summary>
+    [Fact]
+    public async Task PublicStartCallerInterruptionBeforeConfirmationUsesSharedAssertions()
+    {
+        var root = DoltTestInstanceNativeBindingTests.FindRepositoryRoot();
+        var evidence = Path.Combine(root, "TestResults", "dolt-native-binding-" + Guid.NewGuid().ToString("N"));
+        var script = Path.Combine(root, "tests", "NukeBuild.IntegrationTests", "Fixtures", "Measure-DoltTestInstance.ps1");
+        var invocation = new ProcessStartInfo("pwsh") { WorkingDirectory = root };
+        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-File", script,
+                     "-RepositoryRoot", root, "-EvidenceRoot", evidence, "-InterruptedStart" })
+            invocation.ArgumentList.Add(argument);
+
+        var execution = await BoundedProcess.RunAsync(invocation, TimeSpan.FromMinutes(8), TestContext.Current.CancellationToken);
+        Assert.True(execution.ExitCode == 0,
+            $"Public Start interruption evidence {evidence}. {execution.Stdout}{execution.Stderr}");
+        var receipt = Path.Combine(evidence, "native-interruption.json");
+        var observation = JsonSerializer.Deserialize<InterruptedStartObservation>(File.ReadAllText(receipt),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.NotNull(observation);
+        AssertInterruptedStart(observation);
+    }
 }
