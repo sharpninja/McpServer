@@ -1,29 +1,37 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Xunit;
 
 namespace NukeBuild.Tests;
 
 /// <summary>Mock gate for the private Windows retained-store restart boundary used by B6.</summary>
-/// <remarks>TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance,
-/// ac-StopOwnedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp. B6 retains the
-/// original physical repository across the reopen checkpoints in Phase0CandidateRetentionContract.</remarks>
+/// <remarks>TR-MCP-FEDERATION-013 and TEST-MCP-234. Each negative injects one independently
+/// observed release guard or new process phase. Native evidence uses the same assertion contract.</remarks>
 public sealed class DoltTestInstanceRestartContractTests
 {
-    /// <summary>Uses the prior stopped receipt and a fresh epoch to reopen the original physical store.</summary>
+    private static readonly string[] ReleaseStages =
+    {
+        "missing", "ambiguous", "active", "stale", "foreign", "historical", "wrong-pin", "reparse",
+        "replaced-store", "child-still-live", "worker-still-live", "job-not-released",
+        "listener-still-live", "store-in-use",
+    };
+    private static readonly string[] StartupStages = { "owned-job", "sql", "confirm", "result-cleanup" };
+
+    /// <summary>Observes each guard, successful publication and the original physical store.</summary>
     [Fact]
     public void ReleasedStoreReopensWithFreshOwnedEpochAndUnchangedHistory()
     {
-        var outcome = Restart(new RestartInputs());
-
-        AssertRestarts(outcome);
-        Assert.Equal(new[] { "lock-registry", "verify-stop", "lease-free", "prepare",
-            "bind-job", "verify-sql", "confirm", "delete-result", "publish" }, outcome.Events);
+        var result = Run(new ReleaseProof(), new StartupProof());
+        DoltTestInstanceRestartContract.AssertReady(result);
+        Assert.Equal(new[] { "lock-registry" }.Concat(ReleaseStages.Select(stage => "guard:" + stage))
+            .Concat(new[] { "prepare" }).Concat(StartupStages).Concat(new[] { "publish", "readback" }), result.Events);
     }
 
-    /// <summary>Requires each independent entry proof before any new process can be prepared.</summary>
+    /// <summary>Each independently incorrect release proof gates launch at that exact boundary.</summary>
     [Theory]
     [InlineData("missing")]
+    [InlineData("ambiguous")]
     [InlineData("active")]
     [InlineData("stale")]
     [InlineData("foreign")]
@@ -36,38 +44,60 @@ public sealed class DoltTestInstanceRestartContractTests
     [InlineData("job-not-released")]
     [InlineData("listener-still-live")]
     [InlineData("store-in-use")]
-    public void UnprovenReleaseFailsClosedBeforeLaunch(string missing)
+    public void UnprovenReleaseFailsClosedBeforeLaunch(string guard)
     {
-        var outcome = Restart(new RestartInputs(Missing: missing));
+        var proof = new ReleaseProof();
+        proof = guard switch
+        {
+            "missing" => proof with { ReceiptCount = 0 },
+            "ambiguous" => proof with { ReceiptCount = 2 },
+            "active" => proof with { State = "Ready" },
+            "stale" => proof with { State = "Stale" },
+            "foreign" => proof with { OwnerMatches = false },
+            "historical" => proof with { Latest = false },
+            "wrong-pin" => proof with { ImageMatches = false },
+            "reparse" => proof with { PhysicalPath = false },
+            "replaced-store" => proof with { IdentityMatches = false },
+            "child-still-live" => proof with { ChildExited = false },
+            "worker-still-live" => proof with { WorkerExited = false },
+            "job-not-released" => proof with { JobReleased = false },
+            "listener-still-live" => proof with { ListenerClosed = false },
+            "store-in-use" => proof with { LeaseAvailable = false },
+            _ => throw new ArgumentOutOfRangeException(nameof(guard)),
+        };
+        var result = Run(proof, new StartupProof());
 
-        Assert.False(outcome.Published);
-        Assert.Empty(outcome.PortsPublished);
-        Assert.Equal(0, outcome.NewEpochs);
-        Assert.Equal(outcome.PreviousReceiptBefore, outcome.PreviousReceiptAfter);
-        Assert.Equal(1, outcome.ProtectedSiblingSql);
+        DoltTestInstanceRestartContract.AssertRefused(result, guard);
+        Assert.Equal(new[] { "lock-registry" }.Concat(ReleaseStages.Take(Array.IndexOf(ReleaseStages, guard) + 1)
+            .Select(stage => "guard:" + stage)), result.Events);
     }
 
-    /// <summary>Compensates only the new authority when readiness or publication cannot complete.</summary>
+    /// <summary>Each independently incorrect runtime phase cleans up only the fresh epoch.</summary>
     [Theory]
     [InlineData("owned-job")]
     [InlineData("sql")]
     [InlineData("confirm")]
     [InlineData("result-cleanup")]
-    public void FailedNewEpochKeepsOriginalStoreAndAbandonsOnlyOwnedNewEpoch(string failure)
+    public void FailedNewEpochAbandonsOnlyItsOwnedProcess(string stage)
     {
-        var outcome = Restart(new RestartInputs(Failure: failure));
+        var proof = new StartupProof();
+        proof = stage switch
+        {
+            "owned-job" => proof with { Job = false },
+            "sql" => proof with { Sql = false },
+            "confirm" => proof with { Confirm = false },
+            "result-cleanup" => proof with { DeleteResult = false },
+            _ => throw new ArgumentOutOfRangeException(nameof(stage)),
+        };
+        var result = Run(new ReleaseProof(), proof);
 
-        Assert.False(outcome.Published);
-        Assert.Empty(outcome.PortsPublished);
-        Assert.Equal(1, outcome.NewEpochs);
-        Assert.Equal(new[] { Outcome.NewPidValue }, outcome.PidsStopped);
-        Assert.True(outcome.NewDiagnosticRetained);
-        Assert.Equal(outcome.PreviousReceiptBefore, outcome.PreviousReceiptAfter);
-        Assert.Equal(outcome.OldStore, outcome.NewStore);
-        Assert.Equal(1, outcome.ProtectedSiblingSql);
+        DoltTestInstanceRestartContract.AssertCompensated(result, stage);
+        Assert.Equal(new[] { "lock-registry" }.Concat(ReleaseStages.Select(guard => "guard:" + guard))
+            .Concat(new[] { "prepare" }).Concat(StartupStages.Take(Array.IndexOf(StartupStages, stage) + 1))
+            .Concat(new[] { "abandon" }), result.Events);
     }
 
-    /// <summary>Discriminates invalid observations that would otherwise accept an adjacent store or stale authority.</summary>
+    /// <summary>Discriminates successful evidence with a wrong store, prior receipt, new authority or publication.</summary>
     [Theory]
     [InlineData("store")]
     [InlineData("receipt")]
@@ -78,81 +108,129 @@ public sealed class DoltTestInstanceRestartContractTests
     [InlineData("listener")]
     [InlineData("sql")]
     [InlineData("cleanup")]
-    public void ReadyAssertionRejectsInvalidRestartEvidence(string mutation)
+    [InlineData("order")]
+    public void ReadyAssertionRejectsCorruptEvidence(string mutation)
     {
-        var observed = Restart(new RestartInputs());
+        var result = Run(new ReleaseProof(), new StartupProof());
+        var next = Assert.IsType<DoltRestartEpoch>(result.NewEpoch);
         var invalid = mutation switch
         {
-            "store" => observed with { NewStore = "another-directory-id" },
-            "receipt" => observed with { PreviousReceiptAfter = "rewritten" },
-            "epoch" => observed with { NewEpoch = observed.OldEpoch },
-            "port" => observed with { PortsPublished = new[] { observed.OldPort } },
-            "pid" => observed with { NewPid = observed.OldPid },
-            "birth" => observed with { NewBirth = observed.OldBirth },
-            "listener" => observed with { ListenerOwner = observed.OldPid },
-            "sql" => observed with { Sql = 0 },
-            "cleanup" => observed with { PrivateResultDeleted = false },
+            "store" => result with { NewEpoch = next with { StoreIdentity = "another-directory-id" } },
+            "receipt" => result with { PreviousReceiptAfter = "rewritten" },
+            "epoch" => result with { NewEpoch = next with { RunId = result.Previous.RunId } },
+            "port" => result with { NewEpoch = next with { Port = result.Previous.Port } },
+            "pid" => result with { NewEpoch = next with { ProcessId = result.Previous.ProcessId } },
+            "birth" => result with { NewEpoch = next with { Birth = result.Previous.Birth } },
+            "listener" => result with { ActiveNewListeners = new[] { result.Previous.Port } },
+            "sql" => result with { SqlResult = 0 },
+            "cleanup" => result with { PrivateResultDeleted = false },
+            "order" => result with { Events = result.Events.Reverse().ToArray() },
             _ => throw new ArgumentOutOfRangeException(nameof(mutation)),
         };
-
-        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertRestarts(invalid));
+        Assert.Throws<InvalidOperationException>(() => DoltTestInstanceRestartContract.AssertReady(invalid));
     }
 
-    /// <summary>Asserts stable storage and history, fresh endpoint authority and result ordering.</summary>
-    private static void AssertRestarts(Outcome observed)
+    /// <summary>Discriminates a refusal that touched an endpoint, lost history or never reached its guard.</summary>
+    [Theory]
+    [InlineData("guard")]
+    [InlineData("launch")]
+    [InlineData("endpoint")]
+    [InlineData("history")]
+    [InlineData("sibling")]
+    public void RefusalAssertionRejectsCorruptEvidence(string mutation)
     {
-        Assert.True(observed.Published);
-        Assert.Equal(1, observed.NewEpochs);
-        Assert.Equal(observed.OldStore, observed.NewStore);
-        Assert.Equal(observed.PreviousReceiptBefore, observed.PreviousReceiptAfter);
-        Assert.NotEqual(observed.OldEpoch, observed.NewEpoch);
-        Assert.NotEqual(observed.OldPid, observed.NewPid);
-        Assert.NotEqual(observed.OldBirth, observed.NewBirth);
-        Assert.Equal(observed.NewPid, observed.ListenerOwner);
-        Assert.Single(observed.PortsPublished);
-        Assert.NotEqual(observed.OldPort, observed.PortsPublished.Single());
-        Assert.Equal(1, observed.Sql);
-        Assert.Equal(1, observed.ProtectedSiblingSql);
-        Assert.True(observed.PrivateResultDeleted);
-        Assert.Empty(observed.PidsStopped);
-    }
-
-    /// <summary>Scripts device and registry outcomes so the assertions can reject one missing proof at a time.</summary>
-    private static Outcome Restart(RestartInputs inputs)
-    {
-        var baseline = new Outcome("store-file-id", null, "receipt-sha", "receipt-sha",
-            "prior-run", null, 41111, 1234, 100, 0, 0, 0, 0, 1, false, false, false,
-            Array.Empty<int>(), Array.Empty<int>(), new[] { "lock-registry", "verify-stop" });
-        if (inputs.Missing is not null)
-            return baseline;
-
-        var opened = baseline with
+        var result = Run(new ReleaseProof(LeaseAvailable: false), new StartupProof());
+        var invalid = mutation switch
         {
-            NewStore = baseline.OldStore, NewEpoch = "next-run", NewEpochs = 1,
-            NewPid = Outcome.NewPidValue, NewBirth = 200, ListenerOwner = Outcome.NewPidValue,
+            "guard" => result with { RefusedGuard = "job-not-released" },
+            "launch" => result with { NewEpoch = result.Previous },
+            "endpoint" => result with { PublishedPorts = new[] { 42222 } },
+            "history" => result with { PreviousReceiptAfter = "rewritten" },
+            "sibling" => result with { SiblingSqlResult = 0 },
+            _ => throw new ArgumentOutOfRangeException(nameof(mutation)),
         };
-        if (inputs.Failure is not null)
-            return opened with { NewDiagnosticRetained = true, PidsStopped = new[] { Outcome.NewPidValue } };
-
-        return opened with
-        {
-            Sql = 1, Published = true, PrivateResultDeleted = true, PortsPublished = new[] { 42222 },
-            Events = baseline.Events.Concat(new[] { "lease-free", "prepare", "bind-job", "verify-sql",
-                "confirm", "delete-result", "publish" }).ToArray(),
-        };
+        Assert.Throws<InvalidOperationException>(() => DoltTestInstanceRestartContract.AssertRefused(invalid, "store-in-use"));
     }
 
-    /// <summary>One independently refused entry or failed preparation boundary.</summary>
-    private sealed record RestartInputs(string? Missing = null, string? Failure = null);
-
-    /// <summary>Observations of both lineage generations and unrelated ownership.</summary>
-    private sealed record Outcome(string OldStore, string? NewStore, string PreviousReceiptBefore,
-        string PreviousReceiptAfter, string OldEpoch, string? NewEpoch, int OldPort, int OldPid,
-        long OldBirth, int NewPid, long NewBirth, int ListenerOwner, int Sql, int ProtectedSiblingSql,
-        bool Published, bool PrivateResultDeleted, bool NewDiagnosticRetained,
-        int[] PortsPublished, int[] PidsStopped, string[] Events, int NewEpochs = 0)
+    /// <summary>Discriminates compensation that left resources, changed history or stopped the wrong process.</summary>
+    [Theory]
+    [InlineData("stage")]
+    [InlineData("unrelated-stop")]
+    [InlineData("child")]
+    [InlineData("listener")]
+    [InlineData("diagnostics")]
+    [InlineData("history")]
+    public void CompensationAssertionRejectsCorruptEvidence(string mutation)
     {
-        /// <summary>The distinct native process represented by the mock preparation response.</summary>
-        internal const int NewPidValue = 5678;
+        var result = Run(new ReleaseProof(), new StartupProof(Sql: false));
+        var next = Assert.IsType<DoltRestartEpoch>(result.NewEpoch);
+        var invalid = mutation switch
+        {
+            "stage" => result with { FailedStage = "confirm" },
+            "unrelated-stop" => result with { StoppedProcesses = new[] { next.ProcessId, result.Previous.ProcessId } },
+            "child" => result with { ActiveNewProcesses = new[] { next.ProcessId } },
+            "listener" => result with { ActiveNewListeners = new[] { next.Port } },
+            "diagnostics" => result with { DiagnosticsRetained = false },
+            "history" => result with { PreviousReceiptAfter = "rewritten" },
+            _ => throw new ArgumentOutOfRangeException(nameof(mutation)),
+        };
+        Assert.Throws<InvalidOperationException>(() => DoltTestInstanceRestartContract.AssertCompensated(invalid, "sql"));
     }
+
+    /// <summary>Supplies independently configurable observations and records every boundary actually reached.</summary>
+    private static DoltRestartEvidence Run(ReleaseProof release, StartupProof startup)
+    {
+        var prior = new DoltRestartEpoch("prior", "dir-id", @"C:\fixture\data", new string('A', 64),
+            1111, 100, 41111, release.State, null);
+        var evidence = new DoltRestartEvidence(prior, null, "receipt-sha", "receipt-sha", null, null,
+            Array.Empty<string>(), Array.Empty<int>(), Array.Empty<int>(), Array.Empty<int>(), Array.Empty<int>(), 0, 1, true, false);
+        var events = new List<string> { "lock-registry" };
+        var gates = new (string Name, bool Accepted)[]
+        {
+            ("missing", release.ReceiptCount != 0), ("ambiguous", release.ReceiptCount <= 1),
+            ("active", release.State != "Ready"), ("stale", release.State == "Stopped"),
+            ("foreign", release.OwnerMatches), ("historical", release.Latest), ("wrong-pin", release.ImageMatches),
+            ("reparse", release.PhysicalPath), ("replaced-store", release.IdentityMatches), ("child-still-live", release.ChildExited),
+            ("worker-still-live", release.WorkerExited), ("job-not-released", release.JobReleased),
+            ("listener-still-live", release.ListenerClosed), ("store-in-use", release.LeaseAvailable),
+        };
+        foreach (var (name, accepted) in gates)
+        {
+            events.Add("guard:" + name);
+            if (!accepted)
+                return evidence with { Events = events.ToArray(), RefusedGuard = name };
+        }
+
+        events.Add("prepare");
+        var next = prior with { RunId = "fresh", ProcessId = 2222, Birth = 200, Port = 42222,
+            ReceiptState = "Ready", PredecessorRunId = prior.RunId };
+        var phases = new (string Name, bool Succeeded)[]
+        {
+            ("owned-job", startup.Job), ("sql", startup.Sql), ("confirm", startup.Confirm),
+            ("result-cleanup", startup.DeleteResult),
+        };
+        foreach (var (name, succeeded) in phases)
+        {
+            events.Add(name);
+            if (succeeded)
+                continue;
+
+            events.Add("abandon");
+            return evidence with { NewEpoch = next with { ReceiptState = "Failed" }, Events = events.ToArray(),
+                FailedStage = name, StoppedProcesses = new[] { next.ProcessId } };
+        }
+        events.AddRange(new[] { "publish", "readback" });
+        return evidence with { NewEpoch = next, Events = events.ToArray(), PublishedPorts = new[] { next.Port },
+            ActiveNewProcesses = new[] { next.ProcessId }, ActiveNewListeners = new[] { next.Port },
+            SqlResult = 1, PrivateResultDeleted = true };
+    }
+
+    /// <summary>Distinct mocked registry, process, path, listener and lease observations.</summary>
+    private sealed record ReleaseProof(int ReceiptCount = 1, string State = "Stopped", bool OwnerMatches = true,
+        bool Latest = true, bool ImageMatches = true, bool PhysicalPath = true, bool IdentityMatches = true,
+        bool ChildExited = true, bool WorkerExited = true, bool JobReleased = true,
+        bool ListenerClosed = true, bool LeaseAvailable = true);
+
+    /// <summary>Distinct mocked authority, readiness, confirmation and publication-cleanup observations.</summary>
+    private sealed record StartupProof(bool Job = true, bool Sql = true, bool Confirm = true, bool DeleteResult = true);
 }
