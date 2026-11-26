@@ -234,6 +234,70 @@ public sealed class Phase0Task006NativeMergeTransactionTests(ITestOutputHelper o
     /// <param name="Incoming">The valid incoming edit.</param>
     /// <param name="RecordKind">The expected engine constraint category.</param>
     private sealed record ConstraintFixture(string Table, string[] Seed, string Local, string Incoming, string RecordKind);
+    /// <summary>Attempting to merge independent histories retains both real roots and never changes the target.</summary>
+    /// <remarks>2026-11-26: TASK-FEDPH0-006 B6, FR-MCP-180, TR-MCP-FEDERATION-007 and TEST-MCP-228.
+    /// The fixture file remote transfers an independent commit object. It does not exercise gateway authentication.</remarks>
+    [Fact]
+    public void UnrelatedHistoryDoesNotInventACommonAncestor()
+    {
+        var ownership = Environment.GetEnvironmentVariable(OwnershipVariable);
+        Assert.False(string.IsNullOrWhiteSpace(ownership), $"Supply the ready Nuke ownership receipt with {OwnershipVariable}.");
+        var stores = new Phase0Task004NativeStateStore(ownership);
+        stores.CreateDoltDatabase("local");
+        using var local = stores.OpenDolt("local");
+        Read(local, "CREATE TABLE todos (id varchar(64) NOT NULL PRIMARY KEY, priority varchar(16) NOT NULL)");
+        Read(local, "INSERT INTO todos VALUES ('T1', 'medium')");
+        var localHead = Commit(local, "B1");
+
+        stores.CreateDoltDatabase("independent");
+        using var independent = stores.OpenDolt("independent");
+        Read(independent, "CREATE TABLE todos (id varchar(64) NOT NULL PRIMARY KEY, priority varchar(16) NOT NULL)");
+        Read(independent, "INSERT INTO todos VALUES ('T1', 'high')");
+        var unrelatedHead = Commit(independent, "U1");
+        var remoteDirectory = Directory.CreateDirectory(Path.Combine(stores.ControlRoot, "unrelated-remote"));
+        var remoteUrl = new Uri(remoteDirectory.FullName).AbsoluteUri;
+        Read(independent, "CALL DOLT_REMOTE('add', 'unrelated_source', @p0)", remoteUrl);
+        Read(independent, "CALL DOLT_PUSH('unrelated_source', 'main')");
+        Read(local, "CALL DOLT_REMOTE('add', 'unrelated_source', @p0)", remoteUrl);
+        Read(local, "CALL DOLT_FETCH('unrelated_source')");
+        Read(local, "CALL DOLT_BRANCH('incoming', 'unrelated_source/main')");
+        Read(local, "CALL DOLT_BRANCH('integration', 'main')");
+
+        const string log = "SELECT commit_hash, message FROM dolt_log ORDER BY commit_hash";
+        var localHistory = Read(local, log).Single();
+        using (var incomingReader = stores.OpenDolt("local"))
+        {
+            Read(incomingReader, "CALL DOLT_CHECKOUT('incoming')");
+            Assert.Equal(unrelatedHead, Cell(incomingReader, "SELECT HASHOF('HEAD')"));
+            var incomingHistory = Read(incomingReader, log).Single();
+            Assert.Equal(2, localHistory.Count);
+            Assert.Equal(2, incomingHistory.Count);
+            Assert.Empty(localHistory.Select(row => row[0]).Intersect(incomingHistory.Select(row => row[0])));
+            Assert.Equal(JsonSerializer.Serialize(Read(independent, log).Single()), JsonSerializer.Serialize(incomingHistory));
+        }
+
+        const string refs = "SELECT name, hash FROM dolt_branches ORDER BY name";
+        var beforeRefs = Read(local, refs).Single();
+        var beforeWorking = Cell(local, "SELECT DOLT_HASHOF_DB('WORKING')");
+        using (var integration = stores.OpenDolt("local"))
+        {
+            Read(integration, "CALL DOLT_CHECKOUT('integration')");
+            Read(integration, "START TRANSACTION");
+            var error = Assert.Throws<MySqlException>(() => Read(integration, "CALL DOLT_MERGE('--no-commit', '--no-ff', 'incoming')"));
+            Assert.Contains("common ancestor", error.Message, StringComparison.OrdinalIgnoreCase);
+            Read(integration, "ROLLBACK");
+        }
+
+        using var freshReader = stores.OpenDolt("local");
+        Read(freshReader, "CALL DOLT_CHECKOUT('integration')");
+        Assert.Equal(localHead, Cell(freshReader, "SELECT HASHOF('HEAD')"));
+        Assert.Equal(beforeWorking, Cell(freshReader, "SELECT DOLT_HASHOF_DB('WORKING')"));
+        Assert.Equal("medium", Cell(freshReader, "SELECT priority FROM todos WHERE id='T1'"));
+        Assert.Equal(JsonSerializer.Serialize(beforeRefs), JsonSerializer.Serialize(Read(freshReader, refs).Single()));
+        Assert.Equal(unrelatedHead, Cell(independent, "SELECT HASHOF('HEAD')"));
+    }
+
+
     /// <summary>Checks the actual conflict rejection while retaining the full native diagnostic.</summary>
     /// <param name="error">The native SQL exception.</param>
     private static void CheckConflictError(MySqlException error) =>
@@ -281,13 +345,13 @@ public sealed class Phase0Task006NativeMergeTransactionTests(ITestOutputHelper o
     /// <summary>Executes a fixed fixture SQL statement and records all result sets or the native failure.</summary>
     /// <param name="connection">The connection on which to execute the statement.</param>
     /// <param name="sql">The fixed fixture SQL statement.</param>
+    /// <param name="values">Native command parameters in SQL identifier order.</param>
     /// <returns>The ordered native result sets.</returns>
-    private IReadOnlyList<List<object?[]>> Read(MySqlConnection connection, string sql)
+    private IReadOnlyList<List<object?[]>> Read(MySqlConnection connection, string sql, params object?[] values)
     {
         try
         {
-            using var command = connection.CreateCommand();
-            command.CommandText = sql;
+            using var command = Phase0Task004NativeStateStore.Command(connection, sql, values);
             using var reader = command.ExecuteReader();
             var sets = new List<List<object?[]>>();
             var columns = new List<string[]>();
@@ -303,12 +367,12 @@ public sealed class Phase0Task006NativeMergeTransactionTests(ITestOutputHelper o
                 sets.Add(rows);
             } while (reader.NextResult());
 
-            output.WriteLine(JsonSerializer.Serialize(new { sql, columns, sets }));
+            output.WriteLine(JsonSerializer.Serialize(new { sql, values, columns, sets }));
             return sets;
         }
         catch (MySqlException error)
         {
-            output.WriteLine(JsonSerializer.Serialize(new { sql, error.Number, error.SqlState, error.Message }));
+            output.WriteLine(JsonSerializer.Serialize(new { sql, values, error.Number, error.SqlState, error.Message }));
             throw;
         }
     }
