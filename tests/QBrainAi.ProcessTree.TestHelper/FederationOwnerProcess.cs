@@ -18,7 +18,9 @@ internal static class FederationOwnerProcess
     /// <param name="command">The disposable edit, observation, commit, or admission guard operation.</param>
     /// <remarks>2026-11-26: TASK-FEDPH0-006 B9, FR-MCP-189 ac-LeaseLostDuringWriteRejected and
     /// ac-CommitRetryReturnsSameHash, TR-MCP-FEDERATION-016 and TEST-MCP-237. Guard requests and reopened
-    /// observations use the same exclusive file handle, mutex and loopback connection checks.</remarks>
+    /// observations use the same exclusive file handle, mutex and loopback connection checks.
+    /// 2026-11-26: FR-MCP-189 ac-IncomingMergeCannotRaceAdmittedEdit, TR-MCP-FEDERATION-016
+    /// and TEST-MCP-237. Accepts the disposable worker wait and fresh owner read modes.</remarks>
     /// <returns>Zero on success or the owned fixture's lock-denial code.</returns>
     internal static int Run(string lockPath, string mutexName, string command)
     {
@@ -51,6 +53,11 @@ internal static class FederationOwnerProcess
                 if (command is "guard" or "guard-reopen")
                 {
                     return FederationGuardOwnerProcess.Run(connection, command == "guard-reopen");
+                }
+
+                if (command is "worker" or "worker-reopen")
+                {
+                    return FederationWorkerOwnerProcess.Run(connection, command == "worker-reopen");
                 }
 
                 using var checkout = new MySqlCommand("CALL DOLT_CHECKOUT('owner/draft')", connection);

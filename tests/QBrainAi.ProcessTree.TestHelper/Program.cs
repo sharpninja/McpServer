@@ -13,11 +13,13 @@ internal static class Program
     /// <returns>The selected fixture process exit code.</returns>
     /// <remarks>2026-11-26: TASK-FEDPH0-006 B9, FR-MCP-189 ac-LeaseLostDuringWriteRejected and
     /// ac-CommitRetryReturnsSameHash, TR-MCP-FEDERATION-016 and TEST-MCP-237. Routes guard and reopen
-    /// to the same exclusive disposable owner entry point as the crash fixtures.</remarks>
+    /// to the same exclusive disposable owner entry point as the crash fixtures.
+    /// 2026-11-26: FR-MCP-189 ac-IncomingMergeCannotRaceAdmittedEdit, TR-MCP-FEDERATION-016
+    /// and TEST-MCP-237. Accepts the disposable worker wait and fresh owner read modes.</remarks>
     private static int Main(string[] arguments)
     {
         if (arguments.Length == 4 && arguments[0] == "--federation-owner" &&
-            arguments[3] is "edit" or "observe" or "commit-before-history" or "commit-after-history" or "commit-after-receipt" or "commit-retry" or "guard" or "guard-reopen")
+            arguments[3] is "edit" or "observe" or "commit-before-history" or "commit-after-history" or "commit-after-receipt" or "commit-retry" or "guard" or "guard-reopen" or "worker" or "worker-reopen")
         {
             return FederationOwnerProcess.Run(arguments[1], arguments[2], arguments[3]);
         }
