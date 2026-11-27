@@ -239,13 +239,15 @@ public sealed class DoltPrivateResultDeleteNativeBindingTests
     }
 
     /// <summary>Copies the pinned runner source set into a new test-owned root.</summary>
-    private static string PrepareFixture(string repository, string evidence, string name)
+    /// <remarks>2026-11-26, TR-MCP-FEDERATION-013 and TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    /// Stage the runner's store dependency and allow independent byte-for-byte verification.</remarks>
+    internal static string PrepareFixture(string repository, string evidence, string name)
     {
         var fixture = Path.Combine(evidence, name);
         var relative = Path.GetDirectoryName(Runner)!;
         var destination = Directory.CreateDirectory(Path.Combine(fixture, relative)).FullName;
         foreach (var file in new[] { "Invoke-DoltTestInstance.ps1", "Invoke-DoltTestInstanceWorker.ps1",
-                     "DoltTestInstanceProcess.ps1", "DoltTestNativeContainment.cs" })
+                     "DoltTestInstanceProcess.ps1", "DoltTestInstanceStore.ps1", "DoltTestNativeContainment.cs" })
             File.Copy(Path.Combine(repository, relative, file), Path.Combine(destination, file));
         return fixture;
     }

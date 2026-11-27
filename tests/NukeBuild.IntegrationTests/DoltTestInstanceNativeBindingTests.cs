@@ -202,6 +202,8 @@ public sealed class DoltOwnershipJournalBindingTests
     }
 
     /// <summary>Invokes the disposable fixture and compares its raw observation with independent expectations.</summary>
+    /// <remarks>2026-11-26, TR-MCP-FEDERATION-013 and TEST-MCP-234, ac-StartIsolatedDoltTestInstance and
+    /// ac-DoltTestInstanceStartupCleansUp. Verify the writer was loaded from an isolated fixture with no created registry.</remarks>
     private static async Task Measure(string scenario, int[] delays, bool committed)
     {
         var root = DoltTestInstanceNativeBindingTests.FindRepositoryRoot();
@@ -215,6 +217,12 @@ public sealed class DoltOwnershipJournalBindingTests
 
         var execution = await BoundedProcess.RunAsync(invocation, TimeSpan.FromSeconds(45), TestContext.Current.CancellationToken);
         Assert.True(execution.ExitCode == 0, $"Journal evidence {evidence}. {execution.Stdout}{execution.Stderr}");
+        var fixture = Path.Combine(evidence, "fixture");
+        var registry = Path.Combine(fixture, "TestResults", "dolt-test-instances");
+        DoltFixturePreparationContract.AssertScope(evidence, "fixture", fixture, registry,
+            linked: (File.GetAttributes(fixture) & FileAttributes.ReparsePoint) != 0,
+            registryExists: Path.Exists(registry));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(fixture));
         var receipt = Path.Combine(evidence, "journal-observation.json");
         var observation = JsonSerializer.Deserialize<DoltOwnershipJournalContract.Observation>(File.ReadAllText(receipt),
             new JsonSerializerOptions(JsonSerializerDefaults.Web));

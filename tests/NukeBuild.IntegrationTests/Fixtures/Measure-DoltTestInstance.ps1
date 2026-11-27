@@ -1,11 +1,16 @@
 #Requires -Version 7.4
 [CmdletBinding(SupportsShouldProcess)]
 param([Parameter(Mandatory)][string]$RepositoryRoot,[Parameter(Mandatory)][string]$EvidenceRoot,[ValidateSet("port-lost","process-exited","sql-timeout")][string]$Failure,[switch]$InterruptedStart,
-    [switch]$ConfirmedCallerLoss,[ValidatePattern('^[a-f0-9]{32}$')][string]$ConfirmedInvocation)
+    [switch]$ConfirmedCallerLoss,[ValidatePattern('^[a-f0-9]{32}$')][string]$ConfirmedInvocation,[switch]$PrepareOnly)
 
 <#
 .SYNOPSIS
 Measures real public Nuke fixture results against independent process and SQL observations.
+.PARAMETER PrepareOnly
+Stages fresh default fixture inputs for byte-for-byte verification without running a Nuke or Dolt command.
+.NOTES
+2026-11-26, TR-MCP-FEDERATION-013 and TEST-MCP-234, ac-StartIsolatedDoltTestInstance, ac-DoltTestInstanceStartupCleansUp.
+Stage the store dependency required by the runner and expose the existing staging step to the preparation assertions.
 .DESCRIPTION
 2026-11-24, TR-MCP-FEDERATION-013 and TEST-MCP-234. Feeds the same contract shared by scripted tests.
 2026-11-24, ac-DoltTestInstanceStartupCleansUp. Share read-only journal handles with the atomic writer during native failure observations.
@@ -633,7 +638,11 @@ if ($InterruptedStart -and (-not $IsLinux -or $Failure -or $env:MCP_TASK001_NATI
 }
 $envPair=@($env:MCP_TASK001_NATIVE_FIXTURE_A,$env:MCP_TASK001_NATIVE_FIXTURE_B)
 if ([bool]$envPair[0] -ne [bool]$envPair[1]) { throw 'Provide both separate native worktrees or neither.' }
-if (-not $PSCmdlet.ShouldProcess($evidence,'measure disposable native Nuke lifecycle bindings')) { return }
+if ($PrepareOnly -and ($Failure -or $InterruptedStart -or $ConfirmedCallerLoss -or $envPair[0])) {
+    throw 'Staging-only observation requires fresh default fixture roots.'
+}
+$action=if ($PrepareOnly) { 'stage disposable native fixture inputs' } else { 'measure disposable native Nuke lifecycle bindings' }
+if (-not $PSCmdlet.ShouldProcess($evidence,$action)) { return }
 [void][IO.Directory]::CreateDirectory($evidence)
 $roots=if ($envPair[0]) {
     foreach ($entry in $envPair) {
@@ -657,13 +666,14 @@ $roots=if ($envPair[0]) {
         Get-ChildItem -LiteralPath (Join-Path $repo 'build') -File | Copy-Item -Destination (Join-Path $path 'build')
         $target=Join-Path $path 'tools/powershell/federation'
         [void][IO.Directory]::CreateDirectory($target)
-        foreach ($file in @('Invoke-DoltTestInstance.ps1','Invoke-DoltTestInstanceWorker.ps1','DoltTestInstanceProcess.ps1','DoltTestNativeContainment.cs')) {
+        foreach ($file in @('Invoke-DoltTestInstance.ps1','Invoke-DoltTestInstanceWorker.ps1','DoltTestInstanceProcess.ps1','DoltTestInstanceStore.ps1','DoltTestNativeContainment.cs')) {
             Copy-Item -LiteralPath (Join-Path $repo "tools/powershell/federation/$file") -Destination $target
         }
         $path
     }
 }
 if ($roots[0] -ceq $roots[1]) { throw 'The two native Nuke invocations need separate roots.' }
+if ($PrepareOnly) { return }
 $before=@(foreach ($fixtureRoot in $roots) { Get-NativeDoltRecord -Root $fixtureRoot | ForEach-Object runId })
 if($Failure){ Invoke-NativeDoltFailureBinding -FixtureRoots $roots -Baseline $before -Reason $Failure; return }
 if ($InterruptedStart) { Invoke-NativeDoltInterruptedStartBinding -FixtureRoots $roots; return }

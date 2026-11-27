@@ -13,6 +13,8 @@ Observes the real ownership-journal file replacement in a disposable worktree di
 .NOTES
 2026-11-26, FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234.
 Covers ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp without launching Dolt.
+2026-11-26, TR-MCP-FEDERATION-013 and TEST-MCP-234, ac-StartIsolatedDoltTestInstance, ac-DoltTestInstanceStartupCleansUp.
+Load the exact worktree writer with a fresh fixture root so other worktree lifecycle runs cannot affect this observation.
 #>
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -41,23 +43,37 @@ $targetRepo=(Resolve-Path -LiteralPath $RepositoryRoot).ProviderPath
 $expectedParent=Join-Path $targetRepo 'TestResults'
 $measureRoot=[IO.Path]::GetFullPath($EvidenceRoot)
 $measureName=[IO.Path]::GetFileName($measureRoot)
-$fixtureRegistry=Join-Path $expectedParent 'dolt-test-instances'
+$parentItem=Get-Item -LiteralPath $expectedParent
 if ((Split-Path -Parent $measureRoot) -cne $expectedParent -or $measureName -cnotmatch '^dolt-journal-binding-[0-9a-f]{32}$' -or
-    (Test-Path -LiteralPath $measureRoot) -or (Test-Path -LiteralPath $fixtureRegistry) -or
-    (Get-Item -LiteralPath $expectedParent).Attributes -band [IO.FileAttributes]::ReparsePoint -or
+    (Test-Path -LiteralPath $measureRoot) -or $parentItem -isnot [IO.DirectoryInfo] -or
+    ($parentItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
     (-not $IsWindows -and $Scenario -cne 'first-attempt')) {
-    throw 'Expected an unused disposable journal run and no active worktree registry.'
+    throw 'Expected an unused, contained disposable journal run.'
+}
+if (-not $PSCmdlet.ShouldProcess($measureRoot,'measure only the disposable journal replacement and retain evidence')) { return }
+
+$fixtureRoot=Join-Path $measureRoot 'fixture'
+New-Item -ItemType Directory -Path $measureRoot | Out-Null
+New-Item -ItemType Directory -Path $fixtureRoot | Out-Null
+foreach ($path in @($measureRoot,$fixtureRoot)) {
+    $item=Get-Item -LiteralPath $path
+    if ($item -isnot [IO.DirectoryInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Expected plain owned journal measurement directories.'
+    }
+}
+$fixtureResults=Join-Path $fixtureRoot 'TestResults'
+if (@(Get-ChildItem -LiteralPath $fixtureRoot -Force).Count) {
+    throw 'Expected an empty journal runner fixture.'
 }
 
 $runner=Join-Path $targetRepo 'tools/powershell/federation/Invoke-DoltTestInstance.ps1'
 $functionsBefore=@(Get-Command -Name Save-DoltReceipt -CommandType Function -ErrorAction SilentlyContinue)
 if ($functionsBefore.Count) { throw 'An unexpected journal writer is already loaded.' }
-. $runner -Operation Start -RepositoryRoot $targetRepo -WhatIf
+. $runner -Operation Start -RepositoryRoot $fixtureRoot -WhatIf
 $loaded=Get-Command -Name Save-DoltReceipt -CommandType Function
-if ($loaded.ScriptBlock.File -cne $runner -or (Test-Path -LiteralPath $fixtureRegistry) -or (Test-Path -LiteralPath $measureRoot)) {
+if ($loaded.ScriptBlock.File -cne $runner -or (Test-Path -LiteralPath $fixtureResults)) {
     throw 'The exact journal writer did not load through a side-effect-free WhatIf.'
 }
-if (-not $PSCmdlet.ShouldProcess($measureRoot,'measure only the disposable journal replacement and retain evidence')) { return }
 
 $journalRoot=Join-Path $measureRoot 'run'
 [void][IO.Directory]::CreateDirectory($journalRoot)
@@ -117,4 +133,4 @@ $receipt=[ordered]@{
     closedForRetry=$trace.closedForRetry
 }
 [IO.File]::WriteAllText((Join-Path $measureRoot 'journal-observation.json'),($receipt | ConvertTo-Json -Depth 7),[Text.UTF8Encoding]::new($false))
-if (Test-Path -LiteralPath $fixtureRegistry) { throw 'The journal-only measurement created a Dolt registry.' }
+if (Test-Path -LiteralPath $fixtureResults) { throw 'The journal-only measurement created fixture TestResults.' }
