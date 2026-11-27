@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Storage.Entities;
@@ -321,6 +322,12 @@ public sealed partial class MemoryService : IMemoryService
         return new MemoryMutationResult(true, Memory: item);
     }
 
+    /// <summary>Finds the next globally reserved ID for the category.</summary>
+    /// <param name="category">The normalized category token.</param>
+    /// <param name="cancellationToken">The cancellation token for the database lookup.</param>
+    /// <returns>The category-prefixed ID with at least three suffix digits.</returns>
+    /// <remarks>2026-11-26, TR-MCP-MEMORY-003 (globally unique category IDs) and TEST-MCP-MEMORY-003:
+    /// scan the fixed ASCII suffix grammar without a wall-clock deadline while retaining legacy reservations.</remarks>
     private async Task<string> GenerateNextIdAsync(string category, CancellationToken cancellationToken)
     {
         var prefix = $"MEMORY-{category}-";
@@ -331,20 +338,25 @@ public sealed partial class MemoryService : IMemoryService
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        var regex = MemoryIdSuffixRegex(prefix);
-        var next = ids
-            .Select(id => regex.Match(id))
-            .Where(match => match.Success)
-            .Select(match => int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture))
-            .DefaultIfEmpty(0)
-            .Max() + 1;
+        var maximum = 0;
+        foreach (var id in ids)
+        {
+            if (!id.StartsWith(prefix, StringComparison.Ordinal))
+                continue;
 
-        return $"{prefix}{next:000}";
-    }
+            var suffix = id.AsSpan(prefix.Length);
+            // The previous end anchor also accepted a single final line feed on legacy IDs.
+            if (!suffix.IsEmpty && suffix[^1] == '\n')
+                suffix = suffix[..^1];
 
-    private static Regex MemoryIdSuffixRegex(string prefix)
-    {
-        return new Regex("^" + Regex.Escape(prefix) + "([0-9]+)$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+            if (suffix.IsEmpty || suffix.IndexOfAnyExceptInRange('0', '9') >= 0)
+                continue;
+
+            var reservation = int.Parse(suffix, NumberStyles.None, CultureInfo.InvariantCulture);
+            maximum = Math.Max(maximum, reservation);
+        }
+
+        return $"{prefix}{maximum + 1:000}";
     }
 
     /// <summary>

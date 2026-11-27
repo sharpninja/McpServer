@@ -13,6 +13,7 @@ namespace QBrainAi.Support.Mcp.Tests.Services;
 /// <list type="table">
 /// <listheader><term>Date</term><description>Requirements; AC; change and reason</description></listheader>
 /// <item><term>2026-11-06</term><description>TEST-MCP-SESSIONLOGSAN-002: cites the record whose description names this class, so the description no longer names the test (operator: "Must be fixed.").</description></item>
+/// <item><term>2026-11-26</term><description>TR-MCP-SESSIONLOGSAN-002 AC1/AC2, TEST-MCP-SESSIONLOGSAN-002 ac-catalog-DeterministicTimeoutBinding and ac-catalog-StableDefaultInvoker: make the injected timeout the sole timeout source and assert exactly one affected field.</description></item>
 /// </list>
 /// </remarks>
 public sealed class SessionLogSanitizerTimeoutTests
@@ -63,29 +64,38 @@ public sealed class SessionLogSanitizerTimeoutTests
         Assert.Equal("[REDACTED:catastrophic:timeout]", sanitized.Title);
         Assert.DoesNotContain("hunter2", sanitizedTurn.Response, StringComparison.Ordinal);
         Assert.Equal("[REDACTED:secret-assignment]", sanitizedTurn.Response);
-        Assert.Contains(logger.Messages, message => message.Contains("catastrophic", StringComparison.Ordinal) && message.Contains("title", StringComparison.Ordinal));
-        Assert.All(logger.Messages, message => Assert.DoesNotContain("hunter2", message, StringComparison.Ordinal));
+        var message = Assert.Single(logger.Messages);
+        Assert.Contains("catastrophic", message, StringComparison.Ordinal);
+        Assert.Contains("title", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", message, StringComparison.Ordinal);
     }
 
+    /// <summary>Injects a timeout for the selected rule and field while evaluating the other rules deterministically.</summary>
     private static SessionLogSanitizer CreateTimeoutSanitizer(CapturingLogger<SessionLogSanitizer> logger)
     {
         var options = new SessionLogSanitizationOptions
         {
             RegexTimeoutMilliseconds = 100,
-            Rules = [new SessionLogRedactionRuleOptions { Id = "catastrophic", Pattern = "(a+)+$" }],
+            Rules = [new SessionLogRedactionRuleOptions { Id = "catastrophic", Pattern = "fixture-timeout-trigger" }],
         };
 
-        // TR-MCP-SESSIONLOGSAN-002: force the catastrophic rule to raise RegexMatchTimeoutException
-        // deterministically for the large pathological input (length + pattern, no wall-clock), so the
-        // fail-open behavior is verified without scheduler jitter (BUG-TRIAGE-081). Short inputs and
-        // other rules run the real Regex.Replace.
+        var configuredPattern = options.Rules.Single().Pattern;
         return new SessionLogSanitizer(
             Microsoft.Extensions.Options.Options.Create(options),
             logger,
             (regex, input, evaluator) =>
-                input.Length > 10000 && regex.ToString().Contains("(a+)+", StringComparison.Ordinal)
-                    ? throw new System.Text.RegularExpressions.RegexMatchTimeoutException()
-                    : regex.Replace(input, evaluator));
+            {
+                if (StringComparer.Ordinal.Equals(regex.ToString(), configuredPattern))
+                {
+                    return input.Length > 10000
+                        ? throw new System.Text.RegularExpressions.RegexMatchTimeoutException()
+                        : input;
+                }
+
+                return System.Text.RegularExpressions.Regex.Replace(
+                    input, regex.ToString(), evaluator, regex.Options,
+                    System.Text.RegularExpressions.Regex.InfiniteMatchTimeout);
+            });
     }
 
     private sealed class CapturingLogger<T> : ILogger<T>
