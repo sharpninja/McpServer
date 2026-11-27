@@ -47,6 +47,8 @@
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'QBrainAi.Repl.Core.Tests' Or '$(MSBuildProjectName)' == 'QBrainAi.Repl.IntegrationTests' Or '$(MSBuildProjectName)' == 'QBrainAi.Support.Mcp.IntegrationTests'">
     <Compile Include="$(MSBuildThisFileDirectory)TestSupport.Shared\OwnedReplStart.cs"
              Link="TestSupport.Shared\OwnedReplStart.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TestSupport.Shared\ScratchChildAssembly.cs"
+             Link="TestSupport.Shared\ScratchChildAssembly.cs" />
   </ItemGroup>
 
   <!-- TR-MCP-NUKE-019 AC-6: the one temporary QBrain.AI instance (a Support.Mcp process on a free port in a test-owned
