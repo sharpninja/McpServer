@@ -372,4 +372,15 @@
     <Compile Include="../QBrainAi.Support.Mcp.Tests/TestSupport/TriggeredTimerTimeProvider.cs"
              Link="Shared/TestSupport/TriggeredTimerTimeProvider.cs" />
   </ItemGroup>
+  <!-- 2026-11-26: TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013;
+       TEST-MCP-234. The physical PAYTON-LEGION2 evidence case is selected explicitly through TestGroups. -->
+  <ItemGroup Condition="'$(McpTask008ScmProof)' != 'true' Or !$([MSBuild]::IsOSPlatform('Windows'))">
+    <Compile Remove="Federation/Phase0/Phase0Task008WindowsScm*.cs" />
+  </ItemGroup>
+  <!-- 2026-11-26: TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013;
+       TEST-MCP-234. Link the same mock-proven three-peer assertion contract into native integration. -->
+  <ItemGroup Condition="'$(McpTask008ScmProof)' == 'true' And $([MSBuild]::IsOSPlatform('Windows'))">
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0FixtureProvisioningContract.cs"
+             Link="Shared/Federation/Phase0/Phase0FixtureProvisioningContract.cs" />
+  </ItemGroup>
 </Project>
