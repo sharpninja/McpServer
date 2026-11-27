@@ -27,40 +27,52 @@ public sealed class Phase0IdentityPlatformMockGateTests
         Assert.Equal(1, probe.Publications);
     }
 
-    /// <summary>Gets faults at every independent state, issuance and introspection checkpoint.</summary>
-    public static IEnumerable<object[]> PlatformFaults
+    /// <summary>Gets uniquely named fault cases at every independent checkpoint.</summary>
+    public static IEnumerable<TheoryDataRow<string>> PlatformFaults =>
+        PlatformFaultIds.Select(fault => new TheoryDataRow<string>(fault)
+        {
+            TestDisplayName =
+                $"{typeof(Phase0IdentityPlatformMockGateTests).FullName}.{nameof(WrongPlatformOutcomeIsRejected)}[{fault}]"
+        });
+
+    /// <summary>Enumerates the fault identifiers consumed by the independent platform probe.</summary>
+    /// <remarks>
+    /// 2026-11-26: TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish; TR-MCP-FEDERATION-012; TEST-MCP-233:
+    /// use each complete identifier as the case name, so xUnit argument truncation cannot merge fault identities in Nuke discovery.
+    /// </remarks>
+    private static IEnumerable<string> PlatformFaultIds
     {
         get
         {
             for (var checkpoint = 0; checkpoint < 5; checkpoint++)
             {
                 foreach (var facet in new[] { "Missing", "PackagesMissing", "StoresMissing", "NodeAEnabled", "NodeAGrants", "NodeBEnabled", "NodeBGrants", "PublicHead", "LocalTitle" })
-                    yield return ["State:" + checkpoint + ":" + facet];
-                yield return ["State:" + checkpoint + ":NodeAControlGrant"];
+                    yield return "State:" + checkpoint + ":" + facet;
+                yield return "State:" + checkpoint + ":NodeAControlGrant";
                 foreach (var package in PackageIds)
                 foreach (var facet in new[] { "Missing", "Version" })
-                    yield return ["State:" + checkpoint + ":Package:" + package + ":" + facet];
+                    yield return "State:" + checkpoint + ":Package:" + package + ":" + facet;
                 foreach (var store in new[] { "Client", "Grant" })
                 foreach (var facet in new[] { "Missing", "Type" })
-                    yield return ["State:" + checkpoint + ":Store:" + store + ":" + facet];
+                    yield return "State:" + checkpoint + ":Store:" + store + ":" + facet;
             }
             for (var checkpoint = 0; checkpoint < 2; checkpoint++)
             foreach (var facet in new[] { "Missing", "Status", "Error", "Type" })
-                yield return ["Issue:" + checkpoint + ":" + facet];
+                yield return "Issue:" + checkpoint + ":" + facet;
             foreach (var facet in new[] { "Missing", "Status", "Error" })
-                yield return ["Issue:2:" + facet];
+                yield return "Issue:2:" + facet;
             for (var checkpoint = 0; checkpoint < 8; checkpoint++)
             {
                 foreach (var facet in new[] { "Missing", "Status", "Active" })
-                    yield return ["Introspect:" + checkpoint + ":" + facet];
+                    yield return "Introspect:" + checkpoint + ":" + facet;
                 if (checkpoint is 4 or 6) continue;
                 foreach (var facet in new[] { "ClientId", "Audience", "Project", "Owner", "ScopesMissing", "ScopeWrong", "ScopeExtra", "ScopeAbbreviated" })
-                    yield return ["Introspect:" + checkpoint + ":" + facet];
+                    yield return "Introspect:" + checkpoint + ":" + facet;
             }
             foreach (var facet in new[] { "Missing", "Status", "Code" })
-                yield return ["Publish:" + facet];
+                yield return "Publish:" + facet;
             foreach (var facet in new[] { "Missing", "WrongMethod", "MissingClient", "WrongClient", "MissingType", "WrongType" })
-                yield return ["Revoke:" + facet];
+                yield return "Revoke:" + facet;
         }
     }
 
