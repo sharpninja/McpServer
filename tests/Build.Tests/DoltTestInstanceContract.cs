@@ -220,6 +220,74 @@ internal static class DoltTestInstanceContract
         Assert.True(actual.ForeignProcessAlive);
     }
 
+    /// <summary>Identifies a failed native attempt and the diagnostic read from its original journal.</summary>
+    /// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp. Retained startup evidence can be the run's own structured diagnostic.</remarks>
+    internal sealed record NativeStartupAttempt(string RunId, string Root, string Owner, string State,
+        bool Published, int Port, string? Failure, string? Error);
+
+    /// <summary>Pairs a real fixture observation with one attempted startup and its port.</summary>
+    /// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    internal sealed record NativeStartupStimulus(string RunId, int Port, string Operation);
+
+    /// <summary>Checks the failed command, authentic retained diagnostics and independently observed fixture stimulus.</summary>
+    /// <param name="observed">The public command and terminal cleanup observations.</param>
+    /// <param name="reason">The failure classification expected by the fixture.</param>
+    /// <param name="operation">The fixture stimulus expected for each attempt.</param>
+    /// <param name="publicDiagnostic">The rendered public failure message.</param>
+    /// <param name="registry">The independently located registry that holds the original run records.</param>
+    /// <param name="owner">The independently measured fixture owner.</param>
+    /// <param name="attempts">The independently observed run-scoped journals.</param>
+    /// <param name="stimuli">The fixture observations, correlated to run and port.</param>
+    /// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    /// Require a meaningful diagnostic for each attempt even if cleanup completes before the child can emit a log.</remarks>
+    internal static void AssertNativeStartupFailure(FailedStartObservation observed, string reason, string operation,
+        string? publicDiagnostic, string registry, string owner, NativeStartupAttempt[] attempts, NativeStartupStimulus[] stimuli)
+    {
+        Assert.NotEqual(0, observed.ExitCode);
+        Assert.False(observed.ReadyRecordPublished);
+        Assert.Equal(0, observed.ResultCount);
+        Assert.Equal(3, observed.Attempts);
+        Assert.Equal(observed.Attempts, attempts.Length);
+        Assert.Equal(attempts.Length, stimuli.Length);
+        Assert.Equal(attempts.Length, attempts.Select(attempt => attempt.RunId).Distinct().Count());
+        Assert.True(Path.IsPathFullyQualified(registry));
+        Assert.False(string.IsNullOrWhiteSpace(owner));
+
+        foreach (var attempt in attempts)
+        {
+            Assert.True(Guid.TryParseExact(attempt.RunId, "N", out _));
+            Assert.Equal(Path.Combine(registry, attempt.RunId), attempt.Root,
+                ignoreCase: OperatingSystem.IsWindows());
+            Assert.Equal(owner, attempt.Owner);
+            Assert.Equal("Failed", attempt.State);
+            Assert.False(attempt.Published);
+            Assert.Equal(reason, attempt.Failure);
+            Assert.InRange(attempt.Port, 1024, 65535);
+            var stimulus = Assert.Single(stimuli, candidate => candidate.RunId == attempt.RunId);
+            Assert.Equal(attempt.Port, stimulus.Port);
+            Assert.Equal(operation, stimulus.Operation);
+            Assert.True(IsRetainedStartupDiagnostic(attempt), $"Missing or wrong journal diagnostic for {attempt.RunId}.");
+        }
+
+        // The verified journal evidence supplies the retained-diagnostic observation for the shared gate.
+        AssertBoundedFailureDiagnostic(observed with { RetainedLogs = true }, reason, publicDiagnostic, registry);
+    }
+
+    /// <summary>Matches only the runner's safe diagnostic vocabulary for the measured failure and port.</summary>
+    /// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    private static bool IsRetainedStartupDiagnostic(NativeStartupAttempt attempt) => attempt.Failure switch
+    {
+        "port-lost" => attempt.Error == $"Port {attempt.Port} is not exclusively owned by the expected Dolt loopback process."
+            || attempt.Error == $"Dolt exited while a different process owned loopback port {attempt.Port}.",
+        "process-exited" => attempt.Error is "Dolt child exited during launch."
+            or "Dolt child did not report its launch."
+            or "Dolt child exited before SQL readiness."
+            or "Dolt child exited before its listener became ready.",
+        "sql-timeout" => attempt.Error is "Dolt SQL readiness exceeded five seconds."
+            or "Dolt SQL readiness did not receive a supervisor reply within ten seconds.",
+        _ => false
+    };
+
     /// <summary>Process identity independently read from the OS and pinned to a run journal or an owned launcher.</summary>
     /// <remarks>2026-11-25, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp. Compare birth and owner as well as PID.</remarks>
     internal sealed record InterruptedCallerIdentity(int ProcessId, long Birth, string Owner);

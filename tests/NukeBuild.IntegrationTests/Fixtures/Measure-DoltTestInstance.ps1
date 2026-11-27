@@ -71,13 +71,28 @@ function Invoke-NativeDoltNuke {
     Receive-NativeDoltCommand (Start-NativeDoltCommand -Root $Root -Label $Label -Script (Join-Path $Root 'build.ps1') -Arguments $Arguments)
 }
 
+# 2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+# The terminal native failure observation reads only original journals in their own directories.
 function Get-NativeDoltRecord {
-    param([string]$Root)
+    param([string]$Root,[switch]$PinJournalOrigin)
     $registry=Join-Path $Root 'TestResults/dolt-test-instances'
     if (-not (Test-Path -LiteralPath $registry -PathType Container)) { return }
+    if ($PinJournalOrigin -and ((Get-Item -LiteralPath $registry).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The terminal Dolt registry is a reparse point.'
+    }
     foreach ($folder in Get-ChildItem -LiteralPath $registry -Directory) {
         $receipt=Join-Path $folder.FullName 'ownership.json'
-        if (Test-Path -LiteralPath $receipt -PathType Leaf) { Read-DoltRunState -Path $receipt }
+        if (-not (Test-Path -LiteralPath $receipt -PathType Leaf)) { continue }
+        if ($PinJournalOrigin -and (
+            ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            ((Get-Item -LiteralPath $receipt).Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            throw 'A terminal Dolt journal or its run directory is a reparse point.'
+        }
+        $record=Read-DoltRunState -Path $receipt
+        if ($PinJournalOrigin -and ($folder.Name -cne $record.runId -or $folder.FullName -cne $record.root)) {
+            throw 'A terminal Dolt journal does not match the directory that holds it.'
+        }
+        $record
     }
 }
 
@@ -278,7 +293,11 @@ function Get-NativeDoltFailureObservation {
             if (Get-Process -Id $supervisor -ErrorAction Ignore) { $supervisor }
         }
     })
-    [ordered]@{exitCode=$Command.exit;reason=($Runs.failure | Select-Object -Last 1);attempts=$Runs.Count
+    # 2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    # Report even a successful or partially failed invocation, whose last journal has no failure property.
+    $lastRun=$Runs | Sort-Object attempt | Select-Object -Last 1
+    $failure=if ($lastRun) { $lastRun['failure'] }
+    [ordered]@{exitCode=$Command.exit;reason=$failure;attempts=$Runs.Count
         readyRecordPublished=@($Runs | Where-Object published).Count -gt 0;activeOwnedProcesses=$alive
         retainedLogs=@($Runs | Where-Object {
             (Test-Path -LiteralPath (Join-Path $_.root 'server.log')) -or
@@ -393,6 +412,7 @@ function Invoke-NativeDoltFailureBinding {
         $command=Invoke-NativeDoltNuke -Root $FixtureRoots[1] -Label 'sibling-start' -Arguments 'StartDoltTestInstance'
         $sibling=Get-NativeDoltRecord -Root $FixtureRoots[1] | Where-Object {$_.state -ceq 'Ready' -and $_.runId -notin $Baseline} | Select-Object -First 1
         if($command.exit -ne 0 -or -not $sibling){throw 'The independent native failure sibling did not start.'}
+        $observedOwner=Get-NativeDoltOwner -Identifier $PID
         $invocation=Start-NativeDoltCommand -Root $FixtureRoots[0] -Label "failure-$Reason" -Script (Join-Path $FixtureRoots[0] 'build.ps1') -Arguments 'StartDoltTestInstance'
         while(-not $invocation.process.HasExited -and $invocation.watch.Elapsed.TotalSeconds -lt 120){
             foreach($run in @(Get-NativeDoltRecord -Root $FixtureRoots[0] | Where-Object {$_.state -ceq 'Starting' -and $_.runId -notin $Baseline})){
@@ -403,17 +423,17 @@ function Invoke-NativeDoltFailureBinding {
             Start-Sleep -Milliseconds 5
         }
         $failed=Receive-NativeDoltCommand -Invocation $invocation
-        $runs=@(Get-NativeDoltRecord -Root $FixtureRoots[0] | Where-Object {$_.runId -notin $Baseline})
+        $runs=@(Get-NativeDoltRecord -Root $FixtureRoots[0] -PinJournalOrigin | Where-Object runId -NotIn $Baseline)
         $observation=Get-NativeDoltFailureObservation -Command $failed -Runs $runs -Sibling $sibling
         $foreignAfter=@(foreach($entry in $actions.Values){
             if($Reason -ceq 'port-lost'){
                 [ordered]@{port=$entry.port;stillOwnedByController=@(Get-NativeDoltListener -Port $entry.port | Where-Object {$_.pid -eq $PID -and $_.address -ceq '127.0.0.1'}).Count -eq 1}
             }
         })
-        $registryRoot = (Get-Item -LiteralPath (Join-Path $FixtureRoots[0] 'TestResults/dolt-test-instances')).FullName
+        $registryRoot=[IO.Path]::GetFullPath((Join-Path $FixtureRoots[0] 'TestResults/dolt-test-instances'))
         $diagnostic = Get-NativeDoltPublicDiagnostic -Path (Join-Path $EvidenceRoot "$($failed.name).stderr.log")
         $summary=[ordered]@{host=[Environment]::MachineName;time=(Get-Date -Format s);command=$failed
-            observation=$observation;publicDiagnostic=$diagnostic;retainedRegistryRoot=$registryRoot
+            observation=$observation;publicDiagnostic=$diagnostic;retainedRegistryRoot=$registryRoot;observedOwner=$observedOwner
             actions=@($actions.Values);foreignListenersAfter=$foreignAfter
             attempts=@(foreach($run in $runs){
                 [ordered]@{run=$run;log=(Get-Content -LiteralPath (Join-Path $run.root 'server.log') -Raw -ErrorAction SilentlyContinue)
