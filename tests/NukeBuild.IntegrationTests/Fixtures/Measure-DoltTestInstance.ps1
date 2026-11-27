@@ -11,6 +11,8 @@ Stages fresh default fixture inputs for byte-for-byte verification without runni
 .NOTES
 2026-11-26, TR-MCP-FEDERATION-013 and TEST-MCP-234, ac-StartIsolatedDoltTestInstance, ac-DoltTestInstanceStartupCleansUp.
 Stage the store dependency required by the runner and expose the existing staging step to the preparation assertions.
+2026-11-27, TR-MCP-NUKE-019, TEST-MCP-NUKE-019, ac-IntegrationRunsWithoutElevation.
+Copy the linked SQL connection source at the original relative path so the disposable Nuke project compiles.
 .DESCRIPTION
 2026-11-24, TR-MCP-FEDERATION-013 and TEST-MCP-234. Feeds the same contract shared by scripted tests.
 2026-11-24, ac-DoltTestInstanceStartupCleansUp. Share read-only journal handles with the atomic writer during native failure observations.
@@ -684,6 +686,10 @@ $roots=if ($envPair[0]) {
         Copy-Item -LiteralPath (Join-Path $repo '.nuke/parameters.json') -Destination (Join-Path $path '.nuke')
         [void][IO.Directory]::CreateDirectory((Join-Path $path 'build'))
         Get-ChildItem -LiteralPath (Join-Path $repo 'build') -File | Copy-Item -Destination (Join-Path $path 'build')
+        $connectionSource = 'tests/QBrainAi.Support.Mcp.Tests/Storage/SqlServerTestConnection.cs'
+        $connectionTarget = Join-Path $path $connectionSource
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $connectionTarget))
+        Copy-Item -LiteralPath (Join-Path $repo $connectionSource) -Destination $connectionTarget
         $target=Join-Path $path 'tools/powershell/federation'
         [void][IO.Directory]::CreateDirectory($target)
         foreach ($file in @('Invoke-DoltTestInstance.ps1','Invoke-DoltTestInstanceWorker.ps1','DoltTestInstanceProcess.ps1','DoltTestInstanceStore.ps1','DoltTestNativeContainment.cs')) {

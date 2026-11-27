@@ -7,7 +7,9 @@ namespace NukeBuild.IntegrationTests;
 /// <summary>Observes both real Dolt runner staging paths without starting any process other than the test adapter.</summary>
 /// <remarks>2026-11-26, TASK-FEDPH0-001, TR-MCP-FEDERATION-013 and TEST-MCP-234,
 /// ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp, TR-MCP-NUKE-020 AC-1 and AC-5.
-/// Verify exact source content, scope, and absence of fixture registries through the mock-proven assertions.</remarks>
+/// Verify exact source content, scope, and absence of fixture registries through the mock-proven assertions.
+/// 2026-11-27, TR-MCP-NUKE-019, TEST-MCP-NUKE-019, ac-IntegrationRunsWithoutElevation.
+/// The public fixtures must stage the source referenced by their nested Nuke projects.</remarks>
 [Trait("Category", "Integration")]
 public sealed class DoltFixturePreparationBindingTests
 {
@@ -29,6 +31,8 @@ public sealed class DoltFixturePreparationBindingTests
         var federation = Path.Combine("tools", "powershell", "federation");
         var source = Path.Combine(repository, federation);
         var expected = ExpectedRunnerFiles.Select(name => ReadDigest(Path.Combine(source, name))).ToArray();
+        const string connectionSource = "tests/QBrainAi.Support.Mcp.Tests/Storage/SqlServerTestConnection.cs";
+        var expectedConnectionSource = ReadDigest(Path.Combine(repository, connectionSource)) with { Name = connectionSource };
 
         await Stage(preview: true);
         Assert.False(Path.Exists(evidence));
@@ -43,6 +47,15 @@ public sealed class DoltFixturePreparationBindingTests
                 registryExists: Path.Exists(registry));
             var staged = Directory.EnumerateFiles(Path.Combine(fixture, federation)).Select(ReadDigest).ToArray();
             DoltFixturePreparationContract.AssertFiles(expected, staged);
+            if (name != "private")
+            {
+                var stagedConnectionSource = Path.Combine(fixture, connectionSource);
+                DoltFixturePreparationContract.AssertFiles(
+                    [expectedConnectionSource],
+                    File.Exists(stagedConnectionSource)
+                        ? [ReadDigest(stagedConnectionSource) with { Name = connectionSource }]
+                        : []);
+            }
         }
 
         async Task Stage(bool preview)
