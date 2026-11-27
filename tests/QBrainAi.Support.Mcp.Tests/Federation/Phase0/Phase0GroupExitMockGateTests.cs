@@ -64,7 +64,7 @@ public sealed class Phase0GroupExitMockGateTests
     /// <returns>Stable, credential-free negative-control identifiers.</returns>
     public static IEnumerable<object[]> NegativeControls()
     {
-        foreach (var field in new[] { "missing", "head", "host", "model", "effort", "session", "request", "verdict", "accuracy", "completeness", "nan", "infinity", "above100", "negative" })
+        foreach (var field in new[] { "missing", "head", "host", "model", "effort", "formerEffort", "session", "request", "verdict", "accuracy", "completeness", "nan", "infinity", "above100", "negative" })
             yield return [$"header:{field}"];
         for (var task = 0; task < 9; task++)
         foreach (var field in new[] { "omit", "duplicate", "id", "verdict", "accuracy", "completeness", "nan" })
@@ -84,7 +84,7 @@ public sealed class Phase0GroupExitMockGateTests
 
     /// <summary>Creates independently specified valid evidence, with exact hashes of fake bytes.</summary>
     /// <returns>A scripted probe, never an adapter to actual files or live stores.</returns>
-    /// <remarks>2026-11-26: TASK-FEDPH0-009; FR-MCP-186 ac-RealHostAcceptanceMatrix; TEST-MCP-234. Pin the passing reviewer fixture to the operator-selected LAB-OMARCHY runtime.</remarks>
+    /// <remarks>2026-11-26: TASK-FEDPH0-009; FR-MCP-186 ac-RealHostAcceptanceMatrix; TEST-MCP-234. Pin the passing reviewer fixture to the operator-selected LAB-OMARCHY runtime at High effort.</remarks>
     private static Probe CreateProbe()
     {
         var bytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -117,7 +117,7 @@ public sealed class Phase0GroupExitMockGateTests
                 outputs.Add(new($"B{output}", host, "accepted", "human", "fixture-operator", key));
             }
         }
-        return new(new(Head, "LAB-OMARCHY", "gpt-6.2-sol", "xhigh", "fixture-review-session", "fixture-review-turn",
+        return new(new(Head, "LAB-OMARCHY", "gpt-6.2-sol", "high", "fixture-review-session", "fixture-review-turn",
             "AGREE", 99, 99, tasks, gates, outputs, [], artifacts), bytes);
     }
 
@@ -139,6 +139,7 @@ public sealed class Phase0GroupExitMockGateTests
                     "missing" => null, "head" => current with { Head = new('2', 40) },
                     "host" => current with { ReviewerHost = "PAYTON-LEGION2" },
                     "model" => current with { Model = "gpt-5.6-sol" }, "effort" => current with { Effort = "max" },
+                    "formerEffort" => current with { Effort = "xhigh" },
                     "session" => current with { SessionId = " " }, "request" => current with { RequestId = "" },
                     "verdict" => current with { Verdict = "DISAGREE" }, "accuracy" => current with { Accuracy = 97.99 },
                     "completeness" => current with { Completeness = 97.99 }, "nan" => current with { Accuracy = double.NaN },
