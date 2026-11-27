@@ -192,6 +192,112 @@ public sealed class DoltTestInstanceContractTests
         Assert.ThrowsAny<XunitException>(() => AssertFailedStart(observed with { ForeignProcessAlive = false }, reason));
     }
 
+    /// <summary>Accepts reason- and owner-correlated persisted diagnostics when sidecar logs do not exist.</summary>
+    /// <param name="reason">The startup failure class observed by the fixture.</param>
+    /// <param name="diagnostic">The safe diagnostic persisted by the runner.</param>
+    /// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    [Theory]
+    [InlineData("port-lost", "Port 52761 is not exclusively owned by the expected Dolt loopback process.")]
+    [InlineData("port-lost", "Dolt exited while a different process owned loopback port 52761.")]
+    [InlineData("process-exited", "Dolt child exited before its listener became ready.")]
+    [InlineData("sql-timeout", "Dolt SQL readiness exceeded five seconds.")]
+    public void NativeStartupFailureAcceptsTheExactRetainedJournal(string reason, string diagnostic)
+    {
+        var (observed, registry, attempts, stimuli) = NativeFailureEvidence(reason, diagnostic);
+
+        AssertNativeStartupFailure(observed, reason, "fixture-observed", RetainedRegistryDiagnostic(registry),
+            registry, "fixture-owner", attempts, stimuli);
+    }
+
+    /// <summary>Rejects incomplete, foreign or contradictory fixture evidence one field at a time.</summary>
+    /// <param name="fault">The single proof value corrupted by this case.</param>
+    /// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    [Theory]
+    [InlineData("blank-diagnostic")]
+    [InlineData("empty-diagnostic-with-fallback-log")]
+    [InlineData("wrong-diagnostic")]
+    [InlineData("wrong-diagnostic-port")]
+    [InlineData("foreign-root")]
+    [InlineData("foreign-owner")]
+    [InlineData("wrong-failure")]
+    [InlineData("wrong-stimulus-port")]
+    [InlineData("wrong-stimulus-operation")]
+    [InlineData("missing-stimulus")]
+    [InlineData("duplicate-stimulus")]
+    [InlineData("duplicate-attempt")]
+    [InlineData("successful-command")]
+    [InlineData("public-result")]
+    [InlineData("published-attempt")]
+    [InlineData("ready-attempt")]
+    public void NativeStartupFailureRejectsInvalidEvidence(string fault)
+    {
+        const string reason = "port-lost";
+        const string diagnostic = "Port 52761 is not exclusively owned by the expected Dolt loopback process.";
+        var (observed, registry, attempts, stimuli) = NativeFailureEvidence(reason, diagnostic);
+        var first = attempts[0];
+
+        switch (fault)
+        {
+            case "blank-diagnostic": attempts[0] = first with { Error = " " }; break;
+            case "empty-diagnostic-with-fallback-log":
+                attempts[0] = first with { Error = null };
+                observed = observed with { RetainedLogs = true };
+                break;
+            case "wrong-diagnostic": attempts[0] = first with { Error = "Another instance failed." }; break;
+            case "wrong-diagnostic-port": attempts[0] = first with { Error = diagnostic.Replace("52761", "52762", StringComparison.Ordinal) }; break;
+            case "foreign-root": attempts[0] = first with { Root = Path.Combine(registry, "foreign") }; break;
+            case "foreign-owner": attempts[0] = first with { Owner = "other-owner" }; break;
+            case "wrong-failure": attempts[0] = first with { Failure = "process-exited" }; break;
+            case "wrong-stimulus-port": stimuli[0] = stimuli[0] with { Port = 52762 }; break;
+            case "wrong-stimulus-operation": stimuli[0] = stimuli[0] with { Operation = "another-action" }; break;
+            case "missing-stimulus": stimuli = stimuli[1..]; break;
+            case "duplicate-stimulus": stimuli[0] = stimuli[1]; break;
+            case "duplicate-attempt": attempts[0] = attempts[1]; break;
+            case "successful-command": observed = observed with { ExitCode = 0 }; break;
+            case "public-result": observed = observed with { ResultCount = 1 }; break;
+            case "published-attempt": attempts[0] = first with { Published = true }; break;
+            case "ready-attempt": attempts[0] = first with { State = "Ready", Failure = null }; break;
+            default: throw new ArgumentOutOfRangeException(nameof(fault));
+        }
+
+        Assert.ThrowsAny<XunitException>(() =>
+            AssertNativeStartupFailure(observed, reason, "fixture-observed", RetainedRegistryDiagnostic(registry),
+                registry, "fixture-owner", attempts, stimuli));
+    }
+
+    /// <summary>Builds a scripted native startup evidence collection without writing files or starting processes.</summary>
+    /// <param name="reason">The planned terminal startup failure class.</param>
+    /// <param name="diagnostic">The per-attempt test diagnostic.</param>
+    /// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    private static (FailedStartObservation Observed, string Registry, NativeStartupAttempt[] Attempts,
+        NativeStartupStimulus[] Stimuli) NativeFailureEvidence(string reason, string diagnostic)
+    {
+        var registry = Path.GetFullPath(OperatingSystem.IsWindows() ? "C:/fixture/dolt-test-instances" : "/fixture/dolt-test-instances");
+        NativeStartupAttempt[] attempts =
+        [
+            Attempt("00000000000000000000000000000001"),
+            Attempt("00000000000000000000000000000002"),
+            Attempt("00000000000000000000000000000003")
+        ];
+        NativeStartupStimulus[] stimuli =
+        [
+            new(attempts[0].RunId, 52761, "fixture-observed"),
+            new(attempts[1].RunId, 52761, "fixture-observed"),
+            new(attempts[2].RunId, 52761, "fixture-observed")
+        ];
+        return (new ScriptedRunner().FailedStart(reason) with { Attempts = 3, RetainedLogs = false },
+            registry, attempts, stimuli);
+
+        NativeStartupAttempt Attempt(string runId) =>
+            new(runId, Path.Combine(registry, runId), "fixture-owner", "Failed", false, 52761, reason, diagnostic);
+    }
+
+    /// <summary>Supplies the correct independently scoped public diagnostic to the scripted oracle.</summary>
+    /// <param name="registry">The scripted fixture's canonical registry path.</param>
+    /// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    private static string RetainedRegistryDiagnostic(string registry) =>
+        $"Dolt test startup failed after bounded retries. Retained logs are under {registry}.";
+
     /// <summary>Correlates both successful starts with the independently witnessed image and allocation on each host.</summary>
     /// <param name="windows">Selects the Windows or LAB executable pin and fixture.</param>
     /// <remarks>2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.</remarks>

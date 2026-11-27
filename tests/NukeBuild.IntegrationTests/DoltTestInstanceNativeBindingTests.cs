@@ -56,6 +56,9 @@ public sealed class DoltTestInstanceNativeBindingTests
 
 
     /// <summary>Checks real host startup failures through the unmodified public target.</summary>
+    /// <param name="reason">The controlled failure classification expected on this host.</param>
+    /// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    /// Bind the shared retained-journal assertion to the actual public result and fixture observations.</remarks>
     [Theory]
 
     [InlineData("port-lost")]
@@ -79,25 +82,19 @@ public sealed class DoltTestInstanceNativeBindingTests
         var measured = JsonSerializer.Deserialize<NativeFailure>(File.ReadAllText(receipt),
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.NotNull(measured);
-        Assert.True(measured.Observation.Reason == reason,
-            $"Actual controlled cause was {measured.Observation.Reason}. Evidence {receipt}.");
-        AssertBoundedFailureDiagnostic(measured.Observation, reason, measured.PublicDiagnostic, measured.RetainedRegistryRoot);
-        Assert.Equal(3, measured.Observation.Attempts);
-        Assert.Equal(3, measured.Actions.Length);
-        Assert.Equal(3, measured.Attempts.Length);
-        Assert.All(measured.Attempts, attempt => Assert.Equal(reason, attempt.Run.Failure));
-        if (reason == "process-exited")
-            Assert.All(measured.Attempts, attempt => Assert.Matches(
-                OperatingSystem.IsWindows() ? @"exited with code (?:-?[1-9]d*)" : @"exited with code 137",
-                attempt.WorkerExit));
-        Assert.Equal(3, measured.Actions.Select(x => x.RunId).Distinct().Count());
         var operation = reason switch
         {
             "port-lost" => "bind",
             "process-exited" => OperatingSystem.IsWindows() ? "terminate-owned-handle" : "SIGKILL",
             _ => OperatingSystem.IsWindows() ? "suspend-threads" : "SIGSTOP",
         };
-        Assert.All(measured.Actions, action => Assert.Equal(operation, action.Operation));
+        AssertNativeStartupFailure(measured.Observation, reason, operation, measured.PublicDiagnostic,
+            measured.RetainedRegistryRoot, measured.ObservedOwner,
+            measured.Attempts.Select(attempt => attempt.Run).ToArray(), measured.Actions);
+        if (reason == "process-exited")
+            Assert.All(measured.Attempts, attempt => Assert.Matches(
+                OperatingSystem.IsWindows() ? @"exited with code (?:-?[1-9]d*)" : @"exited with code 137",
+                attempt.WorkerExit));
         if (reason == "port-lost")
         {
             Assert.Equal(3, measured.ForeignListenersAfter.Length);
@@ -110,18 +107,14 @@ public sealed class DoltTestInstanceNativeBindingTests
     }
 
     /// <summary>Retains the real signals or independent loopback binds paired to measured test observations.</summary>
-    private sealed record NativeFailure(FailedStartObservation Observation, NativeAction[] Actions,
+    /// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    private sealed record NativeFailure(FailedStartObservation Observation, NativeStartupStimulus[] Actions,
         NativeForeignListener[] ForeignListenersAfter, NativeAttempt[] Attempts, string? PublicDiagnostic,
-        string RetainedRegistryRoot);
+        string RetainedRegistryRoot, string ObservedOwner);
 
     /// <summary>Checks every terminal startup attempt and its independent early-exit diagnostic.</summary>
-    private sealed record NativeAttempt(NativeRun Run, string WorkerExit);
-
-    /// <summary>The observed terminal reason recorded by the runner for one attempt.</summary>
-    private sealed record NativeRun(string Failure);
-
-    /// <summary>Pairs a controller operation to one independently observed startup attempt.</summary>
-    private sealed record NativeAction(string RunId, string Operation);
+    /// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+    private sealed record NativeAttempt(NativeStartupAttempt Run, string WorkerExit);
 
     /// <summary>Checks that failed startup never stops the unrelated listener claiming its port.</summary>
     private sealed record NativeForeignListener(bool StillOwnedByController);
