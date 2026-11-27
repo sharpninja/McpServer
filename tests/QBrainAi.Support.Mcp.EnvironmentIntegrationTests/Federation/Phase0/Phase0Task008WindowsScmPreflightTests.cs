@@ -21,7 +21,7 @@ public sealed class Phase0Task008WindowsScmPreflightTests(ITestOutputHelper outp
         var runRoot = $"{artifactRoot}/TestResults/{runId}";
         Assert.False(Directory.Exists(runRoot));
 
-        using var json = await Phase0Task008WindowsScmScript.RunAsync(runId, cleanExit: false, whatIf: true, output);
+        using var json = await Phase0Task008WindowsScmScript.RunPreviewAsync(runId, cleanExit: false, output);
         var root = json.RootElement;
         Assert.Equal(runId, root.GetProperty("runId").GetString());
         Assert.Equal(runRoot, root.GetProperty("runRoot").GetString());
@@ -54,8 +54,7 @@ public sealed class Phase0Task008WindowsScmPreflightTests(ITestOutputHelper outp
     public async Task NativeSqlPeersPreviewTheirScopedLoopbackConfigurationsAsync()
     {
         var runId = Guid.NewGuid().ToString("N")[..12];
-        using var receipt = await Phase0Task008WindowsScmScript.RunSqlAsync(runId, "Initialize", "H",
-            "53101,53102,53103", whatIf: true, output);
+        using var receipt = await Phase0Task008WindowsScmScript.RunSqlPreviewAsync(runId, "53101,53102,53103", output);
         var root = receipt.RootElement;
         Assert.True(root.GetProperty("readOnly").GetBoolean());
         Assert.Equal(Phase0Task008WindowsScmCandidateContract.WinSwSha256,
@@ -101,7 +100,7 @@ public sealed class Phase0Task008WindowsScmPreflightTests(ITestOutputHelper outp
     public async Task FiniteLocalServiceProbePreviewsWithoutRegisteringOrStartingAsync()
     {
         var runId = Guid.NewGuid().ToString("N")[..12];
-        using var receipt = await Phase0Task008WindowsScmScript.RunAsync(runId, cleanExit: true, whatIf: true, output);
+        using var receipt = await Phase0Task008WindowsScmScript.RunPreviewAsync(runId, cleanExit: true, output);
         var root = receipt.RootElement;
         var service = $"QBrainDoltPh0{runId}H";
         Assert.Equal(service, root.GetProperty("service").GetString());
@@ -373,37 +372,28 @@ internal static class Phase0Task008WindowsScmDrainContract
 /// TR-MCP-FEDERATION-013 and TEST-MCP-234. Both cases use the same script path for native and WhatIf.</remarks>
 internal static class Phase0Task008WindowsScmScript
 {
-    /// <summary>Returns the single structured receipt for either of the two owned scripts.</summary>
-    internal static Task<JsonDocument> RunAsync(string runId, bool cleanExit, bool whatIf, ITestOutputHelper output)
+    /// <summary>Previews either owned script using an immutable WhatIf argument.</summary>
+    internal static Task<JsonDocument> RunPreviewAsync(string runId, bool cleanExit, ITestOutputHelper output)
         => InvokeAsync(runId, cleanExit
             ? "Invoke-Task008WindowsScmCleanExit.ps1"
-            : "Invoke-Task008WindowsScmFixture.ps1", [], whatIf, output);
+            : "Invoke-Task008WindowsScmFixture.ps1", ["-WhatIf"], output);
 
-    /// <summary>Invokes a named SQL fixture operation against an exact logical peer.</summary>
-    internal static Task<JsonDocument> RunSqlAsync(string runId, string operation, string peer,
-        string? ports, bool whatIf, ITestOutputHelper output)
-    {
-        string[] arguments = ports is null ? ["-Operation", operation, "-Peer", peer]
-            : ["-Operation", operation, "-Peer", peer, "-Ports", ports];
-        return InvokeAsync(runId, "Invoke-Task008WindowsScmSql.ps1", arguments, whatIf, output);
-    }
-
-    /// <summary>Previews or unregisters the one previously identified retired peer through TestGroups.</summary>
-    internal static Task<JsonDocument> RunSqlRetirementAsync(string runId, string peer, bool whatIf, ITestOutputHelper output)
-        => InvokeAsync(runId, "Invoke-Task008WindowsScmSql.ps1", ["-Operation", "Unregister", "-Peer", peer, "-Retired"],
-            whatIf, output);
+    /// <summary>Previews only initial SQL configuration without staging or registering a service.</summary>
+    internal static Task<JsonDocument> RunSqlPreviewAsync(string runId, string ports, ITestOutputHelper output)
+        => InvokeAsync(runId, "Invoke-Task008WindowsScmSql.ps1",
+            ["-Operation", "Initialize", "-Peer", "H", "-Ports", ports, "-WhatIf"], output);
 
     /// <summary>Supplies an independent ownership observation to the Task008 safety contract.</summary>
     internal static Task<JsonDocument> RunSourceContractAsync(string runId, string observation, ITestOutputHelper output)
-        => InvokeAsync(runId, "Test-Task008WindowsScmEventSourceContract.ps1", ["-Case", observation], false, output);
+        => InvokeAsync(runId, "Test-Task008WindowsScmEventSourceContract.ps1", ["-Case", observation], output);
 
     /// <summary>Runs the exact-image drain observer with isolated scripted process reads.</summary>
     internal static Task<JsonDocument> RunDrainContractAsync(string runId, string observation, ITestOutputHelper output)
-        => InvokeAsync(runId, "Test-Task008WindowsScmImageDrainContract.ps1", ["-Case", observation], false, output);
+        => InvokeAsync(runId, "Test-Task008WindowsScmImageDrainContract.ps1", ["-Case", observation], output);
 
     /// <summary>Collects the script's single JSON receipt without invoking a shell command string.</summary>
     private static async Task<JsonDocument> InvokeAsync(string runId, string fileName, string[] args,
-        bool whatIf, ITestOutputHelper output)
+        ITestOutputHelper output)
     {
         var source = Path.Combine(TestRepositoryRoot.Resolve(), "tests",
             "QBrainAi.Support.Mcp.EnvironmentIntegrationTests", "Federation", "Phase0", fileName);
@@ -422,10 +412,6 @@ internal static class Phase0Task008WindowsScmScript
         {
             start.ArgumentList.Add(argument);
         }
-        if (whatIf)
-        {
-            start.ArgumentList.Add("-WhatIf");
-        }
         start.Environment["DOTNET_GENERATE_ASPNET_CERTIFICATE"] = "false";
         start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
 
@@ -441,26 +427,5 @@ internal static class Phase0Task008WindowsScmScript
         var receipt = Assert.Single(text.Split('\n', StringSplitOptions.TrimEntries),
             line => line.StartsWith('{'));
         return JsonDocument.Parse(receipt);
-    }
-}
-
-/// <summary>Checks that the pinned WinSW SCM service reports the successful finite Dolt exit.</summary>
-/// <remarks>2026-11-26: TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix;
-/// TR-MCP-FEDERATION-013 and TEST-MCP-234. This is the LocalService half of the candidate qualification.</remarks>
-[Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
-public sealed class Phase0Task008WindowsScmCleanExitTests(ITestOutputHelper output)
-{
-    /// <summary>Requires the actual bounded clean exit and exact terminal cleanup before the SQL-host verification.</summary>
-    [Fact]
-    public async Task RestrictedServiceReportsCleanChildExitToScmAsync()
-    {
-        var runId = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK008_CLEAN_RUN_ID");
-        Assert.False(string.IsNullOrWhiteSpace(runId));
-        using var receipt = await Phase0Task008WindowsScmScript.RunAsync(runId, cleanExit: true, whatIf: false, output);
-        var result = receipt.RootElement;
-        Phase0Task008WindowsScmCandidateContract.AssertQualifies(result);
-        Phase0Task008WindowsScmDrainContract.AssertDrained(result.GetProperty("qualificationImageDrain"));
-        Phase0Task008WindowsScmDrainContract.AssertDrained(result.GetProperty("cleanupImageDrain"));
     }
 }

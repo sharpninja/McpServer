@@ -3,17 +3,19 @@
 Supplies native SCM observations for Task008's disposable H/A/B verification.
 .DESCRIPTION
 Run-owned service names and paths derive from the same approved plan as the
-restricted-account probe. The test case owns all operations and exact cleanup.
+restricted-account probe. The separate operator acquisition owns all operations and exact cleanup.
 .PARAMETER RunId
 Fresh 12-character lowercase hexadecimal ID of this test-run root.
 .PARAMETER Operation
-Fixed operation selected by the Task008 TestGroups adapter.
+Fixed operation selected by the separate operator native acquisition.
 .PARAMETER Peer
 The logical H, A, or B peer; ignored during initialization.
 .PARAMETER Ports
-Three loopback ports reserved by the test before initialization.
+Three loopback ports reserved by the operator acquisition before initialization.
 .PARAMETER Retired
 Requires exact ownership proof for the stopped R12 run before Unregister.
+.PARAMETER NativeAcquisition
+Uses the fresh operator-owned fixture namespace on F:. Preview without it uses the historical fixture namespace.
 .NOTES
 2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
 TR-MCP-FEDERATION-013, TEST-MCP-234. Bind the existing fixture and host assertions.
@@ -30,13 +32,15 @@ param(
     [string]$Peer='H',
     [ValidatePattern('\A\d{1,5},\d{1,5},\d{1,5}\z')]
     [string]$Ports,
-    [switch]$Retired
+    [switch]$Retired,
+    [switch] $NativeAcquisition
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Task008WindowsScmObservation.ps1"
 
-$artifactRoot = 'E:/CodexArtifacts/McpServer/task008-windows-scm-20261126T155527'
+$historicalRoot = 'E:/CodexArtifacts/McpServer/task008-windows-scm-20261126T155527'
+$artifactRoot = if ($NativeAcquisition) { 'F:/CodexArtifacts/McpServer/task008-windows-native' } else { $historicalRoot }
 $originalDolt = 'E:/CodexArtifacts/McpServer/task001-b6-native-20261126T194352-r4/TestResults/dolt-test-instances/runtime/dolt-windows-amd64/bin/dolt.exe'
 $winSha = '4EBD9DC3E817F80B2BD8C18F5BFE0D550241C1D08B57BD9694777A6E56A7B24F'
 $doltSha = '6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A'
@@ -374,7 +378,7 @@ if ($Operation -eq 'Initialize') {
     if (($numbers | Sort-Object -Unique).Count -ne 3 -or @($numbers | Where-Object { $_ -lt 1024 -or $_ -gt 65535 }).Count) {
         throw 'Provide exactly three distinct reserved loopback ports.'
     }
-    $plan=(& "$PSScriptRoot/Invoke-Task008WindowsScmFixture.ps1" -RunId $RunId -WhatIf) | ConvertFrom-Json
+    $plan=(& "$PSScriptRoot/Invoke-Task008WindowsScmFixture.ps1" -RunId $RunId -NativeAcquisition:$NativeAcquisition -WhatIf) | ConvertFrom-Json
     $suffixes=@('H','A','B')
     $planned=for ($i=0; $i -lt $suffixes.Count; $i++) {
         Resolve-PeerLocation -Suffix $suffixes[$i]
@@ -390,12 +394,12 @@ if ($Operation -eq 'Initialize') {
     throw 'Preview SQL initialization or the exact retired Unregister operation.'
 }
 
-if ($env:McpTask008ScmProof -cne 'true' -or $env:QBRAIN_PHASE0_TASK008_SQL_RUN_ID -cne $RunId) {
-    throw 'Select the reviewed Task008 SQL native TestGroups class and its exact run ID.'
+if ((-not $NativeAcquisition -and -not $Retired) -or $env:QBRAIN_PHASE0_TASK008_NATIVE_ACQUISITION -cne $RunId) {
+    throw 'Select the operator native acquisition with its exact SQL run identity.'
 }
 $identity=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw 'Actual Task008 service proof requires the authorized elevated TestGroups invocation.'
+    throw 'Actual Task 008 SCM acquisition requires the separate operator administrator session.'
 }
 
 if ($Operation -eq 'Initialize') {

@@ -1536,3 +1536,4 @@ Traceability policy: see `Requirements-Traceability-Policy.md`.
 | TEST-MCP-237 | Tracked | federation-dolt/Testing-Requirements.md |
 | TEST-MCP-238 | Tracked | Testing-Requirements.md |
 | TEST-MCP-HELP-009 | Tracked | Testing-Requirements.md |
+| TEST-MCP-NUKE-019 | Tracked | Testing-Requirements.md |

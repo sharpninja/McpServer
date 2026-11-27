@@ -2037,3 +2037,10 @@ AC7: TDD red evidence before code; full current/prior applicable unit suites and
   **Acceptance Criteria:**
   - [ ] Exceeded hourly cap fails enqueue in API test, not only UI.
   - [ ] Clearing cap allows enqueue.
+
+## TEST-MCP-NUKE-019
+
+**Standard-account integration prerequisites and Task 008 evidence tests** — Verify the exact approved TR-MCP-NUKE-019 criteria. Prove both the Windows SQL prerequisite case matrix and the Task 008 receipt-verification matrix against independent good observations and deliberate corruption, then bind the identical case IDs, inputs and assertions to the real Windows runners under a standard token. Retain raw test and separate native B1/B9 receipts.
+**Covered requirements:** FR-MCP-BUILD-001 and TR-MCP-NUKE-019.
+**Status:** pending
+**Acceptance criteria:** See the [approved criterion definitions](../plans/2026-11-27-federation-standard-account-integration-amendment.md#requirements-captured-in-qbrain).

@@ -1,260 +1,430 @@
 <#
 .SYNOPSIS
-Runs the two approved Task008 Windows SCM proof steps as one reviewed Nuke batch.
+Collects Task 008 native Windows SCM, SQL and retained-file observations in a separate operator session.
 .DESCRIPTION
-The gated LocalService clean-child result must pass its exact TestGroups case
-before this process selects the H/A/B SQL service test. Every binary, service
-identity and temporary store stays under the authorized disposable fixture scope.
+Validates the reviewed revision and pinned fixture binaries. Runs the finite LocalService probe first.
+If that probe passes, provisions the exact H/A/B peers, exercises the existing SCM commands and independently
+reads their SQL rows, refs, listener ownership, and files. Publishes credential-free evidence outside the
+private runtime roots. The operator starts this script from an already authorized administrator session.
 .PARAMETER SourceCommit
-Exact reviewed full Git SHA for the disposable test adapter checkout.
+Exact full source commit containing the reviewed collector and receipt binding.
 .PARAMETER CleanId
-Distinct fresh hexadecimal run identifier for the finite LocalService probe.
+Unused 12-character lowercase hexadecimal run ID for the finite probe.
 .PARAMETER SqlId
-Distinct fresh hexadecimal run identifier for the three SQL fixture peers.
+Distinct unused 12-character lowercase hexadecimal run ID for three SQL peers.
+.PARAMETER MySqlConnectorPath
+Absolute regular path to MySqlConnector.dll from the pinned MySqlConnector 2.6.2 package.
+.PARAMETER ReceiptPath
+Absolute unused JSON output in an existing standard-readable directory outside the native runtime roots.
 .NOTES
-2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
-TR-MCP-FEDERATION-013, TEST-MCP-234. Preserve native failure and cleanup receipts.
+2026-11-27: TASK-FEDPH0-008; TR-MCP-NUKE-019, TEST-MCP-NUKE-019,
+ac-Task008ValidatesNativeReceiptWithoutElevation; TR-MCP-FEDERATION-013, TEST-MCP-234.
+The historical retired run remains evidence-only. This entry point acquires fresh native observations.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [Parameter(Mandatory)]
-    [ValidatePattern('\A[a-f0-9]{40}\z', Options=[Text.RegularExpressions.RegexOptions]::None)]
-    [string]$SourceCommit,
-    [Parameter(Mandatory)]
-    [ValidatePattern('\A[a-f0-9]{12}\z', Options=[Text.RegularExpressions.RegexOptions]::None)]
-    [string]$CleanId,
-    [Parameter(Mandatory)]
-    [ValidatePattern('\A[a-f0-9]{12}\z', Options=[Text.RegularExpressions.RegexOptions]::None)]
-    [string]$SqlId
+    [Parameter(Mandatory)][ValidatePattern('\A[a-f0-9]{40}\z')][string] $SourceCommit,
+    [Parameter(Mandatory)][ValidatePattern('\A[a-f0-9]{12}\z')][string] $CleanId,
+    [Parameter(Mandatory)][ValidatePattern('\A[a-f0-9]{12}\z')][string] $SqlId,
+    [Parameter(Mandatory)][string] $MySqlConnectorPath,
+    [Parameter(Mandatory)][string] $ReceiptPath
 )
 Set-StrictMode -Version Latest
-$ErrorActionPreference='Stop'
+$ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Task008WindowsScmObservation.ps1"
 
-function Get-ProbeInstallSignal {
+function Assert-Task008FreeSpace {
     <#
     .SYNOPSIS
-    Projects a retained installer transcript onto fixed, credential-free observations.
-    .PARAMETER Transcript
-    The private WinSW output. No original text is returned by this function.
-    .NOTES
-    2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
-    TR-MCP-FEDERATION-013 and TEST-MCP-234. Preserve exact first-failure classifications.
+    Rejects staging that would take F below the operator's existing 10 GB free-space floor.
     #>
-    param([AllowEmptyString()][string]$Transcript)
-
-    $signals=[ordered]@{
-        InstallStarted='(?i)\bInstalling service\b'
-        InstallReportedSuccess='(?i)\bwas installed successfully\b'
-        AccessDenied='(?i)access (?:is )?denied|unauthorizedaccessexception'
-        InvalidParameter='(?i)the parameter is incorrect|invalid parameter'
-        EventLogFailure='(?i)eventlog.*(?:exception|error|fail)|(?:exception|error|fail).*eventlog'
-        ScmFailure='(?i)service control manager.*(?:exception|error|fail)|(?:exception|error|fail).*service control manager'
-        FailedToInstall='(?i)failed to install'
-        Win32Exception='(?i)\bWin32Exception\b'
-        UnhandledException='(?i)\bunhandled exception\b'
-    }
-    [pscustomobject]@{ present=![string]::IsNullOrWhiteSpace($Transcript)
-        signals=@(foreach ($signal in $signals.GetEnumerator()) {
-            if ($Transcript -match $signal.Value) { $signal.Key }
-        })
-        nativeCodes=@([regex]::Matches($Transcript, '(?i)(?:Win32Exception|HResult|error code)[^\r\n]{0,12}\b(?:0x[0-9a-f]{1,8}|\d{1,5})\b') |
-            ForEach-Object { [regex]::Match($_.Value,'(?i)(?:0x[0-9a-f]{1,8}|\d{1,5})$').Value } | Sort-Object -Unique)
-    }
+    param([long] $StageBytes)
+    $free = (Get-PSDrive F).Free
+    if ($free - $StageBytes -lt 10000000000) { throw 'F: below the operator floor after projected Task 008 staging.' }
+    return $free
 }
 
-function Get-ProbeCleanEvidence {
+function Invoke-Task008ScmOperation {
     <#
     .SYNOPSIS
-    Reads only the exact owned clean-probe receipt and returns public allowlisted fields.
-    .PARAMETER Root
-    The full pinned disposable clean-probe root.
-    .PARAMETER Name
-    The exact expected service name.
-    .NOTES
-    2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
-    TR-MCP-FEDERATION-013 and TEST-MCP-234. Preserve private originals and export only checked fields.
+    Runs one reviewed operation on the current exact SQL fixture and parses its single output.
     #>
-    param([string]$Root,[string]$Name)
+    param([string] $Operation, [string] $Suffix = 'H', [string] $Ports)
+    $argsForOperation = @{RunId=$SqlId; Operation=$Operation; Peer=$Suffix; NativeAcquisition=$true; Confirm=$false}
+    if ($Ports) { $argsForOperation.Ports = $Ports }
+    return (& "$PSScriptRoot/Invoke-Task008WindowsScmSql.ps1" @argsForOperation | ConvertFrom-Json -AsHashtable -DateKind String)
+}
 
-    $rootInfo=Get-Item -LiteralPath $Root
-    $file=Get-Item -LiteralPath "$Root/clean-exit.json"
-    if ($rootInfo.Attributes -band [IO.FileAttributes]::ReparsePoint -or
-            $file.Attributes -band [IO.FileAttributes]::ReparsePoint -or $file.PSIsContainer) {
-        throw 'The restricted clean evidence must use its original physical fixture paths.'
-    }
-    $document=[IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json -AsHashtable
-    if ($document.service -cne $Name -or $document.runRoot -cne $Root) {
-        throw 'The retained private clean evidence does not match the exact test fixture.'
-    }
-    $failure=if ($document['error'] -eq "Expected the exact newly installed Application EventLog source for $Name.") {
-        'ExpectedApplicationSourceAbsent'
-    } elseif ($document['error'] -match '^WinSW install exited (?<code>-?\d+)\.$') {
-        "WinSWInstallExit:$($Matches.code)"
-    } elseif ($document['error']) { 'SeeRestrictedCleanError' }
-    $actor=$null
-    if ($document['eventSource'] -and $document.eventSource.actor -cin @('WinSW','FixtureAdapter')) {
-        $actor=$document.eventSource.actor
-    }
-    $scmState=$null
-    if ($document['cleanExitScm'] -and $document.cleanExitScm.state -cin @('Stopped','Running','Start Pending','Stop Pending','Absent')) {
-        $scmState=$document.cleanExitScm.state
-    }
-    [pscustomobject]@{ name=$Name; originalPath=$file.FullName; originalSha256=(Get-FileHash -LiteralPath $file.FullName).Hash
-        installExitCode=$document['installExitCode']; install=(Get-ProbeInstallSignal -Transcript $document['install'])
-        firstFailure=$failure; restrictedErrorPresent=[bool]$document['error']
-        restrictedCleanupErrorPresent=[bool]$document['cleanupError']; sourceActor=$actor
-        qualified=[bool]$document['qualified']; scmState=$scmState; cleanChildExitZero=[bool]$document['childExitedZero']
-        outputPresent=[bool]$document['output']; outputMatchedPinnedVersion=$document['output'] -match 'dolt version 2\.7\.4\b'
-        restrictedScmDatabaseError=$document['wrapperLog'] -match 'Failed to open the service control manager database'
-        restrictedStopSignalError=[bool]$document['restrictedStopSignalError']; winSwSha256=$document['winSwSha256']
-        qualificationImageDrain=($document['qualificationImageDrain'] | Select-Object state,elapsedMilliseconds,consecutiveEmptySamples,samples,wrapperRemaining,childRemaining)
-        cleanupImageDrain=($document['cleanupImageDrain'] | Select-Object state,elapsedMilliseconds,consecutiveEmptySamples,samples,wrapperRemaining,childRemaining)
-        serviceUnregistered=[bool]$document['serviceUnregistered']; ownedProcessesAbsent=[bool]$document['ownedProcessesAbsent']
-        eventSourceAbsent=[bool]$document['eventSourceAbsent']
+function Open-Task008SqlConnection {
+    <#
+    .SYNOPSIS
+    Opens only the run-owned loopback connection. The fixture secret is read into memory and never printed.
+    #>
+    param($Peer, [switch] $ServerOnly)
+    $xml = [xml][IO.File]::ReadAllText("$($Peer.Tools)/$($Peer.Service).xml")
+    $backend = @($xml.service.env | Where-Object name -CEQ 'DOLT_ROOT_PASSWORD')
+    if ($backend.Count -ne 1) { throw 'Expected one private SQL fixture credential.' }
+    $builder = [MySqlConnector.MySqlConnectionStringBuilder]::new()
+    $builder.Server = '127.0.0.1'
+    $builder.Port = $Peer.Port
+    $builder.UserID = 'root'
+    $builder.Password = $backend[0].value
+    $builder.Pooling = $false
+    $builder.SslMode = 'None'
+    $builder.ConnectionTimeout = 5
+    if (-not $ServerOnly) { $builder.Database = $Peer.Database }
+    $connection = [MySqlConnector.MySqlConnection]::new($builder.ConnectionString)
+    try {
+        $connection.Open()
+        return $connection
+    } catch {
+        $connection.Dispose()
+        throw "Could not open the private loopback database for $($Peer.Name)."
     }
 }
 
-if (-not $IsWindows -or $env:COMPUTERNAME -ne 'PAYTON-LEGION2' -or $CleanId -eq $SqlId) {
-    throw 'The final Windows proof needs PAYTON-LEGION2 and distinct clean and SQL run IDs.'
-}
-$checkout='F:/GitHub/McpServer/.worktrees/f8-scm-20261126'
-$output='E:/CodexArtifacts/McpServer/task008-windows-scm-20261126T155527'
-$hostProof=[ordered]@{
-    project='QBrainAi.Support.Mcp.EnvironmentIntegrationTests'
-    cleanClass='Phase0Task008WindowsScmCleanExitTests'
-    sqlClass='Phase0Task008WindowsScmSqlTests'
-    cleanRun="task008-scm-clean-$CleanId"
-    sqlRun="task008-scm-sql-$SqlId"
-    cleanRoot="$output/TestResults/$CleanId"
-    sqlRoot="$output/TestResults/$SqlId"
-    previousCleanRoot="$output/TestResults/ccd9f165da46"
-    previousCleanService='QBrainDoltPh0ccd9f165da46H'
-    previousCleanPublicEvidence="$output/task008-previous-clean-ccd9f165da46-$CleanId.json"
-}
-$names=@(('QBrainDoltPh0{0}H' -f $CleanId),('QBrainDoltPh0{0}H' -f $SqlId),
-    ('QBrainDoltPh0{0}A' -f $SqlId),('QBrainDoltPh0{0}B' -f $SqlId))
-$beforeEventSources=@(foreach ($name in $names) {
-    if (@(Get-ProbeEventSource -Name $name).Count) {
-        throw "Exact existing EventLog source conflicts with Task008 scope: $name"
+function Invoke-Task008Scalar {
+    <#
+    .SYNOPSIS
+    Executes a fixed fixture SQL statement without surfacing connection or query internals on error.
+    #>
+    param($Connection, [string] $Statement)
+    $command = $Connection.CreateCommand()
+    try {
+        $command.CommandText = $Statement
+        return $command.ExecuteScalar()
+    } catch {
+        throw 'Task 008 SQL statement failed on the private fixture.'
+    } finally {
+        $command.Dispose()
     }
-    [pscustomobject]@{ name=$name; before='Absent'; requiredAfter='Absent' }
-})
-$gitHead=git -C $checkout rev-parse HEAD
-if ($LASTEXITCODE -ne 0 -or $gitHead -cne $SourceCommit) { throw 'The proof checkout head differs from the reviewed commit.' }
-$dirty=@(git -C $checkout status --porcelain)
-if ($LASTEXITCODE -ne 0 -or $dirty.Count) { throw 'The selected proof checkout must be clean.' }
-if ((Get-PSDrive F).Free -lt 10000000000) { throw 'F: below operator free-space floor.' }
+}
 
-# 2026-11-26, TR-MCP-FEDERATION-013 and TEST-MCP-234: both staged fixtures must use the same approved pin.
-$cleanPreview=(& "$PSScriptRoot/Invoke-Task008WindowsScmCleanExit.ps1" -RunId $CleanId -WhatIf) | ConvertFrom-Json
-$sqlPreview=(& "$PSScriptRoot/Invoke-Task008WindowsScmSql.ps1" -Operation Initialize -RunId $SqlId -Ports '53101,53102,53103' -WhatIf) | ConvertFrom-Json
-if ($cleanPreview.winSwSha256 -cne $sqlPreview.winSwSha256) { throw 'Windows preview pins differ.' }
-$hostProof.winSwSha256=$cleanPreview.winSwSha256
-if (-not $PSCmdlet.ShouldProcess($checkout, 'Run the gated native clean-exit and H/A/B Nuke TestGroups batch')) {
-    [pscustomobject]@{ source=$gitHead; readOnly=$true; proof=$hostProof; eventSources=$beforeEventSources
-        sourceProvisioning='Observe WinSW source first. Only a successful install and exact stopped wrapper allow fallback to a new run-owned Application source.'
-        sqlDispatch='Only after successful clean case and exact terminal cleanup.' } | ConvertTo-Json -Depth 4 -Compress
+function Get-Task008OnlineStore {
+    <#
+    .SYNOPSIS
+    Captures the SQL reader's observed database, exact marker row and unpublished ref.
+    #>
+    param($Peer)
+    $connection = Open-Task008SqlConnection -Peer $Peer
+    try {
+        [ordered]@{
+            readPath = 'online'
+            database = Invoke-Task008Scalar -Connection $connection -Statement 'SELECT DATABASE()'
+            marker = Invoke-Task008Scalar -Connection $connection -Statement 'SELECT marker FROM evidence WHERE id=1'
+            refName = 'retained_fixture'
+            refHash = Invoke-Task008Scalar -Connection $connection -Statement "SELECT DOLT_HASHOF('retained_fixture')"
+        }
+    } finally {
+        $connection.Dispose()
+    }
+}
+
+function Get-Task008OfflineStore {
+    <#
+    .SYNOPSIS
+    Reopens the exact retained Dolt store after independently confirming SCM and listener state.
+    #>
+    param($Peer)
+    $start = [Diagnostics.ProcessStartInfo]::new("$($Peer.Tools)/dolt.exe")
+    $start.WorkingDirectory = "$($Peer.Root)/store/$($Peer.Database)"
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.CreateNoWindow = $true
+    $start.Environment['DOLT_ROOT_PATH'] = "$($Peer.Root)/profile"
+    foreach ($argument in @('sql','-r','csv','-q',"SELECT DATABASE(), marker, DOLT_HASHOF('retained_fixture') FROM evidence WHERE id=1")) {
+        $start.ArgumentList.Add($argument)
+    }
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(20000)) {
+            $process.Kill()
+            [void]$process.WaitForExit(10000)
+            throw 'Timed out reading the stopped exact native fixture.'
+        }
+        [void]$stderr.GetAwaiter().GetResult()
+        if ($process.ExitCode -ne 0) { throw 'Dolt could not read the stopped exact native fixture.' }
+        $lines = @($stdout.GetAwaiter().GetResult() -split '\r?\n' | Where-Object { $_ })
+        if ($lines.Count -ne 2) { throw 'Expected one row from the stopped exact native fixture.' }
+        $fields = @($lines[1].Split(','))
+        if ($fields.Count -ne 3) { throw 'Expected database, marker and unpublished ref from the stopped fixture.' }
+        [ordered]@{readPath='offline'; database=$fields[0]; marker=$fields[1]; refName='retained_fixture'; refHash=$fields[2]}
+    } finally {
+        $process.Dispose()
+    }
+}
+
+function Initialize-Task008Store {
+    <#
+    .SYNOPSIS
+    Seeds the original row and unpublished ref in one fresh disposable Dolt database.
+    #>
+    param($Peer)
+    $server = Open-Task008SqlConnection -Peer $Peer -ServerOnly
+    try { [void](Invoke-Task008Scalar -Connection $server -Statement "CREATE DATABASE $($Peer.Database)") }
+    finally { $server.Dispose() }
+    $connection = Open-Task008SqlConnection -Peer $Peer
+    try {
+        [void](Invoke-Task008Scalar -Connection $connection -Statement 'CREATE TABLE evidence (id INT PRIMARY KEY, marker VARCHAR(32) NOT NULL)')
+        $insert = $connection.CreateCommand()
+        try {
+            $insert.CommandText = 'INSERT INTO evidence VALUES (1,@marker)'
+            [void]$insert.Parameters.AddWithValue('@marker', "$SqlId-$($Peer.Suffix)")
+            if ($insert.ExecuteNonQuery() -ne 1) { throw 'Expected one deterministic fixture row.' }
+        } catch {
+            throw "Could not insert the exact fixture marker for $($Peer.Name)."
+        } finally {
+            $insert.Dispose()
+        }
+        [void](Invoke-Task008Scalar -Connection $connection -Statement "CALL DOLT_ADD('.')")
+        [void](Invoke-Task008Scalar -Connection $connection -Statement "CALL DOLT_COMMIT('--author','Task008 <task008@localhost>','-m','Task008 owned seed')")
+        $main = Invoke-Task008Scalar -Connection $connection -Statement "SELECT DOLT_HASHOF('HEAD')"
+        [void](Invoke-Task008Scalar -Connection $connection -Statement "CALL DOLT_CHECKOUT('-b','retained_fixture')")
+        [void](Invoke-Task008Scalar -Connection $connection -Statement 'CREATE TABLE retained_note (id INT PRIMARY KEY)')
+        [void](Invoke-Task008Scalar -Connection $connection -Statement "CALL DOLT_ADD('.')")
+        [void](Invoke-Task008Scalar -Connection $connection -Statement "CALL DOLT_COMMIT('--author','Task008 <task008@localhost>','-m','Task008 unpublished local ref')")
+        $unpublished = Invoke-Task008Scalar -Connection $connection -Statement "SELECT DOLT_HASHOF('HEAD')"
+        if ($main -ceq $unpublished -or $main -cnotmatch '\A[0-9a-v]{32}\z' -or $unpublished -cnotmatch '\A[0-9a-v]{32}\z') {
+            throw 'Expected distinct native main and unpublished refs.'
+        }
+        [void](Invoke-Task008Scalar -Connection $connection -Statement "CALL DOLT_CHECKOUT('main')")
+    } finally {
+        $connection.Dispose()
+    }
+
+    $seed = Get-Task008OnlineStore -Peer $Peer
+    if ($seed.marker -cne "$SqlId-$($Peer.Suffix)" -or $seed.refHash -cne $unpublished) {
+        throw "Independent live seed readback mismatch for $($Peer.Name)."
+    }
+    [IO.File]::WriteAllText("$($Peer.Root)/seed-observation.json", ($seed | ConvertTo-Json -Compress))
+    [IO.File]::Copy("$($Peer.Root)/logs/$($Peer.Service).out.log", "$($Peer.Root)/initial-dolt-output.log")
+    return $seed
+}
+
+function Get-Task008PortObservation {
+    <#
+    .SYNOPSIS
+    Queries the leased port independently even when the exact service has no running process.
+    #>
+    param($Peer)
+    Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -EQ $Peer.Port |
+        ForEach-Object { [ordered]@{address=$_.LocalAddress; port=[int]$_.LocalPort; processId=[int]$_.OwningProcess} }
+}
+
+function Get-Task008Snapshot {
+    <#
+    .SYNOPSIS
+    Combines independent SCM, SQL, exact-port and file readbacks for the requested lifecycle checkpoint.
+    #>
+    param($Peer, [string] $Point, $OperationReceipt)
+    $state = Invoke-Task008ScmOperation -Operation Read -Suffix $Peer.Suffix
+    $listeners = @(Get-Task008PortObservation -Peer $Peer)
+    $running = $state.state -ceq 'Running'
+    if ($running) {
+        if (-not $state.ready -or $state.childCount -ne 1 -or $state.wrapperCount -ne $state.wrappers.Count -or
+                $listeners.Count -ne 1 -or $listeners[0].processId -ne $state.child.pid -or $listeners[0].address -cne '127.0.0.1') {
+            throw "Incomplete running SCM or listener observation for $($Peer.Name)."
+        }
+        $store = Get-Task008OnlineStore -Peer $Peer
+    } else {
+        if ($state.state -cnotin @('Stopped','Absent') -or $state.childCount -ne 0 -or $state.wrapperCount -ne 0 -or $listeners.Count -ne 0) {
+            throw "Residual SCM image or port owner for $($Peer.Name)."
+        }
+        $store = Get-Task008OfflineStore -Peer $Peer
+    }
+
+    [ordered]@{
+        point=$Point; service=$Peer.Service; registered=$state.registered; state=$state.state; scmPid=$state.scmPid
+        wrappers=@($state.wrappers)
+        children=@($state.child | Where-Object { $null -ne $_ })
+        listeners=$listeners
+        eventSourceAbsent=@(Get-ProbeEventSource -Name $Peer.Service).Count -eq 0
+        store=$store
+        artifacts=[ordered]@{
+            'seed-observation.json'=(Get-FileHash -LiteralPath "$($Peer.Root)/seed-observation.json" -Algorithm SHA256).Hash
+            'initial-dolt-output.log'=(Get-FileHash -LiteralPath "$($Peer.Root)/initial-dolt-output.log" -Algorithm SHA256).Hash
+        }
+        unrelated=Invoke-Task008ScmOperation -Operation Unrelated -Suffix $Peer.Suffix
+        stopElapsedMs=if ($Point -ceq 'stop') { $OperationReceipt.elapsed }
+        forcedTermination=if ($Point -ceq 'stop') { $OperationReceipt.forced } else { $false }
+        recoveryElapsedMs=if ($Point -clike 'recover-*') { $OperationReceipt.elapsed }
+        failedChild=if ($Point -clike 'recover-*') { $OperationReceipt.failedChild }
+    }
+}
+
+function Write-Task008Receipt {
+    <#
+    .SYNOPSIS
+    Writes one new credential-free receipt without replacing an existing file.
+    #>
+    param([string] $Path, $Document)
+    $data = [Text.Encoding]::UTF8.GetBytes(($Document | ConvertTo-Json -Depth 30))
+    $file = [IO.File]::Open($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $file.Write($data, 0, $data.Length) }
+    finally { $file.Dispose() }
+}
+
+if (-not $IsWindows -or [Environment]::MachineName -cne 'PAYTON-LEGION2') { throw 'Task 008 acquisition is scoped to PAYTON-LEGION2.' }
+if ($CleanId -ceq $SqlId) { throw 'Use two distinct fresh fixture identities.' }
+if (-not [IO.Path]::IsPathFullyQualified($ReceiptPath) -or [IO.Path]::GetExtension($ReceiptPath) -cne '.json' -or
+        -not [IO.Path]::IsPathFullyQualified($MySqlConnectorPath)) { throw 'Supply absolute fixture DLL and JSON receipt paths.' }
+$receiptFull = [IO.Path]::GetFullPath($ReceiptPath)
+$runtimeRoot = 'F:/CodexArtifacts/McpServer/task008-windows-native/TestResults'
+$historicalRoot = 'E:/CodexArtifacts/McpServer/task008-windows-scm-20261126T155527'
+$parent = Get-Item -LiteralPath ([IO.Path]::GetDirectoryName($receiptFull))
+if (-not $parent.PSIsContainer -or (Test-Path -LiteralPath $receiptFull) -or (Test-Path -LiteralPath "$receiptFull.failure.json")) {
+    throw 'Use an existing standard-readable output directory and an unused Task 008 JSON filename.'
+}
+$nativeBase = [IO.Path]::GetFullPath((Split-Path -Parent $runtimeRoot))
+$historyBase = [IO.Path]::GetFullPath($historicalRoot)
+for ($ancestor = $parent; $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+    if ($ancestor.FullName -in @($nativeBase,$historyBase) -or ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Publish the receipt outside protected or reparse-point fixture roots.'
+    }
+}
+$checkout = (& git.exe -C $PSScriptRoot rev-parse --show-toplevel).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $checkout) { throw 'Could not identify the approved Task 008 checkout.' }
+$head = (& git.exe -C $checkout rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $head -cne $SourceCommit) { throw 'The Task 008 native collector checkout does not match SourceCommit.' }
+$sourceChanges = @(& git.exe -C $checkout status --porcelain -- 'tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/*Task008WindowsScm*.ps1')
+if ($LASTEXITCODE -ne 0 -or $sourceChanges.Count -ne 0) { throw 'Native Task 008 acquisition scripts must match the reviewed commit.' }
+$connector = Get-Item -LiteralPath $MySqlConnectorPath
+if ($connector.PSIsContainer -or $connector.Name -cne 'MySqlConnector.dll' -or
+        ($connector.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $connector.VersionInfo.ProductVersion -notmatch '\A2\.6\.2(?:\.|\+|\z)') {
+    throw 'Supply the pinned MySqlConnector 2.6.2 assembly from a regular fixture package path.'
+}
+$winSource = "$historicalRoot/pins/WinSW-2.14.0-x64.exe"
+$doltSource = 'E:/CodexArtifacts/McpServer/task001-b6-native-20261126T194352-r4/TestResults/dolt-test-instances/runtime/dolt-windows-amd64/bin/dolt.exe'
+$peerBytes = (Get-Item -LiteralPath $winSource).Length + (Get-Item -LiteralPath $doltSource).Length
+$beforeFree = Assert-Task008FreeSpace -StageBytes (4 * $peerBytes)
+$cleanPlan = & "$PSScriptRoot/Invoke-Task008WindowsScmCleanExit.ps1" -RunId $CleanId -NativeAcquisition -WhatIf | ConvertFrom-Json
+$sqlPlan = & "$PSScriptRoot/Invoke-Task008WindowsScmSql.ps1" -RunId $SqlId -NativeAcquisition -Operation Initialize -Ports '53101,53102,53103' -WhatIf | ConvertFrom-Json
+$trace = [ordered]@{
+    cleanRun=$CleanId; sqlRun=$SqlId; revision=$head; host=[Environment]::MachineName; binarySha256=$cleanPlan.winSwSha256
+    startedAt=[DateTimeOffset]::Now.ToString('O'); finishedAt=$null; checkout=$checkout; plannedBytes=(4 * $peerBytes)
+    freeBytesBefore=$beforeFree; freeBytesBeforeSql=$null; connectorSha256=(Get-FileHash -LiteralPath $connector.FullName -Algorithm SHA256).Hash
+    cleanExit=$null; registration=$null; fixture=$null; peers=@(); cleanup=@(); acquisitionStage='preflight'
+    cleanPreview=$cleanPlan; sqlPreview=$sqlPlan
+}
+if (-not $PSCmdlet.ShouldProcess($receiptFull, "Collect native Task 008 SCM and SQL observations for $CleanId and $SqlId")) {
+    $trace | ConvertTo-Json -Depth 12
     return
 }
 
-$identity=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
-if (-not $identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw 'This final one-shot proof requires the operator-approved elevated pwsh process.'
+$principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Start this separate native proof in the operator-authorized administrator session.'
 }
-$variables=@{
-    UseArtifactsOutput='true'
-    ArtifactsPath="$output/artifacts"
-    NUGET_PACKAGES="$output/nuget"
-    DOTNET_CLI_HOME="$output/dotnet-home"
-    DOTNET_GENERATE_ASPNET_CERTIFICATE='false'
-    DOTNET_CLI_TELEMETRY_OPTOUT='1'
-    McpTask008ScmProof='true'
-    QBRAIN_PHASE0_TASK008_CLEAN_RUN_ID=$CleanId
-    QBRAIN_PHASE0_TASK008_SQL_RUN_ID=$SqlId
-    MCP_REPOSITORY_ROOT=$checkout
+[void][Reflection.Assembly]::LoadFrom($connector.FullName)
+for ($ancestor = [IO.DirectoryInfo]::new($runtimeRoot); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+    if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Refusing a reparse ancestor for the exact native fixture root.'
+    }
 }
-$previous=@{}
-foreach ($variable in $variables.GetEnumerator()) {
-    $previous[$variable.Key]=[Environment]::GetEnvironmentVariable($variable.Key,'Process')
-    [Environment]::SetEnvironmentVariable($variable.Key,$variable.Value,'Process')
-}
-$state=[ordered]@{ commit=$SourceCommit; cleanResult='NotRun'; sqlResult='NotRun'; beforeEventSources=$beforeEventSources; proof=$hostProof }
-$receipt="$output/task008-elevated-$CleanId-$SqlId.json"
-Push-Location -LiteralPath $checkout
+if (-not (Test-Path -LiteralPath $runtimeRoot)) { [void](New-Item -ItemType Directory -Path $runtimeRoot) }
+$trace.freeBytesBefore = Assert-Task008FreeSpace -StageBytes (4 * $peerBytes)
+$oldAcquisition = $env:QBRAIN_PHASE0_TASK008_NATIVE_ACQUISITION
+$initialized = $false
+$reservations = [Collections.Generic.List[Net.Sockets.TcpListener]]::new()
+$peerRows = [Collections.Generic.List[object]]::new()
+$fixture = [ordered]@{running=@(); stopped=@(); unrelated=@()}
+$completed = $false
 try {
-    if (Test-Path -LiteralPath $hostProof.previousCleanPublicEvidence) { throw 'The previous-clean public receipt destination is already occupied.' }
-    $state.previousClean=Get-ProbeCleanEvidence -Root $hostProof.previousCleanRoot -Name $hostProof.previousCleanService
-    [IO.File]::WriteAllText($hostProof.previousCleanPublicEvidence,($state.previousClean | ConvertTo-Json -Depth 6))
-    ./build.ps1 TestGroups --test-groups "$($hostProof.project):$($hostProof.cleanClass)" --test-run-id $hostProof.cleanRun 2>&1 |
-        Tee-Object -FilePath "$output/$($hostProof.cleanRun).console.log"
-    $cleanExit=$LASTEXITCODE
-    $state.cleanResult=$cleanExit
-    if ($cleanExit -ne 0) { throw "LocalService clean-exit qualification did not pass (Nuke exit $cleanExit)." }
-    $cleanReceipt=[IO.File]::ReadAllText("$($hostProof.cleanRoot)/clean-exit.json") | ConvertFrom-Json
-    if (-not $cleanReceipt.qualified -or -not $cleanReceipt.serviceUnregistered -or
-            -not $cleanReceipt.ownedProcessesAbsent -or -not $cleanReceipt.eventSourceAbsent) {
-        throw 'Terminal clean-probe observations did not authorize the SQL fixture leg.'
+    $trace.acquisitionStage = 'clean'
+    $env:QBRAIN_PHASE0_TASK008_NATIVE_ACQUISITION = $CleanId
+    $trace.cleanExit = & "$PSScriptRoot/Invoke-Task008WindowsScmCleanExit.ps1" -RunId $CleanId -NativeAcquisition -Confirm:$false |
+        ConvertFrom-Json -AsHashtable -DateKind String
+    $clean = $trace.cleanExit
+    if (-not ($clean.qualified -and $clean.childExitedZero -and $clean.unregistered -and $clean.ownedProcessesAbsent -and
+        $clean.eventSourceAbsent -and $clean.qualificationImageDrain.state -ceq 'Drained' -and $clean.cleanupImageDrain.state -ceq 'Drained')) {
+        throw 'Finite LocalService qualification or cleanup failed before SQL dispatch.'
     }
 
-    if ((Get-PSDrive F).Free -lt 10000000000) { throw 'F: below operator floor before SQL leg.' }
-    ./build.ps1 TestGroups --test-groups "$($hostProof.project):$($hostProof.sqlClass)" --test-run-id $hostProof.sqlRun 2>&1 |
-        Tee-Object -FilePath "$output/$($hostProof.sqlRun).console.log"
-    $state.sqlResult=$LASTEXITCODE
-    if ($state.sqlResult -ne 0) { throw "SQL SCM proof did not pass (Nuke exit $($state.sqlResult))." }
+    $trace.acquisitionStage = 'register'
+    $trace.freeBytesBeforeSql = Assert-Task008FreeSpace -StageBytes (3 * $peerBytes)
+    $env:QBRAIN_PHASE0_TASK008_NATIVE_ACQUISITION = $SqlId
+    $peers = @(foreach ($suffix in 'H','A','B') {
+        $lease = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+        $lease.Start()
+        $reservations.Add($lease)
+        $name = "FED-ATLAS-$suffix"
+        [ordered]@{suffix=$suffix; name=$name; service="QBrainDoltPh0$SqlId$suffix"; port=$lease.LocalEndpoint.Port; lease=$lease
+            root="$runtimeRoot/$SqlId/$name"; tools="$runtimeRoot/$SqlId/tools/$suffix"; database="task008_$($suffix.ToLowerInvariant())"}
+    })
+    $trace.registration = Invoke-Task008ScmOperation -Operation Initialize -Ports (($peers | ForEach-Object { $_.port }) -join ',')
+    $initialized = $true
+    $trace.fixture = $fixture
+    $fixture.unrelated += Invoke-Task008ScmOperation -Operation Unrelated
+
+    $trace.acquisitionStage = 'provision'
+    foreach ($peer in $peers) {
+        $peer.lease.Stop()
+        [void](Invoke-Task008ScmOperation -Operation Start -Suffix $peer.suffix)
+        $seed = Initialize-Task008Store -Peer $peer
+        $state = Invoke-Task008ScmOperation -Operation Read -Suffix $peer.suffix
+        $listener = @(Get-Task008PortObservation -Peer $peer)
+        if (-not $state.ready -or $listener.Count -ne 1 -or $listener[0].processId -ne $state.child.pid) {
+            throw "Independent provisioned listener mismatch for $($peer.name)."
+        }
+        $fixture.running += [ordered]@{name=$peer.name; databaseIdentity=$seed.database; root=$peer.root
+            address=$listener[0].address; port=$listener[0].port; processId=$state.child.pid; isRunning=$state.ready; productionEnrolled=$false}
+        $peerRows.Add([ordered]@{suffix=$peer.suffix; port=$peer.port; seed=$seed; observations=@()})
+    }
+    $fixture.unrelated += Invoke-Task008ScmOperation -Operation Unrelated
+    $trace.peers = $peerRows
+    for ($index = 0; $index -lt $peers.Count; $index++) {
+        $peer = $peers[$index]
+        $stop = Invoke-Task008ScmOperation -Operation Stop -Suffix $peer.suffix
+        $state = Invoke-Task008ScmOperation -Operation Read -Suffix $peer.suffix
+        if ($stop.forced -or $stop.elapsed -lt 0 -or $stop.elapsed -gt 60000 -or $state.state -cne 'Stopped' -or $state.wrapperCount -ne 0 -or
+            $state.childCount -ne 0 -or @(Get-Task008PortObservation -Peer $peer).Count -ne 0) {
+            throw "Provisioned fixture did not stop naturally for $($peer.name)."
+        }
+        $row = $fixture.running[$index]
+        $fixture.stopped += [ordered]@{name=$row.name; databaseIdentity=$row.databaseIdentity; root=$row.root
+            address=$row.address; port=$row.port; processId=$row.processId; isRunning=$false; productionEnrolled=$false}
+    }
+    $fixture.unrelated += Invoke-Task008ScmOperation -Operation Unrelated
+
+    $trace.acquisitionStage = 'lifecycle'
+    for ($index = 0; $index -lt $peers.Count; $index++) {
+        $peer = $peers[$index]
+        $row = $peerRows[$index]
+        $row.observations += Get-Task008Snapshot -Peer $peer -Point baseline
+        foreach ($point in 'start','stop','start','recover-1','recover-2','recover-3','stop','unregister') {
+            $operation = if ($point -clike 'recover-*') { 'Recover' } else { $point }
+            $operationReceipt = Invoke-Task008ScmOperation -Operation $operation -Suffix $peer.suffix
+            $row.observations += Get-Task008Snapshot -Peer $peer -Point $point -OperationReceipt $operationReceipt
+        }
+    }
+    $completed = $true
 } finally {
-    Pop-Location
-    foreach ($variable in $previous.GetEnumerator()) {
-        [Environment]::SetEnvironmentVariable($variable.Key,$variable.Value,'Process')
-    }
-    $state.finalScm=@(foreach ($name in $names) {
-        $observed=Get-CimInstance -ClassName Win32_Service -Filter "Name='$name'"
-        [pscustomobject]@{ name=$name; state=if ($observed) { $observed.State } else { 'Absent' } }
-    })
-    $state.finalEventSources=@(foreach ($name in $names) {
-        $observed=@(Get-ProbeEventSource -Name $name)
-        [pscustomobject]@{ name=$name; state=if ($observed.Count) { 'Registered' } else { 'Absent' }
-            channels=@($observed | ForEach-Object channel) }
-    })
-    if (Test-Path -LiteralPath "$($hostProof.cleanRoot)/clean-exit.json") {
-        try {
-            $state.freshClean=Get-ProbeCleanEvidence -Root $hostProof.cleanRoot -Name $names[0]
-        } catch {
-            $state.freshCleanProjectionError=$_.Exception.GetType().Name
-        }
-    }
-    $state.sqlInstallEvidence=@(foreach ($suffix in 'H','A','B') {
-        $peer="FED-ATLAS-$suffix"
-        $name="QBrainDoltPh0$SqlId$suffix"
-        $tools="$($hostProof.sqlRoot)/tools/$suffix"
-        $exitPath="$tools/winsw-install-exit.json"
-        $installPath="$($hostProof.sqlRoot)/$peer/winsw-install.log"
-        $sourcePath="$tools/event-source-owned.json"
-        $installExit=$null
-        $signals=$null
-        $actor=$null
-        if (Test-Path -LiteralPath $exitPath) {
-            try { $installExit=[int]([IO.File]::ReadAllText($exitPath) | ConvertFrom-Json) }
-            catch { $installExit='Unavailable' }
-        }
-        if (Test-Path -LiteralPath $installPath) {
-            try { $signals=Get-ProbeInstallSignal -Transcript ([IO.File]::ReadAllText($installPath)) }
-            catch { $signals='Unavailable' }
-        }
-        if (Test-Path -LiteralPath $sourcePath) {
+    foreach ($reservation in $reservations) { $reservation.Stop() }
+    if ($initialized) {
+        $trace.cleanup = @(foreach ($peer in $peers) {
             try {
-                $source=[IO.File]::ReadAllText($sourcePath) | ConvertFrom-Json
-                if ($source.name -ceq $name -and $source.actor -cin @('WinSW','FixtureAdapter')) {
-                    $actor=$source.actor
-                }
-            } catch { $actor='Unavailable' }
-        }
-        [pscustomobject]@{ name=$name; installExitCode=$installExit; install=$signals; sourceActor=$actor }
-    })
-    $state.completedLocal=(Get-Date).ToString('s')
-    [IO.File]::WriteAllText($receipt, ($state | ConvertTo-Json -Depth 7))
-    if (@($state.finalScm | Where-Object state -NE 'Absent').Count -or
-            @($state.finalEventSources | Where-Object state -NE 'Absent').Count) {
-        throw "A run-owned SCM or EventLog source registration remains. Final readback: $receipt"
+                $final = Invoke-Task008ScmOperation -Operation Unregister -Suffix $peer.suffix
+                $active = @(Get-Task008PortObservation -Peer $peer)
+                if ($final.state -cne 'Absent' -or -not $final.eventSourceAbsent -or $final.wrapperCount -ne 0 -or
+                    $final.childCount -ne 0 -or $active.Count -ne 0) { $completed = $false }
+                [ordered]@{service=$peer.service; state=$final; listeners=$active}
+            } catch {
+                $completed = $false
+                [ordered]@{service=$peer.service; diagnostic=$_.Exception.GetType().Name}
+            }
+        })
+    }
+    $env:QBRAIN_PHASE0_TASK008_NATIVE_ACQUISITION = $oldAcquisition
+    $trace.finishedAt = [DateTimeOffset]::Now.ToString('O')
+    if ($completed) {
+        $trace.acquisitionStage = 'completed'
+        Write-Task008Receipt -Path $receiptFull -Document $trace
+    } else {
+        Write-Task008Receipt -Path "$receiptFull.failure.json" -Document $trace
     }
 }
+if (-not $completed) { throw "Task 008 final cleanup failed. See $receiptFull.failure.json." }
+Get-FileHash -LiteralPath $receiptFull -Algorithm SHA256

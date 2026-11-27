@@ -1367,7 +1367,7 @@ Scope: layer-1+
 
 ## FR-MCP-BUILD-001 FR-MCP-BUILD-001
 
-Placeholder requirement backfilled for TODO link FR-MCP-BUILD-001.
+The [approved standard-account integration amendment](../plans/2026-11-27-federation-standard-account-integration-amendment.md) adds testable constraints under TR-MCP-NUKE-019 and TEST-MCP-NUKE-019. Existing build requirement links are listed in [TR-per-FR-Mapping.md](TR-per-FR-Mapping.md).
 Scope: layer-1+
 
 ## FR-MCP-CLEARSESSION-001 Shared clear-session reset skill for all agent plugins

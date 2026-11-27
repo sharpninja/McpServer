@@ -1901,7 +1901,9 @@ Scope: layer-1+
 
 ## TR-MCP-NUKE-019
 
-**TR-MCP-NUKE-019** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-019.
+**Host-scoped Nuke integration lane and standard-account execution** — MigrationIntegrationTests executes the applicable host-scoped integration lane and supplies per-project TRXs under the named run ID using the platform, test isolation, project inventory and report rules in docs/plans/2026-10-19-unit-suite-green.md. The approved Federation Phase 0 standard-account amendment applies to integration prerequisite discovery and Task 008 Windows verification. Native Windows SCM observations for B1/B9 are acquired in a separate operational collection and remain mandatory.
+**Covered by:** FR: FR-MCP-BUILD-001. TEST: TEST-MCP-NUKE-019.
+**Acceptance criteria:** See the [approved criterion definitions](../plans/2026-11-27-federation-standard-account-integration-amendment.md#requirements-captured-in-qbrain).
 **Status:** pending
 Scope: layer-1+
 

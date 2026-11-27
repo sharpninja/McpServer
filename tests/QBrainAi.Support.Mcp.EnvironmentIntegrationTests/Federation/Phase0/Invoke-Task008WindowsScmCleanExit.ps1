@@ -3,9 +3,11 @@
 Checks whether the pinned WinSW reports a clean LocalService Dolt exit to SCM.
 .DESCRIPTION
 Stages, observes, and removes only one approved run-owned service while retaining
-its files. Invoke it through the Task008 Windows TestGroups case.
+its files. Invoke it from the separate operator native acquisition script.
 .PARAMETER RunId
 Fresh 12-digit lowercase hexadecimal isolation identity.
+.PARAMETER NativeAcquisition
+Uses the fresh operator-owned fixture namespace on F:. Preview without it uses the historical fixture namespace.
 .NOTES
 2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
 TR-MCP-FEDERATION-013, TEST-MCP-234. Check the WinSW #1136 branch independently
@@ -15,14 +17,15 @@ of the later graceful SQL-server stop.
 param(
     [Parameter(Mandatory)]
     [ValidatePattern('\A[a-f0-9]{12}\z', Options = [Text.RegularExpressions.RegexOptions]::None)]
-    [string] $RunId
+    [string] $RunId,
+    [switch] $NativeAcquisition
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 . "$PSScriptRoot/Task008WindowsScmObservation.ps1"
 
-$plan = (& "$PSScriptRoot/Invoke-Task008WindowsScmFixture.ps1" -RunId $RunId -WhatIf) | ConvertFrom-Json
+$plan = (& "$PSScriptRoot/Invoke-Task008WindowsScmFixture.ps1" -RunId $RunId -NativeAcquisition:$NativeAcquisition -WhatIf) | ConvertFrom-Json
 $serviceName = 'QBrainDoltPh0' + $RunId + 'H'
 $hub = @($plan.peers | Where-Object service -CEQ $serviceName)
 if ($hub.Count -ne 1 -or $hub[0].peer -cne 'FED-ATLAS-H') { throw 'Expected the fresh H plan.' }
@@ -74,15 +77,16 @@ if (-not $PSCmdlet.ShouldProcess($serviceName, 'Stage, register, start, observe 
     return
 }
 
-if ($env:McpTask008ScmProof -cne 'true' -or $env:QBRAIN_PHASE0_TASK008_CLEAN_RUN_ID -cne $RunId) {
-    throw 'Select the reviewed CleanExit TestGroups case and supply its exact run identity.'
+if (-not $NativeAcquisition -or $env:QBRAIN_PHASE0_TASK008_NATIVE_ACQUISITION -cne $RunId) {
+    throw 'Select the operator native acquisition with its exact clean run identity.'
 }
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw 'Actual fixture SCM proof requires the explicitly approved elevated TestGroups process.'
+    throw 'Actual Task 008 SCM acquisition requires the separate operator administrator session.'
 }
 
-$artifactRoot = 'E:/CodexArtifacts/McpServer/task008-windows-scm-20261126T155527'
+$historicalRoot = 'E:/CodexArtifacts/McpServer/task008-windows-scm-20261126T155527'
+$artifactRoot = if ($NativeAcquisition) { 'F:/CodexArtifacts/McpServer/task008-windows-native' } else { $historicalRoot }
 $originalDolt = 'E:/CodexArtifacts/McpServer/task001-b6-native-20261126T194352-r4/TestResults/dolt-test-instances/runtime/dolt-windows-amd64/bin/dolt.exe'
 $parent = "$artifactRoot/TestResults"
 if (-not (Test-Path -LiteralPath $parent)) { [void](New-Item -ItemType Directory -Path $parent) }
