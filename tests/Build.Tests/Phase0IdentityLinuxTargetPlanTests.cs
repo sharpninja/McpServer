@@ -7,6 +7,8 @@ namespace NukeBuild.Tests;
 /// <remarks>
 /// 2026-11-24, TASK-FEDPH0-005; FR-MCP-185 ac-RevokedNodeCannotPublish and ac-LocalAppUserCannotPush;
 /// TR-MCP-FEDERATION-012; TEST-MCP-233: a single Nuke engine owns TestGroups and assured cleanup after C010.
+/// 2026-11-26, TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013; TEST-MCP-234:
+/// verify the dedicated Task005 target also scopes and restores the Phase0 test-project enrollment.
 /// </remarks>
 public sealed class Phase0IdentityLinuxTargetPlanTests
 {
@@ -29,6 +31,8 @@ public sealed class Phase0IdentityLinuxTargetPlanTests
     [InlineData("WrongSelectors")]
     [InlineData("WrongVariableAtTest")]
     [InlineData("PersistentOverride")]
+    [InlineData("EnrollmentAbsentAtTest")]
+    [InlineData("EnrollmentLeakedAfterCleanup")]
     [InlineData("CleanupMissing")]
     [InlineData("ContinuedAfterSetupFailure")]
     public void IndependentScheduleMocksRejectWrongObservation(string fault)
@@ -41,6 +45,8 @@ public sealed class Phase0IdentityLinuxTargetPlanTests
             "WrongSelectors" => trace with { Selectors = "Build.Tests:OtherCases" },
             "WrongVariableAtTest" => trace with { ValueDuringTestGroups = Previous },
             "PersistentOverride" => trace with { ValueAfterCleanup = Owned },
+            "EnrollmentAbsentAtTest" => trace with { EnrollmentDuringTestGroups = null },
+            "EnrollmentLeakedAfterCleanup" => trace with { EnrollmentAfterCleanup = "true" },
             "CleanupMissing" => trace with { Targets = ["TestPhase0IdentityLinux", "TestGroups"] },
             "ContinuedAfterSetupFailure" => trace with { Targets = ["TestPhase0IdentityLinux", "TestGroups", "CleanupPhase0IdentityLinux"] },
             _ => throw new InvalidOperationException(fault)
@@ -50,8 +56,8 @@ public sealed class Phase0IdentityLinuxTargetPlanTests
 
     /// <summary>Returns the independent same-engine schedule and process environment contract.</summary>
     private static Schedule Script(string outcome) => outcome == "SetupFailure"
-        ? new(1, ["TestPhase0IdentityLinux", "CleanupPhase0IdentityLinux"], Group, null, Previous, false)
-        : new(1, ["TestPhase0IdentityLinux", "TestGroups", "CleanupPhase0IdentityLinux"], Group, Owned, Previous, outcome == "Success");
+        ? new(1, ["TestPhase0IdentityLinux", "CleanupPhase0IdentityLinux"], Group, null, Previous, null, "false", false)
+        : new(1, ["TestPhase0IdentityLinux", "TestGroups", "CleanupPhase0IdentityLinux"], Group, Owned, Previous, "true", "false", outcome == "Success");
 
     /// <summary>Checks scheduling, exact scope, runtime override, restoration, and terminal outcome.</summary>
     private static void AssertSchedule(string outcome, Schedule actual)
@@ -62,15 +68,19 @@ public sealed class Phase0IdentityLinuxTargetPlanTests
         Assert.Equal(expected.Selectors, actual.Selectors);
         Assert.Equal(expected.ValueDuringTestGroups, actual.ValueDuringTestGroups);
         Assert.Equal(expected.ValueAfterCleanup, actual.ValueAfterCleanup);
+        Assert.Equal(expected.EnrollmentDuringTestGroups, actual.EnrollmentDuringTestGroups);
+        Assert.Equal(expected.EnrollmentAfterCleanup, actual.EnrollmentAfterCleanup);
         Assert.Equal(expected.Succeeded, actual.Succeeded);
     }
 
-    /// <summary>Observed single-build schedule and scoped connection-variable values.</summary>
+    /// <summary>Observed single-build schedule and scoped connection and enrollment variables.</summary>
     private sealed record Schedule(
         int EngineCount,
         string[] Targets,
         string Selectors,
         string? ValueDuringTestGroups,
         string ValueAfterCleanup,
+        string? EnrollmentDuringTestGroups,
+        string? EnrollmentAfterCleanup,
         bool Succeeded);
 }

@@ -32,6 +32,15 @@
     <RootNamespace>QBrainAi.Support.Mcp.EnvironmentIntegrationTests</RootNamespace>
     <McpRepositoryRoot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..'))</McpRepositoryRoot>
   </PropertyGroup>
+  <!-- 2026-11-26, TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013; TEST-MCP-234.
+       Register the disposable Phase 0 fixture tests only in their explicit, provisioned TestGroups processes, with
+       the same source and assertions. The SCM proof owns its independent Windows opt-in even when Phase 0 is off. -->
+  <ItemGroup Condition="'$(McpPhase0DisposableTests)' != 'true'">
+    <_McpPhase0DisposableSource Include="Federation/Phase0/**/*.cs"
+                                Exclude="Federation/Phase0/Phase0Task008WindowsScm*.cs" />
+    <Compile Remove="@(_McpPhase0DisposableSource)" />
+    <Compile Remove="QBrainAi/Support/Mcp/EnvironmentIntegrationTests/Federation/Phase0/Migrations/**/*.cs" />
+  </ItemGroup>
   <ItemGroup>
     <!-- 2026-11-07, TR-MCP-USECASE-018 AC-006; TR-MCP-NUKE-019 AC-7: the linked UnitSuitePlatformScanner parses C# with
          Roslyn for UnitSuitePlatformScannerTests (slice S6). -->

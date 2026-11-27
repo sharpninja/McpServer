@@ -7,13 +7,17 @@ using Serilog;
 
 partial class Build
 {
+    private const string Phase0EnrollmentVariable = "McpPhase0DisposableTests";
     private Phase0IdentityLinuxLane? phase0IdentityLane;
     private string? priorPhase0SqlConnection;
+    private string? priorPhase0Enrollment;
 
     /// <summary>Schedules the unchanged Task 005 TestGroups target in the same Nuke engine after SQL Server setup.</summary>
     /// <remarks>
     /// 2026-11-24, TASK-FEDPH0-005; FR-MCP-185 ac-RevokedNodeCannotPublish and ac-LocalAppUserCannotPush;
     /// TR-MCP-FEDERATION-012; TEST-MCP-233: provision one isolated SQL Server and avoid the Nuke log collision in C010.
+    /// 2026-11-26, TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013; TEST-MCP-234:
+    /// retain explicit enrollment of the disposable Phase 0 classes in this dedicated target.
     /// </remarks>
     public Target TestPhase0IdentityLinux => _ => _
         .Description("Run the two Task 005 native classes with digest-pinned disposable SQL Server on Linux")
@@ -35,12 +39,16 @@ partial class Build
                 Thread.Sleep,
                 message => Log.Information("{Task005Lifecycle}", message));
             priorPhase0SqlConnection = Environment.GetEnvironmentVariable(ProviderTestNames.SqlServerVariable);
+            priorPhase0Enrollment = Environment.GetEnvironmentVariable(Phase0EnrollmentVariable);
             var connection = phase0IdentityLane.Begin(owner, password);
             Environment.SetEnvironmentVariable(ProviderTestNames.SqlServerVariable, connection);
+            Environment.SetEnvironmentVariable(Phase0EnrollmentVariable, "true");
         });
 
-    /// <summary>Removes the run-owned fixture and restores the previous process override after success or failure.</summary>
-    /// <remarks>2026-11-24, TASK-FEDPH0-005; FR-MCP-185; TR-MCP-FEDERATION-012; TEST-MCP-233: Nuke 9.0.4 assured cleanup.</remarks>
+    /// <summary>Removes the run-owned fixture and restores the previous process overrides after success or failure.</summary>
+    /// <remarks>2026-11-24, TASK-FEDPH0-005; FR-MCP-185; TR-MCP-FEDERATION-012; TEST-MCP-233: Nuke 9.0.4 assured cleanup.
+    /// 2026-11-26, TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013; TEST-MCP-234:
+    /// restore the prior Phase 0 enrollment override in the same cleanup.</remarks>
     public Target CleanupPhase0IdentityLinux => _ => _
         .TriggeredBy(TestPhase0IdentityLinux)
         .After(TestGroups)
@@ -58,6 +66,7 @@ partial class Build
             finally
             {
                 Environment.SetEnvironmentVariable(ProviderTestNames.SqlServerVariable, priorPhase0SqlConnection);
+                Environment.SetEnvironmentVariable(Phase0EnrollmentVariable, priorPhase0Enrollment);
             }
         });
 }
