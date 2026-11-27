@@ -316,19 +316,19 @@ function Confirm-RetiredPeerOwnership {
     $sourcePath="$toolRoot/event-source-owned.json"
     $rootInfo=Get-Item -LiteralPath $runRoot
     for ($ancestor=$rootInfo; $null -ne $ancestor; $ancestor=$ancestor.Parent) {
-        if (-not $ancestor.PSIsContainer -or $ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        if ($ancestor -isnot [IO.DirectoryInfo] -or $ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw 'Retired SQL run must have physical directory ancestry.'
         }
     }
     foreach ($path in "$runRoot/tools",$toolRoot,$dataRoot) {
         $item=Get-Item -LiteralPath $path
-        if (-not $item.PSIsContainer -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        if ($item -isnot [IO.DirectoryInfo] -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw "Retired SQL path is not a physical directory: $path"
         }
     }
     foreach ($path in $registrationPath,$sourcePath,$winSw,$dolt) {
         $item=Get-Item -LiteralPath $path
-        if ($item.PSIsContainer -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        if ($item -isnot [IO.FileInfo] -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw "Retired SQL evidence is not a physical file: $path"
         }
     }
