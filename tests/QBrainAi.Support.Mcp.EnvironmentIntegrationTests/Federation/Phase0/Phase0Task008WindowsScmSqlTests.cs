@@ -48,6 +48,84 @@ public sealed class Phase0Task008WindowsScmSqlTests(ITestOutputHelper output)
     }
 }
 
+/// <summary>Runs the separate exact R12 retirement gate through Nuke TestGroups.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+/// TR-MCP-FEDERATION-013 and TEST-MCP-234. Preflight all three stopped peers before removing any registration.</remarks>
+[Trait("Category", "Integration")]
+[Trait("Platform", "Windows")]
+public sealed class Phase0Task008WindowsScmRetirementTests(ITestOutputHelper output)
+{
+    /// <summary>Previews and then unregisters only the exact retired run while retaining all fixture files.</summary>
+    [Fact]
+    public async Task RetiresOnlyObservedStoppedR12RegistrationAsync()
+    {
+        const string retiredId = "398e1e62ff55";
+        Assert.Equal(retiredId, Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK008_SQL_RUN_ID"));
+        var root = $"{ScmSqlProbe.Results}/{retiredId}";
+        string[] suffixes = ["H", "A", "B"];
+        foreach (var suffix in suffixes)
+        {
+            var service = $"QBrainDoltPh0{retiredId}{suffix}";
+            using var proof = await Phase0Task008WindowsScmScript.RunSqlRetirementAsync(retiredId, suffix, true, output);
+            Phase0Task008WindowsScmRegistrationContract.AssertRetirement(
+                proof.RootElement, root, service, $"{root}/tools/{suffix}/{service}.exe");
+        }
+
+        var errors = new List<Exception>();
+        foreach (var suffix in suffixes)
+        {
+            try
+            {
+                using var receipt = await Phase0Task008WindowsScmScript.RunSqlRetirementAsync(retiredId, suffix, false, output);
+                var result = receipt.RootElement;
+                Assert.Equal("Absent", result.GetProperty("state").GetString());
+                Assert.Equal(0, result.GetProperty("wrapperCount").GetInt32());
+                Assert.Equal(0, result.GetProperty("childCount").GetInt32());
+                Assert.True(result.GetProperty("eventSourceAbsent").GetBoolean());
+            }
+            catch (Exception error) { errors.Add(error); }
+        }
+        if (errors.Count > 0) { throw new AggregateException("Exact R12 retirement findings.", errors); }
+    }
+}
+
+/// <summary>Binds the live regression receipt to the same registration oracle as the mock gate.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-008, TR-MCP-FEDERATION-013 and TEST-MCP-234. The ordinary
+/// verification reads the byte-pinned native failed-run TRX and never starts an SCM operation.</remarks>
+[Trait("Category", "Integration")]
+[Trait("Platform", "Windows")]
+public sealed class Phase0Task008WindowsScmRegistrationReceiptsTests
+{
+    /// <summary>Checks the exact retained native service fields against the corrected adapter mapping.</summary>
+    [Fact]
+    public void RetainedNativeServiceRowsBindWithoutRunningScm()
+    {
+        const string trx = "E:/CodexArtifacts/McpServer/task008-windows-scm-20261126T155527/task008-scm-sql-398e1e62ff55.trx";
+        using var evidence = File.OpenRead(trx);
+        Assert.Equal("4828CA1605C136F800702E33126FABBB5B5C8A4268A57FB2BDB428A08B5FBA99",
+            Convert.ToHexString(SHA256.HashData(evidence)));
+        evidence.Position = 0;
+        var xml = XDocument.Load(evidence);
+        var stdout = Assert.Single(xml.Descendants(), item => item.Name.LocalName == "StdOut" &&
+            item.Parent?.Parent?.Name.LocalName == "UnitTestResult").Value;
+        var payload = Assert.Single(stdout.Split('\n', StringSplitOptions.TrimEntries),
+            line => line.StartsWith("{\"root\":", StringComparison.Ordinal) && line.Contains("\"peers\":[", StringComparison.Ordinal));
+        using var json = JsonDocument.Parse(payload);
+        string[] expected = ["QBrainDoltPh0398e1e62ff55H", "QBrainDoltPh0398e1e62ff55A", "QBrainDoltPh0398e1e62ff55B"];
+        var observed = Phase0Task008WindowsScmRegistrationContract.ReadRegistration(
+            json.RootElement, $"{ScmSqlProbe.Results}/398e1e62ff55", expected);
+        Assert.Equal(expected, observed.Keys);
+        Assert.All(observed.Values, value =>
+        {
+            Assert.Equal("NT AUTHORITY/LocalService", value.Account);
+            Assert.Equal("Manual", value.StartMode);
+            Assert.Equal(Phase0Task008WindowsScmCandidateContract.WinSwSha256, value.BinaryHash);
+            Assert.Equal([10000, 20000, 60000], value.RecoveryDelaysMs);
+            Assert.False(value.RebootsMachine);
+        });
+    }
+}
+
 /// <summary>Adapts run-owned Windows observations to the unchanged Task008 host and fixture assertion contracts.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix;
 /// TR-MCP-FEDERATION-013, TEST-MCP-234. Uses independent SQL/ref reads and actual SCM status.</remarks>
@@ -83,20 +161,49 @@ internal sealed class ScmSqlProbe : IPhase0FixtureProvisioningProbe, IPhase0Host
                 ((IPEndPoint)reservations[i].LocalEndpoint).Port)).ToArray();
             selected = Peers[0];
             var ports = string.Join(',', Peers.Select(peer => peer.Port.ToString(CultureInfo.InvariantCulture)));
-            using var receipt = Phase0Task008WindowsScmScript.RunSqlAsync(runId, "Initialize", "H", ports,
-                whatIf: false, output).GetAwaiter().GetResult();
-            configuration = receipt.RootElement.GetProperty("peers").EnumerateArray()
-                .Select(value => value.Deserialize<Phase0HostConfiguration>(new JsonSerializerOptions
-                {
-                    PropertyNameCaseInsensitive = true,
-                }) ?? throw new InvalidDataException("Missing SCM policy observation."))
-                .ToDictionary(value => value.ServiceName, StringComparer.Ordinal);
+            if (Directory.Exists(Root) || File.Exists(Root))
+            {
+                throw new InvalidDataException("The selected SQL run root already exists.");
+            }
+            Action[] compensation = Peers.Select(peer => new Action(() => CompensateInitializationPeer(peer))).ToArray();
+            configuration = Phase0Task008WindowsScmRegistrationContract.Initialize(() =>
+            {
+                using var receipt = Phase0Task008WindowsScmScript.RunSqlAsync(runId, "Initialize", "H", ports,
+                    whatIf: false, output).GetAwaiter().GetResult();
+                return Phase0Task008WindowsScmRegistrationContract.ReadRegistration(
+                    receipt.RootElement, Root, Peers.Select(peer => peer.Service).ToArray());
+            }, compensation);
         }
         catch
         {
             foreach (var reservation in reservations) { reservation.Stop(); }
             throw;
         }
+    }
+
+    /// <summary>Releases partial registration only when the captured run still owns its exact port lease.</summary>
+    /// <remarks>2026-11-26: TASK-FEDPH0-008, TR-MCP-FEDERATION-013 and TEST-MCP-234.</remarks>
+    private void CompensateInitializationPeer(Peer peer)
+    {
+        var lease = $"{Root}/ports.json";
+        if (!File.Exists(lease)) { return; }
+        if ((File.GetAttributes(lease) & FileAttributes.ReparsePoint) != 0 ||
+            (File.GetAttributes(Root) & FileAttributes.ReparsePoint) != 0)
+        {
+            throw new InvalidDataException("Refusing constructor cleanup of a reparse SQL port lease.");
+        }
+        using var document = JsonDocument.Parse(File.ReadAllText(lease));
+        var rows = document.RootElement.EnumerateArray().ToArray();
+        if (rows.Length != Peers.Count || !Peers.All(expected => rows.Count(row =>
+            row.GetProperty("suffix").GetString() == expected.Suffix &&
+            row.GetProperty("port").GetInt32() == expected.Port) == 1))
+        {
+            throw new InvalidDataException("Refusing constructor cleanup of a different SQL port lease.");
+        }
+        using var receipt = Phase0Task008WindowsScmScript.RunSqlAsync(
+            runId, "Unregister", peer.Suffix, ports: null, whatIf: false, output).GetAwaiter().GetResult();
+        Assert.Equal("Absent", receipt.RootElement.GetProperty("state").GetString());
+        Assert.True(receipt.RootElement.GetProperty("eventSourceAbsent").GetBoolean());
     }
 
     /// <summary>Gets the exact registered test root.</summary>

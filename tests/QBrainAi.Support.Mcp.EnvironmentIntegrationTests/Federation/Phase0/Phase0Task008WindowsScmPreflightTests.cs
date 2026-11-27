@@ -388,6 +388,11 @@ internal static class Phase0Task008WindowsScmScript
         return InvokeAsync(runId, "Invoke-Task008WindowsScmSql.ps1", arguments, whatIf, output);
     }
 
+    /// <summary>Previews or unregisters the one previously identified retired peer through TestGroups.</summary>
+    internal static Task<JsonDocument> RunSqlRetirementAsync(string runId, string peer, bool whatIf, ITestOutputHelper output)
+        => InvokeAsync(runId, "Invoke-Task008WindowsScmSql.ps1", ["-Operation", "Unregister", "-Peer", peer, "-Retired"],
+            whatIf, output);
+
     /// <summary>Supplies an independent ownership observation to the Task008 safety contract.</summary>
     internal static Task<JsonDocument> RunSourceContractAsync(string runId, string observation, ITestOutputHelper output)
         => InvokeAsync(runId, "Test-Task008WindowsScmEventSourceContract.ps1", ["-Case", observation], false, output);

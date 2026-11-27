@@ -12,6 +12,8 @@ Fixed operation selected by the Task008 TestGroups adapter.
 The logical H, A, or B peer; ignored during initialization.
 .PARAMETER Ports
 Three loopback ports reserved by the test before initialization.
+.PARAMETER Retired
+Requires exact ownership proof for the stopped R12 run before Unregister.
 .NOTES
 2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
 TR-MCP-FEDERATION-013, TEST-MCP-234. Bind the existing fixture and host assertions.
@@ -27,7 +29,8 @@ param(
     [ValidateSet('H','A','B')]
     [string]$Peer='H',
     [ValidatePattern('\A\d{1,5},\d{1,5},\d{1,5}\z')]
-    [string]$Ports
+    [string]$Ports,
+    [switch]$Retired
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -301,6 +304,66 @@ function Remove-SqlPeerRegistration {
     }
 }
 
+function Confirm-RetiredPeerOwnership {
+    <#
+    .SYNOPSIS
+    Verifies the exact stopped R12 peer and retained native ownership before any registration removal.
+    .NOTES
+    2026-11-26: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+    TR-MCP-FEDERATION-013 and TEST-MCP-234. This operation applies only to the observed retired SQL run.
+    #>
+    $registrationPath="$runRoot/scm-registration.json"
+    $sourcePath="$toolRoot/event-source-owned.json"
+    $rootInfo=Get-Item -LiteralPath $runRoot
+    for ($ancestor=$rootInfo; $null -ne $ancestor; $ancestor=$ancestor.Parent) {
+        if (-not $ancestor.PSIsContainer -or $ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'Retired SQL run must have physical directory ancestry.'
+        }
+    }
+    foreach ($path in "$runRoot/tools",$toolRoot,$dataRoot) {
+        $item=Get-Item -LiteralPath $path
+        if (-not $item.PSIsContainer -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Retired SQL path is not a physical directory: $path"
+        }
+    }
+    foreach ($path in $registrationPath,$sourcePath,$winSw,$dolt) {
+        $item=Get-Item -LiteralPath $path
+        if ($item.PSIsContainer -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Retired SQL evidence is not a physical file: $path"
+        }
+    }
+    if ((Get-FileHash -LiteralPath $dolt).Hash -cne $doltSha) { throw 'Retired Dolt pin changed.' }
+    $registration=Get-VerifiedPeerRegistration
+    if (-not $registration -or $registration.State -cne 'Stopped' -or $registration.ProcessId -ne 0) {
+        throw "Retired SQL peer $serviceName must already be stopped."
+    }
+    $document=[IO.File]::ReadAllText($registrationPath) | ConvertFrom-Json
+    $expected=@("QBrainDoltPh0${RunId}H","QBrainDoltPh0${RunId}A","QBrainDoltPh0${RunId}B")
+    if ($document.root -cne $runRoot -or
+            (@($document.peers.service | Sort-Object) -join ',') -cne (@($expected | Sort-Object) -join ',')) {
+        throw 'Retired SQL registration document does not match the exact three-peer run.'
+    }
+    $row=@($document.peers | Where-Object service -CEQ $serviceName)
+    if ($row.Count -ne 1 -or $row[0].binaryHash -cne $winSha -or
+            [IO.Path]::GetFullPath($row[0].executable.Trim('"')) -ne [IO.Path]::GetFullPath($winSw)) {
+        throw 'Retired SQL wrapper differs from the captured installation.'
+    }
+    $source=[IO.File]::ReadAllText($sourcePath) | ConvertFrom-Json
+    if ($source.name -cne $serviceName -or $source.channel -cne 'Application' -or
+            $source.actor -cne 'WinSW' -or [string]::IsNullOrWhiteSpace($source.identity)) {
+        throw 'Retired SQL source receipt lacks exact WinSW ownership.'
+    }
+    $found=Get-ProbeExactEventSource -Name $serviceName -Sources @(Get-ProbeEventSource -Name $serviceName) -ExpectedIdentity $source.identity
+    if (-not $found) { throw 'Retired SQL owned source is absent.' }
+    $drain=Wait-ProbeOwnedImageDrain -WrapperImage $winSw -ChildImage $dolt
+    if ($drain.state -cne 'Drained') { throw 'Retired SQL staged images have not drained.' }
+    [pscustomobject]@{ root=$runRoot; service=$serviceName; image=$winSw
+        sourceMatched=$true; imagesAbsent=$true; state=$registration.State; scmPid=$registration.ProcessId }
+}
+
+if ($Retired -and ($Operation -cne 'Unregister' -or $RunId -cne '398e1e62ff55')) {
+    throw 'Retirement applies only to Unregister of the exact stopped R12 SQL run.'
+}
 if (-not $IsWindows -or $env:COMPUTERNAME -ne 'PAYTON-LEGION2') {
     throw 'Task008 SCM verification is scoped to PAYTON-LEGION2.'
 }
@@ -323,8 +386,8 @@ if ($Operation -eq 'Initialize') {
         [pscustomobject]@{ readOnly=$true; root=$runRoot; winSwSha256=$plan.winSwSha256; peers=@($planned) } | ConvertTo-Json -Depth 4 -Compress
         return
     }
-} elseif ($WhatIfPreference) {
-    throw 'Preview the complete SQL plan with Initialize -WhatIf before selecting native TestGroups.'
+} elseif ($WhatIfPreference -and -not $Retired) {
+    throw 'Preview SQL initialization or the exact retired Unregister operation.'
 }
 
 if ($env:McpTask008ScmProof -cne 'true' -or $env:QBRAIN_PHASE0_TASK008_SQL_RUN_ID -cne $RunId) {
@@ -430,6 +493,16 @@ if ($Operation -eq 'Unrelated') {
         ConvertTo-Json -Compress
     return
 }
+if ($Operation -ceq 'Unregister' -and -not $Retired -and
+        (-not (Test-Path -LiteralPath $toolRoot) -or -not (Test-Path -LiteralPath $dataRoot))) {
+    if ((Get-ProbeService) -or @(Get-ProbeEventSource -Name $serviceName).Count -or
+            @(Get-ProbeImageProcess -Executable $winSw).Count -or @(Get-ProbeImageProcess -Executable $dolt).Count) {
+        throw "Incomplete peer directories have unexpected ownership evidence for $serviceName."
+    }
+    [pscustomobject]@{ registered=$false; state='Absent'; eventSourceAbsent=$true; wrapperCount=0; childCount=0 } |
+        ConvertTo-Json -Compress
+    return
+}
 foreach ($directory in $toolRoot,$dataRoot) {
     if ((Get-Item -LiteralPath $directory).Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw "Reparse peer directory $directory."
@@ -493,7 +566,16 @@ switch ($Operation) {
         }
     }
     'Unregister' {
+        if ($Retired) {
+            $retirement=Confirm-RetiredPeerOwnership
+            if (-not $PSCmdlet.ShouldProcess($serviceName,'Unregister verified stopped R12 SQL peer')) {
+                $retirement | ConvertTo-Json -Compress
+                return
+            }
+        }
         Remove-SqlPeerRegistration
-        Get-PeerNativeState | ConvertTo-Json -Depth 5 -Compress
+        Get-PeerNativeState |
+            Add-Member -NotePropertyName eventSourceAbsent -NotePropertyValue (@(Get-ProbeEventSource -Name $serviceName).Count -eq 0) -PassThru |
+            ConvertTo-Json -Depth 5 -Compress
     }
 }
