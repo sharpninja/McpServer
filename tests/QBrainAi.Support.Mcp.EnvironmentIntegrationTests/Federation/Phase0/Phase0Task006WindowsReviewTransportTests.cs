@@ -25,10 +25,23 @@ public sealed class Phase0Task006WindowsReviewTransportTests(ITestOutputHelper o
     public Task AuthenticatedReviewPinRoundTrip() => RunAsync(output, retain: false);
 
     /// <summary>Runs the identical transport fixture, optionally continuing through the ordered retention oracle.</summary>
+    /// <remarks>2026-11-27: TASK-FEDPH0-006, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview,
+    /// TR-MCP-FEDERATION-007, TEST-MCP-228. Validate the explicitly configured local fixture root before creating owned paths.</remarks>
     internal static async Task RunAsync(ITestOutputHelper output, bool retain, string? selectedKind = null)
     {
-        var rootBase = Path.GetFullPath(Require("QBRAIN_PHASE0_TASK006_REVIEW_ROOT"));
-        Assert.True(Directory.Exists(rootBase));
+        var configuredRoot = Require("QBRAIN_PHASE0_TASK006_REVIEW_ROOT");
+        var rootBase = Path.GetFullPath(configuredRoot);
+        var driveRoot = Path.GetPathRoot(rootBase);
+        var driveQualified = Path.IsPathFullyQualified(configuredRoot) &&
+            driveRoot is { Length: 3 } && driveRoot[1] == ':';
+        var driveType = driveQualified ? new DriveInfo(driveRoot!).DriveType : DriveType.Unknown;
+        var directoryChain = new List<FileAttributes>();
+        if (driveType == DriveType.Fixed)
+        {
+            for (var directory = new DirectoryInfo(rootBase); directory is not null; directory = directory.Parent)
+                directoryChain.Add(directory.Attributes);
+        }
+        Phase0CandidateRetentionContract.AssertWindowsFixtureRoot(driveQualified, driveType, directoryChain);
         var root = Directory.CreateDirectory(Path.Combine(rootBase, Guid.NewGuid().ToString("N"))).FullName;
         output.WriteLine("B6 Windows disposable transport case root: {0}", root);
         var donor = Require("QBRAIN_PHASE0_TASK006_REVIEW_DONOR");
@@ -51,11 +64,13 @@ public sealed class Phase0Task006WindowsReviewTransportTests(ITestOutputHelper o
             await ObserveKindAsync(root, stock, client, pwsh, dotnet, helperCopy, runtime, kind, ownerRoot);
     }
 
-    /// <summary>Creates a physical E: registry from both exact stock artifacts while retaining source files.</summary>
+    /// <summary>Creates a registry under the verified fixture root and retains both source stock artifacts.</summary>
+    /// <remarks>2026-11-27: TASK-FEDPH0-006, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview,
+    /// TR-MCP-FEDERATION-007, TEST-MCP-228. The owned child remains a direct directory on the verified drive.</remarks>
     private static string PrepareOwnerWorkspace(string root, string stock)
     {
         var directory = Directory.CreateDirectory(Path.Combine(root, "owned"));
-        Assert.Equal("E:\\", Path.GetPathRoot(directory.FullName), ignoreCase: true);
+        Assert.Equal(Path.GetPathRoot(root), Path.GetPathRoot(directory.FullName), ignoreCase: true);
         Assert.Equal(0, (int)(directory.Attributes & FileAttributes.ReparsePoint));
         var cache = Path.Combine(Phase0Task006OwnedRetentionStore.Registry(directory.FullName), "runtime");
         var binaryFolder = Directory.CreateDirectory(Path.Combine(cache, "dolt-windows-amd64", "bin"));

@@ -4,7 +4,7 @@ Plan: PLAN-FEDDOLT-001. Group: GRP-FEDPH0-001. Source: sections 5 and 15.4 of `2
 
 ## Boundaries and evidence
 
-The 18 named FR/AC pairs assigned to tasks 001-008 are the union reviewed by task 009. The test assertion seams described below use scripted probes first. Real adapters must execute the specified operations and return observations through the same interfaces, preserving the mock-validated assertions. They live in a disposable integration harness, never in unit-test projects or a production package. Environment-dependent runs belong in an integration project and run through Nuke.
+Task 009 reviews the union of FR/AC pairs assigned to tasks 001-008, as listed in section 15.4 of the approved plan. The test assertion seams described below use scripted probes first. Real adapters must execute the specified operations and return observations through the same interfaces, preserving the mock-validated assertions. They live in a disposable integration harness, never in unit-test projects or a production package. Environment-dependent runs belong in an integration project and run through Nuke.
 
 The assigned ACs do not exhaust the work described by B1-B12. Each task must also supply the source inventory, measurements, dependency selections and real-engine experiments required by its B outputs. Passing the narrow mocks does not discharge those outputs. Every output retains separate LEGION and LAB rows with owner, source head, exact versions, command, outcome, receipt paths, SHA256, limitations and dependent phases. Unknown is retained until measured; there is no default success.
 
@@ -76,7 +76,7 @@ U01-U15 are registered Draft in the UC store from the approved workflow text. Re
 
 ## Task 009: independent group-exit gate
 
-Trace: the exact18 FR/AC union and TR/TEST constraints in plan section15.4 task009. This is a verification-only member under Task-Workflow-Architecture.md section3.5.11: Ready requires reviewed pass criteria and evidence inputs, not a mock suite. Existing structural evidence-probe mocks remain supplementary artifact-format QA; they do not launch a reviewer or judge semantic sufficiency. Readiness does not launch HV or establish its verdict.
+Trace: the FR/AC union and TR/TEST constraints listed under Task 009 in plan section 15.4. Task 009 is a verification-only member under Task-Workflow-Architecture.md section 3.5.11. Ready requires reviewed pass criteria and evidence inputs. Existing structural evidence-probe mocks check artifact format. The independent reviewer judges the sufficiency of the evidence and returns the verdict.
 
 Acceptance assertions require the exact reviewed source head, the nine unique task verdicts and overall verdict, finite accuracy/completeness in98..100, and no substantive FAIL/UNKNOWN or missing access to required evidence. Operational-only infrastructure findings are retained separately and do not alone force DISAGREE, per current Global HV rule6. Each verdict remains independently adjudicated; a high overall score cannot hide a failing task.
 

@@ -64,8 +64,10 @@ internal sealed class Phase0Task006OwnedRetentionStore
     }
 
     /// <summary>Starts stock SQL through the existing Task001 handoff in a distinct physical test fixture.</summary>
-    /// <param name="checkout">Exact signed Task006 source worktree.</param><param name="fixtureRoot">Physical E: test workspace.</param>
+    /// <param name="checkout">Exact signed Task006 source worktree.</param><param name="fixtureRoot">Verified local fixed-drive test workspace.</param>
     /// <param name="pwsh">Ordinary PowerShell 7 binary.</param><param name="database">Synthetic repository name.</param>
+    /// <remarks>2026-11-27: TASK-FEDPH0-006, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview,
+    /// TR-MCP-FEDERATION-007, TEST-MCP-228. All receipt and physical-store identity checks apply on the selected fixed drive.</remarks>
     internal static async Task<Phase0Task006OwnedRetentionStore> StartAsync(string checkout, string fixtureRoot, string pwsh, string database)
     {
         var path = Path.GetFullPath(checkout);

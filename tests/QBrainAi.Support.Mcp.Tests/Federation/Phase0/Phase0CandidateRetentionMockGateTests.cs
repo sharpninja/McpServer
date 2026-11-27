@@ -4,6 +4,48 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// <remarks>2026-11-17: TASK-FEDPH0-006/007 B6/B12; FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228 ac-SameCellConflictNeedsReview/ac-DeleteUpdateNeedsReview; schema/constraint supplement. No Dolt process, object store, transfer or GC implementation.</remarks>
 public sealed class Phase0CandidateRetentionMockGateTests
 {
+    /// <summary>Accepts independent direct-directory observations on a local fixed drive.</summary>
+    /// <remarks>2026-11-27: TASK-FEDPH0-006, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview,
+    /// TR-MCP-FEDERATION-007, TEST-MCP-228. Vary unrelated attributes without weakening location checks.</remarks>
+    [Fact]
+    public void DirectFixedDriveFixtureIsAccepted()
+    {
+        Phase0CandidateRetentionContract.AssertWindowsFixtureRoot(
+            true, DriveType.Fixed,
+            [FileAttributes.Directory, FileAttributes.Directory | FileAttributes.Hidden, FileAttributes.Directory]);
+    }
+
+    /// <summary>Rejects one invalid fixture location or directory observation per case.</summary>
+    /// <param name="driveQualified">Scripted fully qualified drive-path observation.</param>
+    /// <param name="driveType">Scripted drive type.</param>
+    /// <param name="first">Scripted fixture directory attributes.</param>
+    /// <param name="second">Scripted ancestor attributes.</param>
+    /// <remarks>2026-11-27: TASK-FEDPH0-006, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview,
+    /// TR-MCP-FEDERATION-007, TEST-MCP-228. Deliberate negative controls for Windows fixture placement only.</remarks>
+    [Theory]
+    [InlineData(false, DriveType.Fixed, FileAttributes.Directory, FileAttributes.Directory)]
+    [InlineData(true, DriveType.Network, FileAttributes.Directory, FileAttributes.Directory)]
+    [InlineData(true, DriveType.Removable, FileAttributes.Directory, FileAttributes.Directory)]
+    [InlineData(true, DriveType.Fixed, FileAttributes.ReparsePoint | FileAttributes.Directory, FileAttributes.Directory)]
+    [InlineData(true, DriveType.Fixed, FileAttributes.Directory, FileAttributes.ReparsePoint | FileAttributes.Directory)]
+    [InlineData(true, DriveType.Fixed, FileAttributes.Normal, FileAttributes.Directory)]
+    public void InvalidWindowsFixtureIsRejected(
+        bool driveQualified, DriveType driveType, FileAttributes first, FileAttributes second)
+    {
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            Phase0CandidateRetentionContract.AssertWindowsFixtureRoot(driveQualified, driveType, [first, second]));
+    }
+
+    /// <summary>Refuses a missing directory observation as incomplete fixture evidence.</summary>
+    /// <remarks>2026-11-27: TASK-FEDPH0-006, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview,
+    /// TR-MCP-FEDERATION-007, TEST-MCP-228.</remarks>
+    [Fact]
+    public void MissingWindowsFixtureChainIsRejected()
+    {
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            Phase0CandidateRetentionContract.AssertWindowsFixtureRoot(true, DriveType.Fixed, []));
+    }
+
     /// <summary>Gets the four independently specified unresolved fixture kinds.</summary>
     public static IEnumerable<object[]> ValidFixtures => from kind in new[] { "cell", "delete", "schema", "constraint" } from reverse in new[] { false, true } select new object[] { kind, reverse };
 

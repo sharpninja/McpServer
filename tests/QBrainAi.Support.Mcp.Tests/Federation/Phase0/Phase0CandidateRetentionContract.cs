@@ -63,6 +63,22 @@ internal interface IPhase0CandidateRetentionProbe
 /// <remarks>2026-11-17: TASK-FEDPH0-006/007 B6/B12; FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228 ac-SameCellConflictNeedsReview/ac-DeleteUpdateNeedsReview; schema/constraint supplement. Mock success is not Dolt feasibility.</remarks>
 internal static class Phase0CandidateRetentionContract
 {
+    /// <summary>Refuses fixture roots that are not existing, direct directories on a local fixed drive.</summary>
+    /// <param name="driveQualified">The explicitly supplied fixture path is fully qualified on a drive.</param>
+    /// <param name="driveType">The observed type of that drive.</param>
+    /// <param name="directoryChain">Observed attributes from the fixture root to the drive root.</param>
+    /// <remarks>2026-11-27: TASK-FEDPH0-006, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview,
+    /// TR-MCP-FEDERATION-007, TEST-MCP-228. Keep the test fixture local and unlinked without pinning a drive letter.</remarks>
+    internal static void AssertWindowsFixtureRoot(
+        bool driveQualified, DriveType driveType, IReadOnlyList<FileAttributes> directoryChain)
+    {
+        Assert.True(driveQualified, "The fixture root must be a fully qualified Windows drive path.");
+        Assert.Equal(DriveType.Fixed, driveType);
+        Assert.NotEmpty(directoryChain);
+        Assert.All(directoryChain, attributes =>
+            Assert.Equal(FileAttributes.Directory, attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)));
+    }
+
     /// <summary>Checks independently observed retention at every transfer, reopen, GC and unresolved-cleanup boundary.</summary>
     /// <param name="probe">Disposable adapter boundary.</param><param name="kind">Contract-derived fixture.</param>
     internal static void AssertRetention(IPhase0CandidateRetentionProbe probe, string kind)
