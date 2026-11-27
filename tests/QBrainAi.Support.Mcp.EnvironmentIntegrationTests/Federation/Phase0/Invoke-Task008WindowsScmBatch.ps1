@@ -133,6 +133,10 @@ function Get-Task008OfflineStore {
     $start.RedirectStandardError = $true
     $start.CreateNoWindow = $true
     $start.Environment['DOLT_ROOT_PATH'] = "$($Peer.Root)/profile"
+    # 2026-11-27: TASK-FEDPH0-008, FR-MCP-186/ac-RealHostAcceptanceMatrix,
+    # TR-MCP-FEDERATION-013, TEST-MCP-234. The offline reader must not spawn
+    # a same-image Dolt send-metrics process during native teardown.
+    $start.Environment['DOLT_DISABLE_EVENT_FLUSH'] = '1'
     foreach ($argument in @('sql','-r','csv','-q',"SELECT DATABASE(), marker, DOLT_HASHOF('retained_fixture') FROM evidence WHERE id=1")) {
         $start.ArgumentList.Add($argument)
     }
