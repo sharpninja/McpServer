@@ -1,15 +1,20 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
 using MySqlConnector;
+using QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Owns the exact Task001 lifecycle epochs for one disposable Task006 Windows store.</summary>
 /// <remarks>2026-11-26 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
-/// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview. Consumes Task001's private held result and lease.</remarks>
+/// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview. Consumes Task001's private held result and lease.
+/// 2026-11-26 B6 checkpoint repair: honor worker attempt history and retain proof of the exact process closing.</remarks>
 internal sealed class Phase0Task006OwnedRetentionStore
 {
     private const string RuntimeHash = "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A";
@@ -24,6 +29,7 @@ internal sealed class Phase0Task006OwnedRetentionStore
     private readonly string database;
     private readonly List<JsonElement> evidence = [];
     private Epoch current;
+    private Phase0RetentionProcessExit? stoppedExit;
 
     /// <summary>Validates a freshly confirmed lifecycle epoch in the dedicated physical fixture.</summary>
     /// <param name="checkout">This review experiment's signed source worktree.</param>
@@ -73,7 +79,7 @@ internal sealed class Phase0Task006OwnedRetentionStore
         {
             await InvokeWorkerProcessAsync(pwsh, path, root, "Start", [.. common, "-ResultPath", receiptPath]);
             var tuple = ReadTuple(receiptPath);
-            var record = FindPrepared(Registry(root), invocation, tuple);
+            var record = FindPrepared(Registry(root), invocation, tuple, predecessor: "", storeRun: null);
             await InvokeWorkerProcessAsync(pwsh, path, root, "Confirm", [.. common, "-ResultPath", receiptPath]);
             File.Delete(receiptPath);
             Assert.False(File.Exists(receiptPath));
@@ -152,14 +158,17 @@ internal sealed class Phase0Task006OwnedRetentionStore
     /// <summary>Stops only the current, independently verified fixture PID by the worker's public Stop operation.</summary>
     internal async Task StopAsync()
     {
-        VerifyRunning(current);
+        var owner = current;
+        VerifyRunning(owner);
+        using var stopHandle = OpenOwnerForExit(owner);
         var receiptPath = Path.GetTempFileName();
         try
         {
             await RunWorkerAsync("Stop", "-ProcessId", current.Pid.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "-ResultPath", receiptPath);
             Assert.Equal((current.Pid, current.Port), ReadTuple(receiptPath));
-            current = Read(current.Run);
+            current = Read(owner.Run);
+            stoppedExit = new(owner.Run, owner.Pid, owner.Birth, ReadExitSignal(stopHandle));
             VerifyStopped(current);
         }
         finally
@@ -202,7 +211,7 @@ internal sealed class Phase0Task006OwnedRetentionStore
         {
             await RunWorkerAsync("Restart", [.. common, "-StoppedRunId", predecessor.Run, "-ResultPath", receiptPath]);
             var (pid, port) = ReadTuple(receiptPath);
-            var next = FindPrepared(registry, invocation, (pid, port));
+            var next = FindPrepared(registry, invocation, (pid, port), predecessor.Run, predecessor.StoreRun);
             var nextRun = Path.GetFileName(Path.GetDirectoryName(next)!);
             await RunWorkerAsync("Confirm", [.. common, "-ResultPath", receiptPath]);
             File.Delete(receiptPath);
@@ -219,6 +228,7 @@ internal sealed class Phase0Task006OwnedRetentionStore
             VerifyRunning(published);
             Assert.Equal(RuntimeHash, HashFile(published.Image));
             current = published;
+            stoppedExit = null;
             ready = true;
         }
         finally
@@ -263,19 +273,62 @@ internal sealed class Phase0Task006OwnedRetentionStore
             endpoint => endpoint.Port == epoch.Port && System.Net.IPAddress.IsLoopback(endpoint.Address));
     }
 
-    /// <summary>Checks that the exact previous SQL process and listener have ended before entering offline mode.</summary>
+    /// <summary>Checks the closed original process and independently reads current listener absence.</summary>
     private void VerifyStopped(Epoch epoch)
     {
         Assert.Equal("Stopped", epoch.State);
         VerifyStable(epoch);
+        var listenerPresent = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()
+            .Any(endpoint => endpoint.Port == epoch.Port);
+        Phase0RetentionLifecycleAssertions.AssertStopped(epoch.Run, epoch.Pid, epoch.Birth, stoppedExit, listenerPresent);
+    }
+
+    /// <summary>Opens a read-only wait handle and pins the exact Ready epoch's creation time before Stop.</summary>
+    /// <param name="epoch">The independently verified Ready owner.</param>
+    /// <returns>Caller-owned handle for querying and waiting on this process only.</returns>
+    private static SafeProcessHandle OpenOwnerForExit(Epoch epoch)
+    {
+        const uint synchronizeAndQueryLimited = 0x00101000;
+        var handle = OpenProcess(synchronizeAndQueryLimited, inheritHandle: false, epoch.Pid);
         try
         {
-            using var process = Process.GetProcessById(epoch.Pid);
-            Assert.True(process.HasExited || process.StartTime.ToUniversalTime().Ticks != epoch.Birth);
+            if (handle.IsInvalid || !GetProcessTimes(handle, out var creation, out _, out _, out _))
+                throw new Win32Exception(Marshal.GetLastPInvokeError());
+            Assert.Equal(epoch.Birth, DateTime.FromFileTimeUtc(creation).Ticks);
+            return handle;
         }
-        catch (ArgumentException) { } // The exact PID is already absent.
-        Assert.DoesNotContain(IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners(), endpoint => endpoint.Port == epoch.Port);
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
     }
+
+    /// <summary>Reads completion of the original process object without reopening an OS PID.</summary>
+    /// <param name="handle">The retained original process handle.</param>
+    /// <returns>True when the original process has exited.</returns>
+    private static bool ReadExitSignal(SafeProcessHandle handle) => WaitForSingleObject(handle, 0) switch
+    {
+        0 => true, // WAIT_OBJECT_0
+        0x102 => false, // WAIT_TIMEOUT
+        _ => throw new Win32Exception(Marshal.GetLastPInvokeError())
+    };
+
+    /// <summary>Opens the specified process with the requested query and wait rights.</summary>
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern SafeProcessHandle OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, int pid);
+
+    /// <summary>Reads Windows FILETIME values directly from the retained process object.</summary>
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetProcessTimes(SafeProcessHandle process, out long creation, out long exit, out long kernel, out long user);
+
+    /// <summary>Checks whether the original process object is signaled without waiting for another epoch.</summary>
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern uint WaitForSingleObject(SafeProcessHandle handle, uint milliseconds);
 
     /// <summary>Rejects any store identity change or the previously active unrelated fixture selectors.</summary>
     private void VerifyStable(Epoch epoch)
@@ -308,19 +361,33 @@ internal sealed class Phase0Task006OwnedRetentionStore
         return (tuple.GetProperty("processId").GetInt32(), tuple.GetProperty("port").GetInt32());
     }
 
-    /// <summary>Matches exactly one unpublished owned epoch by invocation and returned selectors.</summary>
-    private static string FindPrepared(string registry, string invocation, (int Pid, int Port) tuple)
+    /// <summary>Checks the one active worker handoff against the independently read private result and ownership chain.</summary>
+    /// <param name="registry">Physical fixture registry directory.</param>
+    /// <param name="invocation">Exact invocation used in the worker request.</param>
+    /// <param name="tuple">Worker's private result selectors.</param>
+    /// <param name="predecessor">Expected previously stopped run, or empty for a fresh store.</param>
+    /// <param name="storeRun">Original store run when restarting, null for a fresh store.</param>
+    /// <returns>Absolute path of the validated Prepared journal.</returns>
+    private static string FindPrepared(string registry, string invocation, (int Pid, int Port) tuple,
+        string predecessor, string? storeRun)
     {
-        var candidates = Directory.EnumerateDirectories(registry)
+        var rows = Directory.EnumerateDirectories(registry)
             .Where(folder => Regex.IsMatch(Path.GetFileName(folder), "^[0-9a-f]{32}$"))
             .Select(folder => Path.Combine(folder, "ownership.json")).Where(File.Exists)
-            .Select(path => (Path: path, Record: ReadDocument(path)));
-        var match = Assert.Single(candidates, candidate => candidate.Record.GetProperty("invocation").GetString() == invocation);
-        Assert.Equal("Prepared", match.Record.GetProperty("state").GetString());
-        Assert.False(match.Record.GetProperty("published").GetBoolean());
-        Assert.Equal(tuple.Pid, match.Record.GetProperty("processId").GetInt32());
-        Assert.Equal(tuple.Port, match.Record.GetProperty("port").GetInt32());
-        return match.Path;
+            .Select(path =>
+            {
+                var record = ReadDocument(path);
+                return new Phase0RetentionPreparedEpoch(
+                    Path.GetFileName(Path.GetDirectoryName(path)!)!, record.GetProperty("runId").GetString()!,
+                    record.GetProperty("schema").GetInt32(), record.GetProperty("invocation").GetString()!,
+                    record.GetProperty("state").GetString()!, record.GetProperty("published").GetBoolean(),
+                    record.GetProperty("processId").GetInt32(), record.GetProperty("port").GetInt32(),
+                    record.GetProperty("callerId").GetInt32(), record.GetProperty("storeRunId").GetString()!,
+                    record.GetProperty("predecessorRunId").GetString()!);
+            });
+        var match = Phase0RetentionLifecycleAssertions.SelectPrepared(
+            rows, invocation, tuple, Environment.ProcessId, predecessor, storeRun);
+        return Path.Combine(registry, match.Run, "ownership.json");
     }
 
     /// <summary>Locates the worker registry inside the owned, physical fixture workspace.</summary>

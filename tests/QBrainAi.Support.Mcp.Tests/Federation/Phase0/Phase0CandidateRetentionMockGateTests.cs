@@ -45,6 +45,98 @@ public sealed class Phase0CandidateRetentionMockGateTests
     public void WrongCandidateRetentionIsRejected(string kind, string fault)
         => Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0CandidateRetentionContract.AssertRetention(new RetentionProbe(kind, false, fault), kind));
 
+    /// <summary>Attempt history and an unrelated live invocation leave one exact Prepared handoff.</summary>
+    [Fact]
+    public void PreparedRetryHistoryPreservesTheExactHandoff()
+    {
+        var prepared = Prepared();
+        Phase0RetentionPreparedEpoch[] rows =
+        [
+            prepared with { RegistryRun = "retry-one", Run = "retry-one", State = "Failed", Pid = 0, Port = 53666 },
+            prepared with { RegistryRun = "retry-two", Run = "retry-two", State = "Failed", Pid = 0, Port = 53668 },
+            prepared with { Invocation = "other", State = "Ready", Published = true },
+            prepared
+        ];
+        Assert.Equal(prepared, Phase0RetentionLifecycleAssertions.SelectPrepared(rows, "invocation",
+            (34920, 53683), 15976, "preceding", "original"));
+    }
+
+    /// <summary>A fresh launch pins the original store to its own epoch.</summary>
+    [Fact]
+    public void PreparedInitialHandoffUsesItsOwnStore()
+    {
+        var prepared = Prepared() with { Predecessor = "", StoreRun = "selected" };
+        Assert.Equal(prepared, Phase0RetentionLifecycleAssertions.SelectPrepared([prepared], "invocation",
+            (34920, 53683), 15976, "", storeRun: null));
+    }
+
+    /// <summary>Rejects ambiguity and individually corrupt private worker observations.</summary>
+    /// <param name="fault">Independently varied observed field or active state.</param>
+    [Theory]
+    [InlineData("missing")] [InlineData("failed-only")] [InlineData("duplicate-active")]
+    [InlineData("foreign-invocation")] [InlineData("starting")] [InlineData("ready")] [InlineData("published")]
+    [InlineData("schema")] [InlineData("registry-run")] [InlineData("pid")] [InlineData("port")]
+    [InlineData("caller")] [InlineData("predecessor")] [InlineData("store")]
+    public void InvalidPreparedHandoffIsRejected(string fault)
+    {
+        var prepared = Prepared();
+        Phase0RetentionPreparedEpoch[] rows = fault switch
+        {
+            "missing" => [],
+            "failed-only" => [prepared with { State = "Failed" }],
+            "duplicate-active" => [prepared, prepared with { State = "Starting", Pid = 0, Port = 53668 }],
+            "foreign-invocation" => [prepared with { Invocation = "unrelated" }],
+            "starting" => [prepared with { State = "Starting" }],
+            "ready" => [prepared with { State = "Ready" }],
+            "published" => [prepared with { Published = true }],
+            "schema" => [prepared with { Schema = 1 }],
+            "registry-run" => [prepared with { RegistryRun = "different-directory" }],
+            "pid" => [prepared with { Pid = 34921 }],
+            "port" => [prepared with { Port = 53684 }],
+            "caller" => [prepared with { Caller = 15977 }],
+            "predecessor" => [prepared with { Predecessor = "unrelated" }],
+            "store" => [prepared with { StoreRun = "unrelated" }],
+            _ => throw new ArgumentOutOfRangeException(nameof(fault))
+        };
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0RetentionLifecycleAssertions.SelectPrepared(rows,
+            "invocation", (34920, 53683), 15976, "preceding", "original"));
+    }
+
+    /// <summary>Offline verification accepts independently observed exit of the exact original process.</summary>
+    [Fact]
+    public void OriginalProcessExitAndAbsentListenerPass()
+    {
+        Phase0RetentionLifecycleAssertions.AssertStopped("selected", 32304, 639313486241668845,
+            new("selected", 32304, 639313486241668845, Exited: true), listenerPresent: false);
+    }
+
+    /// <summary>Post-stop probes fail closed on missing or unrelated process evidence and on a retained listener.</summary>
+    /// <param name="fault">Independently corrupted observation.</param>
+    [Theory]
+    [InlineData("missing")] [InlineData("run")] [InlineData("pid")]
+    [InlineData("birth")] [InlineData("running")] [InlineData("listener")]
+    public void InvalidStoppedReadbackIsRejected(string fault)
+    {
+        var expected = new Phase0RetentionProcessExit("selected", 32304, 639313486241668845, Exited: true);
+        Phase0RetentionProcessExit? observation = fault switch
+        {
+            "missing" => null,
+            "run" => expected with { Run = "old-epoch" },
+            "pid" => expected with { Pid = 32305 },
+            "birth" => expected with { Birth = expected.Birth + 1 },
+            "running" => expected with { Exited = false },
+            "listener" => expected,
+            _ => throw new ArgumentOutOfRangeException(nameof(fault))
+        };
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0RetentionLifecycleAssertions.AssertStopped(
+            "selected", 32304, 639313486241668845, observation, listenerPresent: fault == "listener"));
+    }
+
+    /// <summary>Returns the independent selected third-worker attempt used by test fixtures.</summary>
+    /// <returns>Predetermined journal observation.</returns>
+    private static Phase0RetentionPreparedEpoch Prepared() =>
+        new("selected", "selected", 2, "invocation", "Prepared", false, 34920, 53683, 15976, "original", "preceding");
+
     /// <summary>Literal mock objects and mutation observations, authored independently of the assertion oracle.</summary>
     private sealed class RetentionProbe(string kind, bool reverse, string fault = "") : IPhase0CandidateRetentionProbe
     {

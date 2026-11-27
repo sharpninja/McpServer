@@ -143,3 +143,71 @@ internal static class Phase0CandidateRetentionContract
         return new(hash, schema, rows, artifacts);
     }
 }
+
+/// <summary>Typed fixture journal fields read independently from the private restart result.</summary>
+/// <param name="RegistryRun">Containing registry directory name.</param>
+/// <param name="Run">Epoch in the receipt.</param>
+/// <param name="Schema">Receipt format.</param>
+/// <param name="Invocation">Command invocation identity.</param>
+/// <param name="State">Worker lifecycle state.</param>
+/// <param name="Published">Whether the epoch is already published.</param>
+/// <param name="Pid">SQL process identifier.</param>
+/// <param name="Port">Owned SQL listener.</param>
+/// <param name="Caller">Harness process identifier.</param>
+/// <param name="StoreRun">Original physical store identity.</param>
+/// <param name="Predecessor">Immediately preceding epoch, or empty for a fresh store.</param>
+internal sealed record Phase0RetentionPreparedEpoch(string RegistryRun, string Run, int Schema, string Invocation,
+    string State, bool Published, int Pid, int Port, int Caller, string StoreRun, string Predecessor);
+
+/// <summary>Process identity from the ready receipt, subsequently observed through the same process handle.</summary>
+/// <param name="Run">Verified epoch identifier.</param>
+/// <param name="Pid">Verified SQL process identifier.</param>
+/// <param name="Birth">Verified process creation time in UTC ticks.</param>
+/// <param name="Exited">Whether the original process handle signaled exit.</param>
+internal sealed record Phase0RetentionProcessExit(string Run, int Pid, long Birth, bool Exited);
+
+/// <summary>Shared Task006 assertions for the disposable worker handoff and exact owner shutdown.</summary>
+/// <remarks>2026-11-26: TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
+/// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview. Preserve retry history and prove original process exit.</remarks>
+internal static class Phase0RetentionLifecycleAssertions
+{
+    /// <summary>Selects the one active invocation record and verifies the private handoff before confirmation.</summary>
+    /// <param name="rows">Independently read physical journal rows.</param>
+    /// <param name="invocation">Worker invocation.</param>
+    /// <param name="tuple">Result read from the worker's separate private output.</param>
+    /// <param name="caller">Expected harness process.</param>
+    /// <param name="predecessor">Expected preceding epoch, empty for a fresh store.</param>
+    /// <param name="storeRun">Pinned original epoch when restarting an existing store.</param>
+    /// <returns>The validated Prepared row.</returns>
+    internal static Phase0RetentionPreparedEpoch SelectPrepared(
+        IEnumerable<Phase0RetentionPreparedEpoch> rows, string invocation, (int Pid, int Port) tuple,
+        int caller, string predecessor, string? storeRun)
+    {
+        var active = Assert.Single(rows, row =>
+            row.Invocation == invocation && row.State is ("Starting" or "Prepared" or "Ready"));
+        Assert.Equal("Prepared", active.State);
+        Assert.False(active.Published);
+        Assert.Equal(2, active.Schema);
+        Assert.Equal(active.RegistryRun, active.Run);
+        Assert.Equal(tuple, (active.Pid, active.Port));
+        Assert.Equal(caller, active.Caller);
+        Assert.Equal(predecessor, active.Predecessor);
+        Assert.Equal(storeRun ?? active.Run, active.StoreRun);
+        return active;
+    }
+
+    /// <summary>Requires the stopped receipt, its original signaled process, and absence of the recorded listener.</summary>
+    /// <param name="run">Stopped receipt's epoch.</param>
+    /// <param name="pid">Stopped receipt's SQL process identifier.</param>
+    /// <param name="birth">Stopped receipt's process creation time.</param>
+    /// <param name="observation">Signaling observation retained after the exact verified Stop.</param>
+    /// <param name="listenerPresent">Whether independent current socket readback sees the stopped port.</param>
+    internal static void AssertStopped(string run, int pid, long birth,
+        Phase0RetentionProcessExit? observation, bool listenerPresent)
+    {
+        Assert.NotNull(observation);
+        Assert.Equal((run, pid, birth), (observation.Run, observation.Pid, observation.Birth));
+        Assert.True(observation.Exited);
+        Assert.False(listenerPresent);
+    }
+}
