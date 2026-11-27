@@ -174,7 +174,7 @@ public sealed class DoltInterruptedStartNativeBindingTests
     }
 }
 
-/// <summary>Runs the shared ownership assertions against the production PowerShell journal writer.</summary>
+/// <summary>Runs the shared ownership and worker assertions against the production PowerShell journal writer.</summary>
 /// <remarks>2026-11-26, FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.</remarks>
 [Trait("Category", "Integration")]
 public sealed class DoltOwnershipJournalBindingTests
@@ -194,10 +194,26 @@ public sealed class DoltOwnershipJournalBindingTests
         return Measure(scenario, committed ? [20] : [20, 40, 80], committed);
     }
 
+    /// <summary>Checks an unheld worker publication against the actual writer on the current platform.</summary>
+    /// <remarks>2026-11-27, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.</remarks>
+    [Fact]
+    public Task ReplacesClosedWorkerJournalInOneAttempt() => Measure("first-attempt", [], committed: true, worker: true);
+
+    /// <summary>Holds the actual Windows worker journal open and verifies recovery or bounded exhaustion.</summary>
+    [Theory]
+    [Trait("Platform", "Windows")]
+    [InlineData("release-reader", true)]
+    [InlineData("exhaust-reader", false)]
+    public Task RetainsOriginalWorkerJournalUntilWindowsReaderReleases(string scenario, bool committed)
+    {
+        Assert.True(OperatingSystem.IsWindows());
+        return Measure(scenario, committed ? [20] : [20, 40, 80], committed, worker: true);
+    }
+
     /// <summary>Invokes the disposable fixture and compares its raw observation with independent expectations.</summary>
     /// <remarks>2026-11-26, TR-MCP-FEDERATION-013 and TEST-MCP-234, ac-StartIsolatedDoltTestInstance and
     /// ac-DoltTestInstanceStartupCleansUp. Verify the writer was loaded from an isolated fixture with no created registry.</remarks>
-    private static async Task Measure(string scenario, int[] delays, bool committed)
+    private static async Task Measure(string scenario, int[] delays, bool committed, bool worker = false)
     {
         var root = DoltTestInstanceNativeBindingTests.FindRepositoryRoot();
         var evidence = Path.Combine(root, "TestResults", "dolt-journal-binding-" + Guid.NewGuid().ToString("N"));
@@ -207,6 +223,8 @@ public sealed class DoltOwnershipJournalBindingTests
         foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-File", script,
                      "-RepositoryRoot", root, "-EvidenceRoot", evidence, "-Scenario", scenario, "-SyntheticId", syntheticId })
             invocation.ArgumentList.Add(argument);
+        if (worker)
+            invocation.ArgumentList.Add("-Worker");
 
         var execution = await BoundedProcess.RunAsync(invocation, TimeSpan.FromSeconds(45), TestContext.Current.CancellationToken);
         Assert.True(execution.ExitCode == 0, $"Journal evidence {evidence}. {execution.Stdout}{execution.Stderr}");
@@ -219,11 +237,14 @@ public sealed class DoltOwnershipJournalBindingTests
         var receipt = Path.Combine(evidence, "journal-observation.json");
         var observation = JsonSerializer.Deserialize<DoltOwnershipJournalContract.Observation>(File.ReadAllText(receipt),
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        var initial = "{\"state\":\"Starting\",\"runId\":\"" + syntheticId + "\"}";
+        var authority = worker ? DoltOwnershipJournalContract.SyntheticWorker : null;
+        var initial = authority is null
+            ? "{\"state\":\"Starting\",\"runId\":\"" + syntheticId + "\"}"
+            : JsonSerializer.Serialize(authority with { ProcessId = 0, ProcessBirth = 0 }, JsonSerializerOptions.Web);
         var oldBytes = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(initial));
         var expected = new DoltOwnershipJournalContract.Expectation(OperatingSystem.IsWindows(), committed,
             Path.Combine(evidence, "run"), syntheticId, oldBytes, delays,
-            committed ? null : DoltOwnershipJournalContract.AccessDenied);
+            committed ? null : DoltOwnershipJournalContract.AccessDenied, Worker: authority);
         DoltOwnershipJournalContract.AssertReplacement(expected, observation);
     }
 }

@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using Xunit;
 using static NukeBuild.Tests.DoltOwnershipJournalContract;
 
@@ -13,6 +14,7 @@ public sealed class DoltOwnershipJournalReplaceContractTests
 {
     private const string RunId = "0e17a8b2d38e40faa3a3eace312c4b2f";
     private static readonly string Root = Path.Combine("scripted", "run");
+    private static readonly JsonSerializerOptions WorkerJson = new(JsonSerializerDefaults.Web);
     private static readonly string Old = ToBytes("{ \"state\": \"Starting\", \"runId\": \"" + RunId + "\" }");
     private static readonly string New = ToBytes("{ \"state\": \"Prepared\", \"runId\": \"" + RunId + "\" }");
 
@@ -28,6 +30,50 @@ public sealed class DoltOwnershipJournalReplaceContractTests
     {
         var (expected, scripted) = Scripted(scenario);
         AssertReplacement(expected, scripted);
+    }
+
+    /// <summary>Checks the same replacement scenarios for the worker journal's launched identity.</summary>
+    /// <remarks>2026-11-27, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.</remarks>
+    [Theory]
+    [InlineData("windows-first-attempt")]
+    [InlineData("windows-held-reader-releases")]
+    [InlineData("windows-held-reader-exhausts")]
+    [InlineData("linux-first-attempt")]
+    [InlineData("linux-access-denied")]
+    [InlineData("windows-permanent-stage-error")]
+    public void AcceptsScriptedWorkerReplacement(string scenario)
+    {
+        var (expected, scripted) = Scripted(scenario, worker: SyntheticWorker);
+        AssertReplacement(expected, scripted);
+    }
+
+    /// <summary>Rejects worker replacements that weaken identity, bounded retry, or draft publication.</summary>
+    [Theory]
+    [InlineData("wrong-worker-path")]
+    [InlineData("wrong-child-birth")]
+    [InlineData("wrong-store")]
+    [InlineData("duplicate-retry")]
+    [InlineData("published-while-held")]
+    [InlineData("lost-draft")]
+    [InlineData("changed-error")]
+    public void RejectsInvalidWorkerReplacement(string fault)
+    {
+        var (expected, observed) = Scripted("windows-held-reader-exhausts", worker: SyntheticWorker);
+        var first = observed.Retries[0];
+        var corrupted = fault switch
+        {
+            "wrong-worker-path" => observed with { Before = observed.Before with { JournalPath = Path.Combine(Root, "ownership.json") } },
+            "wrong-child-birth" => WithFirst(observed, first with { BeforeRetry = first.BeforeRetry with
+                { DraftBytes = WorkerBytes(SyntheticWorker with { ProcessBirth = SyntheticWorker.ProcessBirth + 1 }) } }),
+            "wrong-store" => WithFirst(observed, first with { BeforeRetry = first.BeforeRetry with
+                { DraftBytes = WorkerBytes(SyntheticWorker with { StoreIdentity = "other-store" }) } }),
+            "duplicate-retry" => observed with { Retries = [.. observed.Retries, first] },
+            "published-while-held" => observed with { After = observed.After with { JournalBytes = first.BeforeRetry.DraftBytes } },
+            "lost-draft" => observed with { After = observed.After with { DraftBytes = null } },
+            "changed-error" => observed with { OriginalErrorRetained = false },
+            _ => throw new ArgumentOutOfRangeException(nameof(fault))
+        };
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertReplacement(expected, corrupted));
     }
 
     /// <summary>Rejects incorrect ownership, staged bytes, retry bounds, published output or original error.</summary>
@@ -95,29 +141,37 @@ public sealed class DoltOwnershipJournalReplaceContractTests
         source with { Retries = [replacement, .. source.Retries.Skip(1)] };
 
     /// <summary>Provides authored expected outcomes and independently scripted observations.</summary>
-    private static (Expectation Expected, Observation Scripted) Scripted(string scenario)
+    private static (Expectation Expected, Observation Scripted) Scripted(string scenario, WorkerAuthority? worker = null)
     {
-        var initial = State(Old, null);
-        var held = State(Old, New);
-        var finished = State(New, null);
-        return scenario switch
+        var original = worker is null ? Old : WorkerBytes(worker with { ProcessId = 0, ProcessBirth = 0 });
+        var replacement = worker is null ? New : WorkerBytes(worker);
+        var initial = State(original, null, worker);
+        var held = State(original, replacement, worker);
+        var finished = State(replacement, null, worker);
+        (Expectation Expected, Observation Scripted) result = scenario switch
         {
-            "windows-first-attempt" => (new(true, true, Root, RunId, Old, []), new(true, initial, [], finished, true, 0, null, true)),
-            "windows-held-reader-releases" => (new(true, true, Root, RunId, Old, [20]), new(true, initial, [new(20, held)], finished, true, 0, null, true)),
-            "windows-held-reader-exhausts" => (new(true, false, Root, RunId, Old, [20, 40, 80], AccessDenied),
+            "windows-first-attempt" => (new(true, true, Root, RunId, original, []), new(true, initial, [], finished, true, 0, null, true)),
+            "windows-held-reader-releases" => (new(true, true, Root, RunId, original, [20]), new(true, initial, [new(20, held)], finished, true, 0, null, true)),
+            "windows-held-reader-exhausts" => (new(true, false, Root, RunId, original, [20, 40, 80], AccessDenied),
                 new(true, initial, [new(20, held), new(40, held), new(80, held)], held, false, 0, AccessDenied, true)),
-            "linux-first-attempt" => (new(false, true, Root, RunId, Old, []), new(false, initial, [], finished, true, 0, null, true)),
-            "linux-access-denied" => (new(false, false, Root, RunId, Old, [], AccessDenied, true),
+            "linux-first-attempt" => (new(false, true, Root, RunId, original, []), new(false, initial, [], finished, true, 0, null, true)),
+            "linux-access-denied" => (new(false, false, Root, RunId, original, [], AccessDenied, true),
                 new(false, initial, [], held, false, 0, AccessDenied, true)),
-            "windows-permanent-stage-error" => (new(true, false, Root, RunId, Old, [], DirectoryMissing),
+            "windows-permanent-stage-error" => (new(true, false, Root, RunId, original, [], DirectoryMissing),
                 new(true, initial, [], initial, false, 0, DirectoryMissing, true)),
             _ => throw new ArgumentOutOfRangeException(nameof(scenario))
         };
+        return (result.Expected with { Worker = worker }, result.Scripted);
     }
 
     /// <summary>Fills the exact supported path pair and a scripted byte snapshot.</summary>
-    private static Snapshot State(string? journal, string? draft) =>
-        new(Path.Combine(Root, "ownership.json"), Path.Combine(Root, "ownership.next"), journal, draft);
+    private static Snapshot State(string? journal, string? draft, WorkerAuthority? worker = null) =>
+        new(Path.Combine(Root, worker is null ? "ownership.json" : "worker.json"),
+            Path.Combine(Root, worker is null ? "ownership.next" : "worker.json.next"), journal, draft);
+
+    /// <summary>Serializes independent mock worker values rather than deriving them from the real writer.</summary>
+    private static string WorkerBytes(WorkerAuthority worker) =>
+        ToBytes(JsonSerializer.Serialize(worker, WorkerJson));
 
     /// <summary>Encodes independently supplied fixture bytes for exact comparisons.</summary>
     private static string ToBytes(string text) => Convert.ToBase64String(Encoding.UTF8.GetBytes(text));

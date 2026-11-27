@@ -4,25 +4,29 @@ param(
     [Parameter(Mandatory)][string]$RepositoryRoot,
     [Parameter(Mandatory)][string]$EvidenceRoot,
     [Parameter(Mandatory)][ValidateSet('first-attempt','release-reader','exhaust-reader')][string]$Scenario,
-    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$SyntheticId
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$SyntheticId,
+    [switch]$Worker
 )
 
 <#
 .SYNOPSIS
-Observes the real ownership-journal file replacement in a disposable worktree directory.
+Observes real ownership and worker journal file replacement in a disposable worktree directory.
 .NOTES
 2026-11-26, FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234.
 Covers ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp without launching Dolt.
 2026-11-26, TR-MCP-FEDERATION-013 and TEST-MCP-234, ac-StartIsolatedDoltTestInstance, ac-DoltTestInstanceStartupCleansUp.
 Load the exact worktree writer with a fresh fixture root so other worktree lifecycle runs cannot affect this observation.
+2026-11-27, same traceability. Exercise the worker journal with the same held-reader cases and the expected launched process and store identity.
 #>
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
+$journalName=if ($Worker) { 'worker.json' } else { 'ownership.json' }
+$draftName=if ($Worker) { 'worker.json.next' } else { 'ownership.next' }
 
 function Get-JournalSnapshot {
     param([string]$Folder)
-    $journal=Join-Path $Folder 'ownership.json'
-    $draft=Join-Path $Folder 'ownership.next'
+    $journal=Join-Path $Folder $journalName
+    $draft=Join-Path $Folder $draftName
     [ordered]@{
         journalPath=$journal
         draftPath=$draft
@@ -75,11 +79,25 @@ if ($loaded.ScriptBlock.File -cne $runner -or (Test-Path -LiteralPath $fixtureRe
     throw 'The exact journal writer did not load through a side-effect-free WhatIf.'
 }
 
+if ($Worker) {
+    $processHelper=Join-Path $targetRepo 'tools/powershell/federation/DoltTestInstanceProcess.ps1'
+    if ((Get-Command -Name Save-DoltRunState -CommandType Function).ScriptBlock.File -cne $processHelper) {
+        throw 'The exact worker journal writer did not load.'
+    }
+}
+
 $journalRoot=Join-Path $measureRoot 'run'
 [void][IO.Directory]::CreateDirectory($journalRoot)
-$initial='{"state":"Starting","runId":"' + $SyntheticId + '"}'
-$payload=[ordered]@{state='Prepared';runId=$SyntheticId}
-$statePath=Join-Path $journalRoot 'ownership.json'
+if ($Worker) {
+    $payload=[ordered]@{id=3112;birth=4101;owner='owned-fixture';processId=0;processBirth=0;storeIdentity='fixture-volume:fixture-store'}
+    $initial=$payload | ConvertTo-Json -Compress
+    $payload.processId=3113
+    $payload.processBirth=4102
+} else {
+    $initial=[ordered]@{state='Starting';runId=$SyntheticId} | ConvertTo-Json -Compress
+    $payload=[ordered]@{state='Prepared';runId=$SyntheticId}
+}
+$statePath=Join-Path $journalRoot $journalName
 [IO.File]::WriteAllText($statePath,$initial,[Text.UTF8Encoding]::new($false))
 $before=Get-JournalSnapshot -Folder $journalRoot
 $trace=[ordered]@{steps=[Collections.Generic.List[object]]::new();reader=$null;first=$null;closedForRetry=$false}
@@ -87,7 +105,7 @@ if ($Scenario -cne 'first-attempt') {
     $trace.reader=[IO.File]::Open($statePath,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
 }
 
-# Limit this shadow to the measurement script. The real Save-DoltReceipt still invokes Win32 file replacement.
+# Limit this shadow to the measurement script. The selected real writer still invokes Win32 file replacement.
 function Start-Sleep {
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets','',Justification='This script-local fixture records exact retry delays and releases only its own synthetic reader on the first observed delay.')]
     [CmdletBinding(SupportsShouldProcess)]
@@ -111,7 +129,11 @@ function Start-Sleep {
 $journalFailure=$null
 $publication=[Collections.Generic.List[object]]::new()
 try {
-    Save-DoltReceipt -Root $journalRoot -Receipt $payload | ForEach-Object { $publication.Add($_) }
+    if ($Worker) {
+        Save-DoltRunState -Path $statePath -Value $payload | ForEach-Object { $publication.Add($_) }
+    } else {
+        Save-DoltReceipt -Root $journalRoot -Receipt $payload | ForEach-Object { $publication.Add($_) }
+    }
 } catch {
     $journalFailure=Get-JournalErrorCause -Record $_
 } finally {

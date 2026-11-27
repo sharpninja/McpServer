@@ -47,31 +47,17 @@ function Enter-DoltRegistry {
 }
 
 function Save-DoltReceipt {
+    <#
+    .SYNOPSIS
+    Publish the owned lifecycle journal from its fixed sibling staging file.
+    .NOTES
+    2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance. Preserve atomic replacement under read contention.
+    2026-11-27, same traceability and ac-DoltTestInstanceStartupCleansUp. Use the shared writer and retain both established paths.
+    #>
     param([string]$Root, [System.Collections.IDictionary]$Receipt)
     $newPath = Join-Path $Root 'ownership.next'
     $receiptPath = Join-Path $Root 'ownership.json'
-    [IO.File]::WriteAllText($newPath, ($Receipt | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
-    if (-not $IsWindows) {
-        [IO.File]::Move($newPath, $receiptPath, $true)
-        return
-    }
-
-    # 2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.
-    # A Windows reader can briefly deny atomic replacement even with delete sharing.
-    $retryDelays = @(20, 40, 80)
-    $firstError = $null
-    for ($attempt = 0; ; $attempt++) {
-        try {
-            [IO.File]::Move($newPath, $receiptPath, $true)
-            return
-        } catch {
-            if ($null -eq $firstError) { $firstError = $_ }
-            $cause = $_.Exception.InnerException
-            if ($attempt -ge $retryDelays.Count -or $cause -isnot [UnauthorizedAccessException] -or
-                $cause.HResult -ne -2147024891) { throw $firstError } # HRESULT 0x80070005
-            Start-Sleep -Milliseconds $retryDelays[$attempt]
-        }
-    }
+    Save-DoltRunState -Path $receiptPath -DraftPath $newPath -Value $Receipt
 }
 
 function Read-DoltReceipt {

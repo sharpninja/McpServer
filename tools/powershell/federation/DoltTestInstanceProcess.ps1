@@ -103,11 +103,42 @@ function Get-DoltServerArgument {
 }
 
 function Save-DoltRunState {
-    param([string]$Path, [System.Collections.IDictionary]$Value)
+    <#
+    .SYNOPSIS
+    Publish a complete Dolt run-state record by replacing it with its sibling draft.
+    .PARAMETER Path
+    The owned journal path.
+    .PARAMETER Value
+    The state to serialize before attempting replacement.
+    .PARAMETER DraftPath
+    The sibling staging path. Ownership receipts retain their existing ownership.next name.
+    .NOTES
+    2026-11-27, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.
+    Share the existing short Windows access-denied retry across worker and ownership records, retaining the original error if the retry fails.
+    #>
+    param([string]$Path, [System.Collections.IDictionary]$Value, [string]$DraftPath = ($Path + '.next'))
 
-    $draft = $Path + '.next'
-    [IO.File]::WriteAllText($draft, ($Value | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
-    [IO.File]::Move($draft,$Path,$true)
+    [IO.File]::WriteAllText($DraftPath, ($Value | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+    if (-not $IsWindows) {
+        [IO.File]::Move($DraftPath, $Path, $true)
+        return
+    }
+
+    # Windows can deny replacement while a reader holds the destination, even with delete sharing.
+    $retryDelays = @(20, 40, 80)
+    $firstError = $null
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            [IO.File]::Move($DraftPath, $Path, $true)
+            return
+        } catch {
+            if ($null -eq $firstError) { $firstError = $_ }
+            $cause = $_.Exception.InnerException
+            if ($attempt -ge $retryDelays.Count -or $cause -isnot [UnauthorizedAccessException] -or
+                $cause.HResult -ne -2147024891) { throw $firstError } # HRESULT 0x80070005
+            Start-Sleep -Milliseconds $retryDelays[$attempt]
+        }
+    }
 }
 
 function Read-DoltRunState {

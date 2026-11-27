@@ -479,16 +479,23 @@ internal static class DoltTestInstanceContract
         reply.Authority == expected && !observed.ReplyDeadlineExpired && observed.LeaderExited && observed.OutputDrained;
 }
 
-/// <summary>Shared assertions for atomic ownership-journal replacement and Windows read contention.</summary>
+/// <summary>Shared assertions for atomic ownership and worker journal replacement under Windows read contention.</summary>
 /// <remarks>2026-11-26, FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.</remarks>
 internal static class DoltOwnershipJournalContract
 {
     /// <summary>The measured Windows access-denied and permanent missing-directory HRESULTs.</summary>
     internal const int AccessDenied = unchecked((int)0x80070005), DirectoryMissing = unchecked((int)0x80070003);
 
+    /// <summary>The expected worker and started-process identities, plus the retained store identity.</summary>
+    /// <remarks>2026-11-27, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.</remarks>
+    internal sealed record WorkerAuthority(int Id, long Birth, string Owner, int ProcessId, long ProcessBirth, string StoreIdentity);
+
+    /// <summary>Independent synthetic worker values shared by the mock and native observation assertions.</summary>
+    internal static readonly WorkerAuthority SyntheticWorker = new(3112, 4101, "owned-fixture", 3113, 4102, "fixture-volume:fixture-store");
+
     /// <summary>The independent scenario expectations for one journal replacement call.</summary>
     internal sealed record Expectation(bool Windows, bool Committed, string Root, string RunId, string OldBytes,
-        int[] RetryDelays, int? ErrorHResult = null, bool RetainsDraftOnFailure = false);
+        int[] RetryDelays, int? ErrorHResult = null, bool RetainsDraftOnFailure = false, WorkerAuthority? Worker = null);
 
     /// <summary>The exact on-disk bytes found at the paths used by a journal replacement.</summary>
     internal sealed record Snapshot(string JournalPath, string DraftPath, string? JournalBytes, string? DraftBytes);
@@ -511,8 +518,8 @@ internal static class DoltOwnershipJournalContract
         if (expected.ErrorHResult.HasValue)
             Assert.True(observed.OriginalErrorRetained);
 
-        AssertPaths(expected.Root, observed.Before);
-        AssertPaths(expected.Root, observed.After);
+        AssertPaths(expected, observed.Before);
+        AssertPaths(expected, observed.After);
         Assert.Equal(expected.OldBytes, observed.Before.JournalBytes);
         Assert.Null(observed.Before.DraftBytes);
         Assert.Equal(expected.RetryDelays, observed.Retries.Select(retry => retry.Milliseconds));
@@ -520,16 +527,16 @@ internal static class DoltOwnershipJournalContract
         string? pending = null;
         foreach (var step in observed.Retries)
         {
-            AssertPaths(expected.Root, step.BeforeRetry);
+            AssertPaths(expected, step.BeforeRetry);
             Assert.Equal(expected.OldBytes, step.BeforeRetry.JournalBytes);
-            AssertPrepared(step.BeforeRetry.DraftBytes, expected.RunId);
+            AssertPrepared(step.BeforeRetry.DraftBytes, expected);
             pending ??= step.BeforeRetry.DraftBytes;
             Assert.Equal(pending, step.BeforeRetry.DraftBytes);
         }
 
         if (expected.Committed)
         {
-            AssertPrepared(observed.After.JournalBytes, expected.RunId);
+            AssertPrepared(observed.After.JournalBytes, expected);
             if (pending is not null)
                 Assert.Equal(pending, observed.After.JournalBytes);
             Assert.Null(observed.After.DraftBytes);
@@ -540,28 +547,43 @@ internal static class DoltOwnershipJournalContract
             if (pending is not null)
                 Assert.Equal(pending, observed.After.DraftBytes);
             else if (expected.RetainsDraftOnFailure)
-                AssertPrepared(observed.After.DraftBytes, expected.RunId);
+                AssertPrepared(observed.After.DraftBytes, expected);
             else
                 Assert.Null(observed.After.DraftBytes);
         }
     }
 
     /// <summary>Checks that both journal names are the fixed sibling paths in the independent run root.</summary>
-    private static void AssertPaths(string root, Snapshot snapshot)
+    private static void AssertPaths(Expectation expected, Snapshot snapshot)
     {
-        Assert.Equal(Path.Combine(root, "ownership.json"), snapshot.JournalPath);
-        Assert.Equal(Path.Combine(root, "ownership.next"), snapshot.DraftPath);
+        var journal = expected.Worker is null ? "ownership.json" : "worker.json";
+        var draft = expected.Worker is null ? "ownership.next" : "worker.json.next";
+        Assert.Equal(Path.Combine(expected.Root, journal), snapshot.JournalPath);
+        Assert.Equal(Path.Combine(expected.Root, draft), snapshot.DraftPath);
     }
 
-    /// <summary>Checks complete JSON content with the expected uncommitted startup state and independent identity.</summary>
-    private static void AssertPrepared(string? bytes, string runId)
+    /// <summary>Checks the complete prepared ownership or worker journal against its independent identity.</summary>
+    /// <remarks>2026-11-27, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp. Include the worker's exact child birth and retained store.</remarks>
+    private static void AssertPrepared(string? bytes, Expectation expected)
     {
         Assert.NotNull(bytes);
         using var record = JsonDocument.Parse(Convert.FromBase64String(bytes));
         var root = record.RootElement;
-        Assert.Equal("Prepared", root.GetProperty("state").GetString());
-        Assert.Equal(runId, root.GetProperty("runId").GetString());
+        if (expected.Worker is { } worker)
+        {
+            Assert.Equal(6, root.EnumerateObject().Count());
+            Assert.Equal(worker.Id, root.GetProperty("id").GetInt32());
+            Assert.Equal(worker.Birth, root.GetProperty("birth").GetInt64());
+            Assert.Equal(worker.Owner, root.GetProperty("owner").GetString());
+            Assert.Equal(worker.ProcessId, root.GetProperty("processId").GetInt32());
+            Assert.Equal(worker.ProcessBirth, root.GetProperty("processBirth").GetInt64());
+            Assert.Equal(worker.StoreIdentity, root.GetProperty("storeIdentity").GetString());
+            return;
+        }
+
         Assert.Equal(2, root.EnumerateObject().Count());
+        Assert.Equal("Prepared", root.GetProperty("state").GetString());
+        Assert.Equal(expected.RunId, root.GetProperty("runId").GetString());
     }
 }
 
