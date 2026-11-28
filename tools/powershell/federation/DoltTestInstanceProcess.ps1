@@ -142,10 +142,29 @@ function Save-DoltRunState {
 }
 
 function Read-DoltRunState {
-    param([string]$Path)
+    <#
+    .SYNOPSIS
+    Reads one published Dolt journal as an object.
+    .PARAMETER Path
+    The path of the published journal.
+    .PARAMETER RequireUnlocked
+    Reads the published snapshot while denying writers and permitting readers and atomic replacement.
+    .NOTES
+    2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    Startup checks presence and an available lock in the same open. Later readers still
+    permit atomic journal replacement. Read and parse failures propagate.
+    #>
+    param([string]$Path, [switch]$RequireUnlocked)
 
-    $stream = [IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    $share = if ($RequireUnlocked) { ([IO.FileShare]::Read -bor [IO.FileShare]::Delete) }
+        else { [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete }
+    try { $stream = [IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,$share) }
+    catch [IO.IOException] {
+        if ($RequireUnlocked) { return }
+        throw
+    }
     $reader = [IO.StreamReader]::new($stream)
-    try { return $reader.ReadToEnd() | ConvertFrom-Json -AsHashtable }
+    try { $json = $reader.ReadToEnd() }
     finally { $reader.Dispose() }
+    return $json | ConvertFrom-Json -AsHashtable
 }

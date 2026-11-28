@@ -16,6 +16,26 @@ namespace NukeBuild.IntegrationTests;
 [Trait("Category", "Integration")]
 public sealed class DoltTestInstanceNativeBindingTests
 {
+    /// <summary>Exercises the actual controller's ownership wait with controlled journal observations.</summary>
+    /// <remarks>
+    /// 2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    /// Bind the mock-validated cases to the production function without launching a Dolt child.
+    /// </remarks>
+    [Fact]
+    public async Task SupervisorOwnershipGateUsesBoundedVerifiedObservations()
+    {
+        var root = FindRepositoryRoot();
+        var script = Path.Combine(root, "tests", "NukeBuild.IntegrationTests", "Fixtures", "Test-DoltSupervisorOwnership.ps1");
+        var invocation = new ProcessStartInfo(OperatingSystem.IsWindows() ? "pwsh.exe" : "pwsh") { WorkingDirectory = root };
+        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-File", script, "-RepositoryRoot", root })
+            invocation.ArgumentList.Add(argument);
+
+        var execution = await BoundedProcess.RunAsync(invocation, TimeSpan.FromSeconds(30),
+            TestContext.Current.CancellationToken);
+        Assert.True(execution.ExitCode == 0, $"{execution.Stdout}{execution.Stderr}");
+        Assert.Equal(7, execution.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+    }
+
     /// <summary>Checks concurrent isolated starts, exact stops, a real port occupant and unwritable result cleanup.</summary>
     [Fact]
     public async Task PublicTargetsAndFailedHandoffUseSharedAssertions()

@@ -126,11 +126,26 @@ function Get-DoltBinary {
 }
 
 function Get-DoltListener {
+    <#
+    .SYNOPSIS
+    Observes the addresses and owners of listening sockets on a local port.
+    .PARAMETER LocalPort
+    The port to inspect.
+    .NOTES
+    2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    Distinguish an empty Windows listener query from a provider failure.
+    #>
     param([int]$LocalPort)
 
     if ($IsWindows) {
-        Get-NetTCPConnection -LocalPort $LocalPort -State Listen -ErrorAction SilentlyContinue |
-            ForEach-Object { @{ address=$_.LocalAddress; processId=[int]$_.OwningProcess } }
+        try {
+            Get-NetTCPConnection -LocalPort $LocalPort -State Listen -ErrorAction Stop |
+                ForEach-Object { @{ address=$_.LocalAddress; processId=[int]$_.OwningProcess } }
+        } catch {
+            if ($_.FullyQualifiedErrorId -cne 'CmdletizationQuery_NotFound,Get-NetTCPConnection') {
+                throw "Windows could not inspect listeners on port $LocalPort. $($_.Exception.Message)"
+            }
+        }
         return
     }
 
@@ -153,6 +168,38 @@ function Test-DoltListener {
         throw "Port $LocalPort is not exclusively owned by the expected Dolt loopback process."
     }
     return $listeners.Count -eq 1
+}
+
+function Wait-DoltStartupListener {
+    <#
+    .SYNOPSIS
+    Waits for the launched child to own the allocated loopback listener before SQL readiness.
+    .PARAMETER Record
+    The run receipt identifying the allocated port.
+    .PARAMETER Instance
+    The launched child process.
+    .PARAMETER Timeout
+    The time allowed for the listener to appear.
+    .NOTES
+    2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    Allow Windows Dolt initialization to finish while keeping the listener and query deadlines distinct.
+    #>
+    param(
+        [System.Collections.IDictionary]$Record,
+        [Diagnostics.Process]$Instance,
+        [TimeSpan]$Timeout
+    )
+
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($Instance.HasExited) { throw 'Dolt child exited before its listener became ready.' }
+        if (Test-DoltListener -LocalPort $Record.port -Identifier $Instance.Id) { return }
+        if ($clock.Elapsed -ge $Timeout) {
+            throw [TimeoutException]::new(
+                "Dolt did not open owned loopback listener 127.0.0.1:$($Record.port) for PID $($Instance.Id) before the startup deadline.")
+        }
+        Start-Sleep -Milliseconds 100
+    } while ($true)
 }
 
 function Test-DoltProcess {
@@ -332,6 +379,96 @@ function Test-DoltWorker {
     if (-not $stat -or $stat.group -ne $Worker.Id -or $stat.session -ne $Worker.Id -or $stat.birth -ne $Authority.birth) { return $false }
     $arguments = [IO.File]::ReadAllText("/proc/$($Worker.Id)/cmdline").TrimEnd([char]0) -split '\x00'
     return $arguments.Count -ge 3 -and $arguments[-1] -ceq $Record.root -and $arguments[-2] -ceq '-RunRoot' -and $arguments -ccontains $script
+}
+
+function Assert-DoltStartupOwnership {
+    <#
+    .SYNOPSIS
+    Verifies the listener, child and supervisor before or after SQL readiness.
+    .PARAMETER Record
+    The run receipt identifying the expected port and process.
+    .PARAMETER Instance
+    The launched Dolt process handle.
+    .PARAMETER Authority
+    The supervisor's ownership record for the same run.
+    .PARAMETER Worker
+    The launched supervisor process handle.
+    .PARAMETER Checkpoint
+    The point at which ownership is verified relative to SQL readiness.
+    .NOTES
+    2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    Retain the failed check, its checkpoint, its subject and the reason when startup cleanup runs.
+    #>
+    param(
+        [System.Collections.IDictionary]$Record,
+        [Diagnostics.Process]$Instance,
+        [System.Collections.IDictionary]$Authority,
+        [Diagnostics.Process]$Worker,
+        [ValidateSet('before SQL readiness','after SQL readiness')][string]$Checkpoint
+    )
+
+    try {
+        if (-not (Test-DoltListener -LocalPort $Record.port -Identifier $Instance.Id)) {
+            throw 'No listener was found.'
+        }
+    } catch {
+        throw "Dolt listener check failed $Checkpoint for 127.0.0.1:$($Record.port) and PID $($Instance.Id). $($_.Exception.Message)"
+    }
+
+    try {
+        if (-not (Test-DoltProcess -Record $Record -Instance $Instance)) {
+            throw 'The child did not match the run record.'
+        }
+    } catch {
+        throw "Dolt child identity check failed $Checkpoint for PID $($Instance.Id). $($_.Exception.Message)"
+    }
+
+    try {
+        if (-not (Test-DoltWorker -Record $Record -Authority $Authority -Worker $Worker)) {
+            throw 'The supervisor did not match the ownership record.'
+        }
+    } catch {
+        throw "Dolt supervisor identity check failed $Checkpoint for PID $($Worker.Id). $($_.Exception.Message)"
+    }
+}
+
+function Wait-DoltSupervisorOwnership {
+    <#
+    .SYNOPSIS
+    Observes and verifies the exact supervisor before permitting the Dolt child to start.
+    .PARAMETER Record
+    The unpublished run receipt identifying the expected root and owner.
+    .PARAMETER Worker
+    The process handle returned when the controller launched the supervisor.
+    .PARAMETER Timeout
+    The private observation budget including one final journal read at its boundary.
+    .NOTES
+    2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234,
+    ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.
+    Allow time for a cold supervisor and distinguish absent evidence from invalid ownership.
+    #>
+    param(
+        [System.Collections.IDictionary]$Record,
+        [Diagnostics.Process]$Worker,
+        [TimeSpan]$Timeout = [TimeSpan]::FromSeconds(15)
+    )
+
+    $path = Join-Path $Record.root 'worker.json'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($Worker.HasExited) { throw 'Dolt supervisor exited before authorizing its launch.' }
+        $authority = Read-DoltRunState -Path $path -RequireUnlocked
+        if ($authority) {
+            if (-not (Test-DoltWorker -Record $Record -Authority $authority -Worker $Worker)) {
+                throw 'Dolt supervisor ownership could not be verified.'
+            }
+            return $authority
+        }
+        if ($clock.Elapsed -ge $Timeout) {
+            throw 'Dolt supervisor did not report unlocked ownership before the deadline.'
+        }
+        Start-Sleep -Milliseconds 50
+    } while ($true)
 }
 
 function Assert-DoltPinnedImage {
@@ -677,20 +814,10 @@ function Start-DoltOwnedProcess {
         try {
             $worker = Start-DoltSupervisor -Repository $Repository -RunRoot $root
             if (-not $worker) { throw 'Dolt supervisor launch returned no process.' }
-            $clock = [Diagnostics.Stopwatch]::StartNew()
-            do {
-                if ($worker.HasExited) { throw 'Dolt supervisor exited before authorizing its launch.' }
-                $observed = Get-DoltWorkerRecord -Root $root
-                if ($observed) { break }
-                Start-Sleep -Milliseconds 50
-            } while ($clock.Elapsed.TotalSeconds -lt 10)
-            if (-not (Test-DoltWorker -Record $record -Authority $observed -Worker $worker)) {
-                throw 'Dolt supervisor ownership could not be verified.'
-            }
-
+            $observed = Wait-DoltSupervisorOwnership -Record $record -Worker $worker
             [IO.File]::WriteAllText((Join-Path $root 'launch.request'),'start')
             $phase = 'process-exited'
-            $clock.Restart()
+            $clock = [Diagnostics.Stopwatch]::StartNew()
             do {
                 $observed = Get-DoltWorkerRecord -Root $root
                 if ($observed -and $observed.processId -gt 0) { break }
@@ -707,28 +834,15 @@ function Start-DoltOwnedProcess {
                 throw 'The newly launched process ID was already issued by this worktree.'
             }
 
-            $clock.Restart()
-            do {
-                if ($instance.HasExited) { throw 'Dolt child exited before its listener became ready.' }
-                $phase = 'port-lost'
-                if (Test-DoltListener -LocalPort $candidate -Identifier $instance.Id) { break }
-                $phase = 'process-exited'
-                Start-Sleep -Milliseconds 100
-            } while ($clock.Elapsed.TotalSeconds -lt 10)
+            $phase = 'port-lost'
+            $listenerTimeout = if ($IsWindows) { [TimeSpan]::FromSeconds(30) } else { [TimeSpan]::FromSeconds(10) }
+            Wait-DoltStartupListener -Record $record -Instance $instance -Timeout $listenerTimeout
             $phase = 'owner-observation'
-            if (-not (Test-DoltListener -LocalPort $candidate -Identifier $instance.Id) -or
-                    -not (Test-DoltProcess -Record $record -Instance $instance) -or
-                    -not (Test-DoltWorker -Record $record -Authority $observed -Worker $worker)) {
-                throw 'The exact Dolt run did not acquire its loopback listener.'
-            }
+            Assert-DoltStartupOwnership -Record $record -Instance $instance -Authority $observed -Worker $worker -Checkpoint 'before SQL readiness'
             $phase = 'sql-readiness'
             Invoke-DoltReadiness -Record $record -Authority $observed -Worker $worker
             $phase = 'owner-observation'
-            if (-not (Test-DoltListener -LocalPort $candidate -Identifier $instance.Id) -or
-                    -not (Test-DoltProcess -Record $record -Instance $instance) -or
-                    -not (Test-DoltWorker -Record $record -Authority $observed -Worker $worker)) {
-                throw 'Dolt run ownership changed during SQL readiness.'
-            }
+            Assert-DoltStartupOwnership -Record $record -Instance $instance -Authority $observed -Worker $worker -Checkpoint 'after SQL readiness'
 
             $phase = 'result-write'
             $value = [ordered]@{port=$candidate;processId=$instance.Id}
@@ -748,6 +862,10 @@ function Start-DoltOwnedProcess {
             $detail = $_.Exception.Message
             if ($phase -ceq 'sql-readiness' -and $_.Exception -is [TimeoutException]) {
                 $phase = 'sql-timeout'
+            }
+            if ($phase -ceq 'port-lost') {
+                if ($_.Exception -is [TimeoutException]) { $phase = 'listener-timeout' }
+                elseif ($instance.HasExited) { $phase = 'process-exited' }
             }
             if ($phase -ceq 'process-exited') {
                 try {
