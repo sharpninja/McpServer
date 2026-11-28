@@ -150,7 +150,10 @@ try {
                 -Worker $script:process -Checkpoint $case.stage
         } catch { $failure = $_.Exception.Message }
         if ($failure -cne $case['error'] -or ($script:checks -join ',') -cne $case.checks) {
-            throw "Diagnostic assertion failed for $($case.name). Observed $failure."
+            # 2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+            # Keep the complete diagnostic on one stderr line for the calling test.
+            [Console]::Error.WriteLine("Diagnostic assertion failed for $($case.name). Observed $failure.")
+            exit 1
         }
         "$($case.name) passed"
     }
@@ -169,7 +172,8 @@ try {
         try { Wait-DoltStartupListener -Record $script:run -Instance $script:process -Timeout $case.wait }
         catch { $failure = $_.Exception.Message }
         if ($failure -cne $case['error'] -or $script:checks.Count -ne $case.count) {
-            throw "Listener wait assertion failed for $($case.name). Observed $failure."
+            [Console]::Error.WriteLine("Listener wait assertion failed for $($case.name). Observed $failure.")
+            exit 1
         }
         "listener wait $($case.name) passed"
     }
