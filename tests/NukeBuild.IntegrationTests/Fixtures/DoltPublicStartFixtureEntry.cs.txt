@@ -1,0 +1,50 @@
+using System;
+using System.IO;
+using System.Text;
+
+/// <summary>Entry point compiled only into a disposable copy of the native Nuke build.</summary>
+/// <remarks>2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.
+/// Changes only the public diagnostic or selector stream, then calls the original Nuke entry point.</remarks>
+internal static class DoltPublicStartFixtureEntry
+{
+    /// <summary>Exit the disposable Nuke caller at one exact public stream write.</summary>
+    public static int Main()
+    {
+        switch (Environment.GetEnvironmentVariable("QBA_TEST_DOLT_HANDOFF_CUT"))
+        {
+            case "after-confirm-before-delete":
+                Console.SetError(new CutWriter(Console.Error, "DOLT_TEST_CONFIRMED="));
+                break;
+            case "after-delete-before-flush":
+                Console.SetOut(new CutWriter(Console.Out, """{"port":"""));
+                break;
+        }
+
+        return Build.Main();
+    }
+
+    /// <summary>Passes normal console output through until the intended undispatched line.</summary>
+    private sealed class CutWriter(TextWriter inner, string prefix) : TextWriter
+    {
+        /// <inheritdoc/>
+        public override Encoding Encoding => inner.Encoding;
+
+        /// <inheritdoc/>
+        public override void Write(char value) => inner.Write(value);
+
+        /// <inheritdoc/>
+        public override void Write(string? value) => inner.Write(value);
+
+        /// <inheritdoc/>
+        public override void WriteLine(string? value)
+        {
+            if (value?.StartsWith(prefix, StringComparison.Ordinal) == true)
+                Environment.Exit(73);
+
+            inner.WriteLine(value);
+        }
+
+        /// <inheritdoc/>
+        public override void Flush() => inner.Flush();
+    }
+}

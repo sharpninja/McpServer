@@ -46,10 +46,21 @@ partial class Build
         });
 
     /// <summary>Publishes one validated result and abandons only the private invocation on a start failure.</summary>
+    /// <remarks>
+    /// 2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.
+    /// Announce the invocation before launch so a caller can recover an exact published receipt
+    /// if its process exits while handing off the selector.
+    /// </remarks>
     private void RunDoltTestInstance(string operation)
     {
         var script = RootDirectory / "tools" / "powershell" / "federation" / "Invoke-DoltTestInstance.ps1";
         var invocation = operation == "Start" ? Guid.NewGuid().ToString("N") : null;
+        if (invocation is not null)
+        {
+            Console.Error.WriteLine($"DOLT_TEST_INVOCATION={invocation}");
+            Console.Error.Flush();
+        }
+
         var resultPath = Path.GetTempFileName();
 
         RunDoltResultHandoff(operation, resultPath, invocation,
@@ -152,6 +163,8 @@ partial class Build
     }
 
     /// <summary>Invokes and bounds one runner call while its separately supervised fixture can outlive Nuke.</summary>
+    /// <remarks>2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance.
+    /// Reports durable confirmation on the diagnostic stream before handing off the selector.</remarks>
     private void InvokeDoltTestRunner(AbsolutePath script, string operation, string? resultPath, string? invocation, int timeout)
     {
         var start = new ProcessStartInfo(OperatingSystem.IsWindows() ? "pwsh.exe" : "pwsh")
@@ -206,5 +219,10 @@ partial class Build
         }
         if (shell.ExitCode != 0)
             throw new InvalidOperationException($"Dolt test runner failed with exit code {shell.ExitCode}.");
+        if (operation == "Confirm")
+        {
+            Console.Error.WriteLine($"DOLT_TEST_CONFIRMED={invocation}");
+            Console.Error.Flush();
+        }
     }
 }

@@ -1,7 +1,8 @@
 #Requires -Version 7.4
 [CmdletBinding(SupportsShouldProcess)]
 param([Parameter(Mandatory)][string]$RepositoryRoot,[Parameter(Mandatory)][string]$EvidenceRoot,[ValidateSet("port-lost","process-exited","sql-timeout")][string]$Failure,[switch]$InterruptedStart,
-    [switch]$ConfirmedCallerLoss,[ValidatePattern('^[a-f0-9]{32}$')][string]$ConfirmedInvocation,[switch]$PrepareOnly)
+    [switch]$ConfirmedCallerLoss,[ValidatePattern('^[a-f0-9]{32}$')][string]$ConfirmedInvocation,[switch]$PrepareOnly,
+    [switch]$StopScope,[switch]$PublicHandoffLoss,[switch]$LinuxSupervisorLoss)
 
 <#
 .SYNOPSIS
@@ -28,7 +29,7 @@ $ErrorActionPreference='Stop'
 
 function Start-NativeDoltCommand {
     [CmdletBinding(SupportsShouldProcess)]
-    param([string]$Root,[string]$Label,[string]$Script,[string[]]$Arguments)
+    param([string]$Root,[string]$Label,[string]$Script,[string[]]$Arguments,[hashtable]$EnvironmentOverrides)
     if (-not $PSCmdlet.ShouldProcess("$Root $Label",'invoke a disposable native fixture command')) { return }
 
     $start=[Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
@@ -40,6 +41,11 @@ function Start-NativeDoltCommand {
     if ($start.Environment.ContainsKey('ArtifactsPath')) {
         $scope=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Root))).Substring(0,16)
         $start.Environment['ArtifactsPath']=Join-Path $start.Environment['ArtifactsPath'] $scope
+    }
+    if ($EnvironmentOverrides) {
+        foreach ($entry in $EnvironmentOverrides.GetEnumerator()) {
+            $start.Environment[$entry.Key] = $entry.Value
+        }
     }
     foreach ($word in @('-NoLogo','-NoProfile','-NonInteractive','-File',$Script)+$Arguments) { [void]$start.ArgumentList.Add($word) }
     $child=[Diagnostics.Process]::Start($start)
@@ -663,6 +669,16 @@ if ([bool]$envPair[0] -ne [bool]$envPair[1]) { throw 'Provide both separate nati
 if ($PrepareOnly -and ($Failure -or $InterruptedStart -or $ConfirmedCallerLoss -or $envPair[0])) {
     throw 'Staging-only observation requires fresh default fixture roots.'
 }
+if ($StopScope -and ($Failure -or $InterruptedStart -or $ConfirmedCallerLoss -or $PrepareOnly -or $envPair[0])) {
+    throw 'Stop scope measurement requires fresh default fixture roots and exclusive mode.'
+}
+if ($PublicHandoffLoss -and ($Failure -or $InterruptedStart -or $ConfirmedCallerLoss -or $PrepareOnly -or $StopScope -or $envPair[0])) {
+    throw 'Public handoff measurement requires fresh default fixture roots and exclusive mode.'
+}
+if ($LinuxSupervisorLoss -and (-not $IsLinux -or $Failure -or $InterruptedStart -or $ConfirmedCallerLoss -or
+        $PrepareOnly -or $StopScope -or $PublicHandoffLoss -or $envPair[0])) {
+    throw 'Supervisor loss measurement requires fresh default Linux fixture roots and exclusive mode.'
+}
 $action=if ($PrepareOnly) { 'stage disposable native fixture inputs' } else { 'measure disposable native Nuke lifecycle bindings' }
 if (-not $PSCmdlet.ShouldProcess($evidence,$action)) { return }
 [void][IO.Directory]::CreateDirectory($evidence)
@@ -703,6 +719,22 @@ if ($PrepareOnly) { return }
 $before=@(foreach ($fixtureRoot in $roots) { Get-NativeDoltRecord -Root $fixtureRoot | ForEach-Object runId })
 if($Failure){ Invoke-NativeDoltFailureBinding -FixtureRoots $roots -Baseline $before -Reason $Failure; return }
 if ($InterruptedStart) { Invoke-NativeDoltInterruptedStartBinding -FixtureRoots $roots; return }
+if ($StopScope) {
+    . (Join-Path $PSScriptRoot 'Measure-DoltStopScope.ps1')
+    Invoke-NativeDoltStopScope -Root $roots[0]
+    return
+}
+if ($PublicHandoffLoss) {
+    . (Join-Path $PSScriptRoot 'Measure-DoltStopScope.ps1')
+    . (Join-Path $PSScriptRoot 'Measure-DoltPublicHandoffLoss.ps1')
+    Invoke-NativeDoltPublicHandoffLoss -Roots $roots
+    return
+}
+if ($LinuxSupervisorLoss) {
+    . (Join-Path $PSScriptRoot 'Measure-DoltLinuxSupervisorLoss.ps1')
+    Invoke-NativeDoltLinuxSupervisorLoss -Roots $roots
+    return
+}
 if ($ConfirmedCallerLoss) {
     . (Join-Path $PSScriptRoot 'Measure-DoltConfirmedCallerLoss.ps1')
     Invoke-NativeDoltConfirmedCallerLoss -Roots $roots -Invocation $ConfirmedInvocation

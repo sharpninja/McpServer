@@ -590,6 +590,64 @@ function Wait-DoltWindowsRelease {
     } while ($deadline.Elapsed.TotalSeconds -lt 5)
     throw 'The selected Windows Dolt child, job, or listener did not release.'
 }
+function Stop-DoltOrphanedLinuxSession {
+    <#
+    .SYNOPSIS
+    Recovers a surviving Dolt session after its verified supervisor exits.
+    .PARAMETER Record
+    The controller's durable run receipt.
+    .PARAMETER Authority
+    The supervisor's observation published before launch and updated after child creation.
+    .NOTES
+    2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    Require the same supervisor incarnation, pinned executable, run arguments and kernel session.
+    Before the child observation exists, an exact live child in that session supplies the witness.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([System.Collections.IDictionary]$Record,[System.Collections.IDictionary]$Authority)
+
+    $members = @(Get-DoltGroupMember -GroupId $Authority.id -SessionOnly)
+    if ($members.Count -eq 0) { return }
+
+    $leader = Get-DoltLinuxStat -Identifier $Authority.id
+    if ($Authority.id -isnot [long] -or $Authority.id -le 0 -or $Authority.birth -isnot [long] -or $Authority.birth -le 0 -or
+            $Authority.owner -cne $Record.owner -or $Record.owner -cne (Get-DoltProcessOwner -Identifier $PID) -or
+            ($leader -and ($leader.birth -ne $Authority.birth -or $leader.session -ne $Authority.id -or $leader.state -notin @('Z','X'))) -or
+            -not [IO.File]::Exists((Join-Path $Record.root 'launch.request'))) {
+        throw 'The exited Dolt supervisor does not match the recorded session. No session member was stopped.'
+    }
+
+    $runtime = (Join-Path (Split-Path -Parent $Record.root) 'runtime') + [IO.Path]::DirectorySeparatorChar
+    if (-not $Record.binary.StartsWith($runtime,[StringComparison]::Ordinal) -or
+            (Get-FileHash -LiteralPath $Record.binary -Algorithm SHA256).Hash -cne $Record.binarySha256) {
+        throw 'The orphaned Dolt executable does not match the pinned run. No session member was stopped.'
+    }
+    if ($Record.processId -gt 0 -and ($Record.processId -ne $Authority.processId -or $Record.birth -ne $Authority.processBirth)) {
+        throw 'The Dolt child incarnation differs between controller and supervisor records. No session member was stopped.'
+    }
+
+    $expectedChild = @{root=$Record.root;port=$Record.port;binary=$Record.binary;birth=0}
+    $witnesses = @(foreach ($member in $members) {
+        if ($member.birth -lt $Authority.birth -or ($Authority.processId -gt 0 -and
+                ($member.id -ne $Authority.processId -or $member.birth -ne $Authority.processBirth))) { continue }
+        $process = Get-Process -Id $member.id -ErrorAction Ignore
+        if (-not $process) { continue }
+        try {
+            $expectedChild.birth = $member.birth
+            if (Test-DoltProcess -Record $expectedChild -Instance $process) { $member }
+        } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+            Write-Verbose "Dolt session member $($member.id) exited before its ownership witness could be read."
+        } finally { $process.Dispose() }
+    })
+    if ($witnesses.Count -ne 1) {
+        throw 'The exited Dolt supervisor session has no unique matching child. No session member was stopped.'
+    }
+
+    if ($PSCmdlet.ShouldProcess($Record.root,'drain the exact orphaned Dolt session')) {
+        Stop-DoltLinuxGroup -GroupId $Authority.id -Owner $Record.owner -SessionOnly
+    }
+}
+
 function Stop-DoltAuthority {
     <#
     .SYNOPSIS
@@ -598,6 +656,8 @@ function Stop-DoltAuthority {
     2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance.
     Rechecks verified Windows ownership after job drainage so the same public stop can
     finish recovery if its published Dolt child survives the supervisor.
+    2026-11-28, same traceability and ac-DoltTestInstanceStartupCleansUp.
+    Verify and drain a surviving owned Linux session when its original supervisor exits.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param([System.Collections.IDictionary]$Record,[Diagnostics.Process]$LaunchedWorker,[Diagnostics.Process]$PublishedChild,
@@ -629,7 +689,10 @@ function Stop-DoltAuthority {
     $job = $null
     $jobDrained = $false
     try {
-        if ($worker -and -not $worker.HasExited) {
+        $workerStat = if ($IsLinux -and $worker) { Get-DoltLinuxStat -Identifier $worker.Id }
+        $workerLive = $worker -and -not $worker.HasExited -and (-not $IsLinux -or
+            ($workerStat -and $workerStat.state -notin @('Z','X')))
+        if ($workerLive) {
             if (-not $LaunchedWorker -and -not (Test-DoltWorker -Record $Record -Authority $authority -Worker $worker)) {
                 throw 'The Dolt supervisor identity changed. No process was stopped.'
             }
@@ -657,13 +720,17 @@ function Stop-DoltAuthority {
             }
             $jobDrained = $true
         }
-        if ($worker -and -not $worker.HasExited -and -not $worker.WaitForExit(8000)) {
+        if ($workerLive -and -not $worker.WaitForExit(8000)) {
             throw 'Dolt supervisor did not complete owned cleanup within eight seconds.'
         }
         $supervisorExited = -not $worker -or $worker.HasExited
         $groupId = if ($LaunchedWorker) { $LaunchedWorker.Id } elseif ($authority) { $authority.id }
-        if ($IsLinux -and $groupId -and @(Get-DoltGroupMember -GroupId $groupId).Count) {
-            throw 'The selected Dolt session still has live members.'
+        if ($IsLinux -and $groupId) {
+            if ($authority -and (-not $LaunchedWorker -or $authority.id -eq $LaunchedWorker.Id)) {
+                Stop-DoltOrphanedLinuxSession -Record $Record -Authority $authority
+            } elseif (@(Get-DoltGroupMember -GroupId $groupId -SessionOnly).Count) {
+                throw 'The selected Dolt session still has live members without a matching supervisor record.'
+            }
         }
     } finally {
         if ($job) { $job.Dispose() }
@@ -867,6 +934,13 @@ function Start-DoltOwnedProcess {
                 if ($_.Exception -is [TimeoutException]) { $phase = 'listener-timeout' }
                 elseif ($instance.HasExited) { $phase = 'process-exited' }
             }
+            try { Stop-DoltAuthority -Record $record -LaunchedWorker $worker }
+            catch {
+                $record.failure = $phase
+                $record.error = "$detail. Cleanup is pending: $($_.Exception.Message)"
+                Save-DoltReceipt -Root $root -Receipt $record
+                throw "Exact Dolt startup cleanup did not finish. See $root."
+            }
             if ($phase -ceq 'process-exited') {
                 try {
                     $foreignListener = @(Get-DoltListener -LocalPort $candidate).Where({
@@ -879,13 +953,6 @@ function Start-DoltOwnedProcess {
                 } catch {
                     Write-Verbose "Dolt post-exit listener observation was unavailable: $($_.Exception.Message)"
                 }
-            }
-            try { Stop-DoltAuthority -Record $record -LaunchedWorker $worker }
-            catch {
-                $record.failure = $phase
-                $record.error = "$detail. Cleanup is pending: $($_.Exception.Message)"
-                Save-DoltReceipt -Root $root -Receipt $record
-                throw "Exact Dolt startup cleanup did not finish. See $root."
             }
             $record.state = 'Failed'
             $record.failure = $phase
@@ -972,28 +1039,46 @@ function Complete-DoltStartup {
 }
 
 function Stop-DoltInstance {
+    <#
+    .SYNOPSIS
+    Validate a single teardown selector before acting on any run.
+    .NOTES
+    2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance.
+    Only an exact interrupted run can be reconciled by Stop. Other runs are untouched.
+    #>
     [CmdletBinding(SupportsShouldProcess)]
     param([object[]]$History,[int]$SelectedPort,[int]$SelectedProcessId,[string]$Registry,[string]$Owner)
 
     $matching = @($History | Where-Object {
-        $_.published -and (($_.port -eq $SelectedPort) -or ($_.processId -eq $SelectedProcessId))
+        ($_.published -or ($_.schema -eq 2 -and $_.state -cin @('Starting','Prepared'))) -and
+            (($SelectedPort -gt 0 -and $_.port -eq $SelectedPort) -or
+             ($SelectedProcessId -gt 0 -and $_.processId -eq $SelectedProcessId))
     })
     if ($matching.Count -ne 1) { throw 'The selector does not identify one owned Dolt test receipt in this worktree.' }
     $record = $matching[0]
-    if ($record.state -cne 'Ready') { throw "The selected Dolt test receipt is $($record.state)." }
+    if ($record.published -and $record.state -cne 'Ready') { throw "The selected Dolt test receipt is $($record.state)." }
     if ($record.schema -eq 2 -and $record.owner -cne $Owner) { throw 'The selected Dolt process belongs to a different owner.' }
+    if (-not $record.published -and ($record.processId -eq 0 -or (Test-DoltCaller -Record $record))) {
+        throw 'The selected Dolt startup is not an interrupted run with a recorded child.'
+    }
     if (-not $PSCmdlet.ShouldProcess($record.root,'verify and stop the selected Dolt test instance')) { return }
     Assert-DoltPinnedImage -Record $record -Registry $Registry
     $instance = Get-Process -Id $record.processId -ErrorAction Ignore
     if (-not $instance) {
-        $record.state = 'Stale'
-        Save-DoltReceipt -Root $record.root -Receipt $record
+        if ($record.published) {
+            $record.state = 'Stale'
+            Save-DoltReceipt -Root $record.root -Receipt $record
+        }
         throw 'The selected Dolt test process has already exited.'
     }
     try {
         if (-not (Test-DoltProcess -Record $record -Instance $instance) -or
                 -not (Test-DoltListener -LocalPort $record.port -Identifier $record.processId)) {
             throw 'The live process owner, incarnation, run directory, or listener no longer matches the receipt.'
+        }
+        if (-not $record.published) {
+            Invoke-DoltReconciliation -History @($record)
+            throw 'The selected interrupted Dolt startup was reconciled without publishing a result.'
         }
         if ($record.schema -eq 2) { Stop-DoltAuthority -Record $record -PublishedChild $instance }
         else { Stop-DoltLegacyProcess -Record $record -Instance $instance }
@@ -1066,7 +1151,7 @@ Initialize-DoltContainment
 $lock = Enter-DoltRegistry -Path (Join-Path $registry 'registry.lock')
 try {
     $history = @(Read-DoltReceipt -Registry $registry)
-    if (-not $restart) { Invoke-DoltReconciliation -History $history -CurrentInvocation $InvocationId }
+    if ($Operation -ceq 'Start') { Invoke-DoltReconciliation -History $history -CurrentInvocation $InvocationId }
     switch ($Operation) {
         { $_ -cin @('Start','Restart') } {
             $callerIdentifier = if ($privateInvocation) { $CallerProcessId } else { $PID }

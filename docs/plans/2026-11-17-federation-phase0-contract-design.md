@@ -22,6 +22,8 @@ Operator decision 2026-11-24. `StartDoltTestInstance` and `StopDoltTestInstance`
 
 Run `./build.ps1 StartDoltTestInstance` from the task worktree. Capture the result JSON containing `port` and `processId` after the target succeeds. From the same worktree, use `./build.ps1 StopDoltTestInstance --dolt-test-port <port>` or `./build.ps1 StopDoltTestInstance --dolt-test-process-id <processId>` in the caller's cleanup path. Pass exactly one selector. Launch parallel Nuke calls from separate task worktrees. Nuke 9.0.4 shares a build log within one worktree, so serialize Nuke invocations inside a single worktree. Dolt instances already started in that worktree can run concurrently.
 
+Capture the `DOLT_TEST_INVOCATION=<id>` line from standard error when starting the target. If the caller exits before receiving the selector JSON, use the same worktree's `TestResults/dolt-test-instances` journals to recover the selector. Require exactly one `ownership.json` with the matching `invocation`, `state: Ready`, and `published: true`. Use only that receipt's `port` or `processId` for Stop. If there is no unique matching Ready receipt, retain the diagnostics and leave all other instances alone.
+
 ## Task 002: database compatibility and commit boundaries
 
 Trace: FR-MCP-186 ac-DoltBaselineAndUpgrade, FR-MCP-177 ac-PooledConnectionDoesNotLeakBranch, FR-MCP-175 ac-SaveDoesNotPublish, TR-MCP-FEDERATION-002/004/013, TEST-MCP-223/225/234.

@@ -54,26 +54,51 @@ function Get-DoltJobName {
 }
 
 function Get-DoltGroupMember {
-    param([int]$GroupId)
+    <#
+    .SYNOPSIS
+    Reads the live processes contained by a Dolt supervisor.
+    .PARAMETER GroupId
+    The dedicated supervisor's process and Linux session ID.
+    .PARAMETER SessionOnly
+    Requires kernel session membership, without accepting parent PID alone.
+    .NOTES
+    2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    Recovery after supervisor exit uses session membership because a parent PID alone is unsafe.
+    #>
+    param([int]$GroupId, [switch]$SessionOnly)
 
     foreach ($folder in [IO.Directory]::EnumerateDirectories('/proc')) {
         $identifier = 0
         if (-not [int]::TryParse([IO.Path]::GetFileName($folder), [ref]$identifier) -or $identifier -eq $GroupId) { continue }
         $stat = Get-DoltLinuxStat -Identifier $identifier
-        if ($stat -and ($stat.session -eq $GroupId -or $stat.parent -eq $GroupId) -and $stat.state -notin @('Z','X')) {
+        if ($stat -and ($stat.session -eq $GroupId -or (-not $SessionOnly -and $stat.parent -eq $GroupId)) -and
+                $stat.state -notin @('Z','X')) {
             [pscustomobject]@{id=$identifier;birth=$stat.birth}
         }
     }
 }
 
 function Stop-DoltLinuxGroup {
+    <#
+    .SYNOPSIS
+    Drains live members of the owned Dolt containment boundary through PID handles.
+    .PARAMETER GroupId
+    The dedicated supervisor's process and Linux session ID.
+    .PARAMETER Owner
+    The UID identities required for every signal.
+    .PARAMETER SessionOnly
+    Requires session membership during both selection and the PID handle identity check.
+    .NOTES
+    2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    Keep the live supervisor's adopted-descendant cleanup while allowing verified session-only recovery.
+    #>
     [CmdletBinding(SupportsShouldProcess)]
-    param([int]$GroupId, [string]$Owner)
+    param([int]$GroupId, [string]$Owner, [switch]$SessionOnly)
 
     if (-not $PSCmdlet.ShouldProcess([string]$GroupId, 'terminate and verify the exact Dolt fixture session members')) { return }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
-        $members = @(Get-DoltGroupMember -GroupId $GroupId)
+        $members = @(Get-DoltGroupMember -GroupId $GroupId -SessionOnly:$SessionOnly)
         if ($members.Count -eq 0) { return }
         $signal = if ($clock.Elapsed.TotalMilliseconds -lt 500) { 15 } else { 9 }
         foreach ($member in $members) {
@@ -82,7 +107,9 @@ function Stop-DoltLinuxGroup {
             $handle = [Microsoft.Win32.SafeHandles.SafeFileHandle]::new([IntPtr]$descriptor,$true)
             try {
                 $live = Get-DoltLinuxStat -Identifier $member.id
-                if ($live -and $live.birth -eq $member.birth -and ($live.session -eq $GroupId -or $live.parent -eq $GroupId) -and (Get-DoltProcessOwner -Identifier $member.id) -ceq $Owner) {
+                if ($live -and $live.birth -eq $member.birth -and
+                        ($live.session -eq $GroupId -or (-not $SessionOnly -and $live.parent -eq $GroupId)) -and
+                        (Get-DoltProcessOwner -Identifier $member.id) -ceq $Owner) {
                     [void][DoltTestNativeContainment]::SignalPid($handle,$signal,[IntPtr]::Zero,0)
                 }
             } finally { $handle.Dispose() }
