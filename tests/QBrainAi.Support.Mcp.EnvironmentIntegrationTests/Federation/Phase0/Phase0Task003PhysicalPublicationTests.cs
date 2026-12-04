@@ -77,25 +77,8 @@ public sealed class Phase0Task003PhysicalPublicationTests
         Assert.True(native.GetProperty("ownedChildrenExited").GetBoolean());
 
         var initial = FrozenExpectation(true);
-        var previousTarget = initial.BeforeStorage.Target;
-        var revisedTarget = previousTarget with
-        {
-            SchemaFingerprint = "779E5BBF8382BF0089F2FE7AF990937BFF13CA9091490E1E82E2FB28A268CE1C"
-        };
         var events = native.GetProperty("events").EnumerateArray().ToArray();
-        var race = Assert.Single(events, item => item.GetProperty("kind").GetString() == "working-schema-race");
-        var before = race.GetProperty("before");
-        var after = race.GetProperty("after");
-        Assert.Equal(40, race.GetProperty("titleWidthBefore").GetInt32());
-        Assert.Equal(8, race.GetProperty("titleWidthAfter").GetInt32());
-        Assert.True(race.GetProperty("fenceHeld").GetBoolean());
-        Assert.True(race.GetProperty("committedSchemaUnchanged").GetBoolean());
-        Assert.Equal(previousTarget.Head, before.GetProperty("head").GetString());
-        Assert.Equal(previousTarget.Head, after.GetProperty("head").GetString());
-        Assert.Equal(previousTarget.SchemaFingerprint, before.GetProperty("fingerprint").GetString());
-        Assert.Equal(revisedTarget.SchemaFingerprint, after.GetProperty("fingerprint").GetString());
-        Assert.Equal(before.GetProperty("committed").GetString(), after.GetProperty("committed").GetString());
-        Assert.Equal(before.GetProperty("working").GetString(), after.GetProperty("working").GetString());
+        var revisedTarget = AssertWorkingTitleSchemaRace(events, initial.BeforeStorage.Target);
         var actualConstraint = Assert.Single(events, item => item.GetProperty("kind").GetString() == "native-constraint-control");
         Assert.Equal(1, actualConstraint.GetProperty("exit").GetInt32());
         Assert.Contains("string 'published' is too large for column 'title'", actualConstraint.GetProperty("stderr").GetString());
@@ -109,6 +92,79 @@ public sealed class Phase0Task003PhysicalPublicationTests
                 new(initial.Candidate.Head, revisedTarget, "constraint", null))]
         };
         Phase0RemotePublicationContract.AssertMixedVersionPublication(new NativePublicationProbe(native), expectation);
+    }
+
+    /// <summary>Checks that missing compatibility measurements leave the native publication state intact.</summary>
+    /// <remarks>2026-12-04, FR-MCP-181 ac-IncompatibleSchemaDoesNotApply, TR-MCP-FEDERATION-008,
+    /// TEST-MCP-229. Checks initial absence and absence on recheck after independently measured working DDL.</remarks>
+    /// <param name="scenario">Selects the native initial or post-fence absence capture.</param>
+    [Theory]
+    [InlineData("Missing")]
+    [InlineData("StaleSchemaMissing")]
+    public void MissingNativeCompatibilityRequiresCanonicalRefusal(string scenario)
+    {
+        var root = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK003_MISSING_EVIDENCE");
+        Assert.False(string.IsNullOrWhiteSpace(root));
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, $"windows-native-physical-schema-{scenario}-r10.json")));
+        var native = document.RootElement;
+        Assert.Equal(scenario, native.GetProperty("case").GetString());
+        Assert.True(native.GetProperty("passed").GetBoolean());
+        Assert.True(native.GetProperty("ownedChildrenExited").GetBoolean());
+
+        var initial = FrozenExpectation(true);
+        var events = native.GetProperty("events").EnumerateArray().ToArray();
+        var withheld = Assert.Single(events, item => item.GetProperty("kind").GetString() == "compatibility-evidence-unavailable");
+        var revised = scenario == "StaleSchemaMissing";
+        var target = revised ? AssertWorkingTitleSchemaRace(events, initial.BeforeStorage.Target) : initial.BeforeStorage.Target;
+        Assert.Equal(revised ? "after-working-ddl" : "preflight", withheld.GetProperty("at").GetString());
+        if (revised)
+        {
+            Assert.Equal(target.Head, withheld.GetProperty("target").GetString());
+            Assert.Equal(target.SchemaFingerprint, withheld.GetProperty("fingerprint").GetString());
+        }
+
+        var missing = new Phase0PublicationAdmissionEvent("Verify", "missing",
+            new(initial.Candidate.Head, target, "missing", null));
+        var admission = revised
+            ? new[] { initial.Admission[0], initial.Admission[1], initial.Admission[2], missing }
+            : new[] { initial.Admission[0], missing, initial.Admission[2] };
+        var storage = initial.AtApplyStorage with { Target = target };
+        var expectation = initial with
+        {
+            After = initial.AtApply, AtApplyStorage = storage, AfterStorage = storage,
+            Reply = new("Http", 409, "incompatible_schema", null, "None", false),
+            Admission = admission
+        };
+        Phase0RemotePublicationContract.AssertMixedVersionPublication(new NativePublicationProbe(native), expectation);
+    }
+
+    /// <summary>Verifies a fenced schema revision at the original commit without changing working or committed values.</summary>
+    /// <remarks>2026-12-04, FR-MCP-181 ac-IncompatibleSchemaDoesNotApply, TR-MCP-FEDERATION-008,
+    /// TEST-MCP-229. Shares the independent native DDL assertion for constraint and stale-evidence refusals.</remarks>
+    /// <param name="events">Native fixture events including the independent before and after store reads.</param>
+    /// <param name="previousTarget">The frozen original target reference and schema.</param>
+    /// <returns>The independently pinned revised target.</returns>
+    private static Phase0PublicationSchemaTarget AssertWorkingTitleSchemaRace(
+        JsonElement[] events, Phase0PublicationSchemaTarget previousTarget)
+    {
+        var revisedTarget = previousTarget with
+        {
+            SchemaFingerprint = "779E5BBF8382BF0089F2FE7AF990937BFF13CA9091490E1E82E2FB28A268CE1C"
+        };
+        var race = Assert.Single(events, item => item.GetProperty("kind").GetString() == "working-schema-race");
+        var before = race.GetProperty("before");
+        var after = race.GetProperty("after");
+        Assert.Equal(40, race.GetProperty("titleWidthBefore").GetInt32());
+        Assert.Equal(8, race.GetProperty("titleWidthAfter").GetInt32());
+        Assert.True(race.GetProperty("fenceHeld").GetBoolean());
+        Assert.True(race.GetProperty("committedSchemaUnchanged").GetBoolean());
+        Assert.Equal(previousTarget.Head, before.GetProperty("head").GetString());
+        Assert.Equal(previousTarget.Head, after.GetProperty("head").GetString());
+        Assert.Equal(previousTarget.SchemaFingerprint, before.GetProperty("fingerprint").GetString());
+        Assert.Equal(revisedTarget.SchemaFingerprint, after.GetProperty("fingerprint").GetString());
+        Assert.Equal(before.GetProperty("committed").GetString(), after.GetProperty("committed").GetString());
+        Assert.Equal(before.GetProperty("working").GetString(), after.GetProperty("working").GetString());
+        return revisedTarget;
     }
 
     /// <summary>Checks guarded rejection of a physically changed persisted default after sender reconciliation.</summary>

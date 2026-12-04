@@ -1,0 +1,4 @@
+# Preserve the archived observer for the isolated loopback receipt.
+# Its callback checks loopback hostname, a fixture-owned root chain, and the leaf SPKI pin.
+[PublicationObserver.cs]
+dotnet_diagnostic.MA0039.severity = warning
