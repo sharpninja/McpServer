@@ -220,6 +220,19 @@ internal static class DoltTestInstanceContract
         Assert.True(actual.ForeignProcessAlive);
     }
 
+    /// <summary>Checks the supervisor's retained exit code for an exact failed child.</summary>
+    /// <param name="diagnostic">The content of the run-owned worker exit file.</param>
+    /// <param name="windows">Whether the native fixture terminates the child with a Windows handle.</param>
+    /// <remarks>2026-12-04, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    /// The Windows failure must record a nonzero exit code. The Linux SIGKILL fixture expects 137.</remarks>
+    internal static void AssertNativeChildExitDiagnostic(string? diagnostic, bool windows)
+    {
+        Assert.NotNull(diagnostic);
+        Assert.Matches(windows
+            ? @"\ADolt child exited with code -?[1-9][0-9]*\.\s*\z"
+            : @"\ADolt child exited with code 137\.\s*\z", diagnostic);
+    }
+
     /// <summary>Identifies a failed native attempt and the diagnostic read from its original journal.</summary>
     /// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp. Retained startup evidence can be the run's own structured diagnostic.</remarks>
     internal sealed record NativeStartupAttempt(string RunId, string Root, string Owner, string State,

@@ -209,6 +209,33 @@ public sealed class DoltTestInstanceContractTests
             registry, "fixture-owner", attempts, stimuli);
     }
 
+    /// <summary>Every native child-exit retry requires its own persisted nonzero exit code.</summary>
+    /// <param name="windows">Whether the scripted observations use Windows exit codes.</param>
+    /// <param name="loggedExit">The expected supervisor diagnostic for the scripted child exit.</param>
+    /// <remarks>2026-12-04, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    /// Checks three recorded attempts and rejects a missing, zero, malformed, or wrong-platform code.</remarks>
+    [Theory]
+    [InlineData(true, "Dolt child exited with code -1.")]
+    [InlineData(true, "Dolt child exited with code -1073741510.")]
+    [InlineData(false, "Dolt child exited with code 137.")]
+    public void FailedStartupRetainsExitDiagnosticForEachAttempt(bool windows, string loggedExit)
+    {
+        string?[] recorded = [loggedExit, loggedExit, loggedExit];
+        Assert.All(recorded, diagnostic => AssertNativeChildExitDiagnostic(diagnostic, windows));
+
+        foreach (var invalid in new[] { null, "Dolt child exited with code 0.", "Dolt child exited with code 13x." })
+        {
+            string?[] lost = [loggedExit, invalid, loggedExit];
+            Assert.ThrowsAny<XunitException>(() =>
+                Assert.All(lost, diagnostic => AssertNativeChildExitDiagnostic(diagnostic, windows)));
+        }
+
+        Assert.ThrowsAny<XunitException>(() => AssertNativeChildExitDiagnostic("Another child exited with code 137.", windows));
+
+        if (!windows)
+            Assert.ThrowsAny<XunitException>(() => AssertNativeChildExitDiagnostic("Dolt child exited with code 9.", windows));
+    }
+
     /// <summary>Rejects incomplete, foreign or contradictory fixture evidence one field at a time.</summary>
     /// <param name="fault">The single proof value corrupted by this case.</param>
     /// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>

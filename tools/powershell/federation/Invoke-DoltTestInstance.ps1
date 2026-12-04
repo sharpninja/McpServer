@@ -658,10 +658,16 @@ function Stop-DoltAuthority {
     finish recovery if its published Dolt child survives the supervisor.
     2026-11-28, same traceability and ac-DoltTestInstanceStartupCleansUp.
     Verify and drain a surviving owned Linux session when its original supervisor exits.
+    2026-12-04, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    After the Windows child exits during startup, let the verified supervisor record
+    its exit code before enforcing the job drain.
+    .PARAMETER AllowChildExitDiagnostic
+    Give the still-running Windows supervisor up to eight seconds to finish writing
+    the exit diagnostic when startup has already observed the Dolt child exit.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param([System.Collections.IDictionary]$Record,[Diagnostics.Process]$LaunchedWorker,[Diagnostics.Process]$PublishedChild,
-        [switch]$VerifyRestartCompensation)
+        [switch]$VerifyRestartCompensation,[switch]$AllowChildExitDiagnostic)
 
     if (-not $PSCmdlet.ShouldProcess($Record.root,'stop the verified Dolt supervisor and its process tree')) { return }
     $authority = $null
@@ -712,6 +718,9 @@ function Stop-DoltAuthority {
         if (-not $LaunchedWorker) { [IO.File]::WriteAllText($stopRequest,'stop') }
 
         if ($job) {
+            if ($AllowChildExitDiagnostic -and $workerLive) {
+                [void]$worker.WaitForExit(8000)
+            }
             [DoltTestNativeContainment]::EndJob($job)
             $clock = [Diagnostics.Stopwatch]::StartNew()
             while ([DoltTestNativeContainment]::ActiveMembers($job) -ne 0) {
@@ -934,7 +943,11 @@ function Start-DoltOwnedProcess {
                 if ($_.Exception -is [TimeoutException]) { $phase = 'listener-timeout' }
                 elseif ($instance.HasExited) { $phase = 'process-exited' }
             }
-            try { Stop-DoltAuthority -Record $record -LaunchedWorker $worker }
+            $allowChildExitDiagnostic = $IsWindows -and $phase -ceq 'process-exited' -and
+                $record.processId -gt 0 -and (-not $instance -or $instance.HasExited)
+            try {
+                Stop-DoltAuthority -Record $record -LaunchedWorker $worker -AllowChildExitDiagnostic:$allowChildExitDiagnostic
+            }
             catch {
                 $record.failure = $phase
                 $record.error = "$detail. Cleanup is pending: $($_.Exception.Message)"

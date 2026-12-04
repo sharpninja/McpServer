@@ -77,8 +77,11 @@ public sealed class DoltTestInstanceNativeBindingTests
 
     /// <summary>Checks real host startup failures through the unmodified public target.</summary>
     /// <param name="reason">The controlled failure classification expected on this host.</param>
-    /// <remarks>2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
-    /// Bind the shared retained-journal assertion to the actual public result and fixture observations.</remarks>
+    /// <remarks>
+    /// 2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    /// Bind the shared retained-journal assertion to the actual public result and fixture observations.
+    /// 2026-12-04, same traceability. Apply the mock-validated exit diagnostic assertion to each native retry.
+    /// </remarks>
     [Theory]
 
     [InlineData("port-lost")]
@@ -112,9 +115,8 @@ public sealed class DoltTestInstanceNativeBindingTests
             measured.RetainedRegistryRoot, measured.ObservedOwner,
             measured.Attempts.Select(attempt => attempt.Run).ToArray(), measured.Actions);
         if (reason == "process-exited")
-            Assert.All(measured.Attempts, attempt => Assert.Matches(
-                OperatingSystem.IsWindows() ? @"exited with code (?:-?[1-9]d*)" : @"exited with code 137",
-                attempt.WorkerExit));
+            Assert.All(measured.Attempts,
+                attempt => AssertNativeChildExitDiagnostic(attempt.WorkerExit, OperatingSystem.IsWindows()));
         if (reason == "port-lost")
         {
             Assert.Equal(3, measured.ForeignListenersAfter.Length);
