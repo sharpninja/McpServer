@@ -4,13 +4,16 @@ using System.Text.Json;
 
 namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 
-/// <summary>One independently adjudicated task and its own numeric scores.</summary>
+/// <summary>Recorded technical completion of one prerequisite to the Phase 0 Task Group review.</summary>
 /// <param name="TaskId">Canonical task identity.</param>
-/// <param name="Verdict">AGREE or DISAGREE.</param>
-/// <param name="Accuracy">Task accuracy, not copied from the overall score.</param>
-/// <param name="Completeness">Task completeness.</param>
-/// <remarks>2026-11-17: TASK-FEDPH0-009; PLAN-FEDDOLT-001 section15.2; FR-MCP-186; TEST-MCP-234.</remarks>
-internal sealed record Phase0TaskVerdict(string TaskId, string Verdict, double Accuracy, double Completeness);
+/// <param name="Status">Technical state recorded with the task evidence.</param>
+/// <param name="ArtifactKey">Manifest key for the retained technical completion record.</param>
+/// <remarks>
+/// 2026-11-17: TASK-FEDPH0-009; PLAN-FEDDOLT-001 section15.2; FR-MCP-186; TEST-MCP-234.
+/// 2026-12-04: TASK-FEDPH0-009; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013; TEST-MCP-234.
+/// Phase 0 tasks supply technical results and the Task Group receives the hostile-validation verdict.
+/// </remarks>
+internal sealed record Phase0TaskTechnicalResult(string TaskId, string Status, string ArtifactKey);
 
 /// <summary>One final-head Nuke gate observation.</summary>
 /// <param name="Host">Actual execution host.</param>
@@ -60,7 +63,7 @@ internal sealed record Phase0ExitArtifact(string Kind, string Key, string Sha256
 /// <param name="Verdict">Overall adjudication.</param>
 /// <param name="Accuracy">Overall accuracy.</param>
 /// <param name="Completeness">Overall completeness.</param>
-/// <param name="Tasks">Every task's independent adjudication.</param>
+/// <param name="Tasks">Technical completion records for Tasks 001 through 008.</param>
 /// <param name="Gates">Both hosts' complete final-head gate records.</param>
 /// <param name="Outputs">Host-separated B1-B12 operator acceptances.</param>
 /// <param name="Findings">All findings, with operational issues retained.</param>
@@ -68,7 +71,7 @@ internal sealed record Phase0ExitArtifact(string Kind, string Key, string Sha256
 /// <remarks>2026-11-17: TASK-FEDPH0-009 and its exact18-AC union in plan section15.4. This schema cannot establish semantic truth.</remarks>
 internal sealed record Phase0GroupExitObservation(string Head, string ReviewerHost, string Model,
     string Effort, string SessionId, string RequestId, string Verdict, double Accuracy, double Completeness,
-    IReadOnlyList<Phase0TaskVerdict> Tasks, IReadOnlyList<Phase0FinalGate> Gates,
+    IReadOnlyList<Phase0TaskTechnicalResult> Tasks, IReadOnlyList<Phase0FinalGate> Gates,
     IReadOnlyList<Phase0BlockingAcceptance> Outputs, IReadOnlyList<Phase0ExitFinding> Findings,
     IReadOnlyList<Phase0ExitArtifact> Artifacts);
 
@@ -97,7 +100,10 @@ internal static class Phase0GroupExitContract
     /// <summary>Rejects missing, stale, incomplete or internally inconsistent acceptance artifacts.</summary>
     /// <param name="probe">Scripted or later actual read-only evidence reader.</param>
     /// <param name="expectedHead">Externally pinned final source head.</param>
-    /// <remarks>2026-11-26: TASK-FEDPH0-009; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013; TEST-MCP-234. Verify the operator-selected LAB-OMARCHY Codex reviewer model and High effort.</remarks>
+    /// <remarks>
+    /// 2026-11-26: TASK-FEDPH0-009; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013; TEST-MCP-234. Verify the operator-selected LAB-OMARCHY Codex reviewer model and High effort.
+    /// 2026-12-04: Assert one Task Group verdict and verify all eight prerequisite tasks have retained technical results.
+    /// </remarks>
     internal static void AssertExitArtifacts(IPhase0GroupExitProbe probe, string expectedHead)
     {
         var actual = probe.ReadReview();
@@ -109,11 +115,12 @@ internal static class Phase0GroupExitContract
         Assert.False(string.IsNullOrWhiteSpace(actual.SessionId));
         Assert.False(string.IsNullOrWhiteSpace(actual.RequestId));
         AssertScores(actual.Verdict, actual.Accuracy, actual.Completeness);
-        Assert.Equal(9, actual.Tasks.Count);
-        for (var task = 1; task <= 9; task++)
+        Assert.Equal(8, actual.Tasks.Count);
+        for (var task = 1; task <= 8; task++)
         {
             var row = Assert.Single(actual.Tasks, value => value.TaskId == $"TASK-FEDPH0-{task:000}");
-            AssertScores(row.Verdict, row.Accuracy, row.Completeness);
+            Assert.Equal("Success", row.Status);
+            AssertArtifactKey(actual, row.ArtifactKey);
         }
 
         string[] hosts = ["PAYTON-LEGION2", "LAB-OMARCHY"];

@@ -11,6 +11,8 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// FR-MCP-175/177/179/180/182/184/185/186/187/189, exact18-AC union assigned to task009;
 /// TR-MCP-FEDERATION-002/004/006/007/009/011/012/013/014/016;
 /// TEST-MCP-223/225/227/228/230/232/233/234/235/237.
+/// 2026-12-04: TASK-FEDPH0-009; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013; TEST-MCP-234.
+/// Exercise one group verdict and keep technical evidence mandatory for each prerequisite task.
 /// All bytes and observations are in-memory fakes. No reviewer, file, service, DB or task-state mutation occurs.
 /// A passing mock is not actual HV, operator acceptance or evidence of product behavior.
 /// </remarks>
@@ -29,8 +31,7 @@ public sealed class Phase0GroupExitMockGateTests
         var probe = CreateProbe();
         probe.Observation = probe.Observation! with
         {
-            Accuracy = score, Completeness = score,
-            Tasks = probe.Observation.Tasks.Select(row => row with { Accuracy = score, Completeness = score }).ToArray()
+            Accuracy = score, Completeness = score
         };
         Phase0GroupExitContract.AssertExitArtifacts(probe, Head);
     }
@@ -66,8 +67,8 @@ public sealed class Phase0GroupExitMockGateTests
     {
         foreach (var field in new[] { "missing", "head", "host", "model", "effort", "formerEffort", "session", "request", "verdict", "accuracy", "completeness", "nan", "infinity", "above100", "negative" })
             yield return [$"header:{field}"];
-        for (var task = 0; task < 9; task++)
-        foreach (var field in new[] { "omit", "duplicate", "id", "verdict", "accuracy", "completeness", "nan" })
+        for (var task = 0; task < 8; task++)
+        foreach (var field in new[] { "omit", "duplicate", "id", "reviewTask", "status", "artifact", "blankArtifact" })
             yield return [$"task:{task}:{field}"];
         for (var gate = 0; gate < 10; gate++)
         foreach (var field in new[] { "omit", "duplicate", "host", "target", "head", "exit", "total", "failed", "skipped", "artifact" })
@@ -98,7 +99,14 @@ public sealed class Phase0GroupExitMockGateTests
         Add("response_jsonl", "response", JsonSerializer.SerializeToUtf8Bytes(new { type = "final", verdict = "AGREE" }));
         Add("verdict", "verdict", Encoding.UTF8.GetBytes("Complete fixture verdict body with all findings."));
         Add("persisted_verdict", "readback", Encoding.UTF8.GetBytes("Complete fixture verdict body with all findings."));
-        var tasks = Enumerable.Range(1, 9).Select(index => new Phase0TaskVerdict($"TASK-FEDPH0-{index:000}", "AGREE", 99, 99)).ToArray();
+        var tasks = new List<Phase0TaskTechnicalResult>();
+        for (var index = 1; index <= 8; index++)
+        {
+            var id = $"TASK-FEDPH0-{index:000}";
+            var key = $"technical/{id}";
+            Add("evidence", key, JsonSerializer.SerializeToUtf8Bytes(new { taskId = id, status = "Success" }));
+            tasks.Add(new(id, "Success", key));
+        }
         var gates = new List<Phase0FinalGate>();
         var outputs = new List<Phase0BlockingAcceptance>();
         foreach (var host in new[] { "PAYTON-LEGION2", "LAB-OMARCHY" })
@@ -154,9 +162,12 @@ public sealed class Phase0GroupExitMockGateTests
                 else if (field == "duplicate") tasks.Add(task);
                 else tasks[index] = field switch
                 {
-                    "id" => task with { TaskId = "TASK-FEDPH0-999" }, "verdict" => task with { Verdict = "DISAGREE" },
-                    "accuracy" => task with { Accuracy = 97.99 }, "completeness" => task with { Completeness = 97.99 },
-                    "nan" => task with { Completeness = double.NaN }, _ => throw new InvalidOperationException(fault)
+                    "id" => task with { TaskId = "TASK-FEDPH0-999" },
+                    "reviewTask" => task with { TaskId = "TASK-FEDPH0-009" },
+                    "status" => task with { Status = "Started" },
+                    "artifact" => task with { ArtifactKey = "unretained" },
+                    "blankArtifact" => task with { ArtifactKey = " " },
+                    _ => throw new InvalidOperationException(fault)
                 };
                 probe.Observation = current with { Tasks = tasks };
                 break;

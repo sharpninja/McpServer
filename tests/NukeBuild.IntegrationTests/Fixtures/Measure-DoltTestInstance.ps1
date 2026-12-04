@@ -2,7 +2,7 @@
 [CmdletBinding(SupportsShouldProcess)]
 param([Parameter(Mandatory)][string]$RepositoryRoot,[Parameter(Mandatory)][string]$EvidenceRoot,[ValidateSet("port-lost","process-exited","sql-timeout")][string]$Failure,[switch]$InterruptedStart,
     [switch]$ConfirmedCallerLoss,[ValidatePattern('^[a-f0-9]{32}$')][string]$ConfirmedInvocation,[switch]$PrepareOnly,
-    [switch]$StopScope,[switch]$PublicHandoffLoss,[switch]$LinuxSupervisorLoss)
+    [switch]$StopScope,[switch]$PublicHandoffLoss,[switch]$LinuxSupervisorLoss,[switch]$ThreePeerFixture)
 
 <#
 .SYNOPSIS
@@ -22,6 +22,8 @@ Measure Windows known-selector recovery after a registered private caller exits 
 2026-11-24, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.
 Correlates the live image, arguments, physical data root, and OS-assigned reservation with each public start.
 Retains ordinary bounded failure diagnostics from the actual command's error stream for shared assertions.
+2026-12-04, TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix, TR-MCP-FEDERATION-013, TEST-MCP-234.
+Stage one native Nuke fixture and observe FED-ATLAS-H/A/B with a separate SQLite project witness.
 #>
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -679,6 +681,10 @@ if ($LinuxSupervisorLoss -and (-not $IsLinux -or $Failure -or $InterruptedStart 
         $PrepareOnly -or $StopScope -or $PublicHandoffLoss -or $envPair[0])) {
     throw 'Supervisor loss measurement requires fresh default Linux fixture roots and exclusive mode.'
 }
+if ($ThreePeerFixture -and ($Failure -or $InterruptedStart -or $ConfirmedCallerLoss -or $PrepareOnly -or
+        $StopScope -or $PublicHandoffLoss -or $LinuxSupervisorLoss -or $envPair[0])) {
+    throw 'The three-peer fixture requires a fresh native Nuke root and exclusive mode.'
+}
 $action=if ($PrepareOnly) { 'stage disposable native fixture inputs' } else { 'measure disposable native Nuke lifecycle bindings' }
 if (-not $PSCmdlet.ShouldProcess($evidence,$action)) { return }
 [void][IO.Directory]::CreateDirectory($evidence)
@@ -691,7 +697,8 @@ $roots=if ($envPair[0]) {
         $path
     }
 } else {
-    foreach ($name in @('a','b')) {
+    $names=if ($ThreePeerFixture) { @('atlas') } else { @('a','b') }
+    foreach ($name in $names) {
         $path=Join-Path $evidence $name
         [void][IO.Directory]::CreateDirectory($path)
         foreach ($file in @('build.ps1','global.json','NuGet.config','Directory.Build.props','Directory.Build.targets',
@@ -713,6 +720,12 @@ $roots=if ($envPair[0]) {
         }
         $path
     }
+}
+if ($ThreePeerFixture) {
+    . (Join-Path $PSScriptRoot 'Measure-DoltThreePeerFixture.ps1')
+    $witness=Join-Path (Split-Path -Parent $evidence) 'unrelated'
+    Invoke-NativeDoltThreePeerObservation -Root $roots -WitnessRoot $witness
+    return
 }
 if ($roots[0] -ceq $roots[1]) { throw 'The two native Nuke invocations need separate roots.' }
 if ($PrepareOnly) { return }
