@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Measures Windows native TLS fetch through the Task003 typed gateway and owned private backend.
+Measures native TLS fetch through the Task003 typed gateway and owned private backend.
 .DESCRIPTION
 Uses only ephemeral IPv4 loopback, a current-user broker, and stdin fixture credentials.
 .NOTES
@@ -8,7 +8,10 @@ Uses only ephemeral IPv4 loopback, a current-user broker, and stdin fixture cred
 2026-11-26 TASK-FEDPH0-007, plan section 5 B10; FR-MCP-179/185, TR-MCP-FEDERATION-006/012,
 TEST-MCP-227/233. Adapted from the verified Task003 positive-source fetch predecessor
 Invoke-OwnedDoltReadProof.ps1 (SHA256 558F45B15022E90737EFC65695FAB6E2B11FD012EC4D2DDCD07AAAD2D3E18DA2).
-The transport and credential-broker path is unchanged. The readback verifies the B10 relation and ancestry.
+The readback verifies the B10 relation and ancestry.
+2026-12-04 TASK-FEDPH0-007 B10, FR-MCP-185 ac-UnknownCertificatePinRejected,
+TR-MCP-FEDERATION-012 and TEST-MCP-233. Binds the same readback to the Linux native
+client and verifies ownership of the helper socket before serving a credential.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -26,12 +29,15 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-F]{64}$')][string]$ExpectedRows
 )
 $ErrorActionPreference = 'Stop'
+if (!$IsWindows -and !$IsLinux) { throw 'Use the named native Linux or Windows fixture host.' }
 $gatewayDll = Join-Path $Runtime 'gateway/bin/Release/net10.0/NativeLoopbackGateway.dll'
-$backendExe = Join-Path $Runtime 'owned-read-backend.exe'
+$backendExe = Join-Path $Runtime $(if ($IsWindows) { 'owned-read-backend.exe' } else { 'owned-read-backend' })
+$expectedDoltHash = if ($IsWindows) { 'A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820' }
+    else { '17A1414D6887B6691E0D16CF344119FCEE47E050C961073BD1572101D0A75834' }
 foreach ($file in @($Dolt,$Pwsh,$Helper,$Dotnet,$gatewayDll,$backendExe,(Join-Path $Seed 'manifest'),(Join-Path $Baseline 'manifest'))) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw 'A run input is absent.' }
 }
-if ($ExpectedHead -ceq $ExpectedBaseline -or (Get-FileHash -LiteralPath $Dolt).Hash -cne 'A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820') {
+if ($ExpectedHead -ceq $ExpectedBaseline -or (Get-FileHash -LiteralPath $Dolt).Hash -cne $expectedDoltHash) {
     throw 'The native runtime or distinct baseline and published heads are invalid.'
 }
 if (Test-Path -LiteralPath $Receipt) { throw 'The receipt already exists.' }
@@ -59,7 +65,9 @@ $pipeOptions = [IO.Pipes.PipeOptions]::Asynchronous -bor [IO.Pipes.PipeOptions]:
 $pipeName = 'qb-phase0-task007-' + [guid]::NewGuid().ToString('N')
 $policy = Join-Path $run 'policy.json'
 $clonePath = Join-Path $run 'subscriber'
-$ownerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$ownerSid = if ($IsWindows) { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+$brokerRoot = $null
+$ownerUid = if ($IsLinux) { & /usr/bin/id -u }
 $commands = [Collections.Generic.List[object]]::new()
 $children = [Collections.Generic.List[Diagnostics.Process]]::new()
 $gateway = $null
@@ -91,7 +99,7 @@ function Start-FixtureChild {
     $info.Environment['TMP'] = $run
     $info.Environment['DOTNET_CLI_TELEMETRY_OPTOUT'] = '1'
     if ($DoltRuntime) {
-        $info.Environment['PATH'] = 'C:/msys64/mingw64/bin;' + $info.Environment['PATH']
+        if ($IsWindows) { $info.Environment['PATH'] = 'C:/msys64/mingw64/bin;' + $info.Environment['PATH'] }
         $info.Environment['DOLT_ROOT_PATH'] = $config
         $info.Environment['DOLT_DISABLE_VERSION_CHECKS'] = 'true'
         $info.Environment['DOLT_DISABLE_EVENT_FLUSH'] = 'true'
@@ -153,7 +161,9 @@ function Test-FixtureLoopback {
 
 try {
     $stage = 'prepare-subscriber'
-    $baselineUri = ([uri][IO.Path]::GetFullPath($Baseline)).AbsoluteUri
+    $baselinePath = [IO.Path]::GetFullPath($Baseline)
+    $baselineUri = if ($IsWindows) { ([uri]$baselinePath).AbsoluteUri }
+        else { ([UriBuilder]::new('file','',-1,$baselinePath)).Uri.AbsoluteUri }
     $null = Invoke-OwnedReadCommand $run @('clone',$baselineUri,$clonePath)
     $seen.baselineHead = @(Get-ObservedLine "SELECT DOLT_HASHOF('HEAD') AS head")[0]
     if ($seen.baselineHead -cne $ExpectedBaseline) { throw 'Subscriber started at a different baseline.' }
@@ -193,12 +203,26 @@ try {
     $document = [ordered]@{schemaVersion=1;gatewayOrigin=$hint.origin;caBundlePath=$hint.caPath.Replace('\','/');spkiSha256Pins=@($hint.pin);
         helperExecutable=$Pwsh.Replace('\','/');helperArguments=@('-NoProfile','-NonInteractive','-File',$helperCopy.Replace('\','/'))}
     [IO.File]::WriteAllText($policy,($document|ConvertTo-Json -Depth 5),$encoding)
+    if ($IsLinux) {
+        if ($ownerUid -cnotmatch '^[1-9][0-9]*$') { throw 'Use an ordinary Linux fixture user.' }
+        $brokerRoot = Join-Path '/tmp' ('qb3-' + [guid]::NewGuid().ToString('N').Substring(0,24))
+        $mode = [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::UserExecute
+        [void][IO.Directory]::CreateDirectory($brokerRoot,$mode)
+        $pipeName = Join-Path $brokerRoot 'broker'
+    }
     $pipe = [IO.Pipes.NamedPipeServerStream]::new($pipeName,[IO.Pipes.PipeDirection]::InOut,1,[IO.Pipes.PipeTransmissionMode]::Byte,$pipeOptions)
-    $acl = [IO.Pipes.PipesAclExtensions]::GetAccessControl($pipe)
-    $rules = @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
-    $seen.brokerCurrentUserOnly = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $ownerSid -and
-        $rules.Count -eq 1 -and $rules[0].IdentityReference.Value -ceq $ownerSid -and $rules[0].AccessControlType -eq 'Allow'
-    if (!$seen.brokerCurrentUserOnly) { throw 'The broker ACL was not current-user only.' }
+    if ($IsWindows) {
+        $acl = [IO.Pipes.PipesAclExtensions]::GetAccessControl($pipe)
+        $rules = @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
+        $seen.brokerCurrentUserOnly = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $ownerSid -and
+            $rules.Count -eq 1 -and $rules[0].IdentityReference.Value -ceq $ownerSid -and $rules[0].AccessControlType -eq 'Allow'
+    } else {
+        [IO.File]::SetUnixFileMode($pipeName,([IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite))
+        $folder = & /usr/bin/stat --format='%u:%a' -- $brokerRoot
+        $socket = & /usr/bin/stat --format='%u:%a' -- $pipeName
+        $seen.brokerCurrentUserOnly = $LASTEXITCODE -eq 0 -and $folder -ceq "$($ownerUid):700" -and $socket -ceq "$($ownerUid):600"
+    }
+    if (!$seen.brokerCurrentUserOnly) { throw 'The broker transport was not current-user only.' }
     $connected = $pipe.WaitForConnectionAsync($deadline.Token)
     $fetchStart = [Diagnostics.Stopwatch]::GetTimestamp()
     $client = Start-FixtureChild -File $Dolt -Argument @('fetch','measure','main') -Directory $clonePath -DoltRuntime -Strict
@@ -211,8 +235,12 @@ try {
         $reader = [IO.StreamReader]::new($pipe,$encoding,$false,1024,$true)
         try {
             $request = $reader.ReadLineAsync($deadline.Token).AsTask().GetAwaiter().GetResult() | ConvertFrom-Json -AsHashtable
-            $account = [Security.Principal.NTAccount]::new($pipe.GetImpersonationUserName())
-            $seen.brokerCallerMatches = $account.Translate([Security.Principal.SecurityIdentifier]).Value -ceq $ownerSid
+            if ($IsWindows) {
+                $account = [Security.Principal.NTAccount]::new($pipe.GetImpersonationUserName())
+                $seen.brokerCallerMatches = $account.Translate([Security.Principal.SecurityIdentifier]).Value -ceq $ownerSid
+            } else {
+                $seen.brokerCallerMatches = $pipe.GetImpersonationUserName() -ceq [Environment]::UserName
+            }
             if (!$seen.brokerCallerMatches -or $request.Count -ne 1 -or $request.uri -cne $hint.origin) {
                 throw 'Broker saw an unexpected caller or origin.'
             }
@@ -260,11 +288,13 @@ try {
     $passed = $true
 } catch {
     $seen.failure = Get-FixtureSafeText $_.Exception.Message
+    $seen.failureLine = $_.InvocationInfo.ScriptLineNumber
 } finally {
     if ($null -ne $fetchStart -and $null -eq $fetchMilliseconds) {
         $fetchMilliseconds = [Diagnostics.Stopwatch]::GetElapsedTime($fetchStart).TotalMilliseconds
     }
     if ($null -ne $pipe) { $pipe.Dispose() }
+    if ($null -ne $brokerRoot -and [IO.Directory]::Exists($brokerRoot)) { [IO.Directory]::Delete($brokerRoot) }
     foreach ($child in $children) {
         if (!$child.HasExited) {
             try { $child.StandardInput.Close() } catch [ObjectDisposedException] { $seen.controlInputWasAlreadyClosed = $true }

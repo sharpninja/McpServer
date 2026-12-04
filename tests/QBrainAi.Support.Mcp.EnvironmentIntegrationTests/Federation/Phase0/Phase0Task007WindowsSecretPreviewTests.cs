@@ -9,9 +9,10 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 /// <summary>Checks a protected preview and the disclosure response before native versioned content can change.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-007 B12, FR-MCP-184 ac-CommitPreviewBlocksSecret and
 /// ac-ReceiptsAndLogsContainNoCredentials, TR-MCP-FEDERATION-011, TEST-MCP-232.
-/// This disposable fixture uses the existing default detector and an invocation-local canary only.</remarks>
+/// This disposable fixture uses the existing default detector and an invocation-local canary only.
+/// 2026-12-04: FR-MCP-184 ac-CommitPreviewBlocksSecret and ac-ReceiptsAndLogsContainNoCredentials,
+/// TR-MCP-FEDERATION-011 and TEST-MCP-232. Bind the same synthetic preview and durable receipt checks on Linux.</remarks>
 [Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
 public sealed class Phase0Task007WindowsSecretPreviewTests(ITestOutputHelper output)
 {
     /// <summary>Checks recognized candidate content is refused with unchanged native history and safe disclosure records.</summary>
@@ -19,12 +20,12 @@ public sealed class Phase0Task007WindowsSecretPreviewTests(ITestOutputHelper out
     public void BlocksProtectedNativeCommitPreviewAndRecordsSafeDisclosureRequests()
     {
         var ownership = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK007_HUB_OWNERSHIP");
-        Assert.False(string.IsNullOrWhiteSpace(ownership), "Supply the Nuke-owned Windows Dolt receipt.");
+        Assert.False(string.IsNullOrWhiteSpace(ownership), "Supply the Nuke-owned Dolt receipt.");
         var expectedDetector = DetectorId(typeof(SessionLogSanitizer));
         var inputs = new Phase0OperationsInputs("", 0, 0, "", "", null!, expectedDetector);
         var canary = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
         Phase0OperationsReadinessContract.AssertSecretResponse(new NativeSecretPreviewProbe(new Phase0Task004NativeStateStore(ownership), output),
-            "PAYTON-LEGION2", inputs, canary);
+            OperatingSystem.IsWindows() ? "PAYTON-LEGION2" : "LAB-OMARCHY", inputs, canary);
     }
 
     /// <summary>Identifies the exact detector implementation before use without inspecting private configuration.</summary>

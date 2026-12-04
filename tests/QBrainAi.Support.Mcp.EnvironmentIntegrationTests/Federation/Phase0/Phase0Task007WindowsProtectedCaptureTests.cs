@@ -8,9 +8,10 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Measures the six supported credential-output channels of the owned Windows publication route.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-007 B12, FR-MCP-184 ac-ReceiptsAndLogsContainNoCredentials,
-/// TR-MCP-FEDERATION-011, TEST-MCP-232. The partial capture leaves the full paired-host assertion intact.</remarks>
+/// TR-MCP-FEDERATION-011, TEST-MCP-232. The partial capture leaves the full paired-host assertion intact.
+/// 2026-12-04: FR-MCP-184 ac-ReceiptsAndLogsContainNoCredentials, TR-MCP-FEDERATION-011 and TEST-MCP-232.
+/// Runs the original command, retry, and failure checks with the same guarded publisher and Linux native child.</remarks>
 [Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
 public sealed class Phase0Task007WindowsProtectedCaptureTests(ITestOutputHelper output)
 {
     /// <summary>Uses the prior guarded operation, exact retry and conflicting retry without leaking the stdin fixture.</summary>
@@ -51,9 +52,13 @@ public sealed class Phase0Task007WindowsProtectedCaptureTests(ITestOutputHelper 
             publication = Path.Combine(root, "publication");
             repo = Path.Combine(publication, "public");
             config = Path.Combine(publication, "config");
-            app = Path.Combine(root, "app", "bin", "Release", "net10.0", "PublicationFixture.dll");
+            var projectDirectory = OperatingSystem.IsLinux() ? "app/src/publisher" : "app";
+            app = Path.Combine(root, projectDirectory, "bin", "Release", "net10.0", "PublicationFixture.dll");
             dolt = Require("QBRAIN_PHASE0_TASK007_CAPTURE_DOLT");
-            Assert.Equal("A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820", Hash(File.ReadAllBytes(dolt)));
+            var expectedDoltHash = OperatingSystem.IsWindows()
+                ? "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820"
+                : "17A1414D6887B6691E0D16CF344119FCEE47E050C961073BD1572101D0A75834";
+            Assert.Equal(expectedDoltHash, Hash(File.ReadAllBytes(dolt)));
             Directory.CreateDirectory(root);
             output.WriteLine("B12 owned protected capture root {0}", root);
         }
@@ -91,7 +96,8 @@ public sealed class Phase0Task007WindowsProtectedCaptureTests(ITestOutputHelper 
                 observations = captures, endpoints,
                 operations = new[] { "command", "retry", "failure" },
                 coveredChannels = captures["command"].Keys,
-                windowsCovered = 18, windowsDenominator = 39, bothHostsDenominator = 78,
+                host = Environment.MachineName, hostCovered = captures.Values.Sum(channels => channels.Count),
+                hostDenominator = 39, bothHostsDenominator = 78,
                 executableSha256 = Hash(File.ReadAllBytes(dolt)), publisherAssemblySha256 = Hash(File.ReadAllBytes(app))
             };
             File.WriteAllText(Path.Combine(root, "protected-publication-capture.json"), Checked(JsonSerializer.Serialize(safeCapture, Json)));
@@ -100,7 +106,8 @@ public sealed class Phase0Task007WindowsProtectedCaptureTests(ITestOutputHelper 
         /// <summary>Copies exact B11 fixture sources and adds observers only around nested native process launches.</summary>
         private void PreparePublisher()
         {
-            var path = Directory.CreateDirectory(Path.Combine(root, "app")).FullName;
+            var buildRoot = Path.Combine(root, "app");
+            var path = Directory.CreateDirectory(OperatingSystem.IsLinux() ? Path.Combine(buildRoot, "src/publisher") : buildRoot).FullName;
             const string ProgramHash = "53B97FF9C0C79B78B95909FA9CF84482F00FB62DA9F4CFA7C5B1F87B9A4F18AB";
             var source = PinnedBytes(donor, "Program.cs", ProgramHash);
             var text = Encoding.UTF8.GetString(source);
@@ -132,7 +139,27 @@ public sealed class Phase0Task007WindowsProtectedCaptureTests(ITestOutputHelper 
 
                 private async Task<string> RunAsync(params string[] arguments)
             """);
+            if (OperatingSystem.IsLinux())
+            {
+                text = Bind(text, """        start.Environment["PATH"] = "C:/msys64/mingw64/bin;" + start.Environment["PATH"];""",
+                    "        // The Linux fixture launches the pinned Dolt executable by absolute path.");
+            }
+
             File.WriteAllText(Path.Combine(path, "Program.cs"), text);
+            if (OperatingSystem.IsLinux())
+            {
+                CopyPinned("PublicationFixture.csproj", "954CCDCFA3486D1C87C4730AA546673F5597CCD573A7736372E870A14247640C");
+                CopyPinned("PublicationObserver.cs", "D111BFB99DFCAAB35FA2C7DD2E6D30D046BE7D037D8D0A784580FD981CD8D083");
+                CopyPinned(".editorconfig", "6C3E3C2DC871443D928B1C8626E1647652C421B2AA5E63E1F864F247868CB914");
+                Directory.CreateDirectory(Path.Combine(buildRoot, "tests"));
+                File.Copy(Path.Combine(donor, "GitVersion.yml"), Path.Combine(buildRoot, "GitVersion.yml"));
+                var solution = Path.Combine(buildRoot, "ProtectedCapture.slnx");
+                File.WriteAllText(solution, """<Solution><Project Path="src/publisher/PublicationFixture.csproj" /></Solution>""");
+                RunProcess(dotnet, buildRoot, [Require("QBRAIN_PHASE0_TASK007_CAPTURE_NUKE"), "Compile", "--root", buildRoot,
+                    "--solution", solution, "--configuration", "Release"], waitSeconds: 150);
+                return;
+            }
+
             CopyPinned("PublicationFixture.csproj", "C13C555921DFD95701FFBA874E2CC4BC9D7F5DD14C7B4AD314C622A5F103320A");
             CopyPinned("PublicationObserver.cs", "D111BFB99DFCAAB35FA2C7DD2E6D30D046BE7D037D8D0A784580FD981CD8D083");
             Directory.CreateDirectory(Path.Combine(path, "lib"));
@@ -168,7 +195,9 @@ public sealed class Phase0Task007WindowsProtectedCaptureTests(ITestOutputHelper 
             var candidate = Head(source);
             Assert.NotEqual(baseline, candidate);
             Assert.Equal(baseline, Scalar(source, $"SELECT parent_hash FROM dolt_commit_ancestors AS OF '{candidate}' WHERE commit_hash='{candidate}'"));
-            Dolt(repo, "remote", "add", "candidate-upload", new Uri(Path.Combine(source, ".dolt", "noms")).AbsoluteUri);
+            var uploadStore = Path.Combine(source, ".dolt", "noms");
+            var upload = OperatingSystem.IsWindows() ? new Uri(uploadStore) : new UriBuilder(Uri.UriSchemeFile, "", -1, uploadStore).Uri;
+            Dolt(repo, "remote", "add", "candidate-upload", upload.AbsoluteUri);
             return (baseline, candidate);
         }
 
@@ -349,7 +378,7 @@ public sealed class Phase0Task007WindowsProtectedCaptureTests(ITestOutputHelper 
                 Assert.Fail("An owned protected-capture child timed out.");
             }
             var result = new Streams(Checked(stdout.GetAwaiter().GetResult()), Checked(stderr.GetAwaiter().GetResult()));
-            Assert.True(child.ExitCode == 0, $"Owned {Path.GetFileName(executable)} failed with {child.ExitCode}. {result.Stderr}");
+            Assert.True(child.ExitCode == 0, $"Owned {Path.GetFileName(executable)} failed with {child.ExitCode}. {result.Stderr}{Environment.NewLine}{result.Stdout}");
             completedStreams.Add(new { child.Id, child.ExitCode, result.Stdout, result.Stderr });
             return result;
         }
@@ -366,7 +395,14 @@ public sealed class Phase0Task007WindowsProtectedCaptureTests(ITestOutputHelper 
             foreach (var name in info.Environment.Keys.Where(key => key.StartsWith("DOLT_", StringComparison.OrdinalIgnoreCase)
                 || key.StartsWith("QBRAIN_PHASE0_", StringComparison.OrdinalIgnoreCase)).ToArray())
                 info.Environment.Remove(name);
-            info.Environment["PATH"] = "C:/msys64/mingw64/bin;" + info.Environment["PATH"];
+            if (OperatingSystem.IsWindows())
+                info.Environment["PATH"] = "C:/msys64/mingw64/bin;" + info.Environment["PATH"];
+            if (OperatingSystem.IsLinux() && arguments.Length > 1 && arguments[1] == "Compile")
+            {
+                // Keep the disposable Nuke project's binary and intermediate output under its own root.
+                info.Environment.Remove("ArtifactsPath");
+                info.Environment.Remove("UseArtifactsOutput");
+            }
             info.Environment["DOLT_ROOT_PATH"] = config.Replace('\\', '/');
             info.Environment["DOLT_DISABLE_VERSION_CHECKS"] = "true";
             info.Environment["DOLT_DISABLE_EVENT_FLUSH"] = "true";

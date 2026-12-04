@@ -1,0 +1,306 @@
+{
+  "archiveSha256": "A02DA6B343B21BFAEEC164777C369F8B40D40674BF73E501E3516F1FCF904F55",
+  "fileCount": 50,
+  "head": "f7be7ea7d4b639d8d2518b1f434fdc1d89a58dfb",
+  "nativeResults": {
+    "20261204T063928-task007-linux-storage": {
+      "total": 17,
+      "passed": 17,
+      "failed": 0,
+      "skipped": 0,
+      "rowCount": 17,
+      "sha256": "2CEC8BA214DE70EF41521C3F7414B61C91E55AFB33D7F932DE570D2640E0C679"
+    },
+    "20261204T064943-task007-linux-scale": {
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "names": [
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task007WindowsScaleReportTests.RetainsExactSqlAndTlsSamplesInTheMeasuredScaleReport"
+      ],
+      "sha256": "AE5F3D2AE3B599C5D35D86786A81B710DF2C3A6604E88B0E532DB6706BFF72DF"
+    },
+    "20261204T065639-task007-linux-review-capture": {
+      "total": 2,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "names": [
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task007WindowsProtectedCaptureTests.ProtectedPublicationCommandRetryAndFailureKeepSixObservedChannelsClean",
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task007WindowsReviewPublicationTests.UnrelatedPublicationsLeaveBlockedReviewIntact"
+      ],
+      "sha256": "1649A946A3268986A31BB5CBC6E1BE79D262AF5C003068811083CF0B9A3FA77C"
+    }
+  },
+  "reciprocalSql": {
+    "LAB-OMARCHY": {
+      "port": 44155,
+      "peer": "PAYTON-LEGION2",
+      "peerPort": 59061,
+      "socketError": "TimedOut",
+      "healthValue": 1
+    },
+    "PAYTON-LEGION2": {
+      "port": 59061,
+      "peer": "LAB-OMARCHY",
+      "peerPort": 44155,
+      "socketError": "TimedOut",
+      "healthValue": 1
+    }
+  },
+  "bindingSha256": "BFE27CC4E3D847FDD0FDC9DAC08F1C6CBC1E19B750B1BDA7AC2F259148A22768",
+  "files": [
+    {
+      "entry": "home/sharpninja/github/McpServer/.worktrees/fedph0-linux-final-828c166e/TestResults/20261204T063928-task007-linux-storage/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "sha256": "2CEC8BA214DE70EF41521C3F7414B61C91E55AFB33D7F932DE570D2640E0C679",
+      "bytes": 77032
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T063928-task007-linux-storage/terminal.json",
+      "sha256": "7C99DCCB8E00AFBFB0A773639393B168A3B946E5D02141AD412FB6D27564631E",
+      "bytes": 3430
+    },
+    {
+      "entry": "home/sharpninja/github/McpServer/.worktrees/fedph0-linux-final-828c166e/TestResults/20261204T064943-task007-linux-scale/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "sha256": "AE5F3D2AE3B599C5D35D86786A81B710DF2C3A6604E88B0E532DB6706BFF72DF",
+      "bytes": 3589
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T064943-task007-linux-scale/terminal.json",
+      "sha256": "05D30BD7F66F5C288DCB9C70A4D7EA80EFACAEDFDEACE66FF67E99D0068ED9AA",
+      "bytes": 1826
+    },
+    {
+      "entry": "home/sharpninja/github/McpServer/.worktrees/fedph0-linux-final-828c166e/TestResults/20261204T065639-task007-linux-review-capture/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "sha256": "1649A946A3268986A31BB5CBC6E1BE79D262AF5C003068811083CF0B9A3FA77C",
+      "bytes": 5593
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T065639-task007-linux-review-capture/terminal.json",
+      "sha256": "0621ACBD9AE69182328657D8B05CCDE78668510FF236D477F3499AE41E7AEF04",
+      "bytes": 2610
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T063928-task007-linux-storage/test.log",
+      "sha256": "0F6FABDE605C69B18480D0E57CD39D4A7F7D3224717B5BF62AE4D8ABE1C8182A",
+      "bytes": 6991
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T063928-task007-linux-storage/scale/sql-and-poll-observations.json",
+      "sha256": "D995FFDCDEA52C308BAD7367DD4AF1312699DA9DF2F2EFA4855395FD926C952F",
+      "bytes": 2600
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T063928-task007-linux-storage/ownership-0-terminal.json",
+      "sha256": "29979B35EE7018CDCF022791F82AEC07A85E566DBCBA21475C65A7D8AFD2CFF6",
+      "bytes": 846
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T063928-task007-linux-storage/ownership-1-terminal.json",
+      "sha256": "8AE1EFB8C18711BA48A97602D24EDE5AF8CA108E98718F5E4017A7F76931A8F4",
+      "bytes": 846
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T063928-task007-linux-storage/git-capture/owned-git-preview-fixture/observation.json",
+      "sha256": "7BD0DAC959596AA9BEB91396ACBAE005E4DDE4AE8C6CD8EA385573560F698B77",
+      "bytes": 7602
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T063928-task007-linux-storage/git-capture/owned-git-preview-fixture/rejected-preview.json",
+      "sha256": "8D8B346A9D7778B17B923F2482EB246B65013B1217911902F87EBCE53AA645BF",
+      "bytes": 39
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T064943-task007-linux-scale/b10-report.json",
+      "sha256": "5E1ABA163D234D50EE3CC5D22BBA623DED7D78FCCDEB02A2B850815537A434AC",
+      "bytes": 2623
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T064943-task007-linux-scale/transport/private-stage.json",
+      "sha256": "3D3EBC32F1DC4E14A0B0B69F4B4525B332C202CCCC2D8E71D5119A39F45FAB87",
+      "bytes": 24658
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T064943-task007-linux-scale/transport/guarded-publication.json",
+      "sha256": "A22CED28EE50FF1C5AA949204D9E1347BE5CFEAA517320EB0BFE4362F04188A4",
+      "bytes": 17614
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T064943-task007-linux-scale/transport/fetch-1.json",
+      "sha256": "A42842A5DFA228F290139D9102B6498458FDD000D5F8734AFA6484E8C85090E2",
+      "bytes": 19298
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T064943-task007-linux-scale/transport/fetch-2.json",
+      "sha256": "2ACEE697D74D8FC93A1DA549BEA7B8E21FD5C8A6424DB9441007FC4DDE252D9E",
+      "bytes": 19299
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T064943-task007-linux-scale/transport/fetch-3.json",
+      "sha256": "3DF66E7D572180B008D9001BBF068139FDEA318CDEC64D4C572AF1EB84D84995",
+      "bytes": 19327
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T064943-task007-linux-scale/transport/transport-observations.json",
+      "sha256": "7900EB315523F898101B2122549030E2219B3BEF481041862525B84E30D08366",
+      "bytes": 2736
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T064943-task007-linux-scale/nuke.log",
+      "sha256": "E4D990EA184D4077E9937306422BF51362F6A33F3149518B6850C1C4269BE2DE",
+      "bytes": 6065
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T065639-task007-linux-review-capture/review/f6c3f4b5290045e1992961ffa66eba82/review-route-observations.json",
+      "sha256": "CEDA59E742AF1D5ABD0DFD658BBDEA770C7E69C6F90AFC2CE0B5DAE0575AB550",
+      "bytes": 7032
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T065639-task007-linux-review-capture/review/f6c3f4b5290045e1992961ffa66eba82/atlas/stage.json",
+      "sha256": "9176CDFFF79C505F6CFBCC1D410546AABE0F43934F994EC69B059C0124968483",
+      "bytes": 13911
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T065639-task007-linux-review-capture/review/f6c3f4b5290045e1992961ffa66eba82/other/stage.json",
+      "sha256": "C0CA346C1BEE5EA48F32B44BCEC7E206054DECEA1BF7FC5F44FFF781CB3E09A8",
+      "bytes": 11100
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T065639-task007-linux-review-capture/capture/b2673e88bec44424840c114a3fea5906/protected-publication-capture.json",
+      "sha256": "86A7065B3FB557250312E7A04523AEF65E5DC86CCA7FDE7F2B65DD435561AF29",
+      "bytes": 37584
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T065610-task007-linux-review-runtime/terminal.json",
+      "sha256": "A8F868CA33BB4CCCED2293D12709FA6D19F65590F87A3E09D5861615A251A1D0",
+      "bytes": 1253
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T065610-task007-linux-review-runtime/nuke-compile.log",
+      "sha256": "1A7ED78DF77AEFBAC2152B8F9256BD5BE044C901DF9C9D75CF667A0ABAF0BB9B",
+      "bytes": 104698
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T065639-task007-linux-review-capture/nuke.log",
+      "sha256": "A74F1260ADE95D682F30358C05529EE8C91F25C3D52F9453FF913DCC8FF46179",
+      "bytes": 6217
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-Task007LinuxStorageR2.ps1",
+      "sha256": "1E849374B446525D16CE14AE274F2F74C2E3D5732EF60DE670219679AEA197D1",
+      "bytes": 9523
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-Task007LinuxPrivateStage.ps1",
+      "sha256": "7F18C40D26FBC76A68904E09DBF2532A53E1DCC2A440E9C651A27A0C2B4018F0",
+      "bytes": 20103
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-Task007LinuxNativeTransport.ps1",
+      "sha256": "4F9531291A014F222401E153F74B8DB99F24D3F014F575CD5A0228D6F2261051",
+      "bytes": 11165
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-Task007LinuxScale.ps1",
+      "sha256": "FFC4919A82086AE2BDD35FF8AED4C64690339DE15A5E54E2C6D26E98F41E8E0F",
+      "bytes": 6705
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-Task007SqlLinkR4.ps1",
+      "sha256": "70B92E78595C8ADD5CFA4EE52D4926C8F9BE5449623EFC938756EC0CEB4481E6",
+      "bytes": 11423
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-Task007SqlLinkContractR2.ps1",
+      "sha256": "B8271896F0A943FD2F6EADED34E84F16E80852723F41878F909C3C1F450F40EC",
+      "bytes": 4517
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Build-Task007LinuxReviewRuntimeR3.ps1",
+      "sha256": "6873AD14D29E6896F39EA9E91DD791B8AE0842728F2E67D8DCE94A9345194E6A",
+      "bytes": 6632
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-Task007LinuxReviewCaptureR2.ps1",
+      "sha256": "0A4060F0E0503C8571F2812B58B48CCA90ADE5503265C7228F77DCA12D0CD24E",
+      "bytes": 6441
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Task007LinuxReviewInputsR2/Invoke-Upload.ps1",
+      "sha256": "2B5A177BFAD69A6F996A1BC73B43C5B5A755D4419C539175BD6EA19A3D395CA5",
+      "bytes": 16661
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Task007LinuxReviewInputsR2/GatewayProgram.cs",
+      "sha256": "74783A6AB51A6B6595AB0F2F00B69945737C6D621F0899EBB1066445638D41CF",
+      "bytes": 19659
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Task007LinuxReviewInputsR2/ScopedBackend.go",
+      "sha256": "9A953D35FC9ADC1FC615A11C28AC385CEDEFE54A263EC8D7584016C7A938B96D",
+      "bytes": 8513
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Task007LinuxReviewInputsR2/PublisherProgram.cs",
+      "sha256": "53B97FF9C0C79B78B95909FA9CF84482F00FB62DA9F4CFA7C5B1F87B9A4F18AB",
+      "bytes": 17847
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Task007LinuxReviewInputsR2/PublicationObserver.cs",
+      "sha256": "D111BFB99DFCAAB35FA2C7DD2E6D30D046BE7D037D8D0A784580FD981CD8D083",
+      "bytes": 4759
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T070340-task007-cross-sql-contract/terminal.json",
+      "sha256": "FED80D248D1CCBB8FB3AF62B82928D548184A50AAC2489A86214E2F394D54BAD",
+      "bytes": 1500
+    },
+    {
+      "entry": "home/sharpninja/github/McpServer/.worktrees/fedph0-linux-final-828c166e/TestResults/20261204T070340-task007-cross-sql-contract/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "sha256": "BFE27CC4E3D847FDD0FDC9DAC08F1C6CBC1E19B750B1BDA7AC2F259148A22768",
+      "bytes": 3981
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/20261204T070340-task007-cross-sql/LAB-OMARCHY-health.json",
+      "sha256": "68F9591798D1EC119D1D3ADEDFAF109369A2474A483B02F58ED460A0E57C9949",
+      "bytes": 461
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/20261204T070340-task007-cross-sql/LAB-OMARCHY-refusal.json",
+      "sha256": "DB3514992C310B37361F83791B0DF408F15A1A57371FEE78168F8688ECE4C6AF",
+      "bytes": 493
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/20261204T070340-task007-cross-sql/PAYTON-LEGION2-health.json",
+      "sha256": "C78D86E392E6D0DBEB3E5B2CFC06DD8F1C6669151F2FA5571538252FE0F29BCA",
+      "bytes": 480
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/20261204T070340-task007-cross-sql/PAYTON-LEGION2-refusal.json",
+      "sha256": "FAF3BFC7EA1382CB57C1FDD2E751729E7DEB6F037955BFB10978D58975F4B28E",
+      "bytes": 508
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T070340-task007-cross-sql/terminal.json",
+      "sha256": "C160CDC92CB425BC125C8FFA3D873891B6FB1FA8D8C3ADD52E6A15F55E66909B",
+      "bytes": 1441
+    },
+    {
+      "entry": "home/sharpninja/github/McpServer/.worktrees/fedph0-linux-final-828c166e/TestResults/20261204T070340-task007-cross-sql/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "sha256": "CEC766CA368939673BDF1B17AEF2E89691433DF63FEF01384816107ECB293356",
+      "bytes": 3763
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/20261204T070340-task007-cross-sql/windows-local/terminal.json",
+      "sha256": "16F02D31D67BAC4CB40B51A347B94AD0C24A1414CA948DE111FBE9B3F4FD2959",
+      "bytes": 1455
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T070340-task007-cross-sql/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "sha256": "5BB3ECED08DB33A0A95AF892D49EF187E6E0FDAFD3CBBCDA9112F4A6AAD592A8",
+      "bytes": 3942
+    }
+  ],
+  "observed": "2026-12-04T07:06:11"
+}

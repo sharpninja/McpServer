@@ -13,9 +13,10 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 /// <summary>Reads disposable Git index/history and the separate failed preview response on Windows.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-007 B12, FR-MCP-184 ac-ReceiptsAndLogsContainNoCredentials and
 /// ac-CommitPreviewBlocksSecret, TR-MCP-FEDERATION-011, TEST-MCP-232. Only synthetic inputs enter this local fixture.
-/// 2026-11-26: Retains the existing Git/refusal assertions and adds connected, independently calibrated B12 observers.</remarks>
+/// 2026-11-26: Retains the existing Git/refusal assertions and adds connected, independently calibrated B12 observers.
+/// 2026-12-04: FR-MCP-184 ac-CommitPreviewBlocksSecret and ac-ReceiptsAndLogsContainNoCredentials,
+/// TR-MCP-FEDERATION-011 and TEST-MCP-232. Run the same independently captured Git operations on Linux.</remarks>
 [Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
 public sealed class Phase0Task007WindowsGitPreviewTests(ITestOutputHelper output)
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -33,8 +34,12 @@ public sealed class Phase0Task007WindowsGitPreviewTests(ITestOutputHelper output
         Assert.False(string.IsNullOrWhiteSpace(executable), "Supply the installed Git executable.");
         Assert.True(Path.IsPathFullyQualified(executable) && File.Exists(executable), "Git must use an explicit executable path.");
         var root = Path.GetFullPath(configuredRoot);
-        Assert.True(root.StartsWith("E:\\Temp\\", StringComparison.OrdinalIgnoreCase) && Directory.Exists(root),
-            "Use the run-specific E:/Temp directory.");
+        Assert.True(Path.IsPathFullyQualified(configuredRoot) && Directory.Exists(root));
+        var allowed = OperatingSystem.IsWindows() ? "E:\\Temp\\" : "/mnt/dev/";
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        Assert.StartsWith(allowed, root, comparison);
+        for (var ancestor = new DirectoryInfo(root); ancestor is not null; ancestor = ancestor.Parent)
+            Assert.False(ancestor.Attributes.HasFlag(FileAttributes.ReparsePoint), ancestor.FullName);
         var fixture = Path.Combine(root, "owned-git-preview-fixture");
         Assert.False(Directory.Exists(fixture), "The Git fixture directory must be new.");
         Directory.CreateDirectory(fixture);

@@ -7,16 +7,17 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Records the real Windows provider and durable poll operations for the B10 workload.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-007, plan section 5 B10; FR-MCP-179 ac-PollReadDoesNotAcknowledge,
-/// TR-MCP-FEDERATION-006/013 and TEST-MCP-227/234. Native TLS evidence is collected on these same owned data.</remarks>
+/// TR-MCP-FEDERATION-006/013 and TEST-MCP-227/234. Native TLS evidence is collected on these same owned data.
+/// 2026-12-04: TR-MCP-FEDERATION-006/013, TEST-MCP-227/234, ac-StartIsolatedDoltTestInstance.
+/// Uses the same nine-commit storage baseline and three recorded polls on Linux.</remarks>
 [Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
 public sealed class Phase0Task007WindowsScaleTests(ITestOutputHelper output)
 {
     /// <summary>Saves and queries all 100 rows, commits native history, and reopens durable polls without acknowledgment.</summary>
     [Fact]
     public void CapturesOwnedSqlAndPollMeasurements()
     {
-        Assert.Equal("PAYTON-LEGION2", Environment.MachineName, ignoreCase: true);
+        Assert.Equal(OperatingSystem.IsWindows() ? "PAYTON-LEGION2" : "LAB-OMARCHY", Environment.MachineName, ignoreCase: true);
         var nodeOwner = Require("QBRAIN_PHASE0_TASK007_NODE_A_OWNERSHIP");
         var hubOwner = Require("QBRAIN_PHASE0_TASK007_HUB_OWNERSHIP");
         Assert.NotEqual(Path.GetFullPath(nodeOwner), Path.GetFullPath(hubOwner), StringComparer.OrdinalIgnoreCase);
@@ -92,7 +93,7 @@ public sealed class Phase0Task007WindowsScaleTests(ITestOutputHelper output)
             var receipt = Path.Combine(captureRoot.FullName, "sql-and-poll-observations.json");
             using var stream = new FileStream(receipt, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
             JsonSerializer.Serialize(stream, retained, new JsonSerializerOptions { WriteIndented = true });
-            output.WriteLine("Raw owned Windows SQL and control observations: {0}", receipt);
+            output.WriteLine("Raw owned SQL and control observations: {0}", receipt);
         }
     }
 

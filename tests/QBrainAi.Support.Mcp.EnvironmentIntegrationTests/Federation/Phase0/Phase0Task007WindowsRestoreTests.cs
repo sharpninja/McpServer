@@ -16,9 +16,10 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Observes an ordered older-backup recovery across disposable native stores and a loopback ingress.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-007 B12; FR-MCP-179 ac-HubRestoreFromOlderBackup;
-/// TR-MCP-FEDERATION-006/008; TEST-MCP-227. The operational stores are representative fixture projections.</remarks>
+/// TR-MCP-FEDERATION-006/008; TEST-MCP-227. The operational stores are representative fixture projections.
+/// 2026-12-04: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006 and TEST-MCP-227.
+/// Runs the same independently observed restore sequence on Linux.</remarks>
 [Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
 public sealed class Phase0Task007WindowsRestoreTests(ITestOutputHelper output)
 {
     /// <summary>Binds the pinned nine restore checkpoints to independent observed provider and socket state.</summary>
@@ -26,10 +27,10 @@ public sealed class Phase0Task007WindowsRestoreTests(ITestOutputHelper output)
     public void ReopensOlderBackupAndFencesBeforeRecoveringRetainedAncestry()
     {
         var ownership = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK007_HUB_OWNERSHIP");
-        Assert.False(string.IsNullOrWhiteSpace(ownership), "Supply the Nuke-owned Windows Dolt receipt.");
+        Assert.False(string.IsNullOrWhiteSpace(ownership), "Supply the Nuke-owned Dolt receipt.");
         using var fixture = new NativeRestoreProbe(new Phase0Task004NativeStateStore(ownership), output);
         var inputs = fixture.Seed();
-        Phase0OperationsReadinessContract.AssertRestoreOrdering(fixture, "PAYTON-LEGION2", inputs);
+        Phase0OperationsReadinessContract.AssertRestoreOrdering(fixture, OperatingSystem.IsWindows() ? "PAYTON-LEGION2" : "LAB-OMARCHY", inputs);
     }
 
     /// <summary>Owns the private source, restored target, retained node and representative local checkpoint stores.</summary>

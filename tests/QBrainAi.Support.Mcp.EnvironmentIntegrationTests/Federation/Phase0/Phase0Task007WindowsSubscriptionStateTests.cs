@@ -7,9 +7,10 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Binds the B11 subscription-state assertions to freshly opened Windows SQLite and Dolt stores.</summary>
 /// <remarks>2026-11-26: FR-MCP-179 ac-PollReadDoesNotAcknowledge, ac-AckOldGenerationPreservesNewRequest,
-/// ac-MissedNotificationReconciles; TR-MCP-FEDERATION-006 and TEST-MCP-227. Uses the existing Nuke-owned Dolt instance.</remarks>
+/// ac-MissedNotificationReconciles; TR-MCP-FEDERATION-006 and TEST-MCP-227. Uses the existing Nuke-owned Dolt instance.
+/// 2026-12-04: FR-MCP-179 ac-PollReadDoesNotAcknowledge, ac-AckOldGenerationPreservesNewRequest and ac-MissedNotificationReconciles.
+/// TR-MCP-FEDERATION-006/TEST-MCP-227. Bind the same persisted state assertions on Linux.</remarks>
 [Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
 public sealed class Phase0Task007WindowsSubscriptionStateTests(ITestOutputHelper output)
 {
     /// <summary>Checks read-only polling, late reports and missed notifications using the unchanged assertion contract.</summary>
@@ -21,7 +22,7 @@ public sealed class Phase0Task007WindowsSubscriptionStateTests(ITestOutputHelper
     public void RetainsDurableSubscriptionsAndBranchHistory(string scenario)
     {
         var ownership = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK007_HUB_OWNERSHIP");
-        Assert.False(string.IsNullOrWhiteSpace(ownership), "Supply the run-owned Windows Nuke Dolt ownership receipt.");
+        Assert.False(string.IsNullOrWhiteSpace(ownership), "Supply the run-owned Nuke Dolt ownership receipt.");
         using var probe = new NativeProbe(new Phase0Task004NativeStateStore(ownership), output);
         switch (scenario)
         {

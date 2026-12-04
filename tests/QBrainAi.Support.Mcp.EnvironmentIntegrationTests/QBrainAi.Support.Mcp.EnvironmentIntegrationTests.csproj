@@ -367,6 +367,9 @@
              Link="Shared/Federation/Phase0/Phase0SubscriptionStateContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SubscriptionPolicyContract.cs"
              Link="Shared/Federation/Phase0/Phase0SubscriptionPolicyContract.cs" />
+    <!-- 2026-12-04: FR-MCP-185 ac-SqlPortUnreachableAcrossLink, TEST-MCP-233. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SqlNetworkContract.cs"
+             Link="Shared/Federation/Phase0/Phase0SqlNetworkContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0ReviewOperationsContract.cs"
              Link="Shared/Federation/Phase0/Phase0ReviewOperationsContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/TestSupport/TriggeredTimerTimeProvider.cs"

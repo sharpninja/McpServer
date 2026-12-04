@@ -10,9 +10,10 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Exercises actual controlled timer dispatch and durable worker and branch state on Windows.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-007 B11, FR-MCP-179 timing, FR-MCP-181 ac-OldWorkerEpochCannotReportSuccess,
-/// FR-MCP-183 ac-StaleBranchReportedNotDeleted, TR-MCP-FEDERATION-006/008/010 and TEST-MCP-227/229/231.</remarks>
+/// FR-MCP-183 ac-StaleBranchReportedNotDeleted, TR-MCP-FEDERATION-006/008/010 and TEST-MCP-227/229/231.
+/// 2026-12-04: FR-MCP-181 ac-OldWorkerEpochCannotReportSuccess and FR-MCP-183 ac-StaleBranchReportedNotDeleted.
+/// TR-MCP-FEDERATION-008/010 and TEST-MCP-229/231. Bind the same durable worker and branch probes on Linux.</remarks>
 [Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
 public sealed class Phase0Task007WindowsSubscriptionPolicyTests(ITestOutputHelper output)
 {
     /// <summary>Checks 17 scheduled dispatches, real controlled callbacks and no Dolt business effect.</summary>
@@ -37,7 +38,7 @@ public sealed class Phase0Task007WindowsSubscriptionPolicyTests(ITestOutputHelpe
     private NativePolicyProbe OpenProbe()
     {
         var ownership = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK007_HUB_OWNERSHIP");
-        Assert.False(string.IsNullOrWhiteSpace(ownership), "Supply the Nuke-owned Windows Dolt receipt.");
+        Assert.False(string.IsNullOrWhiteSpace(ownership), "Supply the Nuke-owned Dolt receipt.");
         return new(new Phase0Task004NativeStateStore(ownership), output);
     }
 

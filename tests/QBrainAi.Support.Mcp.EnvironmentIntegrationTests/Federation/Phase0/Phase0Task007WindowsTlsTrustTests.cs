@@ -17,14 +17,18 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 /// <summary>Uses an owned TLS listener to observe refusal before any protected request reaches it.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-007 B12, FR-MCP-185 ac-UnknownCertificatePinRejected,
 /// TR-MCP-FEDERATION-012 and TEST-MCP-233. The remote client is Task003's pinned native R2 executable;
-/// the control client is a disposable .NET trust-policy fixture.</remarks>
+/// the control client is a disposable .NET trust-policy fixture.
+/// 2026-12-04: FR-MCP-185 ac-UnknownCertificatePinRejected, TR-MCP-FEDERATION-012, TEST-MCP-233.
+/// Binds the same offered pin and SAN cases to the pinned Linux client and current-user socket.</remarks>
 [Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
 public sealed class Phase0Task007WindowsTlsTrustTests(ITestOutputHelper output)
 {
     private const string DoltSha256 = "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820";
     private const string HelperSha256 = "65CC9BD606C7DE06854B25ABF8C978B7AD077EA31FC11F91192D56FA778C2A72";
     private const string PwshSha256 = "2A6769A3330DC1084D0154BFDE7D164AB750CA7F700F313F9D417C1BE78B2233";
+    private const string LinuxDoltSha256 = "17A1414D6887B6691E0D16CF344119FCEE47E050C961073BD1572101D0A75834";
+    private const string LinuxHelperSha256 = "E3A065E1938786FF7C9D87A1AEC322BB2EFDFE834EBDC2105DC7868422F7B998";
+    private const string LinuxPwshSha256 = "96B64E757C0005892C00793A0B0F1CC55E35AA6797D2BF0667443F2E06C5A9EC";
 
     /// <summary>Proves an accepted neighbor and then changes only the permitted pin or the expected SAN.</summary>
     [Theory]
@@ -34,7 +38,7 @@ public sealed class Phase0Task007WindowsTlsTrustTests(ITestOutputHelper output)
     [InlineData("remote", "san")]
     public async Task RejectsUnapprovedTlsPeerBeforeBearerTransmission(string endpoint, string fault)
     {
-        Assert.Equal("PAYTON-LEGION2", Environment.MachineName);
+        Assert.Equal(OperatingSystem.IsWindows() ? "PAYTON-LEGION2" : "LAB-OMARCHY", Environment.MachineName);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         var work = Directory.CreateTempSubdirectory("qbrain-task007-tls-").FullName;
         var fixtureValue = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
@@ -85,9 +89,13 @@ public sealed class Phase0Task007WindowsTlsTrustTests(ITestOutputHelper output)
     private async Task AssertNativeRefusal(string work, X509Certificate2 root, Uri origin, byte[] pin,
         string fixtureValue, CancellationToken cancellation)
     {
-        var dolt = PinnedFile("QBRAIN_PHASE0_TASK007_TLS_DOLT", DoltSha256);
-        var pwsh = PinnedFile("QBRAIN_PHASE0_TASK007_TLS_PWSH", PwshSha256);
-        var helper = PinnedFile("QBRAIN_PHASE0_TASK007_TLS_HELPER", HelperSha256);
+        var windows = OperatingSystem.IsWindows();
+        var doltHash = windows ? DoltSha256 : LinuxDoltSha256;
+        var pwshHash = windows ? PwshSha256 : LinuxPwshSha256;
+        var helperHash = windows ? HelperSha256 : LinuxHelperSha256;
+        var dolt = PinnedFile("QBRAIN_PHASE0_TASK007_TLS_DOLT", doltHash);
+        var pwsh = PinnedFile("QBRAIN_PHASE0_TASK007_TLS_PWSH", pwshHash);
+        var helper = PinnedFile("QBRAIN_PHASE0_TASK007_TLS_HELPER", helperHash);
         var config = Directory.CreateDirectory(Path.Combine(work, "config")).FullName;
         var repository = Directory.CreateDirectory(Path.Combine(work, "repository")).FullName;
         var pem = Path.Combine(work, "ca.pem");
@@ -110,25 +118,48 @@ public sealed class Phase0Task007WindowsTlsTrustTests(ITestOutputHelper output)
         var remoteAdded = await RunDolt(dolt, repository, config, cancellation, ["remote", "add", "owned", remote]);
         Assert.Equal(0, remoteAdded.ExitCode);
 
-        var pipeName = "qbrain-task007-tls-" + Guid.NewGuid().ToString("N");
-        using var broker = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
-            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        using var brokerStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        var observedBroker = ObserveBroker(broker, document.gatewayOrigin, fixtureValue, brokerStop.Token);
+        var unique = Guid.NewGuid().ToString("N");
+        var brokerRoot = OperatingSystem.IsLinux() ? Path.Combine("/tmp", "qb3-" + unique[..24]) : null;
+        var pipeName = brokerRoot is null ? "qbrain-task007-tls-" + unique : Path.Combine(brokerRoot, "broker");
         NativeOutput result;
+        bool helperConnected;
         try
         {
-            result = await RunDolt(dolt, repository, config, cancellation, ["fetch", "owned", "main"], policy, pipeName);
+            if (OperatingSystem.IsLinux())
+            {
+                var permissions = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+                Directory.CreateDirectory(brokerRoot!, permissions);
+                Assert.Equal(permissions, File.GetUnixFileMode(brokerRoot!));
+            }
+
+            using var broker = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            if (OperatingSystem.IsLinux())
+            {
+                const UnixFileMode permissions = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                File.SetUnixFileMode(pipeName, permissions);
+                Assert.Equal(permissions, File.GetUnixFileMode(pipeName));
+            }
+
+            using var brokerStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            var observedBroker = ObserveBroker(broker, document.gatewayOrigin, fixtureValue, brokerStop.Token);
+            try
+            {
+                result = await RunDolt(dolt, repository, config, cancellation, ["fetch", "owned", "main"], policy, pipeName);
+            }
+            finally
+            {
+                await brokerStop.CancelAsync();
+                helperConnected = await observedBroker;
+            }
         }
         finally
         {
-            await brokerStop.CancelAsync();
+            if (brokerRoot is not null && Directory.Exists(brokerRoot)) Directory.Delete(brokerRoot);
         }
-
-        var helperConnected = await observedBroker;
         Assert.False(result.Out.Contains(fixtureValue, StringComparison.Ordinal) || result.Error.Contains(fixtureValue, StringComparison.Ordinal),
             "The fixture bearer appeared in captured native CLI output.");
-        output.WriteLine(JsonSerializer.Serialize(new { executable = DoltSha256, helper = HelperSha256, pwsh = PwshSha256,
+        output.WriteLine(JsonSerializer.Serialize(new { executable = doltHash, helper = helperHash, pwsh = pwshHash,
             result.ExitCode, helperConnected, stdout = result.Out, stderr = result.Error }));
         Assert.NotEqual(0, result.ExitCode);
         Assert.Contains("tls_peer_untrusted", result.Out + result.Error, StringComparison.Ordinal);
@@ -163,6 +194,8 @@ public sealed class Phase0Task007WindowsTlsTrustTests(ITestOutputHelper output)
         try
         {
             await broker.WaitForConnectionAsync(cancellation);
+            if (OperatingSystem.IsLinux())
+                Assert.Equal(Environment.UserName, broker.GetImpersonationUserName());
             using var reader = new StreamReader(broker, leaveOpen: true);
             using var writer = new StreamWriter(broker, leaveOpen: true);
             var line = await reader.ReadLineAsync(cancellation);
@@ -195,7 +228,8 @@ public sealed class Phase0Task007WindowsTlsTrustTests(ITestOutputHelper output)
                      || candidate.StartsWith("QBRAIN_PHASE0_", StringComparison.OrdinalIgnoreCase)
                      || candidate.EndsWith("_PROXY", StringComparison.OrdinalIgnoreCase)).ToArray())
             start.Environment.Remove(key);
-        start.Environment["PATH"] = "C:/msys64/mingw64/bin;" + start.Environment["PATH"];
+        if (OperatingSystem.IsWindows())
+            start.Environment["PATH"] = "C:/msys64/mingw64/bin;" + start.Environment["PATH"];
         start.Environment["DOLT_ROOT_PATH"] = ForwardPath(config);
         start.Environment["DOLT_DISABLE_VERSION_CHECKS"] = "true";
         start.Environment["DOLT_DISABLE_EVENT_FLUSH"] = "true";

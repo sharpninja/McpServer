@@ -12,9 +12,10 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 /// 2026-11-26: TASK-FEDPH0-007 B11, FR-MCP-180 ac-UnrelatedPublicationContinues,
 /// TR-MCP-FEDERATION-007 and TEST-MCP-228. Reads actual local and public refs after each
 /// guarded TLS publication and reopens the same durable state on Windows.
+/// 2026-12-04: FR-MCP-180 ac-UnrelatedPublicationContinues, TR-MCP-FEDERATION-007 and TEST-MCP-228.
+/// Runs the same two isolated review routes with the pinned Linux staging and publication fixtures.
 /// </remarks>
 [Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
 public sealed class Phase0Task007WindowsReviewPublicationTests(ITestOutputHelper output)
 {
     /// <summary>Preserves a blocked Atlas/main review across exact unrelated publications and restart.</summary>
@@ -52,14 +53,16 @@ public sealed class Phase0Task007WindowsReviewPublicationTests(ITestOutputHelper
             this.output = output;
             root = Path.Combine(Require("QBRAIN_PHASE0_TASK007_REVIEW_ROOT"), Guid.NewGuid().ToString("N"));
             var source = Require("QBRAIN_PHASE0_TASK007_REVIEW_TASK003");
-            dolt = Path.Combine(source, "dolt-task003-windows-amd64-r2.exe");
-            publisher = Path.Combine(root, "review-runtimes/publisher/bin/Release/net10.0/PublicationFixture.dll");
+            dolt = Path.Combine(source, OperatingSystem.IsWindows()
+                ? "dolt-task003-windows-amd64-r2.exe" : "dolt-task003-linux-amd64");
+            var publisherRoot = OperatingSystem.IsWindows() ? Path.Combine(root, "review-runtimes") : Require("QBRAIN_PHASE0_TASK007_REVIEW_RUNTIME");
+            publisher = Path.Combine(publisherRoot, "publisher/bin/Release/net10.0/PublicationFixture.dll");
             local = Path.Combine(root, "atlas-local");
             config = Path.Combine(root, "config");
             review = Path.Combine(root, "review.sqlite");
             atlas = new(Path.Combine(root, "atlas"), "Atlas", "feature", Guid.Parse("10000000-0000-0000-0000-000000000001"));
             other = new(Path.Combine(root, "other"), "Other", "main", Guid.Parse("20000000-0000-0000-0000-000000000001"));
-            Assert.Equal(DonorDoltHash, Hash(dolt));
+            Assert.Equal(OperatingSystem.IsWindows() ? DonorDoltHash : "17A1414D6887B6691E0D16CF344119FCEE47E050C961073BD1572101D0A75834", Hash(dolt));
             Directory.CreateDirectory(root);
             output.WriteLine("B11 owned review scope: {0}", root);
         }
@@ -69,10 +72,31 @@ public sealed class Phase0Task007WindowsReviewPublicationTests(ITestOutputHelper
         {
             var donor = Require("QBRAIN_PHASE0_TASK007_REVIEW_TASK003");
             var helper = Require("QBRAIN_PHASE0_TASK007_REVIEW_HELPER");
-            Assert.Equal(HelperHash, Hash(helper));
-            Run(pwsh, root, ["-NoProfile", "-NonInteractive", "-File", Bootstrap(),
-                "-Task003Runtime", donor, "-FixtureRoot", root, "-Dotnet", dotnet, "-Go",
-                Require("QBRAIN_PHASE0_TASK007_REVIEW_GO")], timeoutSeconds: 900);
+            Assert.Equal(OperatingSystem.IsWindows() ? HelperHash : "E3A065E1938786FF7C9D87A1AEC322BB2EFDFE834EBDC2105DC7868422F7B998", Hash(helper));
+            if (OperatingSystem.IsWindows())
+            {
+                Run(pwsh, root, ["-NoProfile", "-NonInteractive", "-File", Bootstrap(),
+                    "-Task003Runtime", donor, "-FixtureRoot", root, "-Dotnet", dotnet, "-Go",
+                    Require("QBRAIN_PHASE0_TASK007_REVIEW_GO")], timeoutSeconds: 900);
+            }
+            else if (OperatingSystem.IsLinux())
+            {
+                var source = Path.Combine(Require("QBRAIN_PHASE0_TASK007_REVIEW_RUNTIME"), "upload");
+                var target = Path.Combine(root, "review-runtimes/upload");
+                CopyDirectory(Path.Combine(source, "gateway/bin"), Path.Combine(target, "gateway/bin"));
+                foreach (var name in new[] { "owned-read-backend", "Invoke-Upload.ps1" })
+                {
+                    var original = Path.Combine(source, name);
+                    var copy = Path.Combine(target, name);
+                    File.Copy(original, copy);
+                    File.SetUnixFileMode(copy, File.GetUnixFileMode(original));
+                    Assert.Equal(Hash(original), Hash(copy));
+                }
+            }
+            else
+            {
+                throw new PlatformNotSupportedException("The native review fixture requires Windows or Linux.");
+            }
             Configure(config);
             Initialize(atlas.Public, "c0");
             var c0 = Head(atlas.Public, "main");
@@ -214,7 +238,9 @@ public sealed class Phase0Task007WindowsReviewPublicationTests(ITestOutputHelper
             Assert.Equal(route.Expected, Head(route.Public, route.Branch));
             AddLabel(route.Candidate, candidateLabel);
             var physicalUpload = Path.Combine(stageRoot, "backend-data", route.Project.ToLowerInvariant() + "-upload");
-            Dolt(route.Public, "remote", "add", "candidate-upload", new Uri(physicalUpload).AbsoluteUri);
+            var candidateUpload = OperatingSystem.IsWindows()
+                ? new Uri(physicalUpload) : new UriBuilder(Uri.UriSchemeFile, "", -1, physicalUpload).Uri;
+            Dolt(route.Public, "remote", "add", "candidate-upload", candidateUpload.AbsoluteUri);
             Configure(Path.Combine(route.Root, "config"));
             File.WriteAllText(Path.Combine(route.Root, "seed.json"), JsonSerializer.Serialize(new
             {
@@ -372,12 +398,18 @@ public sealed class Phase0Task007WindowsReviewPublicationTests(ITestOutputHelper
         /// <summary>Copies only the owned repository bytes and retains its source.</summary>
         private static void CopyRepository(string source, string destination)
         {
+            CopyDirectory(source, destination);
+            Assert.Equal(Hash(Path.Combine(source, ".dolt/noms/manifest")), Hash(Path.Combine(destination, ".dolt/noms/manifest")));
+        }
+
+        /// <summary>Copies disposable runtime or repository files while retaining the source.</summary>
+        private static void CopyDirectory(string source, string destination)
+        {
             Directory.CreateDirectory(destination);
             foreach (var path in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
                 Directory.CreateDirectory(Path.Combine(destination, Path.GetRelativePath(source, path)));
             foreach (var path in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
                 File.Copy(path, Path.Combine(destination, Path.GetRelativePath(source, path)));
-            Assert.Equal(Hash(Path.Combine(source, ".dolt/noms/manifest")), Hash(Path.Combine(destination, ".dolt/noms/manifest")));
         }
 
         /// <summary>Writes only an isolated telemetry-disabled configuration without live user state.</summary>
@@ -426,7 +458,8 @@ public sealed class Phase0Task007WindowsReviewPublicationTests(ITestOutputHelper
             start.Environment["DOLT_DISABLE_VERSION_CHECKS"] = "true";
             start.Environment["DOLT_DISABLE_EVENT_FLUSH"] = "true";
             start.Environment["DOLT_DISABLE_CHUNK_JOURNAL"] = "true";
-            start.Environment["PATH"] = "C:/msys64/mingw64/bin;" + start.Environment["PATH"];
+            if (OperatingSystem.IsWindows())
+                start.Environment["PATH"] = "C:/msys64/mingw64/bin;" + start.Environment["PATH"];
             start.Environment["TEMP"] = root;
             start.Environment["TMP"] = root;
             return start;

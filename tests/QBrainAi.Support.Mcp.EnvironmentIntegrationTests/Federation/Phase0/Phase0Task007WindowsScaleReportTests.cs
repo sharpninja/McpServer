@@ -8,9 +8,10 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Exercises the unchanged B10 assertions against retained SQL, control and native TLS observations.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-007, plan section 5 B10; FR-MCP-179/185, TR-MCP-FEDERATION-006/012/013,
-/// TEST-MCP-227/233/234. This input-sized experiment establishes no service-level claim.</remarks>
+/// TEST-MCP-227/233/234. This input-sized experiment establishes no service-level claim.
+/// 2026-12-04: FR-MCP-185 ac-UnknownCertificatePinRejected, TR-MCP-FEDERATION-012 and TEST-MCP-233.
+/// Uses the same B10 report checks with the native Linux transport and the measured Linux SQL baseline.</remarks>
 [Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
 public sealed class Phase0Task007WindowsScaleReportTests(ITestOutputHelper output)
 {
     /// <summary>Publishes the measured relation, fetches it on three owned peers, and reports all actual samples.</summary>
@@ -20,7 +21,8 @@ public sealed class Phase0Task007WindowsScaleReportTests(ITestOutputHelper outpu
         var probe = new NativeScaleProbe(output);
         var scope = new Phase0OperationsInputs(Phase0Task007ScaleStorage.WorkloadHash(), probe.MemoryBudget,
             probe.StorageBudget, "", "", null!, ""); // B12 fields are outside this B10 assertion.
-        Phase0OperationsReadinessContract.AssertScale(probe, "PAYTON-LEGION2", scope);
+        var host = OperatingSystem.IsWindows() ? "PAYTON-LEGION2" : "LAB-OMARCHY";
+        Phase0OperationsReadinessContract.AssertScale(probe, host, scope);
         Assert.Equal(0, probe.UnsuccessfulOperations);
     }
 
@@ -61,7 +63,7 @@ public sealed class Phase0Task007WindowsScaleReportTests(ITestOutputHelper outpu
             var path = FilePath("b10-report.json");
             using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
             JsonSerializer.Serialize(stream, report, new JsonSerializerOptions { WriteIndented = true });
-            output.WriteLine("Windows B10 report: {0}", path);
+            output.WriteLine("B10 report on {0}: {1}", Environment.MachineName, path);
             return report;
         }
 
@@ -161,7 +163,9 @@ public sealed class Phase0Task007WindowsScaleReportTests(ITestOutputHelper outpu
             var stderr = child.StandardError.ReadToEndAsync();
             try
             {
-                if (!child.WaitForExit(180_000))
+                // Linux starts a PowerShell credential helper for each gRPC and object request.
+                var timeoutMilliseconds = OperatingSystem.IsWindows() ? 180_000 : 600_000;
+                if (!child.WaitForExit(timeoutMilliseconds))
                 {
                     child.Kill(entireProcessTree: true);
                     child.WaitForExit(5_000);

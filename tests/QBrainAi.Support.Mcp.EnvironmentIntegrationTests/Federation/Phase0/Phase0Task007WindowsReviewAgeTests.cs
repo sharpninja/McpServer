@@ -6,9 +6,9 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Binds the B11 review-age and repeat thresholds to a durable disposable SQLite store.</summary>
 /// <remarks>2026-11-26: TASK-FEDPH0-007 B11, FR-MCP-180 ac-ReviewAgeVisible, TR-MCP-FEDERATION-007, TEST-MCP-228.
-/// The three display projections are controlled fixture surfaces and do not execute installed plugins.</remarks>
+/// The three display projections are controlled fixture surfaces and do not execute installed plugins.
+/// 2026-12-04: FR-MCP-180 ac-ReviewAgeVisible, TR-MCP-FEDERATION-007, TEST-MCP-228. Run the same file-backed timing and visibility probes on Linux.</remarks>
 [Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
 public sealed class Phase0Task007WindowsReviewAgeTests(ITestOutputHelper output)
 {
     /// <summary>Checks the two age boundaries and measured, durable repeat spacing across reopen.</summary>
