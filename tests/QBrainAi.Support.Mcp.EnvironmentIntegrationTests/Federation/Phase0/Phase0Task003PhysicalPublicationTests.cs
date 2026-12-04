@@ -167,6 +167,78 @@ public sealed class Phase0Task003PhysicalPublicationTests
         return revisedTarget;
     }
 
+    /// <summary>Checks an equivalent fenced recheck after the schema of an actual referenced table changed.</summary>
+    /// <remarks>2026-12-04, FR-MCP-181 ac-CompatibleSchemaDifferenceDoesNotBlockSync, TR-MCP-FEDERATION-008,
+    /// TEST-MCP-229. Applies the shared oracle to the independent native mixed-version ancestry, rows and receipt.</remarks>
+    [Fact]
+    public void StaleCompatibleNativeSchemaPreservesNormalPublication()
+    {
+        var path = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK003_COMPATIBLE_RECHECK_EVIDENCE");
+        Assert.False(string.IsNullOrWhiteSpace(path));
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        var native = document.RootElement;
+        Assert.Equal("StaleSchemaCompatible", native.GetProperty("case").GetString());
+        Assert.True(native.GetProperty("passed").GetBoolean());
+        Assert.True(native.GetProperty("ownedChildrenExited").GetBoolean());
+
+        var initial = FrozenExpectation(true, new(
+            "ch4kcjqnj7tud7j0f9gmeekug7crulvq", "50hnbvbhjaika1u56q4gl6m2073ll39u",
+            "rj15pbk29fciprik1ab43gs8ateanvli", "s25jb4jfkamj34kq6h8gsonfapcj7iqf",
+            "4ltprp0s99furg232tvri3cqcpf9i522", "A97F09D08FC671FDB3135682B70701CFFC75F9F1B906923792A740D88CD8018F"));
+        const string revisedFingerprint = "8D719E1859E024FF61C8CCF0814BFC2F3DADD6371CE5A67D6B15F1DBC142807C";
+        var revised = initial.AtApplyStorage.Target with { SchemaFingerprint = revisedFingerprint };
+        AssertReferencedSchemaRace(native, initial.BeforeStorage.Target, revised);
+
+        var expectation = initial with
+        {
+            AtApplyStorage = initial.AtApplyStorage with { Target = revised },
+            AfterStorage = initial.AfterStorage with
+            {
+                Target = initial.AfterStorage.Target with { SchemaFingerprint = revisedFingerprint }
+            },
+            Admission = [.. initial.Admission.Take(3), new("Verify", "equivalent",
+                new(initial.Candidate.Head, revised, "equivalent", initial.AfterStorage.CommittedRows)),
+                .. initial.Admission.Skip(3)]
+        };
+        Phase0RemotePublicationContract.AssertMixedVersionPublication(new NativePublicationProbe(native), expectation);
+    }
+
+    /// <summary>Checks that the working revision changes the referenced schema while preserving data and the committed root.</summary>
+    /// <remarks>2026-12-04, FR-MCP-181 ac-CompatibleSchemaDifferenceDoesNotBlockSync,
+    /// TR-MCP-FEDERATION-008, TEST-MCP-229. The working parent constraint and keys persist after reopening.</remarks>
+    /// <param name="native">The independently captured native events.</param>
+    /// <param name="original">The target from the pinned sender input.</param>
+    /// <param name="revised">The target with a compatible working revision.</param>
+    private static void AssertReferencedSchemaRace(JsonElement native, Phase0PublicationSchemaTarget original,
+        Phase0PublicationSchemaTarget revised)
+    {
+        var events = native.GetProperty("events").EnumerateArray().ToArray();
+        var race = Assert.Single(events, item => item.GetProperty("kind").GetString() == "referenced-schema-race");
+        var before = race.GetProperty("before");
+        var after = race.GetProperty("after");
+        Assert.True(race.GetProperty("fenceHeld").GetBoolean());
+        Assert.True(race.GetProperty("committedSchemaUnchanged").GetBoolean());
+        Assert.Equal(original.Head, before.GetProperty("head").GetString());
+        Assert.Equal(original.Head, after.GetProperty("head").GetString());
+        Assert.Equal(original.SchemaFingerprint, before.GetProperty("fingerprint").GetString());
+        Assert.Equal(revised.SchemaFingerprint, after.GetProperty("fingerprint").GetString());
+        Assert.Equal(before.GetProperty("committed").GetString(), after.GetProperty("committed").GetString());
+        Assert.Equal(before.GetProperty("working").GetString(), after.GetProperty("working").GetString());
+        Assert.Contains("fk_fixture_owner", before.GetProperty("schema").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("valid_owner", before.GetProperty("ownerDdl").GetString(), StringComparison.Ordinal);
+        var revisedDdl = after.GetProperty("ownerDdl").GetString();
+        Assert.Contains("CONSTRAINT `valid_owner` CHECK ((`id` > 0))", revisedDdl, StringComparison.Ordinal);
+        foreach (var checkpoint in new[] { "Attempted", "Reopened", "Retried" })
+        {
+            var state = Assert.Single(events, item => item.TryGetProperty("name", out var name) &&
+                name.GetString() == checkpoint).GetProperty("public");
+            Assert.Equal(revisedDdl, state.GetProperty("ownerDdl").GetString());
+            var keys = state.GetProperty("ownerKeys").GetString();
+            Assert.NotNull(keys);
+            Assert.Equal(["id", "1", "2"], keys.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries));
+        }
+    }
+
     /// <summary>Checks guarded rejection of a physically changed persisted default after sender reconciliation.</summary>
     [Fact]
     public void NativeChangedDefaultRequiresCanonicalRefusal()
@@ -517,14 +589,23 @@ public sealed class Phase0Task003PhysicalPublicationTests
         }
     }
 
+    /// <summary>Identifies the independently pinned ancestry and target shape of a native fixture.</summary>
+    /// <remarks>2026-12-04, FR-MCP-181 ac-CompatibleSchemaDifferenceDoesNotBlockSync, TR-MCP-FEDERATION-008,
+    /// TEST-MCP-229. The external foreign key uses its own immutable sender and protected target roots.</remarks>
+    private sealed record NativeFixtureRoots(string Root, string Common, string Raw, string Target, string Candidate,
+        string TargetFingerprint);
+
     /// <summary>Defines expected native fixture values without reading the publication transcript.</summary>
-    private static Phase0MixedPublicationExpectation FrozenExpectation(bool reconciled)
+    /// <param name="reconciled">Whether the case uses the older sender and its reconciled candidate.</param>
+    /// <param name="roots">Alternate independently pinned roots where the fixture has a referenced owner table.</param>
+    /// <returns>The frozen publication expectation for the selected fixture.</returns>
+    private static Phase0MixedPublicationExpectation FrozenExpectation(bool reconciled, NativeFixtureRoots? roots = null)
     {
-        var root = reconciled ? "rlm8lta4bau99a8et2p1j3bku3r8pte8" : "8vmdrnloagd2roorc5kbu9nf76maami5";
-        var common = reconciled ? "484ngnm68j8sdtp7g56a4ou9d1dl5mj9" : "aq54onf4epi36n0f6dtm48qkvdnp3gbe";
-        var raw = reconciled ? "21tj050qtbugtchrtb6ntado5ris2116" : "06uabgnr29fit4f7sgm810gbanat0njg";
-        var targetHead = reconciled ? "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a" : common;
-        var candidateHead = reconciled ? "s5vnfca3fcgjuq8lbk3dhg3av09cb65e" : raw;
+        var root = roots?.Root ?? (reconciled ? "rlm8lta4bau99a8et2p1j3bku3r8pte8" : "8vmdrnloagd2roorc5kbu9nf76maami5");
+        var common = roots?.Common ?? (reconciled ? "484ngnm68j8sdtp7g56a4ou9d1dl5mj9" : "aq54onf4epi36n0f6dtm48qkvdnp3gbe");
+        var raw = roots?.Raw ?? (reconciled ? "21tj050qtbugtchrtb6ntado5ris2116" : "06uabgnr29fit4f7sgm810gbanat0njg");
+        var targetHead = roots?.Target ?? (reconciled ? "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a" : common);
+        var candidateHead = roots?.Candidate ?? (reconciled ? "s5vnfca3fcgjuq8lbk3dhg3av09cb65e" : raw);
         var request = new Phase0PublicationRequest(RequestId, NodeId, ProjectId, "main", Epoch, candidateHead, targetHead);
         var rootHistory = new Phase0HistoryPoint[] { new(root, []), new(common, [root]) };
         var sourceHistory = rootHistory.Append(new(raw, [common])).ToArray();
@@ -544,7 +625,8 @@ public sealed class Phase0Task003PhysicalPublicationTests
             new(2, 1, "original", 1.25m, 7, reconciled, reconciled ? "hub data" : null)
         };
         var projected = reconciled ? new[] { publicRows[0], publicRows[1] with { Title = "published", Amount = 2.25m } } : publicRows;
-        var target = new Phase0PublicationSchemaTarget(targetHead, reconciled ? 2 : 1, reconciled ? NewSchema : OldSchema);
+        var target = new Phase0PublicationSchemaTarget(targetHead, reconciled ? 2 : 1,
+            roots?.TargetFingerprint ?? (reconciled ? NewSchema : OldSchema));
         var beforeStorage = new Phase0PublicationStoredState(target, publicRows, publicRows);
         var afterStorage = reconciled ? new Phase0PublicationStoredState(target with { Head = candidateHead }, projected, projected) : beforeStorage;
         var before = new Phase0RemotePublicationState(Epoch, raw, rawRows[1].Title, "source-draft", sourceHistory,
@@ -626,8 +708,12 @@ public sealed class Phase0Task003PhysicalPublicationTests
                 .Count(arg => arg.GetString() is "-f" or "--force");
             var publicationMoves = events.Where(item => Text(item, "kind") == "host-observation")
                 .Select(item => item.GetProperty("entry")).Where(item => item.TryGetProperty("nativeOperation", out _)).ToArray();
-            if (transcript.GetProperty("case").GetString() == "Reconciled")
-                Assert.Equal("--ff-only", Assert.Single(Assert.Single(publicationMoves).GetProperty("arguments").EnumerateArray()).GetString());
+            if (Text(transcript, "case") is "Reconciled" or "StaleSchemaCompatible")
+            {
+                var move = Assert.Single(publicationMoves);
+                Assert.Equal("merge", Text(move, "nativeOperation"));
+                Assert.Equal("--ff-only", Assert.Single(move.GetProperty("arguments").EnumerateArray()).GetString());
+            }
             else
                 Assert.Empty(publicationMoves);
 
