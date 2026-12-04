@@ -28,16 +28,20 @@ internal sealed record Phase0TaskTechnicalResult(string TaskId, string Status, s
 internal sealed record Phase0FinalGate(string Host, string Target, string Head, int ExitCode,
     int Total, int Failed, int Skipped, string ArtifactKey);
 
-/// <summary>Operator decision and evidence for one host's blocking output.</summary>
+/// <summary>Technical verification of one host's blocking output.</summary>
 /// <param name="OutputId">B1 through B12.</param>
 /// <param name="Host">Explicit host evidence row.</param>
-/// <param name="Status">Observed acceptance state.</param>
-/// <param name="ActorRole">Human acceptance is distinct from agent investigation permission.</param>
-/// <param name="ActorId">Recorded human identity.</param>
-/// <param name="DecisionKey">Retained decision artifact key.</param>
-/// <remarks>2026-11-17: plan section5 B1-B12 and TASK-FEDPH0-008/009.</remarks>
-internal sealed record Phase0BlockingAcceptance(string OutputId, string Host, string Status,
-    string ActorRole, string ActorId, string DecisionKey);
+/// <param name="Status">Observed technical verification state.</param>
+/// <param name="ActorRole">Role of the implementer responsible for verification.</param>
+/// <param name="ActorId">Recorded identity of the verifier.</param>
+/// <param name="ArtifactKey">Retained technical evidence key.</param>
+/// <remarks>
+/// 2026-11-17: plan section5 B1-B12 and TASK-FEDPH0-008/009.
+/// 2026-12-04: FR-MCP-186 ac-RealHostAcceptanceMatrix, TR-MCP-FEDERATION-013, TEST-MCP-234.
+/// The implementer verifies each host's evidence and the independent reviewer adjudicates the Task Group.
+/// </remarks>
+internal sealed record Phase0BlockingEvidence(string OutputId, string Host, string Status,
+    string ActorRole, string ActorId, string ArtifactKey);
 
 /// <summary>A finding whose operational classification never conceals missing substantive evidence.</summary>
 /// <param name="Kind">operational or substantive, as actually adjudicated.</param>
@@ -65,14 +69,14 @@ internal sealed record Phase0ExitArtifact(string Kind, string Key, string Sha256
 /// <param name="Completeness">Overall completeness.</param>
 /// <param name="Tasks">Technical completion records for Tasks 001 through 008.</param>
 /// <param name="Gates">Both hosts' complete final-head gate records.</param>
-/// <param name="Outputs">Host-separated B1-B12 operator acceptances.</param>
+/// <param name="Outputs">Host-separated B1-B12 technical verification.</param>
 /// <param name="Findings">All findings, with operational issues retained.</param>
 /// <param name="Artifacts">Byte-hashed retained artifacts.</param>
 /// <remarks>2026-11-17: TASK-FEDPH0-009 and its exact18-AC union in plan section15.4. This schema cannot establish semantic truth.</remarks>
 internal sealed record Phase0GroupExitObservation(string Head, string ReviewerHost, string Model,
     string Effort, string SessionId, string RequestId, string Verdict, double Accuracy, double Completeness,
     IReadOnlyList<Phase0TaskTechnicalResult> Tasks, IReadOnlyList<Phase0FinalGate> Gates,
-    IReadOnlyList<Phase0BlockingAcceptance> Outputs, IReadOnlyList<Phase0ExitFinding> Findings,
+    IReadOnlyList<Phase0BlockingEvidence> Outputs, IReadOnlyList<Phase0ExitFinding> Findings,
     IReadOnlyList<Phase0ExitArtifact> Artifacts);
 
 /// <summary>Reads review records and bytes without running builds, tests or a reviewer.</summary>
@@ -144,10 +148,10 @@ internal static class Phase0GroupExitContract
         for (var output = 1; output <= 12; output++)
         {
             var row = Assert.Single(actual.Outputs, value => value.Host == host && value.OutputId == $"B{output}");
-            Assert.Equal("accepted", row.Status);
-            Assert.Equal("human", row.ActorRole);
+            Assert.Equal("verified", row.Status);
+            Assert.Equal("implementer", row.ActorRole);
             Assert.False(string.IsNullOrWhiteSpace(row.ActorId));
-            AssertArtifactKey(actual, row.DecisionKey);
+            AssertArtifactKey(actual, row.ArtifactKey);
         }
 
         foreach (var finding in actual.Findings)

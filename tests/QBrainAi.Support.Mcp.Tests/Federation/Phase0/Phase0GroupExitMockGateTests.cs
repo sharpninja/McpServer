@@ -12,9 +12,9 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 /// TR-MCP-FEDERATION-002/004/006/007/009/011/012/013/014/016;
 /// TEST-MCP-223/225/227/228/230/232/233/234/235/237.
 /// 2026-12-04: TASK-FEDPH0-009; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013; TEST-MCP-234.
-/// Exercise one group verdict and keep technical evidence mandatory for each prerequisite task.
+/// Exercise one group verdict, task-level technical results, and separate technical evidence for each host and B output.
 /// All bytes and observations are in-memory fakes. No reviewer, file, service, DB or task-state mutation occurs.
-/// A passing mock is not actual HV, operator acceptance or evidence of product behavior.
+/// These mocks exercise artifact validation. Native results and independent HV establish actual outcomes.
 /// </remarks>
 public sealed class Phase0GroupExitMockGateTests
 {
@@ -108,7 +108,7 @@ public sealed class Phase0GroupExitMockGateTests
             tasks.Add(new(id, "Success", key));
         }
         var gates = new List<Phase0FinalGate>();
-        var outputs = new List<Phase0BlockingAcceptance>();
+        var outputs = new List<Phase0BlockingEvidence>();
         foreach (var host in new[] { "PAYTON-LEGION2", "LAB-OMARCHY" })
         {
             foreach (var target in new[] { "Compile", "Test", "MigrationIntegrationTests", "Build.Tests", "ValidateTraceability" })
@@ -121,8 +121,8 @@ public sealed class Phase0GroupExitMockGateTests
             for (var output = 1; output <= 12; output++)
             {
                 var key = host + "/B" + output;
-                Add("evidence", key, Encoding.UTF8.GetBytes("Fixture human acceptance decision: " + key));
-                outputs.Add(new($"B{output}", host, "accepted", "human", "fixture-operator", key));
+                Add("evidence", key, Encoding.UTF8.GetBytes("Fixture technical evidence: " + key));
+                outputs.Add(new($"B{output}", host, "verified", "implementer", "fixture-verifier", key));
             }
         }
         return new(new(Head, "LAB-OMARCHY", "gpt-6.2-sol", "high", "fixture-review-session", "fixture-review-turn",
@@ -194,8 +194,8 @@ public sealed class Phase0GroupExitMockGateTests
                 else outputs[index] = field switch
                 {
                     "host" => output with { Host = "unknown-host" }, "id" => output with { OutputId = "B99" },
-                    "status" => output with { Status = "unproven" }, "role" => output with { ActorRole = "agent" },
-                    "actor" => output with { ActorId = " " }, "artifact" => output with { DecisionKey = "unretained" },
+                    "status" => output with { Status = "unproven" }, "role" => output with { ActorRole = "unattributed" },
+                    "actor" => output with { ActorId = " " }, "artifact" => output with { ArtifactKey = "unretained" },
                     _ => throw new InvalidOperationException(fault)
                 };
                 probe.Observation = current with { Outputs = outputs };
