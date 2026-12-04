@@ -2,6 +2,8 @@ using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 using static QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeStateStore;
 
@@ -9,7 +11,9 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Executes the existing additive DTO and traceability assertions against disposable native stores.</summary>
 /// <remarks>2026-11-24: TASK-FEDPH0-004 B3/B4; FR-MCP-182 ac-LegacyIdsRemainValid;
-/// TR-MCP-FEDERATION-009/011 and TEST-MCP-230/232. All transport and schemas belong to the fixture.</remarks>
+/// TR-MCP-FEDERATION-009/011 and TEST-MCP-230/232. All transport and schemas belong to the fixture.
+/// 2026-12-04: TASK-FEDPH0-004 B3 binds the existing composition assertions to one disposable host
+/// with distinct standalone SQLite, enrolled Dolt, and operational SQLite registrations.</remarks>
 [Trait("Category", "Integration")]
 public sealed class Phase0Task004NativeDtoBoundaryTests(ITestOutputHelper output)
 {
@@ -20,7 +24,10 @@ public sealed class Phase0Task004NativeDtoBoundaryTests(ITestOutputHelper output
         var ownership = Environment.GetEnvironmentVariable(OwnershipVariable);
         Assert.False(string.IsNullOrWhiteSpace(ownership), "Start and supply the owned Task004 Dolt instance.");
         var stores = new Phase0Task004NativeStateStore(ownership);
-        var probe = new Phase0Task004NativeDtoProbe(stores);
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        Phase0Task004NativeDtoProbe.RegisterComposition(builder.Services, stores);
+        using var host = builder.Build();
+        var probe = host.Services.GetRequiredService<Phase0Task004NativeDtoProbe>();
 
         Phase0IdentityDtoBoundaryContract.AssertBoundary(probe);
 
@@ -34,7 +41,7 @@ public sealed class Phase0Task004NativeDtoBoundaryTests(ITestOutputHelper output
 /// <summary>Routes local typed reads to the fixture's SQLite standalone/control stores and Dolt project.</summary>
 /// <remarks>2026-11-24: FR-MCP-182 ac-LegacyIdsRemainValid, TR-MCP-FEDERATION-009/011, TEST-MCP-230/232.
 /// This adapter has no shell or external transport capability. Only its explicit, store-scoped query routes execute.</remarks>
-internal sealed class Phase0Task004NativeDtoProbe(Phase0Task004NativeStateStore stores) : IPhase0IdentityDtoProbe
+internal sealed class Phase0Task004NativeDtoProbe(Phase0Task004NativeStateStore stores, IServiceProvider requestStores) : IPhase0IdentityDtoProbe
 {
     private const string Standalone = "dtostandalone";
     private const string Operational = "dtooperational";
@@ -47,6 +54,19 @@ internal sealed class Phase0Task004NativeDtoProbe(Phase0Task004NativeStateStore 
     private int _requestQueries;
     private int _refusedStoreQueries;
     private int _projectRequestQueries;
+
+    /// <summary>Registers the three independently owned request stores in one disposable host.</summary>
+    /// <param name="services">The disposable host's service registrations.</param>
+    /// <param name="stores">The owned Dolt and SQLite stores used for fixture setup and independent readback.</param>
+    /// <remarks>2026-12-04: TASK-FEDPH0-004 B3, TR-MCP-FEDERATION-009 and TEST-MCP-230.
+    /// Request factories open fresh nonpooled connections so each command owns its connection lifetime.</remarks>
+    internal static void RegisterComposition(IServiceCollection services, Phase0Task004NativeStateStore stores)
+    {
+        services.AddKeyedSingleton<Func<DbConnection>>(Standalone, (_, _) => () => stores.OpenLocal(Standalone));
+        services.AddKeyedSingleton<Func<DbConnection>>(Operational, (_, _) => () => stores.OpenLocal(Operational));
+        services.AddKeyedSingleton<Func<DbConnection>>(Project, (_, _) => () => stores.OpenDolt(Project));
+        services.AddSingleton(provider => new Phase0Task004NativeDtoProbe(stores, provider));
+    }
 
     /// <summary>Gets the count of routed contract requests, excluding independent observations.</summary>
     internal int Requests { get; private set; }
@@ -378,13 +398,12 @@ internal sealed class Phase0Task004NativeDtoProbe(Phase0Task004NativeStateStore 
     private DbConnection OpenRequestStore(string name)
     {
         _requestQueries++;
-        if (name == Project)
+        if (string.Equals(name, Project, StringComparison.Ordinal))
         {
             _projectRequestQueries++;
-            return stores.OpenDolt(Project);
         }
 
-        return stores.OpenLocal(name);
+        return requestStores.GetRequiredKeyedService<Func<DbConnection>>(name)();
     }
 
     /// <summary>Reads exactly one native result, exposing missing or extra rows to the test.</summary>
