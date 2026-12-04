@@ -7,7 +7,11 @@ using QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Runs the approved pinned-source experiment when native committed schema artifacts are unavailable.</summary>
-/// <remarks>2026-11-26 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228.
+/// <remarks>
+/// 2026-12-04 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
+/// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview.
+/// Shares the same native assertions through the platform owner.
+/// 2026-11-26 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228.
 /// Records original alternatives, independent source refs and rebuilt bytes alongside raw artifact absence.</remarks>
 internal static class Phase0Task006RetentionSchemaRecovery
 {
@@ -20,7 +24,7 @@ internal static class Phase0Task006RetentionSchemaRecovery
     /// <param name="originalCsv">Full raw native alternatives observed before experimental private commit.</param>
     /// <param name="frames">Durable evidence collection.</param>
     /// <returns>Candidate projection with the reconstructed artifact for the fallback experiment's semantic assertion.</returns>
-    internal static Phase0RetainedObject Recover(Phase0Task006OwnedRetentionStore owner, bool online, Phase0RetainedObject raw,
+    internal static Phase0RetainedObject Recover(IPhase0Task006RetentionStore owner, bool online, Phase0RetainedObject raw,
         Phase0Task006ReviewTransport runner, IReadOnlyDictionary<string, string> pins, string originalCsv, List<object> frames)
     {
         var observer = new Phase0Task006RetentionReadback(owner, runner, online, frames);
@@ -50,7 +54,7 @@ internal static class Phase0Task006RetentionSchemaRecovery
     }
 
     /// <summary>Reads the exact alternatives in one transaction on a newly created private branch.</summary>
-    private static string[] ReadOnline(Phase0Task006OwnedRetentionStore owner, string scratch, string localHash, string merge)
+    private static string[] ReadOnline(IPhase0Task006RetentionStore owner, string scratch, string localHash, string merge)
     {
         using (var control = owner.ReadSql("main"))
             Execute(control, $"CALL DOLT_BRANCH('{scratch}','{localHash}')");
@@ -80,7 +84,7 @@ internal static class Phase0Task006RetentionSchemaRecovery
     }
 
     /// <summary>Runs the same private read under the full exclusive stopped-store lease.</summary>
-    private static string[] ReadOffline(Phase0Task006OwnedRetentionStore owner, Phase0Task006ReviewTransport runner,
+    private static string[] ReadOffline(IPhase0Task006RetentionStore owner, Phase0Task006ReviewTransport runner,
         string scratch, string localHash, string merge)
     {
         using var held = owner.LeaseOffline();

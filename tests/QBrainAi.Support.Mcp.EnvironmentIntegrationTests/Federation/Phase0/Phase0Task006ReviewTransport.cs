@@ -9,7 +9,10 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Runs pinned fixture child executables with private process and credential lifetimes.</summary>
 /// <remarks>2026-11-26 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
-/// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview.</remarks>
+/// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview.
+/// 2026-12-04 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
+/// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview.
+/// Adds native Linux backend and same-user socket transport for the same authenticated review scope.</remarks>
 internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
 {
     private readonly string root;
@@ -20,6 +23,7 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
     private readonly string helper;
     private readonly string runtime;
     private readonly string config;
+    private readonly string? brokerDirectory;
     private readonly string key = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly string reference = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
     private readonly CancellationTokenSource deadline;
@@ -33,7 +37,7 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
     private (string Source, string Remote)? offlineStockGcStores;
 
     /// <summary>Allocates case-local client state and retains the immutable executable paths.</summary>
-    /// <param name="root">New owned case folder.</param><param name="stock">Pinned stock Windows Dolt executable.</param>
+    /// <param name="root">New owned case folder.</param><param name="stock">Pinned stock Dolt executable for the fixture host.</param>
     /// <param name="client">Pinned patched credential-capable client.</param><param name="pwsh">Pinned host for the broker.</param>
     /// <param name="dotnet">Dotnet host for typed gateway.</param><param name="helper">Pinned current-user credential broker.</param>
     /// <param name="runtime">Compiled test-only gateway and backend.</param>
@@ -52,6 +56,12 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
         config = Path.Combine(root, "client-config");
         var path = Directory.CreateDirectory(Path.Combine(config, ".dolt"));
         File.WriteAllText(Path.Combine(path.FullName, "config_global.json"), "{\"metrics.disabled\":\"true\"}");
+        if (OperatingSystem.IsLinux())
+        {
+            brokerDirectory = Path.Combine("/tmp", "qb3-" + Guid.NewGuid().ToString("N")[..24]);
+            Directory.CreateDirectory(brokerDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(brokerDirectory));
+        }
     }
 
     /// <summary>Returns the independently announced TLS loopback endpoint for this run.</summary>
@@ -60,7 +70,9 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
     /// <summary>Starts the typed gateway and pins its ephemeral CA and SPKI for child client commands.</summary>
     internal async Task StartAsync()
     {
-        gateway = Launch(dotnet, root, [Path.Combine(runtime, "gateway/bin/Release/net10.0/NativeLoopbackGateway.dll"), root], input: true);
+        var gatewayRelativePath = OperatingSystem.IsWindows() ? "gateway" : "src/gateway";
+        var assembly = Path.Combine(runtime, gatewayRelativePath, "bin/Release/net10.0/NativeLoopbackGateway.dll");
+        gateway = Launch(dotnet, root, [assembly, root], input: true);
         await gateway.StandardInput.WriteLineAsync(key);
         await gateway.StandardInput.WriteLineAsync(reference);
         await gateway.StandardInput.FlushAsync();
@@ -84,7 +96,7 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
     /// <param name="noms">Exact nominated physical store path.</param>
     /// <param name="owner">Original same-store owner, when proceeding through lifecycle verification.</param>
     /// <param name="lease">Open exclusive owner lease covering this backend's full lifetime.</param>
-    internal async Task AttachAsync(string noms, Phase0Task006OwnedRetentionStore? owner = null, FileStream? lease = null)
+    internal async Task AttachAsync(string noms, IPhase0Task006RetentionStore? owner = null, FileStream? lease = null)
     {
         Assert.Null(backend);
         if (owner is null)
@@ -98,7 +110,8 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
             Assert.Equal(Path.Combine(owner.Repository, ".dolt", "noms"), Path.GetFullPath(noms), ignoreCase: true);
         }
         Assert.True(File.Exists(Path.Combine(noms, "manifest")));
-        backend = Launch(Path.Combine(runtime, "owned-review-backend.exe"), root,
+        var executable = OperatingSystem.IsWindows() ? "owned-review-backend.exe" : "owned-review-backend";
+        backend = Launch(Path.Combine(runtime, executable), root,
             [noms, Origin.GetLeftPart(UriPartial.Authority)], input: true, dolt: true);
         await TellAsync(backend, key);
         var behind = await ReadAsync(backend);
@@ -181,9 +194,16 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
         var owned = backend ?? throw new InvalidOperationException("Fixture backend not attached.");
         var selectedRole = verb == "push" ? Phase0ReviewTransportContract.Writer : Phase0ReviewTransportContract.Reader;
         var credential = verb == "push" ? WriterCredential() : reference;
-        var pipeName = "qbrain-task006-" + Guid.NewGuid().ToString("N");
+        var pipeName = brokerDirectory is null
+            ? "qbrain-task006-" + Guid.NewGuid().ToString("N")
+            : Path.Combine(brokerDirectory, "broker");
         using var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        if (OperatingSystem.IsLinux())
+        {
+            File.SetUnixFileMode(pipeName, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(pipeName));
+        }
         var operationId = Path.GetFileName(root) + "/" + ++commandIndex;
         var before = await SnapshotAsync(owned);
         string[] arguments = branch is null ? [verb, "review"]
@@ -206,6 +226,8 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
                 break;
             }
             await connected;
+            if (OperatingSystem.IsLinux())
+                Assert.Equal(Environment.UserName, pipe.GetImpersonationUserName());
             using var request = new StreamReader(pipe, new UTF8Encoding(false, true), leaveOpen: true);
             using (var value = JsonDocument.Parse(Assert.IsType<string>(await request.ReadLineAsync(deadline.Token))))
             {
@@ -278,6 +300,7 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
                 child.Dispose();
             }
             deadline.Dispose();
+            if (brokerDirectory is not null) Directory.Delete(brokerDirectory);
         }
     }
 
@@ -321,7 +344,8 @@ internal sealed class Phase0Task006ReviewTransport : IAsyncDisposable
         start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
         if (dolt)
         {
-            start.Environment["PATH"] = "C:/msys64/mingw64/bin;" + start.Environment["PATH"];
+            if (OperatingSystem.IsWindows())
+                start.Environment["PATH"] = "C:/msys64/mingw64/bin;" + start.Environment["PATH"];
             start.Environment["DOLT_ROOT_PATH"] = config;
             start.Environment["DOLT_DISABLE_VERSION_CHECKS"] = "true";
             start.Environment["DOLT_DISABLE_EVENT_FLUSH"] = "true";

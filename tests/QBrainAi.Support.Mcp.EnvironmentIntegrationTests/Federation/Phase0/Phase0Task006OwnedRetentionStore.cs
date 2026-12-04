@@ -14,8 +14,11 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 /// <summary>Owns the exact Task001 lifecycle epochs for one disposable Task006 Windows store.</summary>
 /// <remarks>2026-11-26 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
 /// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview. Consumes Task001's private held result and lease.
-/// 2026-11-26 B6 checkpoint repair: honor worker attempt history and retain proof of the exact process closing.</remarks>
-internal sealed class Phase0Task006OwnedRetentionStore
+/// 2026-11-26 B6 checkpoint repair: honor worker attempt history and retain proof of the exact process closing.
+/// 2026-12-04 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
+/// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview.
+/// Retains the native Windows owner behind the shared retention binding.</remarks>
+internal sealed class Phase0Task006OwnedRetentionStore : IPhase0Task006RetentionStore
 {
     private const string RuntimeHash = "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A";
     private readonly string checkout;
@@ -102,7 +105,7 @@ internal sealed class Phase0Task006OwnedRetentionStore
 
     /// <summary>Verifies that attached offline use holds this store's exclusive live handle.</summary>
     /// <param name="held">Open lease owned by this fixture.</param>
-    internal void AssertOfflineLease(FileStream held)
+    public void AssertOfflineLease(FileStream held)
     {
         Assert.False(held.SafeFileHandle.IsClosed);
         Assert.Equal(lease, held.Name, ignoreCase: true);
@@ -111,13 +114,13 @@ internal sealed class Phase0Task006OwnedRetentionStore
     }
 
     /// <summary>Exact physical database root passed only to a leased offline stock or Go reader.</summary>
-    internal string Repository => Path.Combine(storeRoot, database);
+    public string Repository => Path.Combine(storeRoot, database);
 
     /// <summary>Returns the immutable readbacks retained after public and private lifecycle commands.</summary>
-    internal IReadOnlyList<JsonElement> Evidence => evidence;
+    public IReadOnlyList<JsonElement> Evidence => evidence;
 
     /// <summary>Independently counts any other open sessions on this dedicated owned epoch.</summary>
-    internal int ObserveOtherSessions()
+    public int ObserveOtherSessions()
     {
         if (current.State == "Stopped")
         {
@@ -131,12 +134,12 @@ internal sealed class Phase0Task006OwnedRetentionStore
     }
 
     /// <summary>Whether this wrapper currently owns a Ready epoch.</summary>
-    internal bool IsRunning => current.State == "Ready";
+    public bool IsRunning => current.State == "Ready";
 
     /// <summary>Opens a fresh independent SQL session on the current verified engine epoch.</summary>
     /// <param name="branch">Optional private branch or an immutable source branch.</param>
     /// <returns>Nonpooled connection owned by the caller.</returns>
-    internal MySqlConnection ReadSql(string? branch = null)
+    public MySqlConnection ReadSql(string? branch = null)
     {
         VerifyRunning(current);
         var config = new MySqlConnectionStringBuilder
@@ -158,7 +161,7 @@ internal sealed class Phase0Task006OwnedRetentionStore
     }
 
     /// <summary>Stops only the current, independently verified fixture PID by the worker's public Stop operation.</summary>
-    internal async Task StopAsync()
+    public async Task StopAsync()
     {
         var owner = current;
         VerifyRunning(owner);
@@ -181,7 +184,7 @@ internal sealed class Phase0Task006OwnedRetentionStore
 
     /// <summary>Acquires the original run's pre-created exclusive lease and verifies the last epoch is stopped.</summary>
     /// <returns>Caller-owned lease which must outlive all offline store use.</returns>
-    internal FileStream LeaseOffline()
+    public FileStream LeaseOffline()
     {
         var handle = new FileStream(lease, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         try
@@ -199,7 +202,7 @@ internal sealed class Phase0Task006OwnedRetentionStore
     }
 
     /// <summary>Creates one fresh epoch over the same physical store and verifies the private result handoff.</summary>
-    internal async Task ReopenAsync()
+    public async Task ReopenAsync()
     {
         var predecessor = Read(current.Run);
         VerifyStopped(predecessor);

@@ -6,11 +6,15 @@ using QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Projects stable typed observations from fresh online SQL or an explicitly leased offline stock session.</summary>
-/// <remarks>2026-11-26 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
+/// <remarks>
+/// 2026-12-04 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
+/// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview.
+/// Shares the same native assertions through the platform owner.
+/// 2026-11-26 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
 /// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview. All projections come from native reads.</remarks>
 internal sealed class Phase0Task006RetentionReadback
 {
-    private readonly Phase0Task006OwnedRetentionStore owner;
+    private readonly IPhase0Task006RetentionStore owner;
     private readonly Phase0Task006ReviewTransport runner;
     private readonly bool online;
     private readonly List<object> frames;
@@ -18,7 +22,7 @@ internal sealed class Phase0Task006RetentionReadback
     /// <summary>Creates one readback bound to an exact owned store and lifecycle state.</summary>
     /// <param name="owner">Original store identity.</param><param name="runner">Pinned stock process adapter.</param>
     /// <param name="online">Whether this epoch is serving SQL.</param><param name="frames">Durable trace buffer.</param>
-    internal Phase0Task006RetentionReadback(Phase0Task006OwnedRetentionStore owner,
+    internal Phase0Task006RetentionReadback(IPhase0Task006RetentionStore owner,
         Phase0Task006ReviewTransport runner, bool online, List<object> frames)
     {
         this.owner = owner;

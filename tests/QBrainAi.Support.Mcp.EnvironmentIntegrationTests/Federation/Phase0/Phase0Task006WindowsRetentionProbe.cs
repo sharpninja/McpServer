@@ -7,15 +7,19 @@ using QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Real Windows adapter for the unchanged ordered B6 retention oracle.</summary>
-/// <remarks>2026-11-26 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
+/// <remarks>
+/// 2026-12-04 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
+/// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview.
+/// Shares the same native assertions through the platform owner.
+/// 2026-11-26 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
 /// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview. Native transfer and owned SQL are independently read.</remarks>
 internal sealed class Phase0Task006WindowsRetentionProbe : IPhase0CandidateRetentionProbe
 {
     private static readonly Guid ReviewId = Guid.Parse(Phase0ReviewTransportContract.ReviewId);
     private static readonly string[] labels = ["C0", "B1", "A1", "K1"];
     private static readonly string[] roles = ["base", "local", "incoming", "candidate"];
-    private readonly Phase0Task006OwnedRetentionStore local;
-    private readonly Phase0Task006OwnedRetentionStore remote;
+    private readonly IPhase0Task006RetentionStore local;
+    private readonly IPhase0Task006RetentionStore remote;
     private readonly Phase0Task006ReviewTransport runner;
     private readonly string kind;
     private readonly string control;
@@ -25,7 +29,7 @@ internal sealed class Phase0Task006WindowsRetentionProbe : IPhase0CandidateReten
     private readonly Func<Task> transfer;
     private readonly Dictionary<string, string> hashes;
     private readonly List<object> frames;
-    private readonly Func<Phase0Task006OwnedRetentionStore, bool, Phase0RetainedObject, Phase0RetainedObject>? recover;
+    private readonly Func<IPhase0Task006RetentionStore, bool, Phase0RetainedObject, Phase0RetainedObject>? recover;
     private bool online;
     private int transfers;
     private int reopens;
@@ -34,11 +38,11 @@ internal sealed class Phase0Task006WindowsRetentionProbe : IPhase0CandidateReten
     private int cleanup;
 
     /// <summary>Binds exact source pins, real stores and the fixture's authenticated transfer operation.</summary>
-    internal Phase0Task006WindowsRetentionProbe(Phase0Task006OwnedRetentionStore local,
-        Phase0Task006OwnedRetentionStore remote, Phase0Task006ReviewTransport runner, string kind,
+    internal Phase0Task006WindowsRetentionProbe(IPhase0Task006RetentionStore local,
+        IPhase0Task006RetentionStore remote, Phase0Task006ReviewTransport runner, string kind,
         string control, string other, string foreign, IReadOnlyDictionary<string, string> pins, string remoteMain,
         Func<Task> transfer, List<object> frames,
-        Func<Phase0Task006OwnedRetentionStore, bool, Phase0RetainedObject, Phase0RetainedObject>? recover = null)
+        Func<IPhase0Task006RetentionStore, bool, Phase0RetainedObject, Phase0RetainedObject>? recover = null)
     {
         this.local = local;
         this.remote = remote;
@@ -213,7 +217,7 @@ internal sealed class Phase0Task006WindowsRetentionProbe : IPhase0CandidateReten
         Collect(remote);
         remoteGc++;
 
-        void Collect(Phase0Task006OwnedRetentionStore store)
+        void Collect(IPhase0Task006RetentionStore store)
         {
             using var exclusive = store.LeaseOffline();
             var result = runner.LocalAsync(store.Repository, "gc").GetAwaiter().GetResult();
@@ -269,7 +273,7 @@ internal sealed class Phase0Task006WindowsRetentionProbe : IPhase0CandidateReten
     }
 
     /// <summary>Gets the physical store for the canonical local or remote observation.</summary>
-    private Phase0Task006OwnedRetentionStore Store(string side) => side switch
+    private IPhase0Task006RetentionStore Store(string side) => side switch
     {
         "local" => local,
         "remote" => remote,

@@ -9,8 +9,10 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Native round-trip observation of exact private review pins using disposable owned stock Dolt stores.</summary>
 /// <remarks>2026-11-26 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
-/// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview. Same-store lifecycle and GC use their separate owned worker.</remarks>
-[Trait("Platform", "Windows")]
+/// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview. Same-store lifecycle and GC use their separate owned worker.
+/// 2026-12-04 TASK-FEDPH0-006/B6, FR-MCP-180/TR-MCP-FEDERATION-007/TEST-MCP-228,
+/// ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview.
+/// Selects independent platform runtime pins while retaining identical case inputs and assertions.</remarks>
 [Trait("Category", "EnvironmentIntegration")]
 public sealed class Phase0Task006WindowsReviewTransportTests(ITestOutputHelper output)
 {
@@ -19,6 +21,9 @@ public sealed class Phase0Task006WindowsReviewTransportTests(ITestOutputHelper o
     private const string StockHash = "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A";
     private const string ClientHash = "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820";
     private const string HelperHash = "65CC9BD606C7DE06854B25ABF8C978B7AD077EA31FC11F91192D56FA778C2A72";
+    private const string LinuxStockHash = "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4";
+    private const string LinuxClientHash = "17A1414D6887B6691E0D16CF344119FCEE47E050C961073BD1572101D0A75834";
+    private const string LinuxHelperHash = "E3A065E1938786FF7C9D87A1AEC322BB2EFDFE834EBDC2105DC7868422F7B998";
 
     /// <summary>Measures four shapes through authenticated private push and explicit fresh-receiver fetch.</summary>
     [Fact]
@@ -29,8 +34,39 @@ public sealed class Phase0Task006WindowsReviewTransportTests(ITestOutputHelper o
     /// TR-MCP-FEDERATION-007, TEST-MCP-228. Validate the explicitly configured local fixture root before creating owned paths.</remarks>
     internal static async Task RunAsync(ITestOutputHelper output, bool retain, string? selectedKind = null)
     {
+        Assert.True(OperatingSystem.IsWindows() || OperatingSystem.IsLinux());
+        var windows = OperatingSystem.IsWindows();
         var configuredRoot = Require("QBRAIN_PHASE0_TASK006_REVIEW_ROOT");
         var rootBase = Path.GetFullPath(configuredRoot);
+        if (windows) VerifyWindowsRoot(configuredRoot, rootBase);
+        else VerifyLinuxRoot(configuredRoot, rootBase);
+        var root = Directory.CreateDirectory(Path.Combine(rootBase, Guid.NewGuid().ToString("N"))).FullName;
+        output.WriteLine("B6 disposable transport case root: {0}", root);
+        var donor = Require("QBRAIN_PHASE0_TASK006_REVIEW_DONOR");
+        var dotnet = Require("QBRAIN_PHASE0_TASK006_REVIEW_DOTNET");
+        var pwsh = Require("QBRAIN_PHASE0_TASK006_REVIEW_PWSH");
+        var stock = Require("QBRAIN_PHASE0_TASK006_REVIEW_STOCK");
+        var helper = Require("QBRAIN_PHASE0_TASK006_REVIEW_HELPER");
+        var client = windows ? Path.Combine(donor, "dolt-task003-windows-amd64-r2.exe") : Require("QBRAIN_PHASE0_TASK006_REVIEW_CLIENT");
+        var helperHash = windows ? HelperHash : LinuxHelperHash;
+        Assert.Equal(windows ? StockHash : LinuxStockHash, HashFile(stock));
+        Assert.Equal(windows ? ClientHash : LinuxClientHash, HashFile(client));
+        Assert.Equal(helperHash, HashFile(helper));
+        var helperCopy = Path.Combine(root, "credential helper.ps1");
+        File.Copy(helper, helperCopy);
+        Assert.Equal(helperHash, HashFile(helperCopy));
+        var runtime = windows ? Path.Combine(root, "runtime") : ReadLinuxRuntime();
+        if (windows)
+            await PrepareRuntimeAsync(root, donor, pwsh, dotnet, runtime);
+        var ownerRoot = retain ? PrepareOwnerWorkspace(root, stock, windows) : null;
+        string[] cases = selectedKind is null ? ["cell", "delete", "schema", "constraint"] : [selectedKind];
+        foreach (var kind in cases)
+            await ObserveKindAsync(root, stock, client, pwsh, dotnet, helperCopy, runtime, kind, ownerRoot);
+    }
+
+    /// <summary>Applies the previous Windows fixed-drive and reparse-point oracle.</summary>
+    private static void VerifyWindowsRoot(string configuredRoot, string rootBase)
+    {
         var driveRoot = Path.GetPathRoot(rootBase);
         var driveQualified = Path.IsPathFullyQualified(configuredRoot) &&
             driveRoot is { Length: 3 } && driveRoot[1] == ':';
@@ -42,36 +78,44 @@ public sealed class Phase0Task006WindowsReviewTransportTests(ITestOutputHelper o
                 directoryChain.Add(directory.Attributes);
         }
         Phase0CandidateRetentionContract.AssertWindowsFixtureRoot(driveQualified, driveType, directoryChain);
-        var root = Directory.CreateDirectory(Path.Combine(rootBase, Guid.NewGuid().ToString("N"))).FullName;
-        output.WriteLine("B6 Windows disposable transport case root: {0}", root);
-        var donor = Require("QBRAIN_PHASE0_TASK006_REVIEW_DONOR");
-        var dotnet = Require("QBRAIN_PHASE0_TASK006_REVIEW_DOTNET");
-        var pwsh = Require("QBRAIN_PHASE0_TASK006_REVIEW_PWSH");
-        var stock = Require("QBRAIN_PHASE0_TASK006_REVIEW_STOCK");
-        var helper = Require("QBRAIN_PHASE0_TASK006_REVIEW_HELPER");
-        var client = Path.Combine(donor, "dolt-task003-windows-amd64-r2.exe");
-        Assert.Equal(StockHash, HashFile(stock));
-        Assert.Equal(ClientHash, HashFile(client));
-        Assert.Equal(HelperHash, HashFile(helper));
-        var helperCopy = Path.Combine(root, "credential helper.ps1");
-        File.Copy(helper, helperCopy);
-        Assert.Equal(HelperHash, HashFile(helperCopy));
-        var runtime = Path.Combine(root, "runtime");
-        await PrepareRuntimeAsync(root, donor, pwsh, dotnet, runtime);
-        var ownerRoot = retain ? PrepareOwnerWorkspace(root, stock) : null;
-        string[] cases = selectedKind is null ? ["cell", "delete", "schema", "constraint"] : [selectedKind];
-        foreach (var kind in cases)
-            await ObserveKindAsync(root, stock, client, pwsh, dotnet, helperCopy, runtime, kind, ownerRoot);
     }
 
-    /// <summary>Creates a registry under the verified fixture root and retains both source stock artifacts.</summary>
+    /// <summary>Requires an existing local fixed filesystem and an unsymlinked fixture ancestry.</summary>
+    private static void VerifyLinuxRoot(string configuredRoot, string rootBase)
+    {
+        Assert.True(Path.IsPathFullyQualified(configuredRoot));
+        var mount = DriveInfo.GetDrives().Where(drive => rootBase == Path.TrimEndingDirectorySeparator(drive.Name)
+            || rootBase.StartsWith(Path.EndsInDirectorySeparator(drive.Name) ? drive.Name : drive.Name + "/", StringComparison.Ordinal))
+            .MaxBy(drive => drive.Name.Length);
+        Assert.Equal(DriveType.Fixed, Assert.IsType<DriveInfo>(mount).DriveType);
+        for (var directory = new DirectoryInfo(rootBase); directory is not null; directory = directory.Parent)
+        {
+            Assert.True(directory.Exists, directory.FullName);
+            Assert.False(directory.Attributes.HasFlag(FileAttributes.ReparsePoint), directory.FullName);
+        }
+    }
+
+    /// <summary>Verifies the native compiler's exact output images before the test launches them.</summary>
+    private static string ReadLinuxRuntime()
+    {
+        var runtime = Require("QBRAIN_PHASE0_TASK006_REVIEW_RUNTIME");
+        Assert.True(Path.IsPathFullyQualified(runtime));
+        Assert.Equal(Require("QBRAIN_PHASE0_TASK006_REVIEW_GATEWAY_SHA256"),
+            HashFile(Path.Combine(runtime, "src/gateway/bin/Release/net10.0/NativeLoopbackGateway.dll")));
+        Assert.Equal(Require("QBRAIN_PHASE0_TASK006_REVIEW_BACKEND_SHA256"),
+            HashFile(Path.Combine(runtime, "owned-review-backend")));
+        return runtime;
+    }
+
+    /// <summary>Creates a registry under the verified fixture root and retains the Windows stock artifacts.</summary>
     /// <remarks>2026-11-27: TASK-FEDPH0-006, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview,
     /// TR-MCP-FEDERATION-007, TEST-MCP-228. The owned child remains a direct directory on the verified drive.</remarks>
-    private static string PrepareOwnerWorkspace(string root, string stock)
+    private static string PrepareOwnerWorkspace(string root, string stock, bool windows)
     {
         var directory = Directory.CreateDirectory(Path.Combine(root, "owned"));
         Assert.Equal(Path.GetPathRoot(root), Path.GetPathRoot(directory.FullName), ignoreCase: true);
         Assert.Equal(0, (int)(directory.Attributes & FileAttributes.ReparsePoint));
+        if (!windows) return directory.FullName;
         var cache = Path.Combine(Phase0Task006OwnedRetentionStore.Registry(directory.FullName), "runtime");
         var binaryFolder = Directory.CreateDirectory(Path.Combine(cache, "dolt-windows-amd64", "bin"));
         var archive = Require("QBRAIN_PHASE0_TASK006_REVIEW_ARCHIVE");
@@ -93,7 +137,7 @@ public sealed class Phase0Task006WindowsReviewTransportTests(ITestOutputHelper o
         var home = Directory.CreateDirectory(Path.Combine(root, kind)).FullName;
         var stamp = new List<object>();
         var runner = new Phase0Task006ReviewTransport(home, stock, client, pwsh, dotnet, helper, runtime, lifecycle: ownerRoot is not null);
-        Phase0Task006OwnedRetentionStore? sourceOwner = null, remoteOwner = null;
+        IPhase0Task006RetentionStore? sourceOwner = null, remoteOwner = null;
         FileStream? sourceLease = null, remoteLease = null;
         Phase0Task006WindowsRetentionProbe? retention = null;
         Exception? failure = null;
@@ -101,15 +145,28 @@ public sealed class Phase0Task006WindowsReviewTransportTests(ITestOutputHelper o
         {
             if (ownerRoot is not null)
             {
-                var checkout = Path.GetFullPath(Require("QBRAIN_PHASE0_TASK006_REVIEW_CHECKOUT"));
-                sourceOwner = await Phase0Task006OwnedRetentionStore.StartAsync(checkout, ownerRoot, pwsh, "source");
-                remoteOwner = await Phase0Task006OwnedRetentionStore.StartAsync(checkout, ownerRoot, pwsh, "remote");
+                if (OperatingSystem.IsWindows())
+                {
+                    var checkout = Path.GetFullPath(Require("QBRAIN_PHASE0_TASK006_REVIEW_CHECKOUT"));
+                    sourceOwner = await Phase0Task006OwnedRetentionStore.StartAsync(checkout, ownerRoot, pwsh, "source");
+                    remoteOwner = await Phase0Task006OwnedRetentionStore.StartAsync(checkout, ownerRoot, pwsh, "remote");
+                }
+                else
+                {
+                    sourceOwner = await Phase0Task006LinuxRetentionStore.StartAsync(home, stock, "source");
+                    remoteOwner = await Phase0Task006LinuxRetentionStore.StartAsync(home, stock, "remote");
+                }
                 await sourceOwner.StopAsync();
                 await remoteOwner.StopAsync();
                 AcquireLeases();
             }
             var source = await Init("source", sourceOwner);
             var remote = await Init("remote", remoteOwner);
+            if (sourceOwner is not null && remoteOwner is not null)
+            {
+                sourceOwner.AssertOfflineLease(Assert.IsType<FileStream>(sourceLease));
+                remoteOwner.AssertOfflineLease(Assert.IsType<FileStream>(remoteLease));
+            }
             var discovery = await Init("default");
             var receiver = await Init("receiver");
             var other = await Init("other");
@@ -138,7 +195,7 @@ public sealed class Phase0Task006WindowsReviewTransportTests(ITestOutputHelper o
             if (sourceOwner is not null && remoteOwner is not null)
             {
                 ReleaseLeases();
-                Func<Phase0Task006OwnedRetentionStore, bool, Phase0RetainedObject, Phase0RetainedObject>? recover =
+                Func<IPhase0Task006RetentionStore, bool, Phase0RetainedObject, Phase0RetainedObject>? recover =
                     kind == "schema" ? (owner, online, raw) => Phase0Task006RetentionSchemaRecovery.Recover(owner, online,
                         raw, runner, pins, Assert.IsType<string>(initialSchemaCsv), stamp) : null;
                 retention = new Phase0Task006WindowsRetentionProbe(sourceOwner, remoteOwner, runner, kind,
@@ -185,7 +242,7 @@ public sealed class Phase0Task006WindowsReviewTransportTests(ITestOutputHelper o
 
             Task Attach() => runner.AttachAsync(noms, remoteOwner, remoteLease);
 
-            async Task<string> Init(string name, Phase0Task006OwnedRetentionStore? owner = null)
+            async Task<string> Init(string name, IPhase0Task006RetentionStore? owner = null)
             {
                 var path = Directory.CreateDirectory(owner?.Repository ?? Path.Combine(home, name)).FullName;
                 await runner.LocalAsync(path, "init", "--name", "B6 Disposable Review", "--email", "b6-fixture@example.invalid");
