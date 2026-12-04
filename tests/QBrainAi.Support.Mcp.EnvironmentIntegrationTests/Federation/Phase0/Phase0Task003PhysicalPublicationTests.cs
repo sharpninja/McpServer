@@ -6,9 +6,8 @@ using QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Runs the unchanged Task003 assertion over every checkpoint in a captured native publication run.</summary>
-/// <remarks>The owned Windows fixture records actual wire responses, independent store reads and the fenced checkpoint.</remarks>
+/// <remarks>2026-12-04: FR-MCP-181 ac-CompatibleSchemaDifferenceDoesNotBlockSync and ac-IncompatibleSchemaDoesNotApply, TR-MCP-FEDERATION-008, TEST-MCP-229. Both host captures use the same publication and recovery assertions. Expected commit IDs for independently created sender commits are pinned to each retained fixture.</remarks>
 [Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
 public sealed class Phase0Task003PhysicalPublicationTests
 {
     private const string OldSchema = "C8D61E706F0D2753339839D037CA808FFB2B7F6D0840FA35C5E3FD034268A2EB";
@@ -29,7 +28,8 @@ public sealed class Phase0Task003PhysicalPublicationTests
         var scenario = reconciled ? "Reconciled" : "StoredFieldLoss";
         var root = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK003_PHYSICAL_EVIDENCE");
         Assert.False(string.IsNullOrWhiteSpace(root));
-        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, $"windows-native-oracle-input-{scenario}-r2.json")));
+        var fileName = OperatingSystem.IsWindows() ? $"windows-native-oracle-input-{scenario}-r2.json" : $"linux-native-{scenario}.json";
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, fileName)));
         var native = document.RootElement;
         Assert.Equal(scenario, native.GetProperty("case").GetString());
         Assert.True(native.GetProperty("passed").GetBoolean());
@@ -105,7 +105,8 @@ public sealed class Phase0Task003PhysicalPublicationTests
     {
         var root = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK003_MISSING_EVIDENCE");
         Assert.False(string.IsNullOrWhiteSpace(root));
-        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, $"windows-native-physical-schema-{scenario}-r10.json")));
+        var fileName = OperatingSystem.IsWindows() ? $"windows-native-physical-schema-{scenario}-r10.json" : $"linux-native-{scenario}.json";
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, fileName)));
         var native = document.RootElement;
         Assert.Equal(scenario, native.GetProperty("case").GetString());
         Assert.True(native.GetProperty("passed").GetBoolean());
@@ -245,7 +246,7 @@ public sealed class Phase0Task003PhysicalPublicationTests
     {
         const string raw = "4hkl3nm8gdu1j6f2tlh7aa0h1bm0ul84";
         const string targetHead = "vr0rvmpnifhon9b2darrr0h3vpip59iu";
-        const string staged = "7abdvp1lokd3mb3su15m2iglavd47pej";
+        var staged = OperatingSystem.IsWindows() ? "7abdvp1lokd3mb3su15m2iglavd47pej" : "helcark762ulu6367475mkokds88bmhk";
         var path = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK003_DEFAULT_DENIAL_EVIDENCE");
         Assert.False(string.IsNullOrWhiteSpace(path));
         using var document = JsonDocument.Parse(File.ReadAllText(path));
@@ -315,8 +316,8 @@ public sealed class Phase0Task003PhysicalPublicationTests
     {
         const string original = "ngj452vj3r85p2h89uf4g8oaomeinm3a";
         const string targetHead = "qpqnhlrt2ocntn2vf7tlr6okp7ug5v5a";
-        const string align = "qkl8reuqgc03m7rcbn0oqku44imedf7h";
-        const string staged = "qhldd15v5qiq27p3peaduldnb14itp7o";
+        var align = OperatingSystem.IsWindows() ? "qkl8reuqgc03m7rcbn0oqku44imedf7h" : "b188h58ok8auea39au73jn3tobhc7l4o";
+        var staged = OperatingSystem.IsWindows() ? "qhldd15v5qiq27p3peaduldnb14itp7o" : "tho5qats2ls8m9qpdt6u0qupi64dp0aj";
         var path = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK003_PRECISION_DENIAL_EVIDENCE");
         Assert.False(string.IsNullOrWhiteSpace(path));
         using var document = JsonDocument.Parse(File.ReadAllText(path));
@@ -391,10 +392,10 @@ public sealed class Phase0Task003PhysicalPublicationTests
     public void NativeUnknownCompatibilityRequiresCanonicalRefusal()
     {
         const string linear = "21tj050qtbugtchrtb6ntado5ris2116";
-        const string peerEdit = "hf6406c9jnui4af1ml9e63b94m3gmt7o";
-        const string peer = "m5lhmkckc01rm0q2sqnglv7hrsm6ljsv";
-        const string original = "doq8hqia65dbs6ccktdb5o1s6plek7ed";
-        const string staged = "ft2req48lep05cb1foct6hm631ucj6sj";
+        var peerEdit = OperatingSystem.IsWindows() ? "hf6406c9jnui4af1ml9e63b94m3gmt7o" : "br3cga60d01k2j8gigr4fggclvg4lvb3";
+        var peer = OperatingSystem.IsWindows() ? "m5lhmkckc01rm0q2sqnglv7hrsm6ljsv" : "f835q0umis0qbfi9vaack6j876s72emu";
+        var original = OperatingSystem.IsWindows() ? "doq8hqia65dbs6ccktdb5o1s6plek7ed" : "npbn0htr96mm3c41tlnpa0f0qjr5kbo7";
+        var staged = OperatingSystem.IsWindows() ? "ft2req48lep05cb1foct6hm631ucj6sj" : "l10i2irpj80rhpbqib7jfoq4cg0dmm32";
         var path = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK003_UNKNOWN_DENIAL_EVIDENCE");
         Assert.False(string.IsNullOrWhiteSpace(path));
         using var document = JsonDocument.Parse(File.ReadAllText(path));
@@ -499,7 +500,8 @@ public sealed class Phase0Task003PhysicalPublicationTests
     {
         var root = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK003_LIFECYCLE_EVIDENCE");
         Assert.False(string.IsNullOrWhiteSpace(root));
-        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, $"windows-native-physical-lifecycle-{fault}-r5.json")));
+        var fileName = OperatingSystem.IsWindows() ? $"windows-native-physical-lifecycle-{fault}-r5.json" : $"linux-native-{fault}.json";
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, fileName)));
         var native = document.RootElement;
         Assert.Equal(fault, native.GetProperty("fault").GetString());
         Assert.True(native.GetProperty("passed").GetBoolean());

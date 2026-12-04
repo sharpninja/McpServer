@@ -1,0 +1,427 @@
+{
+  "package": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060729-task003-linux-tls-publish/task003-linux-native-evidence.tar.gz",
+  "archiveSha256": "7C132B0E8502D2202F25506DEA53E0B136F1B38C48D5C55E1825C8F640C576C5",
+  "files": [
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-None-source-False-hub-False.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-None-source-False-hub-False.json",
+      "bytes": 17244,
+      "sha256": "D38A0EEE12AB0673E973BDC726D4592F599BBF4D57AE3CDB0A71504EB9FF9469"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-None-source-False-hub-True.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-None-source-False-hub-True.json",
+      "bytes": 17387,
+      "sha256": "6F7AC9336038E4D6B6E34979CDBAC661E4BA6D8EB22FE62A8616019B908336F5"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-None-source-True-hub-False.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-None-source-True-hub-False.json",
+      "bytes": 17382,
+      "sha256": "14DEE9A9112ED2C2BA0D911AC5BE2DFA40D7B59CDC1D9E47109E08D2F12C3870"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-None-source-True-hub-True.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-None-source-True-hub-True.json",
+      "bytes": 17525,
+      "sha256": "4E451E2DEE0E4679FEA257388C4B6A12C747B48B3878ABB3BF561049FC26E0FA"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-ReplyLost-source-False-hub-False.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-ReplyLost-source-False-hub-False.json",
+      "bytes": 17146,
+      "sha256": "33F02A089EF9F0F46AB7BA91F6F51A02C55AD998B3F98F5F8F852810E7CB53C9"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-ReplyLost-source-False-hub-True.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-ReplyLost-source-False-hub-True.json",
+      "bytes": 17289,
+      "sha256": "2A91192AC915276645ADF87BF36ADA9B118EE90966D9C135AA89F6CECCAF7F66"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-ReplyLost-source-True-hub-False.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-ReplyLost-source-True-hub-False.json",
+      "bytes": 17284,
+      "sha256": "5276B44F3660EEBF65631FC5284F8B3855AD015E1DA47B1AAE7EB49C3F4C585B"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-ReplyLost-source-True-hub-True.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-ReplyLost-source-True-hub-True.json",
+      "bytes": 17427,
+      "sha256": "8EF874D456D492EC7763196B68E053E39C205259DB47C3BAF07D4DB88CDD4509"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-BeforeMove-source-False-hub-False.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-BeforeMove-source-False-hub-False.json",
+      "bytes": 17236,
+      "sha256": "799528FF51D290DA0419B2DE070DD1BC52E57FB04F3EC81156BB9A70BB2F54AC"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-BeforeMove-source-False-hub-True.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-BeforeMove-source-False-hub-True.json",
+      "bytes": 17379,
+      "sha256": "40603E3710B2C20BB4DA1F5F2077920E8FCB71BBF1DFF911E84F3AFB1A24CE49"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-BeforeMove-source-True-hub-False.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-BeforeMove-source-True-hub-False.json",
+      "bytes": 17374,
+      "sha256": "CD09C23729CBCE3DCDA7F06C38F2A75F3F18AB88058512F2B7563CEF2EB196D4"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-BeforeMove-source-True-hub-True.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-BeforeMove-source-True-hub-True.json",
+      "bytes": 17517,
+      "sha256": "4557E7903A3F82962C43E65667D8157CA7B86B150FD36E9DEC47EFDFBD4246D9"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterMove-source-False-hub-False.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterMove-source-False-hub-False.json",
+      "bytes": 17282,
+      "sha256": "AEBAEA12F40EC6899CDE65CAC313FF922C43871192D9DE3F99549F76D038BD5D"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterMove-source-False-hub-True.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterMove-source-False-hub-True.json",
+      "bytes": 17425,
+      "sha256": "A8DE295D99637BF73CA8C61C81AE54824116014EF819B71F5D83D048AFCA76F9"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterMove-source-True-hub-False.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterMove-source-True-hub-False.json",
+      "bytes": 17420,
+      "sha256": "B296A8074A6FF2A69003524ADFEA808BB53824778FC0D24899111545C72F73B3"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterMove-source-True-hub-True.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterMove-source-True-hub-True.json",
+      "bytes": 17563,
+      "sha256": "52D8EEC136FC5194B4D9DC66FA4C0448EE77C879C66817C7F9BBCA08288AB905"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterReceipt-source-False-hub-False.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterReceipt-source-False-hub-False.json",
+      "bytes": 17353,
+      "sha256": "9B5FD5AF36B3A693568E605A1D403D508D18D89F92C9A35A6650BEF81E7256FF"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterReceipt-source-False-hub-True.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterReceipt-source-False-hub-True.json",
+      "bytes": 17496,
+      "sha256": "CD167E65F24C0947A4B8500EBE07209A3137362CF04BF8ABDC98883CC8D855DF"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterReceipt-source-True-hub-False.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterReceipt-source-True-hub-False.json",
+      "bytes": 17491,
+      "sha256": "6B13A0000A96E4600FABB647A1F149E0217D7B5B4361FDB0680C4772E73AF493"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterReceipt-source-True-hub-True.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/linux-native-AfterReceipt-source-True-hub-True.json",
+      "bytes": 17634,
+      "sha256": "D54C090C70C02DDE620EDAC254CBD848EC1317A5BBBE86FEB72D8F214EF7F21F"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/terminal.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054807-task003-linux-same-schema/terminal.json",
+      "bytes": 7173,
+      "sha256": "72991BD41ECBF11B5A0840ECDFEC7DEB6D52A15C54926C423D6B083442687BAB"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054946-task003-linux-wire-denials/linux-native-wire-denials.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054946-task003-linux-wire-denials/linux-native-wire-denials.json",
+      "bytes": 12004,
+      "sha256": "BF3FD8F6FC78466E80067FE608A3BB10F4BA9AF6DC3402245A86290A6FB4651D"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060427-task003-linux-cli-r2/linux-native-cli.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060427-task003-linux-cli-r2/linux-native-cli.json",
+      "bytes": 24124,
+      "sha256": "81E4CD189ED3A62717A524F383A6F9A700765B11FBB5F8B67FC06537ECF6B037"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060427-task003-linux-cli-r2/terminal.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060427-task003-linux-cli-r2/terminal.json",
+      "bytes": 610,
+      "sha256": "A9156C9D44023E71E33174A9ECD50B990496703105B932A8DC7830ACDA09D987"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060149-task003-linux-cli/linux-native-cli.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060149-task003-linux-cli/linux-native-cli.json",
+      "bytes": 5854,
+      "sha256": "EE769B0FF74C2738A5166D6BA2FB23335B67CC860A28E7AD17F2D3166E9690F9"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060453-task003-linux-dolt-patched/terminal.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060453-task003-linux-dolt-patched/terminal.json",
+      "bytes": 3029,
+      "sha256": "3500FE773E4D929AC4D5A5718C4E92E96FF558EC62DE598E51BFAD134405F58F"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060453-task003-linux-dolt-patched/invocation.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060453-task003-linux-dolt-patched/invocation.json",
+      "bytes": 2642,
+      "sha256": "BA4369940C445C2E76E6E3D2A18386E9F976E846520B3AED76367630BD78803E"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053411-task003-linux-mixed/terminal.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053411-task003-linux-mixed/terminal.json",
+      "bytes": 2042,
+      "sha256": "30A6AF4FD3AD8E316C1957BCE53DD550EE61AD44D3F4AE1DC70AFCF058464D5B"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053411-task003-linux-mixed/linux-native-Reconciled.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053411-task003-linux-mixed/linux-native-Reconciled.json",
+      "bytes": 77585,
+      "sha256": "512C689D5C46818EA50778FBBB45B01EEEBBA977C97189092A65084B44D374A8"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053411-task003-linux-mixed/linux-native-StoredFieldLoss.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053411-task003-linux-mixed/linux-native-StoredFieldLoss.json",
+      "bytes": 73320,
+      "sha256": "76E886AE3E3B1867973929045A786E00D65E96110A10ABB58791201369C5A6C0"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053411-task003-linux-mixed/linux-native-StaleHeadConflict.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053411-task003-linux-mixed/linux-native-StaleHeadConflict.json",
+      "bytes": 85052,
+      "sha256": "D196B2E9550FD7092EC3263315FE63E89CA91EF095125B07BBF60A6409CB95A4"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053411-task003-linux-mixed/linux-native-StaleSchemaConstraint.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053411-task003-linux-mixed/linux-native-StaleSchemaConstraint.json",
+      "bytes": 84080,
+      "sha256": "3569FA0BCE5D592C00198763EE72DE391397F7C2FD693A70AE97B2D47DE240AF"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053411-task003-linux-mixed/linux-native-Missing.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053411-task003-linux-mixed/linux-native-Missing.json",
+      "bytes": 74278,
+      "sha256": "8F5119F349315C7E269BA6817078A13618CE9850CF61FB76FF0005E950E46C7E"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053411-task003-linux-mixed/linux-native-StaleSchemaMissing.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053411-task003-linux-mixed/linux-native-StaleSchemaMissing.json",
+      "bytes": 84285,
+      "sha256": "615026C8D1487DB8CD7131836A9F8ABBC805D3A1B10AAB74F5E43E7BD71FFD05"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/terminal.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/terminal.json",
+      "bytes": 2340,
+      "sha256": "D86CBE2C02A32E7EAE8792CAC6C1EA07A2E1DD12585B6DBB24AB069348DBAB96"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/linux-native-PhysicalChangedDefault.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/linux-native-PhysicalChangedDefault.json",
+      "bytes": 84196,
+      "sha256": "8824BD20A12AA0C80D477DE0EE00B70BA114D49A0D90FFD01C384551B094528E"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/linux-native-PhysicalPrecisionLoss.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/linux-native-PhysicalPrecisionLoss.json",
+      "bytes": 87186,
+      "sha256": "D92FF2A9A66CDC8DB15FDCD94FFA6111087C5AC9CBBFA0E6062D27E1732F45D7"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/linux-native-Unknown.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/linux-native-Unknown.json",
+      "bytes": 91312,
+      "sha256": "6D13AD95957D737DA48B657BAF3DD41E8B3FC6FB40FFB757EFAE78653AF27737"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/linux-native-DropReply.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/linux-native-DropReply.json",
+      "bytes": 128264,
+      "sha256": "4670BC62D8DC41863FD90DEB6F9940AEF75C11823A9865BED2C98C3C4738AD1B"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/linux-native-BeforeRef.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/linux-native-BeforeRef.json",
+      "bytes": 131387,
+      "sha256": "EACF2BCC5731822978A91B9F656B345BB64CF14EA7F0DC2B7B0589184ED130FF"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/linux-native-AfterRef.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/linux-native-AfterRef.json",
+      "bytes": 131016,
+      "sha256": "1FA74421D4B1E6D029E0639F279ECC020DF84A31BA20C280E884145BFCDFAA96"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/linux-native-AfterReceipt.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T054636-task003-linux-supplemental/linux-native-AfterReceipt.json",
+      "bytes": 128192,
+      "sha256": "838F29E39FDF35DD97BF3F1512D7CDEDE854AF0891D782F15E9D0F96B1944409"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053154-task003-linux-physical-r4/linux-native-stale-schema-compatible.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053154-task003-linux-physical-r4/linux-native-stale-schema-compatible.json",
+      "bytes": 102877,
+      "sha256": "5D4D81EB1B308DB17906DCC339CC3038BF67F2B11B8FE4994F098B21D77D135E"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T055843-task003-linux-physical-oracle-r2/terminal.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T055843-task003-linux-physical-oracle-r2/terminal.json",
+      "bytes": 5332,
+      "sha256": "8E298A6BF63EA805C28D7242AEC1634AF538122068471400D16B66F47686EAFD"
+    },
+    {
+      "entry": "home/sharpninja/github/McpServer/.worktrees/fedph0-linux-final-828c166e/TestResults/20261204T055843-task003-linux-physical-oracle-r2/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "source": "/home/sharpninja/github/McpServer/.worktrees/fedph0-linux-final-828c166e/TestResults/20261204T055843-task003-linux-physical-oracle-r2/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "bytes": 25581,
+      "sha256": "534F54FE8A2BCD6B824C6FD04F7E676E36930E20DD5F3A81621567C9CCD1E934"
+    },
+    {
+      "entry": "home/sharpninja/github/McpServer/.worktrees/fedph0-linux-final-828c166e/TestResults/20261204T055522-task003-linux-physical-oracle/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "source": "/home/sharpninja/github/McpServer/.worktrees/fedph0-linux-final-828c166e/TestResults/20261204T055522-task003-linux-physical-oracle/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "bytes": 33363,
+      "sha256": "5509DB4FF04EA38010A71A9A35D2E650E43CAD358CDCF2237E980288A3145D2B"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060729-task003-linux-tls-publish/linux-native-tls-publication-clean.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060729-task003-linux-tls-publish/linux-native-tls-publication-clean.json",
+      "bytes": 16720,
+      "sha256": "038CC0FE041779DFE63AE75044DEB9A87DD9D95AA3FEE59C77E75DA779C5FA24"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060729-task003-linux-tls-publish/linux-native-tls-publication-dirty-after-move.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060729-task003-linux-tls-publish/linux-native-tls-publication-dirty-after-move.json",
+      "bytes": 17039,
+      "sha256": "5314AE67DD4C340F38926FFA7D2AB94A35938C08F0C5E9097FFC48B38A51E58E"
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060729-task003-linux-tls-publish/terminal.json",
+      "source": "/mnt/dev/mcpserver-fedph0-5e40ae31/20261204T060729-task003-linux-tls-publish/terminal.json",
+      "bytes": 993,
+      "sha256": "91CFBA63AF4F2CCD86C5962BD7AD0AFEC551F9DE91E14418363932446043DFF8"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Build-Task003LinuxPatchedDolt.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Build-Task003LinuxPatchedDolt.ps1",
+      "bytes": 6665,
+      "sha256": "593ECEC215FA53F8748606E4A4BF69A77E235589BFF40C898B248D3DBFB390BB"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/dolt-windows-r2-source.patch",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/dolt-windows-r2-source.patch",
+      "bytes": 44907,
+      "sha256": "0A8B2559A22F96D67D699E17062198DF3B3EBE29C973F934BA2E9F32432F9145"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/Invoke-Task003LinuxPhysicalR4.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/Invoke-Task003LinuxPhysicalR4.ps1",
+      "bytes": 3129,
+      "sha256": "532ED02A00AEB5522F92F728DFAA6C2F58D5E1FC02E661B3C5FD789682EA45EC"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/Invoke-Task003LinuxMixedCases.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/Invoke-Task003LinuxMixedCases.ps1",
+      "bytes": 4451,
+      "sha256": "B1B8772F3E5BAF783BFC53375F490351416A64B78555E1B2BD1F80B91242C540"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/SupplementalPhysical/Invoke-Task003LinuxSupplemental.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/SupplementalPhysical/Invoke-Task003LinuxSupplemental.ps1",
+      "bytes": 5301,
+      "sha256": "FF798026E394AEDE4F47379B0E854C2859B8659E35B4D8E56733FDC0D1BC4FE7"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/SupplementalPhysical/Invoke-LinuxPhysicalDefault.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/SupplementalPhysical/Invoke-LinuxPhysicalDefault.ps1",
+      "bytes": 35802,
+      "sha256": "44BDC8A90FE8C0CA4686993859B54DADE4DFA4BEFF9DFBD5FDE6AB47F99C4C16"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/SupplementalPhysical/Invoke-LinuxPhysicalPrecision.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/SupplementalPhysical/Invoke-LinuxPhysicalPrecision.ps1",
+      "bytes": 37233,
+      "sha256": "69E9071925025799691E42532DC1B36BC81AF14DDC21071D7A137707D093E50A"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/SupplementalPhysical/Invoke-LinuxPhysicalUnknown.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/SupplementalPhysical/Invoke-LinuxPhysicalUnknown.ps1",
+      "bytes": 36898,
+      "sha256": "2F2D8F11622805E90DFF857E62820B153D5E228972D6A0FF8A8CEDE66E078E5E"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/SupplementalPhysical/Invoke-LinuxPhysicalLifecycle.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/LinuxPhysicalBundle/SupplementalPhysical/Invoke-LinuxPhysicalLifecycle.ps1",
+      "bytes": 26524,
+      "sha256": "C3B463E663DB6AD997B5A8F8628246732CD65261E2F42B53E7C747F994039D1D"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-Task003LinuxPhysicalOracleR2.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-Task003LinuxPhysicalOracleR2.ps1",
+      "bytes": 5885,
+      "sha256": "76C0C8A3113471A2F64E6EC37A270961F3418194BC04CCBA47ACC0829047A08D"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Read-Task003LinuxNativeStorePinsR3.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Read-Task003LinuxNativeStorePinsR3.ps1",
+      "bytes": 3675,
+      "sha256": "88B50FDAB946F7739B9B550BCD73CD0488FFE4D53D655C028BFD796F1AE38CDD"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/PublicationMatrixBundle/Invoke-Task003LinuxSameSchemaMatrix.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/PublicationMatrixBundle/Invoke-Task003LinuxSameSchemaMatrix.ps1",
+      "bytes": 5354,
+      "sha256": "1531F0814439B8961F1779D0B0150EE1F808A24DB85D782DB33D9902CD4B62C5"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/PublicationMatrixBundle/source/Invoke-GuardedLinuxPublicationFixture.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/PublicationMatrixBundle/source/Invoke-GuardedLinuxPublicationFixture.ps1",
+      "bytes": 17614,
+      "sha256": "4DE65F9168C2F1CAE9889061E7BA45B5ABFF67E3C24BCCAE906EC4904C958F62"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/WireDenialBundle/Invoke-Task003NativeLinuxDenialsR4.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/WireDenialBundle/Invoke-Task003NativeLinuxDenialsR4.ps1",
+      "bytes": 5220,
+      "sha256": "2162037BB36CE0428D3552B0BA1ADEE95926D9BCD630E696504FDFF3D35E09FD"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-Task003LinuxNativeCliR2.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-Task003LinuxNativeCliR2.ps1",
+      "bytes": 5658,
+      "sha256": "B13570F065491ACDFD5107590962FDBC5286D06A96BC4B45B832F745997F7DE3"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/TlsCliBundle/Invoke-OwnedLinuxNativeCli.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/TlsCliBundle/Invoke-OwnedLinuxNativeCli.ps1",
+      "bytes": 19620,
+      "sha256": "FE384E01927556D0C47868720B6B0DB671BE9D4090D005EFEF7BF894FF0FE323"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/TlsCliBundle/BrokerHelper.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/TlsCliBundle/BrokerHelper.ps1",
+      "bytes": 3092,
+      "sha256": "E3A065E1938786FF7C9D87A1AEC322BB2EFDFE834EBDC2105DC7868422F7B998"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/TlsCliBundle/input-pins.json",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/TlsCliBundle/input-pins.json",
+      "bytes": 3745,
+      "sha256": "8928131FEB6F1EB9F169702D113279FECFF047E16F436FA56F6F97B5C9F016FD"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-Task003LinuxTlsPublication.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-Task003LinuxTlsPublication.ps1",
+      "bytes": 3418,
+      "sha256": "9DE4748A543B05B3DE0D688470B1FE6F9DDF55DEEEC230316954377FF680ED45"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-OwnedLinuxTlsStagedPublication.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-OwnedLinuxTlsStagedPublication.ps1",
+      "bytes": 19315,
+      "sha256": "784A162CE16CBC6BF20E5DD8F2B43BC1562163E6F744FA0C2B00BE119F0DDB13"
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Read-Task003LinuxProofIndex.ps1",
+      "source": "/mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Read-Task003LinuxProofIndex.ps1",
+      "bytes": 5035,
+      "sha256": "787DE6F5AE4715630B33AA80E87FDF12B049B74CAE3A88FF1930C46C2416E8C5"
+    }
+  ],
+  "observed": "2026-12-04T06:08:40"
+}
