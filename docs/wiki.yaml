@@ -373,6 +373,13 @@ documents:
     platforms:
       - github
       - azure
+  - id: qbrain-planning-toolkit
+    title: QBrain Planning Toolkit
+    source: docs/QBRAIN-PLANNING-TOOLKIT.md
+    target: QBrain-Planning-Toolkit.md
+    platforms:
+      - github
+      - azure
 navigation:
   - document: home
   - title: Requirements
@@ -436,6 +443,7 @@ navigation:
       - document: release-checklist
       - document: onboarding-human-ai-partnership
       - document: byrd-todo-execution-spec
+      - document: qbrain-planning-toolkit
   - title: Operations
     path: Operations
     children:

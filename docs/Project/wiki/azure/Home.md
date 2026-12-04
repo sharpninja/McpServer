@@ -52,6 +52,7 @@
   - [Release Checklist](Release-Checklist)
   - [Onboarding: Human and AI Partnership](Onboarding-Human-AI-Partnership)
   - [TODO-Centered Byrd Execution Spec](Byrd-Todo-Execution-Spec)
+  - [QBrain Planning Toolkit](QBrain-Planning-Toolkit)
 - Operations
   - [Azure Pipelines](Azure-Pipelines)
   - [Cloudflare Tunnel](Operations/Tunnel-Cloudflare)

@@ -19,7 +19,7 @@ Scope: layer-1+
 ## TR-MCP-REQ-003
 
 **Requirements REST + STDIO Tool Integration** — The requirements management feature is exposed over REST via RequirementsController at /mcpserver/requirements/* and over STDIO via MCP tools (requirements_list, requirements_generate, requirements_create, requirements_update, requirements_delete). Document generation supports individual Markdown documents, including `doc=matrix` / `docType=matrix` for `Requirements-Matrix.md`, and `doc=all` workspace exports with canonical filenames including `Requirements-Matrix.md`.
-**Covered by:** FR: FR-MCP-040, FR-MCP-041, FR-MCP-042
+**Covered by:** FR: FR-MCP-040, FR-MCP-041, FR-MCP-042; TEST: TEST-MCP-REQ-003
 **Status:** pending
 Scope: layer-1+
 

@@ -149,6 +149,8 @@ Environment overrides: `PORT` (runtime port), `MCP_INSTANCE` (instance selection
 
 ## Authentication
 
+Local Director workspace registration can use the default API key with a restricted set of fields. See [workspace registration](https://github.com/sharpninja/McpServer/wiki/User-Guide#workspace-controller-qbrainaiworkspace) for the supported request.
+
 | Method | Use Case |
 |---|---|
 | **API key** | Server-to-server, per-workspace isolation via `X-Workspace-Path` header |
@@ -294,6 +296,8 @@ failure names the `InstallOllama` target, which stages the portable binaries and
 | [User Guide](docs/USER-GUIDE.md) | End-user setup and usage |
 | [Server Guide](docs/MCP-SERVER.md) | Operations and configuration |
 | [Requirements wiki export](docs/MCP-SERVER.md#requirements-wiki-export) | Configure the wiki footer, requirement groups, and ZIP export |
+| [GitHub wiki](https://github.com/sharpninja/McpServer/wiki) | Published project guides and requirements |
+| [QBrain Planning Toolkit](https://github.com/sharpninja/McpServer/wiki/QBrain-Planning-Toolkit) | Create or migrate an implementation plan and prepare it for review |
 | [Client Integration](docs/CLIENT-INTEGRATION.md) | NuGet client library usage |
 | [REPL Migration Guide](docs/REPL-MIGRATION-GUIDE.md) | Migrating to qbrain-ai-repl |
 | [FAQ](docs/FAQ.md) | Common questions |

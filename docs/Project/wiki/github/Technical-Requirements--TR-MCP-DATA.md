@@ -12,14 +12,14 @@ Scope: layer-1+
 ## TR-MCP-DATA-002
 
 HNSW vector index with ONNX embeddings.
-**Covered by:** FR: FR-MCP-004
+**Covered by:** FR: FR-MCP-004; TEST: TEST-MCP-EMBEDDING-001
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-DATA-003
 
 SQLite FTS5 full-text search support and hybrid ranking.
-**Covered by:** FR: FR-MCP-004
+**Covered by:** FR: FR-MCP-004; TEST: TEST-MCP-EMBEDDING-001
 **Status:** pending
 Scope: layer-1+
 

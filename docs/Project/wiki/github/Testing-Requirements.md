@@ -1346,7 +1346,7 @@ Verify FR-MCP-185 and TR-MCP-FEDERATION-012 using the exact pending Given/When/T
 
 ### TEST-MCP-234
 
-Verify FR-MCP-186 and TR-MCP-FEDERATION-013 using the exact pending Given/When/Then criteria below, including restored plugin obligations where applicable. Current plus prior Byrd gates require zero failures and zero skips.
+Verify FR-MCP-186 and TR-MCP-FEDERATION-013 using the exact pending Given/When/Then criteria below, including restored plugin obligations where applicable. Current plus prior Byrd gates require zero failures and zero skips. Task 008 acquires any Windows SCM mutations during separate operator-run operational evidence collection. Standard-account integration verification reads exact native observations without running SCM mutations or elevated test children, under the approved Phase 0 standard-account integration amendment.
 
 **Acceptance Criteria:**
 - [ ] Given keys sqlite,postgresql,sqlserver,dolt, when runtime and design-time factories resolve them, then each selects its own strategy/migration history; unknown key returns unsupported_provider.
@@ -2241,6 +2241,18 @@ Test scoped memory/version round trip, local offline CRUD, explicit-commit bound
 
 **Acceptance Criteria:**
 - [ ] Given different same-base edits to M1.text, when sync merges, then needs_review returns base/local/incoming values and retains the valid local head.
+
+
+## TEST-MCP-NUKE
+
+### TEST-MCP-NUKE-019
+
+Verify the exact approved TR-MCP-NUKE-019 criteria. Prove both the Windows SQL prerequisite case matrix and the Task 008 receipt-verification matrix against independent good observations and deliberate corruption, then bind the identical case IDs, inputs and assertions to the real Windows runners under a standard token. Retain raw test and separate native B1/B9 receipts.
+
+**Acceptance Criteria:**
+- [ ] Given a standard-user Windows session and an available supported provider fixture, when the applicable Nuke integration target and its test children run, then they use the configured SQL Server endpoint or an existing supported LocalDB and run without requesting elevation, installing a machine package or service, or changing machine-wide settings.
+- [ ] Given no usable supported LocalDB for the default path or an invalid or unavailable explicit MCP_TEST_SQLSERVER_CONNECTION, when the Windows migration integration lane starts, then it fails before discovery, identifies the prerequisite and the supported configuration path, keeps connection values private, starts no installer, and never falls back from an explicit nonblank override.
+- [ ] Given separately collected Task 008 Windows SCM observations, when standard-account integration verification runs, then it uses the existing service, lifecycle, SQL, refs and cleanup assertions on the exact run, revision, host, binary and peer identities. Missing, stale, mismatched or contradictory evidence fails, with no SCM mutation or elevated test process. The observed native B1/B9 outcomes remain required.
 
 
 ## TEST-MCP-PATHNORM

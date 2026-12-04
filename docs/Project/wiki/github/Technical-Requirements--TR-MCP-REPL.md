@@ -68,7 +68,7 @@ Scope: layer-1+
 ## TR-MCP-REPL-009
 
 **Explicit agent identity propagation** — REPL host, plugin launchers, and verified marker cache resolution must use a single agent identity precedence and canonical cache key so Codex, Claude, Grok, and other agents cannot share stale trust or cache state accidentally.
-**Covered by:** FR: FR-MCP-REPL-008; TEST: TEST-MCP-REPL-018
+**Covered by:** FR: FR-MCP-REPL-008; TEST: TEST-MCP-PLUGIN-012, TEST-MCP-PLUGIN-013, TEST-MCP-REPL-018
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**

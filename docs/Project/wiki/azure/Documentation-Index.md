@@ -3,6 +3,7 @@
 - [Requirements wiki export and setup](MCP-SERVER.md#requirements-wiki-export)
 - [Wiki export manifest](wiki.yaml)
 - [Byrd Development Process v4](Development-Process-draft-v4.md)
+- [QBrain Planning Toolkit](https://github.com/sharpninja/McpServer/wiki/QBrain-Planning-Toolkit)
 - [QBrain.AI User Documentation](USER-GUIDE.md)
 - [Frontier agent setup prompt (DRAFT, HV AGREE)](setup/2026-09-28-frontier-agent-setup-prompt.DRAFT.md) — MCP-SETUPPROMPT-001 copy-paste setup for frontier agents
 - [Installation & prerequisites](USER-GUIDE.md#1-installation-and-prerequisites)

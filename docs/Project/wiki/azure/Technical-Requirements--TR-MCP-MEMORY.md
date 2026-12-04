@@ -5,7 +5,7 @@
 ## TR-MCP-MEMORY-001
 
 **EF memory storage model** — Add `MemoryEntity` and `DbSet<MemoryEntity>` to the shared EF model. `Id` is unique across the memory store. `Scope` is required and constrained to `Global` or `Workspace`. `WorkspaceId` is null for Global memories and required for Workspace memories. Soft-delete metadata hides removed memories by default. Indexes exist for `Scope`, `WorkspaceId`, `Category`, and `UpdatedAtUtc`.
-**Covered by:** FR: FR-MCP-MEMORY-001; TEST: TEST-MCP-MEMORY-001
+**Covered by:** FR: FR-MCP-MEMORY-001; TEST: TEST-MCP-MEMORY-001, TEST-MCP-MEMORY-003, TEST-MCP-MEMORY-009
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -19,7 +19,7 @@ Scope: layer-1+
 ## TR-MCP-MEMORY-002
 
 **Provider memory migrations** — Add provider migrations for SQLite, SQL Server, and PostgreSQL. Each migration creates the memory table, unique ID constraint, scope and workspace indexes, category/update-time indexes, soft-delete metadata, and provider-appropriate constraints or service-level validation for Global rows with null `WorkspaceId` and Workspace rows with required `WorkspaceId`.
-**Covered by:** FR: FR-MCP-MEMORY-002; TEST: TEST-MCP-MEMORY-002
+**Covered by:** FR: FR-MCP-MEMORY-002; TEST: TEST-MCP-MEMORY-002, TEST-MCP-MEMORY-003, TEST-MCP-MEMORY-009
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -32,7 +32,7 @@ Scope: layer-1+
 ## TR-MCP-MEMORY-003
 
 **Memory service layer** — Add XML-documented `IMemoryService` and `MemoryService` contracts for add, list, update, and remove. The service validates IDs, categories, scopes, text, duplicate active IDs, and scope transitions; generates globally unique `MEMORY-{CATEGORY}-{NNN}` IDs per category; preserves raw text; increments `Version` on update; and soft-deletes on remove.
-**Covered by:** FR: FR-MCP-MEMORY-003; TEST: TEST-MCP-MEMORY-003
+**Covered by:** FR: FR-MCP-MEMORY-001, FR-MCP-MEMORY-002, FR-MCP-MEMORY-003; TEST: TEST-MCP-MEMORY-001, TEST-MCP-MEMORY-003, TEST-MCP-MEMORY-009, TEST-MCP-MEMORY-002
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -73,7 +73,7 @@ Scope: layer-1+
 ## TR-MCP-MEMORY-006
 
 **Memory schema and contract coverage** — Update canonical REPL YAML schema, plugin schema copies, and `docs/stdio-tool-contract.json` for all memory surfaces. Schemas validate required fields, `MEMORY-{CATEGORY}-{NNN}` IDs, `Global`/`Workspace`/`Effective` scope values where applicable, and invalid method/payload cases.
-**Covered by:** FR: FR-MCP-MEMORY-006; TEST: TEST-MCP-MEMORY-008
+**Covered by:** FR: FR-MCP-MEMORY-001, FR-MCP-MEMORY-002, FR-MCP-MEMORY-006; TEST: TEST-MCP-MEMORY-001, TEST-MCP-MEMORY-003, TEST-MCP-MEMORY-009, TEST-MCP-MEMORY-002, TEST-MCP-MEMORY-008
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**

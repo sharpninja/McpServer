@@ -315,7 +315,7 @@ requirementGroups:
 
 `requirementGroups.enabled` adds linked child pages to the Functional, Technical, and Testing Requirements pages on both platforms. For example, `FR-MCP-WIKIEXPORT-001` and `FR-MCP-WIKIEXPORT-002` share the `FR-MCP-WIKIEXPORT` prefix and would produce a group page. A prefix needs two distinct IDs to form a group. Parent pages keep the complete requirements, and each child links back to its parent.
 
-Generate the wiki through the active MCP plugin with `workflow.requirements.generateDocument` using `format: wiki` and `docType: all`. The ZIP contains the generated platform folders. To inspect a local publication preview, use `scripts/Publish-RequirementsWiki.ps1` with the ZIP and an output directory. Publication requires the explicit `-Push` switch.
+Generate the wiki through the active MCP plugin with `workflow.requirements.generateDocument` using `format: wiki` and `docType: all`. The ZIP contains the generated platform folders. Use the ZIP and a fresh output directory with [Publish-RequirementsWiki.ps1](https://github.com/sharpninja/McpServer/blob/develop/scripts/Publish-RequirementsWiki.ps1) to inspect the GitHub preview. To publish, pass `-Target GitHub`, `-Push`, the GitHub wiki Git URL as `-RepositoryUrl`, and the wiki branch as `-Branch`. Set `-UserDocsBranch` to the source branch that readers should visit for repository documentation.
 
 ### DocFX workflows
 

@@ -1204,7 +1204,7 @@ Verify FR-MCP-185 and TR-MCP-FEDERATION-012 using the exact pending Given/When/T
 
 ### TEST-MCP-234
 
-Verify FR-MCP-186 and TR-MCP-FEDERATION-013 using the exact pending Given/When/Then criteria below, including restored plugin obligations where applicable. Current plus prior Byrd gates require zero failures and zero skips.
+Verify FR-MCP-186 and TR-MCP-FEDERATION-013 using the exact pending Given/When/Then criteria below, including restored plugin obligations where applicable. Current plus prior Byrd gates require zero failures and zero skips. Task 008 acquires any Windows SCM mutations during separate operator-run operational evidence collection. Standard-account integration verification reads exact native observations without running SCM mutations or elevated test children, under the approved Phase 0 standard-account integration amendment.
 
 **Acceptance Criteria:**
 - [ ] Given keys sqlite,postgresql,sqlserver,dolt, when runtime and design-time factories resolve them, then each selects its own strategy/migration history; unknown key returns unsupported_provider.

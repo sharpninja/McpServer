@@ -51,7 +51,7 @@ Scope: layer-1+
 ## TR-MCP-SESSIONLIFE-005
 
 **Stop-hook stale pin and upsert uniqueness** — Close-PluginTurnIfNeeded runs build and audit gates first and allows a stale pin only with authoritative server completion. SessionLogSchemaGuard, SessionLogService.UpsertTurnAsync, and SessionLogController implement predecessor-schema detection, details.inner, and one uniqueness retry.
-**Covered by:** FR: FR-MCP-SESSIONLIFE-005; TEST: TEST-MCP-SESSIONLIFE-002, TEST-MCP-SESSIONLIFE-004
+**Covered by:** FR: FR-MCP-SESSIONLIFE-005; TEST: TEST-MCP-PLUGIN-011, TEST-MCP-SESSIONLIFE-002, TEST-MCP-SESSIONLIFE-004
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**

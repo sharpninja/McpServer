@@ -1580,6 +1580,7 @@ Traceability policy: see `Requirements-Traceability-Policy.md`.
 | TEST-MCP-236 | Tracked | Testing-Requirements.md |
 | TEST-MCP-237 | Tracked | Testing-Requirements.md |
 | TEST-MCP-EMBEDDING-001 | Tracked | Testing-Requirements.md |
+| TEST-MCP-NUKE-019 | Tracked | Testing-Requirements.md |
 | TEST-QB-001 | Tracked | Testing-Requirements.md |
 | TEST-QB-002 | Tracked | Testing-Requirements.md |
 | TEST-QB-003 | Tracked | Testing-Requirements.md |

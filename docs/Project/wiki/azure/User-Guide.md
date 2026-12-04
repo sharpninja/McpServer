@@ -596,6 +596,8 @@ Update request example:
 - `GET|PUT /qbrainai/workspace/prompt`
 - `POST /qbrainai/workspace/policy`
 
+Director can register an ordinary workspace on the same host with the default API key. The server checks that the connection is from loopback and the JSON body contains only `workspacePath`, `name`, and `isEnabled`. Use a full workspace key or authorized bearer token for remote registration, administrative options, and other writes.
+
 ### Runtime utility endpoints (non-controller)
 
 - `GET /health`

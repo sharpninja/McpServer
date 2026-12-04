@@ -859,28 +859,28 @@ Scope: layer-1+
 ## TR-MCP-DATA-002
 
 HNSW vector index with ONNX embeddings.
-**Covered by:** FR: FR-MCP-004
+**Covered by:** FR: FR-MCP-004; TEST: TEST-MCP-EMBEDDING-001
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-DATA-003
 
 SQLite FTS5 full-text search support and hybrid ranking.
-**Covered by:** FR: FR-MCP-004
+**Covered by:** FR: FR-MCP-004; TEST: TEST-MCP-EMBEDDING-001
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-DB-001
 
 **Database-authoritative workspace registry** — Workspaces must be stored in a canonical Workspaces table as the source of truth, with appsettings workspace entries generated only as informational projections after successful database commits.
-**Covered by:** FR: FR-MCP-105; TEST: TEST-MCP-138, TEST-MCP-139, TEST-MCP-140, TEST-MCP-DB-006
+**Covered by:** FR: FR-MCP-105; TEST: TEST-MCP-102, TEST-MCP-138, TEST-MCP-139, TEST-MCP-140, TEST-MCP-DB-006
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-DB-002
 
 **Workspace foreign-key integrity** — Every persistent table with WorkspaceId must have a canonical Workspaces foreign key with Restrict or NoAction delete behavior. The FK is required for non-memory tables, including global rows represented by the reserved empty WorkspaceId row and federation mappings. MemoryEntity and MemoryIndexEntity are explicit scope exceptions: Global rows have null WorkspaceId under TR-MCP-MEMORY-001 and the memory index contract; Workspace rows have non-null WorkspaceId, which must reference Workspaces. The index workspace stamp must match its parent memory.
-**Covered by:** FR: FR-MCP-105; TEST: TEST-MCP-138, TEST-MCP-139, TEST-MCP-140, TEST-MCP-DB-006
+**Covered by:** FR: FR-MCP-105; TEST: TEST-MCP-102, TEST-MCP-138, TEST-MCP-139, TEST-MCP-140, TEST-MCP-DB-006
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -892,7 +892,7 @@ Scope: layer-1+
 ## TR-MCP-DB-003
 
 **Soft deletes for persistent MCP data** — Persistent MCP domain deletes must be logical deletes with deletion metadata and Restrict or NoAction relationships, never physical row removal or cascade delete for durable domain state.
-**Covered by:** FR: FR-MCP-105; TEST: TEST-MCP-138, TEST-MCP-139, TEST-MCP-140, TEST-MCP-DB-006
+**Covered by:** FR: FR-MCP-105; TEST: TEST-MCP-102, TEST-MCP-138, TEST-MCP-139, TEST-MCP-140, TEST-MCP-DB-006
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -903,27 +903,28 @@ Scope: layer-1+
 ## TR-MCP-DB-004
 
 **Generic audit ledger for mutable data** — Every mutable persistent database entity must emit append-only audit rows with workspace, entity key, action, actor/source, timestamps, and previous/current snapshots, while TODO-specific audit history remains compatible.
-**Covered by:** FR: FR-MCP-105, FR-MCP-AUDIT-001; TEST: TEST-MCP-138, TEST-MCP-139, TEST-MCP-140, TEST-MCP-DB-006, TEST-MCP-AUDIT-001, TEST-MCP-AUDIT-002, TEST-MCP-AUDIT-003
+**Covered by:** FR: FR-MCP-105, FR-MCP-AUDIT-001; TEST: TEST-MCP-102, TEST-MCP-138, TEST-MCP-139, TEST-MCP-140, TEST-MCP-DB-006, TEST-MCP-AUDIT-001, TEST-MCP-AUDIT-002, TEST-MCP-AUDIT-003
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-DB-005
 
 **TODO and requirement relational links** — TODO requirement references and requirement traceability links must be stored as relational rows with FKs to TODO lifecycle anchors and Requirements, with missing referenced requirements backfilled before FK enforcement.
-**Covered by:** FR: FR-MCP-105; TEST: TEST-MCP-138, TEST-MCP-139, TEST-MCP-140, TEST-MCP-DB-006
+**Covered by:** FR: FR-MCP-105; TEST: TEST-MCP-102, TEST-MCP-138, TEST-MCP-139, TEST-MCP-140, TEST-MCP-DB-006
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-DB-006
 
 **Concurrent turn deletes serialized per session** — Concurrent sessionlog_delete_turn operations on a single session SHALL be serialized through a process-wide per-session gate so a burst (observed: 13 parallel deletes) cannot exhaust or poison the SQL Server connection pool; deletes on different sessions SHALL still run concurrently; the deployed SqlClient ConnectRetryCount=6/ConnectRetryInterval=10s defaults SHALL be preserved. Acceptance Criteria: (AC1) acquiring the per-session lock for the same key blocks a second acquirer until release, while a different key acquires without blocking (KeyedAsyncLock); (AC2) DeleteTurnAsync continues to soft-delete a turn and refresh the parent turn count correctly under the lock. Origin: BUG-TRIAGE-079 (concurrent gated deletes poisoned the pool with SqlClient error 19 then 40 for ~3 minutes while SQL Server stayed up). Note: pool poisoning is a SQL-Server-runtime property not unit-reproducible; the deterministic serialization proof is the KeyedAsyncLock unit test, with SessionLogService.DeleteTurnAsync wrapped in the per-session lock keyed by sourceType/sessionId. Validated by TEST-MCP-DB-006.
-**Covered by:** FR: FR-MCP-105; TEST: TEST-MCP-138, TEST-MCP-139, TEST-MCP-140, TEST-MCP-DB-006
+**Covered by:** FR: FR-MCP-105; TEST: TEST-MCP-102, TEST-MCP-138, TEST-MCP-139, TEST-MCP-140, TEST-MCP-DB-006
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-DB-DTO-001
 
 **TR-MCP-DB-DTO-001** — Placeholder requirement backfilled for TODO link TR-MCP-DB-DTO-001.
+**Covered by:** FR: FR-MCP-105; TEST: TEST-MCP-102, TEST-MCP-138, TEST-MCP-139, TEST-MCP-140, TEST-MCP-DB-006
 **Status:** pending
 Scope: layer-1+
 
@@ -1038,6 +1039,7 @@ Scope: layer-1+
 ## TR-MCP-EMBEDDING-001
 
 **Real model-backed embedding integration fixture** — Bind the FR-MCP-004 embedding-vector-contract to a test-owned model and vocabulary so every original integration case executes its assertions without depending on a user model cache.
+**Covered by:** FR: FR-MCP-004; TEST: TEST-MCP-EMBEDDING-001
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -1093,7 +1095,7 @@ Scope: layer-1+
 ## TR-MCP-FED-001
 
 **Autonomous federation transport and compatibility contract** — Use TR-MCP-FEDERATION-001..016 as the current versioned contract. Configure immutable ProjectId,NodeId,branch,IdentityServer client and hub gateway; never forward ordinary Dolt-project requests. Preserve legacy DirectProxy routing and loop protection in a distinct mode. Never run legacy mutation replay and versioned publication for the same project.
-**Covered by:** FR: FR-MCP-103; TEST: TEST-MCP-136, TEST-MCP-MEMORY-FED-001
+**Covered by:** FR: FR-MCP-103; TEST: TEST-MCP-136, TEST-MCP-MEMORY-FED-001, TEST-MCP-SESSIONLOG-FED-001
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -1300,7 +1302,7 @@ Scope: layer-1+
 
 ## TR-MCP-FEDERATION-013
 
-**Dolt fourth-provider support and schema migration contract** — Provider key dolt has a dedicated migration assembly; original provider migrations remain unchanged. Versioned project schema migrations are authored only by hub maintenance on maintenance/schema-N and distributed as history. MaintenanceReadiness binds epoch, binary/schema versions, all local branches including unpublished ones, heads, working-set hashes and attestations. Preflight must pass before Nuke swaps binaries; dirty/unattested branch=409 maintenance_not_ready. LAB uses pinned Linux image; LEGION routine Ph0 fixtures use checksum-pinned native Windows dolt.exe as a non-elevated Nuke-owned process. The actual service identity, account, ACLs and child-process start/stop/crash cleanup are separate Ph0 B1/B9 evidence collected at Task 008 before the group exit; no existing suitable service is assumed, local paths on F: and exclusive Windows file handle/named mutex ownership. All B1-B12 are evidenced on both OSs.
+**Dolt fourth-provider support and schema migration contract** — Provider key dolt has a dedicated migration assembly; original provider migrations remain unchanged. Versioned project schema migrations are authored only by hub maintenance on maintenance/schema-N and distributed as history. MaintenanceReadiness binds epoch, binary/schema versions, all local branches including unpublished ones, heads, working-set hashes and attestations. Preflight must pass before Nuke swaps binaries; dirty/unattested branch=409 maintenance_not_ready. LAB uses pinned Linux image; LEGION routine Ph0 fixtures use checksum-pinned native Windows dolt.exe as a non-elevated Nuke-owned process. The actual service identity, account, ACLs and child-process start/stop/crash cleanup are separate Ph0 B1/B9 evidence collected at Task 008 before the group exit; no existing suitable service is assumed, local paths on F: and exclusive Windows file handle/named mutex ownership. All B1-B12 are evidenced on both OSs. Task 008 acquires any Windows SCM mutations during separate operator-run operational evidence collection. Standard-account integration verification reads exact native observations without running SCM mutations or elevated test children, under the approved Phase 0 standard-account integration amendment.
 **Covered by:** FR: FR-MCP-186; TEST: TEST-MCP-234
 **Status:** pending
 Scope: layer-1+
@@ -1375,7 +1377,7 @@ Scope: layer-1+
 ## TR-MCP-FED-MEMORY-001
 
 **Memory scope and history contract** — Route the existing memory API locally. Version workspace-scoped memory rows and version graph through the Dolt project context; keep global/machine memory in operational storage. Validate memory identity and scope on local writes and merge. No separate replay adapter is required for Dolt mode; retain explicit legacy adapter compatibility only.
-**Covered by:** FR: FR-MCP-103, FR-MCP-MEMORY-008; TEST: TEST-MCP-136, TEST-MCP-MEMORY-FED-001
+**Covered by:** FR: FR-MCP-103, FR-MCP-MEMORY-008; TEST: TEST-MCP-136, TEST-MCP-MEMORY-FED-001, TEST-MCP-SESSIONLOG-FED-001
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -1402,6 +1404,7 @@ Scope: layer-1+
 ## TR-MCP-FED-SESSIONLOG-001
 
 **Session-log federation snapshot carries the full session graph** — SessionLogFederationStateAdapter.SnapshotAsync SHALL return, for an existing session of the local store, a payload in the UnifiedSessionLogDto shape that the adapter's ApplyAsync accepts, carrying every session field and every turn with all of its fields and child collections (actions, tags, context items, processing dialog, commits with their files, design decisions, requirements discovered, files modified, blockers), equal to what the local session-log read returns for that session after the outbound session-log sanitizer. Building a snapshot reads only the local store. The snapshot version stays the session's explicit version (ContentHash, else LastUpdated in Unix milliseconds, else TurnCount).
+**Covered by:** FR: FR-MCP-103; TEST: TEST-MCP-136, TEST-MCP-MEMORY-FED-001, TEST-MCP-SESSIONLOG-FED-001
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -1946,7 +1949,7 @@ Scope: layer-1+
 ## TR-MCP-MEMORY-001
 
 **EF memory storage model** — Add `MemoryEntity` and `DbSet<MemoryEntity>` to the shared EF model. `Id` is unique across the memory store. `Scope` is required and constrained to `Global` or `Workspace`. `WorkspaceId` is null for Global memories and required for Workspace memories. Soft-delete metadata hides removed memories by default. Indexes exist for `Scope`, `WorkspaceId`, `Category`, and `UpdatedAtUtc`.
-**Covered by:** FR: FR-MCP-MEMORY-001; TEST: TEST-MCP-MEMORY-001
+**Covered by:** FR: FR-MCP-MEMORY-001; TEST: TEST-MCP-MEMORY-001, TEST-MCP-MEMORY-003, TEST-MCP-MEMORY-009
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -1960,7 +1963,7 @@ Scope: layer-1+
 ## TR-MCP-MEMORY-002
 
 **Provider memory migrations** — Add provider migrations for SQLite, SQL Server, and PostgreSQL. Each migration creates the memory table, unique ID constraint, scope and workspace indexes, category/update-time indexes, soft-delete metadata, and provider-appropriate constraints or service-level validation for Global rows with null `WorkspaceId` and Workspace rows with required `WorkspaceId`.
-**Covered by:** FR: FR-MCP-MEMORY-002; TEST: TEST-MCP-MEMORY-002
+**Covered by:** FR: FR-MCP-MEMORY-002; TEST: TEST-MCP-MEMORY-002, TEST-MCP-MEMORY-003, TEST-MCP-MEMORY-009
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -1973,7 +1976,7 @@ Scope: layer-1+
 ## TR-MCP-MEMORY-003
 
 **Memory service layer** — Add XML-documented `IMemoryService` and `MemoryService` contracts for add, list, update, and remove. The service validates IDs, categories, scopes, text, duplicate active IDs, and scope transitions; generates globally unique `MEMORY-{CATEGORY}-{NNN}` IDs per category; preserves raw text; increments `Version` on update; and soft-deletes on remove.
-**Covered by:** FR: FR-MCP-MEMORY-003; TEST: TEST-MCP-MEMORY-003
+**Covered by:** FR: FR-MCP-MEMORY-001, FR-MCP-MEMORY-002, FR-MCP-MEMORY-003; TEST: TEST-MCP-MEMORY-001, TEST-MCP-MEMORY-003, TEST-MCP-MEMORY-009, TEST-MCP-MEMORY-002
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -2014,7 +2017,7 @@ Scope: layer-1+
 ## TR-MCP-MEMORY-006
 
 **Memory schema and contract coverage** — Update canonical REPL YAML schema, plugin schema copies, and `docs/stdio-tool-contract.json` for all memory surfaces. Schemas validate required fields, `MEMORY-{CATEGORY}-{NNN}` IDs, `Global`/`Workspace`/`Effective` scope values where applicable, and invalid method/payload cases.
-**Covered by:** FR: FR-MCP-MEMORY-006; TEST: TEST-MCP-MEMORY-008
+**Covered by:** FR: FR-MCP-MEMORY-001, FR-MCP-MEMORY-002, FR-MCP-MEMORY-006; TEST: TEST-MCP-MEMORY-001, TEST-MCP-MEMORY-003, TEST-MCP-MEMORY-009, TEST-MCP-MEMORY-002, TEST-MCP-MEMORY-008
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -2092,112 +2095,116 @@ Scope: layer-1+
 ## TR-MCP-NUKE-001
 
 **Non-interactive PowerShell hosts for Nuke automation** — The root Nuke PowerShell bootstrap and any build-owned pwsh.exe or powershell.exe child process SHALL include -NoLogo, -NoProfile, and -NonInteractive unless an invocation is explicitly documented as interactive. Live deployment guidance SHALL use the same flags.
-**Covered by:** FR: FR-MCP-110, FR-MCP-BUILD-001; TEST: TEST-MCP-148
+**Covered by:** FR: FR-MCP-110, FR-MCP-BUILD-001; TEST: TEST-MCP-148, TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-NUKE-002
 
 **TR-MCP-NUKE-002** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-002.
-**Covered by:** FR: FR-MCP-BUILD-001
+**Covered by:** FR: FR-MCP-BUILD-001; TEST: TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-NUKE-005
 
 **TR-MCP-NUKE-005** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-005.
-**Covered by:** FR: FR-MCP-BUILD-001
+**Covered by:** FR: FR-MCP-BUILD-001; TEST: TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-NUKE-006
 
 **TR-MCP-NUKE-006** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-006.
-**Covered by:** FR: FR-MCP-BUILD-001
+**Covered by:** FR: FR-MCP-BUILD-001; TEST: TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-NUKE-007
 
 **TR-MCP-NUKE-007** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-007.
-**Covered by:** FR: FR-MCP-BUILD-001
+**Covered by:** FR: FR-MCP-BUILD-001; TEST: TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-NUKE-008
 
 **TR-MCP-NUKE-008** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-008.
-**Covered by:** FR: FR-MCP-BUILD-001
+**Covered by:** FR: FR-MCP-BUILD-001; TEST: TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-NUKE-009
 
 **TR-MCP-NUKE-009** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-009.
-**Covered by:** FR: FR-MCP-BUILD-001
+**Covered by:** FR: FR-MCP-BUILD-001; TEST: TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-NUKE-010
 
 **TR-MCP-NUKE-010** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-010.
-**Covered by:** FR: FR-MCP-BUILD-001
+**Covered by:** FR: FR-MCP-BUILD-001; TEST: TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-NUKE-011
 
 **TR-MCP-NUKE-011** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-011.
-**Covered by:** FR: FR-MCP-BUILD-001
+**Covered by:** FR: FR-MCP-BUILD-001; TEST: TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-NUKE-012
 
 **TR-MCP-NUKE-012** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-012.
-**Covered by:** FR: FR-MCP-BUILD-001
+**Covered by:** FR: FR-MCP-BUILD-001; TEST: TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-NUKE-015
 
 **TR-MCP-NUKE-015** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-015.
-**Covered by:** FR: FR-MCP-BUILD-001
+**Covered by:** FR: FR-MCP-BUILD-001; TEST: TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-NUKE-016
 
 **TR-MCP-NUKE-016** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-016.
-**Covered by:** FR: FR-MCP-BUILD-001
+**Covered by:** FR: FR-MCP-BUILD-001; TEST: TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-NUKE-017
 
 **TR-MCP-NUKE-017** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-017.
-**Covered by:** FR: FR-MCP-BUILD-001
+**Covered by:** FR: FR-MCP-BUILD-001; TEST: TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-NUKE-018
 
 **TR-MCP-NUKE-018** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-018.
-**Covered by:** FR: FR-MCP-BUILD-001
+**Covered by:** FR: FR-MCP-BUILD-001; TEST: TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-NUKE-019
 
-**TR-MCP-NUKE-019** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-019.
-**Covered by:** FR: FR-MCP-BUILD-001
+**Host-scoped Nuke integration lane and standard-account execution** — MigrationIntegrationTests executes the applicable host-scoped integration lane and supplies per-project TRXs under the named run ID using the platform, test isolation, project inventory and report rules in docs/plans/2026-10-19-unit-suite-green.md. The approved Federation Phase 0 standard-account amendment applies to integration prerequisite discovery and Task 008 Windows verification. Native Windows SCM observations for B1/B9 are acquired in a separate operational collection and remain mandatory.
+**Covered by:** FR: FR-MCP-BUILD-001; TEST: TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
+**Acceptance Criteria:**
+- [ ] Given a standard-user Windows session and an available supported provider fixture, when the applicable Nuke integration target and its test children run, then they use the configured SQL Server endpoint or an existing supported LocalDB and run without requesting elevation, installing a machine package or service, or changing machine-wide settings.
+- [ ] Given no usable supported LocalDB for the default path or an invalid or unavailable explicit MCP_TEST_SQLSERVER_CONNECTION, when the Windows migration integration lane starts, then it fails before discovery, identifies the prerequisite and the supported configuration path, keeps connection values private, starts no installer, and never falls back from an explicit nonblank override.
+- [ ] Given separately collected Task 008 Windows SCM observations, when standard-account integration verification runs, then it uses the existing service, lifecycle, SQL, refs and cleanup assertions on the exact run, revision, host, binary and peer identities. Missing, stale, mismatched or contradictory evidence fails, with no SCM mutation or elevated test process. The observed native B1/B9 outcomes remain required.
 
 ## TR-MCP-NUKE-020
 
 **Targeted test-group runs** — The Nuke target TestGroups runs only named groups of test classes, each group in one test project, and writes one TRX per project, so that a mock gate or binding after an edit runs the changed tests through Nuke instead of the full suite. The full gate set (Test, MigrationIntegrationTests, the build's infrastructure tests, ValidateTraceability) still runs once at phase exit.
-**Covered by:** FR: FR-MCP-BUILD-001
+**Covered by:** FR: FR-MCP-BUILD-001; TEST: TEST-MCP-NUKE-019
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -2313,21 +2320,21 @@ Scope: layer-1+
 ## TR-MCP-PLUGIN-011
 
 **Stop gate no-ops phantom turns and counts commits** — The Claude plugin Stop gate (Close-PluginTurnIfNeeded) SHALL NOT block session end for phantom/empty turns and SHALL count commits toward audit completeness. Acceptance Criteria: (AC1) an in_progress turn whose prompt is a system-event wrapper (first line matching <task-notification>, <user_query>, <command-name|message|args>, <local-command-*>) OR that has zero recorded work (auditActions+auditFiles+auditDialog+auditDecisions+auditCommits == 0 AND codeEdits == 0) is no-op'd (empty {} result), not blocked, and does not invoke completeTurn; (AC2) a completed code-edit turn whose only audit signal is auditCommits>0 is not blocked with 'audit is incomplete' (auditCommits is included in both hasAuditSchema and the audit-total sum). Origin: BUG-TRIAGE-071 (auditCommits omitted from the audit sum), BUG-TRIAGE-082/083 (Stop gate blocked on empty/task-notification turns). Applied to plugins/core/lib-ps/plugin-hook.ps1 (canonical) and mcpserver-claude-code-plugin/lib. Validated by TEST-MCP-PLUGIN-011.
-**Covered by:** FR: FR-MCP-106; TEST: TEST-MCP-142, TEST-MCP-PLUGIN-011, TEST-MCP-PLUGIN-012, TEST-MCP-PLUGIN-013
+**Covered by:** FR: FR-MCP-106, FR-MCP-SESSIONLIFE-005; TEST: TEST-MCP-142, TEST-MCP-PLUGIN-011, TEST-MCP-PLUGIN-012, TEST-MCP-PLUGIN-013, TEST-MCP-SESSIONLIFE-002, TEST-MCP-SESSIONLIFE-004
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-PLUGIN-012
 
 **Session rotation re-binds current-turn cache** — When the plugin session id rotates (Start-PluginSession mints a new sessionId) while a current-turn cache still carries the old sessionId, Assert-ReplCurrentTurnFresh SHALL re-bind the turn to the active session and treat it as fresh, rather than hard-rejecting every subsequent completeTurn/appendActions as stale. Marker drift (wrong-workspace) SHALL still be rejected separately. Acceptance Criteria: (AC1) with session-state.yaml sessionId=B and current-turn.yaml sessionId=A (same/absent marker), Assert-ReplCurrentTurnFresh returns true and rewrites current-turn.yaml sessionId to B; (AC2) the failsafe persist path (ReplFailsafe) is unaffected. Origin: BUG-TRIAGE-071/075 (Start-PluginSession rotated the sessionId without superseding current-turn.yaml, so the sessionId-mismatch branch rejected completeTurn indefinitely). Applied to plugins/core/lib-ps/repl-invoke.ps1 (canonical) and mcpserver-claude-code-plugin/lib. Validated by TEST-MCP-PLUGIN-012.
-**Covered by:** FR: FR-MCP-106; TEST: TEST-MCP-142, TEST-MCP-PLUGIN-011, TEST-MCP-PLUGIN-012, TEST-MCP-PLUGIN-013
+**Covered by:** FR: FR-MCP-106, FR-MCP-REPL-008; TEST: TEST-MCP-142, TEST-MCP-PLUGIN-011, TEST-MCP-PLUGIN-012, TEST-MCP-PLUGIN-013, TEST-MCP-REPL-018
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-PLUGIN-013
 
 **UserPromptSubmit hook opens exactly one turn per prompt** — The UserPromptSubmit plugin hook SHALL open exactly one session-log turn per user prompt even when both the plugin hooks.json registration and the settings.json bridge deliver the prompt; a repeated identical prompt reuses the already-open turn. AC1: the second delivery of the same prompt returns turn-already-open and does not call beginTurn. AC2: a differing prompt opens a new turn. Guards BUG-TRIAGE-077 via TEST-MCP-PLUGIN-013 (HookTurnDedupe.Tests.ps1).
-**Covered by:** FR: FR-MCP-106; TEST: TEST-MCP-142, TEST-MCP-PLUGIN-011, TEST-MCP-PLUGIN-012, TEST-MCP-PLUGIN-013
+**Covered by:** FR: FR-MCP-106, FR-MCP-REPL-008; TEST: TEST-MCP-142, TEST-MCP-PLUGIN-011, TEST-MCP-PLUGIN-012, TEST-MCP-PLUGIN-013, TEST-MCP-REPL-018
 **Status:** pending
 Scope: layer-1+
 
@@ -2751,14 +2758,14 @@ Scope: layer-1+
 ## TR-MCP-QBOLLAMA-002
 
 **OllamaServerController with injectable probe, launcher, and ownership-scoped teardown** — Implements FR-MCP-QBOLLAMA-002. OllamaServerController lives in tests/TestSupport.Shared with no xunit dependency; its probe delegate, executable resolver, process launcher, poll interval, timeout, delay, and clock are injected so the policy is unit-testable without a real Ollama binary. It is linked into McpServer.Support.Mcp.Tests and McpServer.Support.Mcp.IntegrationTests through tests/Directory.Build.targets following the Validation.Shared linked-source idiom. EnsureRunningAsync probes first, launches only when the probe fails, then polls until the probe succeeds or the timeout elapses; on timeout it terminates any process it started before throwing. A resolver returning no executable throws an InvalidOperationException naming the InstallOllama Nuke target without attempting a launch. StopAsync terminates only a controller-started process and is idempotent. OllamaServerFixture implements IAsyncLifetime over the controller with a real HttpClient probe on /api/tags, a resolver covering PATH, LocalAppData/Programs/Ollama, and the Nuke test-tools ollama directory, and a launcher running 'ollama serve' that kills the whole process tree; QuadBrainOllamaEndpointIntegrationTests consumes it through IClassFixture. IMPLEMENTED 2026-07-20. Evidence: red gate was a compile failure (CS0234/CS0246, controller type absent); green gate OllamaServerControllerTests 6/0/0 and Support.Mcp.Tests 1692/0/0. Live proof on PAYTON-LEGION2 with no Ollama running and none on PATH: QuadBrainOllamaEndpointIntegrationTests went from 3 failed to 4 passed in 3m35s using the portable binary at LocalAppData/McpServer/test-tools/ollama, and after the run zero ollama processes remained with port 11434 not listening.
-**Covered by:** FR: FR-MCP-QBOLLAMA-002; TEST: TEST-MCP-QBOLLAMA-002
+**Covered by:** FR: FR-MCP-QBOLLAMA-002; TEST: TEST-MCP-QBOLLAMA-001, TEST-MCP-QBOLLAMA-002
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-QBOPENAI-001
 
 **OpenAI chat-completions surface over QuadBrain orchestration** — Add OpenAI-compatible chat-completion request/response DTOs and a server endpoint that maps an inbound OpenAI ChatCompletion request onto QuadBrain orchestration (last user turn + system context as the prompt) and returns an OpenAI ChatCompletion response carrying the Arbiter output. Subsequent slices add tool/function-calling (tools in the request, assistant tool_calls in the response) and optional streaming. QBAgent points a standard OpenAI IChatClient at this endpoint (baseUrl/apiKey from marker), runs the Agent Framework tool loop, and executes action tools.
-**Covered by:** FR: FR-MCP-QBOPENAI-001; TEST: TEST-MCP-QBINT-001, TEST-MCP-QBOPENAI-001
+**Covered by:** FR: FR-MCP-QBOPENAI-001; TEST: TEST-MCP-QBINT-001, TEST-MCP-QBLIVEINT-001, TEST-MCP-QBOPENAI-001
 **Status:** pending
 Scope: layer-1+
 
@@ -3138,7 +3145,7 @@ Scope: layer-1+
 ## TR-MCP-REPL-009
 
 **Explicit agent identity propagation** — REPL host, plugin launchers, and verified marker cache resolution must use a single agent identity precedence and canonical cache key so Codex, Claude, Grok, and other agents cannot share stale trust or cache state accidentally.
-**Covered by:** FR: FR-MCP-REPL-008; TEST: TEST-MCP-REPL-018
+**Covered by:** FR: FR-MCP-REPL-008; TEST: TEST-MCP-PLUGIN-012, TEST-MCP-PLUGIN-013, TEST-MCP-REPL-018
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -3263,7 +3270,7 @@ Scope: layer-1+
 ## TR-MCP-REQ-003
 
 **Requirements REST + STDIO Tool Integration** — The requirements management feature is exposed over REST via RequirementsController at /mcpserver/requirements/* and over STDIO via MCP tools (requirements_list, requirements_generate, requirements_create, requirements_update, requirements_delete). Document generation supports individual Markdown documents, including `doc=matrix` / `docType=matrix` for `Requirements-Matrix.md`, and `doc=all` workspace exports with canonical filenames including `Requirements-Matrix.md`.
-**Covered by:** FR: FR-MCP-040, FR-MCP-041, FR-MCP-042
+**Covered by:** FR: FR-MCP-040, FR-MCP-041, FR-MCP-042; TEST: TEST-MCP-REQ-003
 **Status:** pending
 Scope: layer-1+
 
@@ -3537,7 +3544,7 @@ Scope: layer-1+
 ## TR-MCP-SESSIONLIFE-005
 
 **Stop-hook stale pin and upsert uniqueness** — Close-PluginTurnIfNeeded runs build and audit gates first and allows a stale pin only with authoritative server completion. SessionLogSchemaGuard, SessionLogService.UpsertTurnAsync, and SessionLogController implement predecessor-schema detection, details.inner, and one uniqueness retry.
-**Covered by:** FR: FR-MCP-SESSIONLIFE-005; TEST: TEST-MCP-SESSIONLIFE-002, TEST-MCP-SESSIONLIFE-004
+**Covered by:** FR: FR-MCP-SESSIONLIFE-005; TEST: TEST-MCP-PLUGIN-011, TEST-MCP-SESSIONLIFE-002, TEST-MCP-SESSIONLIFE-004
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -4196,7 +4203,7 @@ Acceptance Criteria:
 - ac-1: ShouldBypassCoordinator returns true for todo.update, requirements.fr.update, sessionlog.submit, memory.add, repo.write, github.cli, workflow.todo.update, federation.control, context.mutate, and requirements.ingest when a coordinator is registered.
 - ac-2: ShouldBypassCoordinator returns false for brain-slot.invoke and brain-slot.weight-update when a coordinator is registered.
 - ac-3: ExecuteAsync does not call SignManifestAsync for general-agent operation names even when Enabled and RequiredForMutations are true.
-**Covered by:** FR: FR-MCP-173; TEST: TEST-MCP-221, TEST-MCP-SESSIONLIFE-003
+**Covered by:** FR: FR-MCP-173; TEST: TEST-MCP-221, TEST-MCP-QBLIVEINT-001, TEST-MCP-SESSIONLIFE-003
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -4207,21 +4214,21 @@ Scope: layer-1+
 ## TR-MCP-USECASE-001
 
 **Use case EF storage multi-provider soft-delete** — Implement Use Case 4NF entities on McpDbContext with WorkspaceId max 1024, FK to Workspaces, soft-delete columns, Restrict/NoAction relationships, string FrId to RequirementEntity Kind=fr, global workspace query filters, and migrations for SQLite, PostgreSQL, and SQL Server named AddUseCaseSupport (timestamped). Audit emission for mutable entities per TR-MCP-DB-004.
-**Covered by:** FR: FR-MCP-USECASE-001, FR-MCP-USECASE-002, FR-MCP-USECASE-003; TEST: TEST-MCP-USECASE-001, TEST-MCP-USECASE-002, TEST-MCP-USECASE-004, TEST-MCP-USECASE-005
+**Covered by:** FR: FR-MCP-USECASE-001, FR-MCP-USECASE-002, FR-MCP-USECASE-003; TEST: TEST-MCP-USECASE-001, TEST-MCP-USECASE-002, TEST-MCP-USECASE-004, TEST-MCP-USECASE-019, TEST-MCP-USECASE-020, TEST-MCP-USECASE-005
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-USECASE-002
 
 **Use case CQRS commands and queries** — All use case domain mutations and reads go through McpServer.Cqrs ICommand/IQuery handlers registered with Dispatcher. Controllers and MCP tools only dispatch; they do not open DbContext for domain logic.
-**Covered by:** FR: FR-MCP-USECASE-001, FR-MCP-USECASE-002, FR-MCP-USECASE-003, FR-MCP-USECASE-004; TEST: TEST-MCP-USECASE-001, TEST-MCP-USECASE-002, TEST-MCP-USECASE-004, TEST-MCP-USECASE-005
+**Covered by:** FR: FR-MCP-USECASE-001, FR-MCP-USECASE-002, FR-MCP-USECASE-003, FR-MCP-USECASE-004; TEST: TEST-MCP-USECASE-001, TEST-MCP-USECASE-002, TEST-MCP-USECASE-004, TEST-MCP-USECASE-019, TEST-MCP-USECASE-020, TEST-MCP-USECASE-005
 **Status:** pending
 Scope: layer-1+
 
 ## TR-MCP-USECASE-003
 
 **Use Case REST controller** — Thin /mcpserver/usecases dispatching CQRS. Covered by FR-MCP-USECASE-001; TEST-MCP-USECASE-002. Controller unit tests map Result failures to HTTP status codes.
-**Covered by:** FR: FR-MCP-USECASE-001; TEST: TEST-MCP-USECASE-001, TEST-MCP-USECASE-002, TEST-MCP-USECASE-004
+**Covered by:** FR: FR-MCP-USECASE-001; TEST: TEST-MCP-USECASE-001, TEST-MCP-USECASE-002, TEST-MCP-USECASE-004, TEST-MCP-USECASE-019, TEST-MCP-USECASE-020
 **Status:** pending
 Scope: layer-1+
 
@@ -4235,7 +4242,7 @@ Scope: layer-1+
 ## TR-MCP-USECASE-005
 
 **Use Case MCP tools, client, plugins** — usecase_* tools; UseCaseClient live JSON parity; plugin-core + skills; REPL client.UseCases. Covered by FR-MCP-USECASE-001, FR-MCP-USECASE-007; TEST-MCP-USECASE-004, TEST-MCP-USECASE-010.
-**Covered by:** FR: FR-MCP-USECASE-001, FR-MCP-USECASE-007; TEST: TEST-MCP-USECASE-001, TEST-MCP-USECASE-002, TEST-MCP-USECASE-004, TEST-MCP-USECASE-008, TEST-MCP-USECASE-010, TEST-MCP-USECASE-011
+**Covered by:** FR: FR-MCP-USECASE-001, FR-MCP-USECASE-007; TEST: TEST-MCP-USECASE-001, TEST-MCP-USECASE-002, TEST-MCP-USECASE-004, TEST-MCP-USECASE-019, TEST-MCP-USECASE-020, TEST-MCP-USECASE-008, TEST-MCP-USECASE-010, TEST-MCP-USECASE-011
 **Status:** pending
 Scope: layer-1+
 
@@ -4337,6 +4344,7 @@ Scope: layer-1+
 ## TR-MCP-USECASE-018
 
 **Cross-platform bounded native I/O and deterministic evidence** — Use searchable Linux directory modes and descriptor-relative restoration. Isolate potentially blocking physical identity and SQLite pre-handle opens behind finitely owned platform cancellation mechanisms. Classify cancellation from direct operation evidence, and resolve repository fixtures from deterministic assembly metadata rather than mapped caller paths.
+**Covered by:** FR: FR-MCP-USECASE-001; TEST: TEST-MCP-USECASE-001, TEST-MCP-USECASE-002, TEST-MCP-USECASE-004, TEST-MCP-USECASE-019, TEST-MCP-USECASE-020
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
@@ -4351,6 +4359,7 @@ Scope: layer-1+
 ## TR-MCP-USECASE-019
 
 **Race-safe physical I/O, causal cancellation, and immutable evidence** — Resolve and validate physical filesystem identity through interruptible native handles or isolated workers whose public deadlines and accounting remain truthful; bind SQLite opening to the validated object without lexical races; attribute PostgreSQL cancellation to the actual caller cancel request; compose platform-native tests and process containment without pass-through fallbacks; and generate exact-final-HEAD evidence through a mechanically verified immutable workflow.
+**Covered by:** FR: FR-MCP-USECASE-001; TEST: TEST-MCP-USECASE-001, TEST-MCP-USECASE-002, TEST-MCP-USECASE-004, TEST-MCP-USECASE-019, TEST-MCP-USECASE-020
 **Status:** pending
 Scope: layer-1+
 **Acceptance Criteria:**
