@@ -16,6 +16,8 @@ public sealed class McpDbContextFactory : IDesignTimeDbContextFactory<McpDbConte
     private const string DefaultSqlServerConnectionString = "Server=(localdb)\\MSSQLLocalDB;Database=mcp_design_time;Trusted_Connection=True;TrustServerCertificate=True";
 
     /// <inheritdoc />
+    /// <remarks>2026-12-04: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// Resolve the provider before connection options so unknown names receive the same refusal as runtime.</remarks>
     [UnconditionalSuppressMessage(
         "Trimming",
         "IL2026:Members attributed with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
@@ -25,7 +27,8 @@ public sealed class McpDbContextFactory : IDesignTimeDbContextFactory<McpDbConte
         var providerName = GetArgumentValue(args, "provider")
             ?? QBrainAi.Common.AgentCli.ProductEnvironment.GetLegacy("MCP_EF_PROVIDER")
             ?? "sqlite";
-        var connectionString = ResolveConnectionString(providerName, args);
+        var strategy = McpDatabaseProviderFactory.ResolveStrategy(providerName);
+        var connectionString = ResolveConnectionString(strategy.Kind, args);
         var migrationsAssembly = GetArgumentValue(args, "migrations-assembly")
             ?? QBrainAi.Common.AgentCli.ProductEnvironment.GetLegacy("MCP_EF_MIGRATIONS_ASSEMBLY");
         var providerOptions = McpDatabaseProviderFactory.CreateOptions(providerName, connectionString, migrationsAssembly);
@@ -35,19 +38,19 @@ public sealed class McpDbContextFactory : IDesignTimeDbContextFactory<McpDbConte
         return new McpDbContext(optionsBuilder.Options);
     }
 
-    private static string ResolveConnectionString(string providerName, string[] args)
+    private static string ResolveConnectionString(McpDatabaseProviderKind provider, string[] args)
     {
         var explicitConnectionString = GetArgumentValue(args, "connection")
             ?? QBrainAi.Common.AgentCli.ProductEnvironment.GetLegacy("MCP_EF_CONNECTION_STRING");
         if (!string.IsNullOrWhiteSpace(explicitConnectionString))
         {
-            return NormalizeSqliteConnectionString(providerName, explicitConnectionString);
+            return NormalizeSqliteConnectionString(provider, explicitConnectionString);
         }
 
-        return McpDatabaseProviderFactory.ResolveStrategy(providerName).Kind switch
+        return provider switch
         {
             McpDatabaseProviderKind.Sqlite => NormalizeSqliteConnectionString(
-                providerName,
+                provider,
                 GetArgumentValue(args, "sqlite-data-source")
                     ?? QBrainAi.Common.AgentCli.ProductEnvironment.GetLegacy("MCP_SQLITE_DATA_SOURCE")
                     ?? DefaultSqliteConnectionString),
@@ -55,13 +58,24 @@ public sealed class McpDbContextFactory : IDesignTimeDbContextFactory<McpDbConte
                 ?? DefaultPostgreSqlConnectionString,
             McpDatabaseProviderKind.SqlServer => QBrainAi.Common.AgentCli.ProductEnvironment.GetLegacy("MCP_SQLSERVER_CONNECTION_STRING")
                 ?? DefaultSqlServerConnectionString,
-            _ => throw new InvalidOperationException($"Unsupported MCP database provider '{providerName}'."),
+            McpDatabaseProviderKind.Dolt => ResolveDoltConnectionString(),
+            _ => throw new ArgumentOutOfRangeException(nameof(provider), provider, "Unsupported MCP database provider."),
         };
     }
 
-    private static string NormalizeSqliteConnectionString(string providerName, string connectionString)
+    /// <summary>Loads explicit Dolt tooling configuration without contacting the database.</summary>
+    private static string ResolveDoltConnectionString()
     {
-        if (McpDatabaseProviderFactory.ResolveStrategy(providerName).Kind != McpDatabaseProviderKind.Sqlite)
+        var connectionString = QBrainAi.Common.AgentCli.ProductEnvironment.GetLegacy("MCP_DOLT_CONNECTION_STRING");
+        return !string.IsNullOrWhiteSpace(connectionString)
+            ? connectionString
+            : throw new InvalidOperationException("Specify --connection or MCP_DOLT_CONNECTION_STRING for Dolt design-time tooling.");
+    }
+
+    /// <summary>Expands a plain SQLite file path without modifying other providers' connection strings.</summary>
+    private static string NormalizeSqliteConnectionString(McpDatabaseProviderKind provider, string connectionString)
+    {
+        if (provider != McpDatabaseProviderKind.Sqlite)
         {
             return connectionString;
         }

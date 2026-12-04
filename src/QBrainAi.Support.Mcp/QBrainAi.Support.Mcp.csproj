@@ -58,6 +58,8 @@
     <ProjectReference Include="..\QBrainAi.Storage.SqliteMigrations\QBrainAi.Storage.SqliteMigrations.csproj" />
     <ProjectReference Include="..\QBrainAi.Storage.PostgreSqlMigrations\QBrainAi.Storage.PostgreSqlMigrations.csproj" />
     <ProjectReference Include="..\QBrainAi.Storage.SqlServerMigrations\QBrainAi.Storage.SqlServerMigrations.csproj" />
+    <!-- 2026-12-04: FR-MCP-186 ac-DoltBaselineAndUpgrade, TR-MCP-FEDERATION-013, TEST-MCP-234. -->
+    <ProjectReference Include="..\QBrainAi.Storage.DoltMigrations\QBrainAi.Storage.DoltMigrations.csproj" />
     <ProjectReference Include="..\QBrainAi.Services\QBrainAi.Services.csproj" />
     <ProjectReference Include="..\QBrainAi.SessionLog.Transcripts\QBrainAi.SessionLog.Transcripts.csproj" />
     <ProjectReference Include="..\QBrainAi.GraphRag\QBrainAi.GraphRag.csproj" />

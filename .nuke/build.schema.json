@@ -55,6 +55,7 @@
         "StartServer",
         "SyncAgentPlugins",
         "Test",
+        "TestFederationProviders",
         "TestGraphRagSmoke",
         "TestGroups",
         "TestMultiInstance",
@@ -217,6 +218,10 @@
           "type": "integer",
           "description": "HTTP port for the service (default: 7147)",
           "format": "int32"
+        },
+        "providers": {
+          "type": "string",
+          "description": "TestFederationProviders: sqlite,postgresql,sqlserver,dolt"
         },
         "Publisher": {
           "type": "string",

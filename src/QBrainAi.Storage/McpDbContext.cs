@@ -1216,8 +1216,13 @@ public sealed class McpDbContext : DbContext
     public override int SaveChanges() => SaveChanges(acceptAllChangesOnSuccess: true);
 
     /// <inheritdoc />
+    /// <remarks>2026-12-04: FR-MCP-186 ac-UnsupportedSchemaRejected, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// Route synchronous Dolt writes through the same transaction guard as asynchronous writes.</remarks>
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        if (Database.IsMySql())
+            return SaveChangesAsync(acceptAllChangesOnSuccess, CancellationToken.None).GetAwaiter().GetResult();
+
         PrepareDbFkChangesAsync(CancellationToken.None).GetAwaiter().GetResult();
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
@@ -1227,11 +1232,19 @@ public sealed class McpDbContext : DbContext
         SaveChangesAsync(acceptAllChangesOnSuccess: true, cancellationToken);
 
     /// <inheritdoc />
+    /// <remarks>2026-12-04: FR-MCP-186 ac-UnsupportedSchemaRejected, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// Verify the active Dolt schema within the write transaction before executing EF mutations.</remarks>
     public override async Task<int> SaveChangesAsync(
         bool acceptAllChangesOnSuccess,
         CancellationToken cancellationToken = default)
     {
         await PrepareDbFkChangesAsync(cancellationToken).ConfigureAwait(false);
+        if (Database.IsMySql())
+        {
+            return await QBrainAi.Support.Mcp.Storage.Database.DoltSchemaWriteGuard.SaveAsync(
+                this, base.SaveChangesAsync, acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
+        }
+
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
     }
 

@@ -16,6 +16,8 @@ public static class McpDatabaseEncryptionCoordinator
     /// <param name="runtimeOptions">Resolved runtime provider and encryption settings.</param>
     /// <param name="cancellationToken">Cancellation token for async database work.</param>
     /// <returns>A task that completes when the live state matches the configured expectation.</returns>
+    /// <remarks>2026-12-04: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// Allow ordinary Dolt startup and refuse unsupported native at-rest encryption configuration.</remarks>
     public static async Task ValidateAsync(
         McpDbContext dbContext,
         McpDatabaseRuntimeOptions runtimeOptions,
@@ -34,6 +36,10 @@ public static class McpDatabaseEncryptionCoordinator
                 return;
             case McpDatabaseProviderKind.SqlServer:
                 await ValidateSqlServerAsync(dbContext, runtimeOptions.EncryptionOptions, cancellationToken).ConfigureAwait(false);
+                return;
+            case McpDatabaseProviderKind.Dolt:
+                if (runtimeOptions.EncryptionOptions.Enabled)
+                    throw new InvalidOperationException("Native Dolt at-rest encryption is unavailable.");
                 return;
             default:
                 throw new InvalidOperationException(

@@ -92,14 +92,14 @@ public sealed class UnitTestFilterMockGateTests
     /// <param name="fault">The injected fault.</param>
     /// <returns>The filter.</returns>
     /// <remarks>2026-11-07, FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-8: added.</remarks>
-    private static string ScriptedFilter(Fault fault) => fault switch
+    private static string ScriptedFilter(Fault fault) => (fault switch
     {
         Fault.OmitsQuarantineExclusion => "Category!=AiReview&Category!=Integration",
         Fault.AdmitsIntegration => "Category!=AiReview&" + IntegrationLaneFilterContract.QuarantineExclusion,
         Fault.AdmitsAiReview => "Category!=Integration&" + IntegrationLaneFilterContract.QuarantineExclusion,
         Fault.QuarantineAsCategory => "Category!=AiReview&Category!=Integration&Category!=" + IntegrationLaneFilterContract.NoMatchingCriterion,
         _ => "Category!=AiReview&Category!=Integration&" + IntegrationLaneFilterContract.QuarantineExclusion,
-    };
+    }) + "&Category!=FederationProviders";
 
     /// <summary>TR-MCP-NUKE-019 AC-8 scripted reference: the line Test logs for one project, with an optional injected fault.</summary>
     /// <param name="fault">The injected fault.</param>

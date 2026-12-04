@@ -1,4 +1,7 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using QBrainAi.Support.Mcp.Storage;
+using QBrainAi.Support.Mcp.Storage.Database;
 
 namespace QBrainAi.Support.Mcp.Services;
 
@@ -10,6 +13,35 @@ namespace QBrainAi.Support.Mcp.Services;
 /// </summary>
 public static class StartupStorageBootstrap
 {
+    /// <summary>Prepares an owned startup database before running its host-specific initialization.</summary>
+    /// <remarks>2026-12-04: FR-MCP-186 ac-VersionedProjectNotMigratedAtStartup, TR-MCP-FEDERATION-013,
+    /// TEST-MCP-234. HTTP and stdio share this storage ownership boundary.</remarks>
+    /// <param name="services">The host's configured service provider.</param>
+    /// <param name="initializeOwnedDatabase">Additional work for a ready standalone or control store.</param>
+    /// <param name="logger">The host startup logger.</param>
+    /// <param name="cancellationToken">Cancellation token for startup database work.</param>
+    /// <returns>Whether the host should continue initialization of the owned database.</returns>
+    public static async Task<bool> TryInitializeDatabaseAsync(
+        IServiceProvider services,
+        Func<IServiceProvider, McpDbContext, CancellationToken, Task> initializeOwnedDatabase,
+        ILogger logger,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(initializeOwnedDatabase);
+        var runtime = services.GetRequiredService<McpDatabaseRuntimeOptions>();
+        if (!runtime.StartupOwnsSchema)
+            return false;
+
+        await using var scope = services.CreateAsyncScope();
+        return await TryInitializeAsync(async token =>
+        {
+            var context = scope.ServiceProvider.GetRequiredService<McpDbContext>();
+            await McpDatabaseMigrationCoordinator.EnsureReadyAsync(context, runtime, token).ConfigureAwait(false);
+            await initializeOwnedDatabase(scope.ServiceProvider, context, token).ConfigureAwait(false);
+        }, logger, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// Invokes <paramref name="initialize"/>. Returns <see langword="true"/> on success.
     /// Classified backend-unavailable failures are logged and return <see langword="false"/>.

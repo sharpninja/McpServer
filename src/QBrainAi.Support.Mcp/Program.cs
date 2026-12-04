@@ -815,20 +815,18 @@ if (!app.Environment.IsEnvironment("Test"))
 
 if (!app.Environment.IsEnvironment("Test"))
 {
-    var storageReady = await StartupStorageBootstrap.TryInitializeAsync(
-        async ct =>
+    var storageReady = await StartupStorageBootstrap.TryInitializeDatabaseAsync(
+        app.Services,
+        async (services, db, ct) =>
         {
-            using var scope = app.Services.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<McpDbContext>();
-            var runtimeOptions = scope.ServiceProvider.GetRequiredService<McpDatabaseRuntimeOptions>();
-            await McpDatabaseMigrationCoordinator.EnsureReadyAsync(db, runtimeOptions, ct).ConfigureAwait(false);
             if (!SessionLogSchemaGuard.Probe(db))
                 Log.Error("{Message}", SessionLogSchemaGuard.PendingMigrationMessage);
-            await McpDatabaseEncryptionCoordinator.ValidateAsync(db, runtimeOptions).ConfigureAwait(false);
+            await McpDatabaseEncryptionCoordinator.ValidateAsync(
+                db, services.GetRequiredService<McpDatabaseRuntimeOptions>()).ConfigureAwait(false);
             await SessionLogTurnContextBackfillStartup.TryRunAsync(
                 db,
-                scope.ServiceProvider.GetRequiredService<SessionLogTurnContextExtractor>(),
-                scope.ServiceProvider.GetRequiredService<ILogger<SessionLogTurnContextBackfill>>(),
+                services.GetRequiredService<SessionLogTurnContextExtractor>(),
+                services.GetRequiredService<ILogger<SessionLogTurnContextBackfill>>(),
                 ct).ConfigureAwait(false);
         },
         app.Logger).ConfigureAwait(false);

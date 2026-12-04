@@ -27,6 +27,14 @@ public static class McpDatabaseMigrationCoordinator
 
         // TR-MCP-PATHNORM-001: legacy keys must be rejected before migrations issue canonical queries.
         await ValidateWorkspaceKeysBeforeMigrationAsync(dbContext, cancellationToken).ConfigureAwait(false);
+        if (providerOptions.ProviderKind == McpDatabaseProviderKind.Dolt)
+        {
+            var pending = await DoltMigrationSchema.ReadPendingAsync(dbContext, cancellationToken).ConfigureAwait(false);
+            if (pending.Length > 0)
+                await dbContext.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         await AdoptLegacyHistoryAsync(dbContext, cancellationToken).ConfigureAwait(false);
         await dbContext.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -39,6 +47,10 @@ public static class McpDatabaseMigrationCoordinator
     {
         ArgumentNullException.ThrowIfNull(dbContext);
         ArgumentNullException.ThrowIfNull(runtimeOptions);
+        // 2026-12-04: FR-MCP-186 ac-VersionedProjectNotMigratedAtStartup, TR-MCP-FEDERATION-013, TEST-MCP-234.
+        if (!runtimeOptions.StartupOwnsSchema)
+            return;
+
         if (runtimeOptions.AutoMigrate)
         {
             await ApplyMigrationsAsync(dbContext, runtimeOptions.ProviderOptions, cancellationToken).ConfigureAwait(false);
@@ -46,7 +58,9 @@ public static class McpDatabaseMigrationCoordinator
         }
 
         await ValidateWorkspaceKeysBeforeMigrationAsync(dbContext, cancellationToken).ConfigureAwait(false);
-        var pending = (await dbContext.Database.GetPendingMigrationsAsync(cancellationToken).ConfigureAwait(false)).ToArray();
+        var pending = runtimeOptions.ProviderOptions.ProviderKind == McpDatabaseProviderKind.Dolt
+            ? await DoltMigrationSchema.ReadPendingAsync(dbContext, cancellationToken).ConfigureAwait(false)
+            : (await dbContext.Database.GetPendingMigrationsAsync(cancellationToken).ConfigureAwait(false)).ToArray();
         if (pending.Length > 0)
             throw new InvalidOperationException(
                 "Database migrations must be applied by the schema administrator before runtime startup. Pending: "

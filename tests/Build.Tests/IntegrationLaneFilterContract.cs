@@ -36,8 +36,8 @@ internal static class IntegrationLaneFilterContract
     /// <remarks>2026-11-07, FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-8: each host's filter ends with the quarantine exclusion.</remarks>
     internal static string ExpectedFilter(IntegrationLaneHost host) => host switch
     {
-        IntegrationLaneHost.Windows => "Category=Integration&Platform!=Linux&Quarantine!=NoMatchingCriterion",
-        IntegrationLaneHost.Linux => "Category=Integration&Platform!=Windows&Quarantine!=NoMatchingCriterion",
+        IntegrationLaneHost.Windows => "Category=Integration&Platform!=Linux&Quarantine!=NoMatchingCriterion&Category!=FederationProviders",
+        IntegrationLaneHost.Linux => "Category=Integration&Platform!=Windows&Quarantine!=NoMatchingCriterion&Category!=FederationProviders",
         _ => throw new ArgumentOutOfRangeException(nameof(host), host, "Unknown host."),
     };
 

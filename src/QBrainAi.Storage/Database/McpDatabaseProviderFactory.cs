@@ -13,6 +13,7 @@ public static class McpDatabaseProviderFactory
         new SqliteMcpDatabaseProviderStrategy(),
         new PostgreSqlMcpDatabaseProviderStrategy(),
         new SqlServerMcpDatabaseProviderStrategy(),
+        new DoltMcpDatabaseProviderStrategy(),
     ];
 
     /// <summary>Gets the canonical provider names accepted by the factory.</summary>
@@ -24,6 +25,9 @@ public static class McpDatabaseProviderFactory
     /// </summary>
     /// <param name="providerName">Requested provider value from configuration or tooling.</param>
     /// <returns>The matching provider strategy.</returns>
+    /// <exception cref="UnsupportedMcpDatabaseProviderException">The requested key is unknown.</exception>
+    /// <remarks>2026-12-04: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// Register the fourth canonical provider and expose a stable code on refusal.</remarks>
     public static IMcpDatabaseProviderStrategy ResolveStrategy(string? providerName)
     {
         var normalized = providerName?.Trim();
@@ -35,7 +39,7 @@ public static class McpDatabaseProviderFactory
 
         if (strategy is null)
         {
-            throw new InvalidOperationException(
+            throw new UnsupportedMcpDatabaseProviderException(
                 $"Unsupported MCP database provider '{providerName}'. Allowed values: {string.Join(", ", SupportedProviders)}.");
         }
 

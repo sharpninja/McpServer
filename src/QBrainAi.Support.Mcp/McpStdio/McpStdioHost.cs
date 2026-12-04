@@ -334,18 +334,16 @@ public static class McpStdioHost
 
         var host = builder.Build();
 
-        await StartupStorageBootstrap.TryInitializeAsync(
-            async ct =>
+        await StartupStorageBootstrap.TryInitializeDatabaseAsync(
+            host.Services,
+            async (services, db, ct) =>
             {
-                using var scope = host.Services.CreateScope();
-                var db = scope.ServiceProvider.GetRequiredService<McpDbContext>();
-                var runtimeOptions = scope.ServiceProvider.GetRequiredService<McpDatabaseRuntimeOptions>();
-                await McpDatabaseMigrationCoordinator.EnsureReadyAsync(db, runtimeOptions, ct).ConfigureAwait(false);
-                await McpDatabaseEncryptionCoordinator.ValidateAsync(db, runtimeOptions, ct).ConfigureAwait(false);
+                await McpDatabaseEncryptionCoordinator.ValidateAsync(
+                    db, services.GetRequiredService<McpDatabaseRuntimeOptions>(), ct).ConfigureAwait(false);
                 await SessionLogTurnContextBackfillStartup.TryRunAsync(
                     db,
-                    scope.ServiceProvider.GetRequiredService<SessionLogTurnContextExtractor>(),
-                    scope.ServiceProvider.GetRequiredService<ILogger<SessionLogTurnContextBackfill>>(),
+                    services.GetRequiredService<SessionLogTurnContextExtractor>(),
+                    services.GetRequiredService<ILogger<SessionLogTurnContextBackfill>>(),
                     ct).ConfigureAwait(false);
             },
             host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("McpStdioHost"),

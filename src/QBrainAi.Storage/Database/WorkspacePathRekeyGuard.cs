@@ -18,7 +18,9 @@ public static class WorkspacePathRekeyGuard
             : value;
     }
 
-    /// <summary>Reads raw persisted ids; no EF predicate, migration, backfill, or data mutation is performed.</summary>
+    /// <summary>Reads raw persisted ids without an EF predicate, migration, backfill, or data mutation.</summary>
+    /// <remarks>2026-12-04: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// Use the selected Dolt catalog and quote identifiers with its native SQL syntax.</remarks>
     public static async Task ValidateStartupAsync(DbConnection connection, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -45,12 +47,15 @@ public static class WorkspacePathRekeyGuard
                 "SqliteConnection" => "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='Workspaces'",
                 "SqlConnection" => "SELECT count(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA='dbo' AND TABLE_NAME='Workspaces'",
                 "NpgsqlConnection" => "SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='Workspaces'",
+                "MySqlConnection" => "SELECT count(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='Workspaces'",
                 _ => throw new NotSupportedException("Workspace rekey guard requires a supported relational provider.")
             };
             if (Convert.ToInt64(await exists.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 0)
                 return;
             await using var query = connection.CreateCommand();
-            query.CommandText = "SELECT DISTINCT \"WorkspaceId\" FROM \"Workspaces\"";
+            query.CommandText = kind == "MySqlConnection"
+                ? "SELECT DISTINCT `WorkspaceId` FROM `Workspaces`"
+                : "SELECT DISTINCT \"WorkspaceId\" FROM \"Workspaces\"";
             await using var reader = await query.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {

@@ -37,6 +37,10 @@
          Roslyn for UnitSuitePlatformScannerTests (slice S6). -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.AspNetCore.Server" />
+    <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
@@ -52,6 +56,8 @@
     <ProjectReference Include="..\QBrainAi.ProcessTree.TestHelper\QBrainAi.ProcessTree.TestHelper.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Dolt upstream 9e4102e3, Apache-2.0; SHA256 F2203A4A344C9A535F7534EDECD2561BB3EF3F3861F66F9D055261E449CDD298 (LF). -->
+    <Protobuf Include="Federation/Phase1/Fixtures/chunkstore.proto" GrpcServices="Both" />
     <Using Include="Xunit" />
     <!-- The linked support below keeps its QBrainAi.Support.Mcp.Tests namespaces, so a moved file changes only its own
          namespace line. -->
@@ -68,6 +74,28 @@
        assembly fixtures apply per assembly, so the four serialized collections (FR-MCP-TESTRESOURCE-001 ac-7 and ac-9)
        and the hermetic user-profile assembly fixture (TR-MCP-WS-005) are compiled into both. -->
   <ItemGroup>
+    <!-- 2026-12-04: FR-MCP-186 ac-UnsupportedSchemaRejected, TR-MCP-FEDERATION-013, TEST-MCP-234.
+         Link the already proven schema oracle so native binding and mocks run identical assertions. -->
+    <Compile Include="..\QBrainAi.Support.Mcp.Tests\Federation\Phase1\DoltSchemaWriteContract.cs" Link="Shared\Federation\Phase1\DoltSchemaWriteContract.cs" />
+    <!-- 2026-12-04: FR-MCP-186 ac-DoltBaselineAndUpgrade, ac-VersionedProjectNotMigratedAtStartup,
+         ac-OriginalProviderMigrationsUnchanged; TR-MCP-FEDERATION-013; TEST-MCP-234. -->
+    <Compile Include="..\QBrainAi.Support.Mcp.Tests\Federation\Phase1\DoltMigrationContract.cs" Link="Shared\Federation\Phase1\DoltMigrationContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase1/DoltProviderResolutionContract.cs" Link="Shared/Federation/Phase1/DoltProviderResolutionContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase1/ConfiguredProviderResolutionProbe.cs" Link="Shared/Federation/Phase1/ConfiguredProviderResolutionProbe.cs" />
+    <!-- Retain accepted Phase 0 assertion code as a single shared source, exercised on live Phase 1 fixtures. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0StorageBoundaryContract.cs" Link="Shared/Federation/Phase0/Phase0StorageBoundaryContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0QueryTransactionContract.cs" Link="Shared/Federation/Phase0/Phase0QueryTransactionContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0DoltFullModelContract.cs" Link="Shared/Federation/Phase0/Phase0DoltFullModelContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IndexedIdentityContract.cs" Link="Shared/Federation/Phase0/Phase0IndexedIdentityContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0RelationalModelContract.cs" Link="Shared/Federation/Phase0/Phase0RelationalModelContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0RelationalWriteContract.cs" Link="Shared/Federation/Phase0/Phase0RelationalWriteContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0WorkspaceKeyConversionContract.cs" Link="Shared/Federation/Phase0/Phase0WorkspaceKeyConversionContract.cs" />
+    <EmbeddedResource Include="Federation/Phase1/Fixtures/desired-dolt-standalone-schema.json" LogicalName="Federation.Phase0.desired-dolt-standalone-schema.json" />
+    <!-- 2026-12-04: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+         Retain the accepted publication assertions and both native capture sets as reproducible prototype evidence. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0MixedVersionPublicationContract.cs" Link="Shared/Federation/Phase0/Phase0MixedVersionPublicationContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0RemotePublicationContract.cs" Link="Shared/Federation/Phase0/Phase0RemotePublicationContract.cs" />
+    <EmbeddedResource Include="Federation/Phase1/Fixtures/phase0-publication-captures.zip" LogicalName="Federation.Phase0.phase0-publication-captures.zip" />
     <Compile Include="..\QBrainAi.Support.Mcp.Tests\HermeticUserProfileFixture.cs" Link="Shared\HermeticUserProfileFixture.cs" />
     <Compile Include="..\QBrainAi.Support.Mcp.Tests\TestSupport\ProcessEnvironmentCollection.cs" Link="Shared\TestSupport\ProcessEnvironmentCollection.cs" />
     <Compile Include="..\QBrainAi.Support.Mcp.Tests\Storage\WorkspaceIdentityNativeProcessStateCollection.cs" Link="Shared\Storage\WorkspaceIdentityNativeProcessStateCollection.cs" />

@@ -163,7 +163,7 @@ public sealed class IntegrationLaneExecutionContractTests
     private static string ExpectedFilter(string project, IntegrationLaneHost host)
     {
         var filter = (host == IntegrationLaneHost.Linux ? "Category=Integration&Platform!=Windows" : "Category=Integration&Platform!=Linux")
-            + "&" + IntegrationLaneFilterContract.QuarantineExclusion;
+            + "&" + IntegrationLaneFilterContract.QuarantineExclusion + "&Category!=FederationProviders";
         if (project == "QBrainAi.Support.Mcp.IntegrationTests")
             filter += "&(FullyQualifiedName~.RequirementScopeLayerReplIntegrationTests.|FullyQualifiedName~.QuadBrainOllamaEndpointIntegrationTests.)";
         return filter;

@@ -895,9 +895,8 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
                     ? "TODO.yaml matches authoritative database state."
                     : $"TODO.yaml matches authoritative database state. {historicalFailureMessage}");
 
-        // Report the configured Mcp database engine (sqlserver/postgresql/sqlite), not the
-        // TodoStorage transport label. Legacy TodoStorage.Provider=sqlite is only an alias for
-        // database mode and must not be surfaced as the authoritative data source.
+        // Report the configured Mcp database engine. Legacy TodoStorage.Provider=sqlite
+        // is only an alias for database mode.
         return new TodoProjectionStatusResult(
             AuthoritativeStore: "database",
             AuthoritativeDataSource: ResolveAuthoritativeDatabaseEngine(ctx),
@@ -916,8 +915,13 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
     /// <summary>
     /// Maps the active EF Core provider to the canonical Mcp:Database:Provider name.
     /// </summary>
+    /// <remarks>2026-12-04: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// Report the canonical Dolt name for the configured MySQL-wire provider.</remarks>
     private static string ResolveAuthoritativeDatabaseEngine(McpDbContext ctx)
     {
+        if (ctx.Database.IsMySql())
+            return "dolt";
+
         var efName = ctx.Database.ProviderName ?? string.Empty;
         if (efName.Contains("SqlServer", StringComparison.OrdinalIgnoreCase))
             return "sqlserver";

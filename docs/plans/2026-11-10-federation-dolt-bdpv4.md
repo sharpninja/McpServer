@@ -73,6 +73,8 @@ Per the operator decision of 2026-11-11 (MEMORY-PREFERENCE-002; architecture sec
 
 ## 6. Ph1: fourth provider and schema migrations
 
+The [approved schema compatibility amendment](2026-11-26-federation-schema-compatibility-amendment.md) governs provider and domain-operation compatibility in this phase.
+
 Requirements: FR-MCP-186. Extend `McpDatabaseProviderKind`, `McpDatabaseProviderFactory`, `McpDbContextFactory`, runtime options/configuration validation, health output and setup tooling with canonical `dolt`. Add `DoltMcpDatabaseProviderStrategy` and `QBrainAi.Storage.DoltMigrations`, with provider-specific snapshot/baseline. Never edit existing migrations; add migrations only where B3 requires. Include provider selections in build/package/admin surfaces. Exclude versioned project databases from automatic startup migration; standalone/control contexts retain their approved migration path.
 
 Classes: `DoltProviderResolutionTests`, `DoltMigrationTests`, `FourProviderContractTests`. Include VersionedProjectNotMigratedAtStartup in this owning phase. First prove unknown-provider rejection, unchanged defaults and distinct migration assembly selection. Real-provider tests cover empty database creation, baseline-to-next upgrade, interrupted startup/retry, idempotent reapplication, schema drift detection and application CRUD after upgrade. Test all original providers for regression. No production data copy in this phase.

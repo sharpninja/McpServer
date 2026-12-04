@@ -14,7 +14,7 @@ internal static class UnitTestFilterContract
 {
     /// <summary>TR-MCP-NUKE-019 AC-8: the filter Test must pass to the runner for every project it runs.</summary>
     /// <remarks>2026-11-07, FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-8: added; the categories are the ones Test excluded before, and the quarantine exclusion is added last.</remarks>
-    internal const string ExpectedFilter = "Category!=AiReview&Category!=Integration&Quarantine!=NoMatchingCriterion";
+    internal const string ExpectedFilter = "Category!=AiReview&Category!=Integration&Quarantine!=NoMatchingCriterion&Category!=FederationProviders";
 
     /// <summary>Generic project names the log-line assertion is checked with.</summary>
     /// <remarks>2026-11-07, FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-8: added.</remarks>

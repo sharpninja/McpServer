@@ -110,7 +110,7 @@ public sealed class IntegrationLaneFilterMockGateTests
             var own = host == IntegrationLaneHost.Windows ? "Windows" : "Linux";
             var other = host == IntegrationLaneHost.Windows ? "Linux" : "Windows";
             const string quarantine = "&" + IntegrationLaneFilterContract.QuarantineExclusion;
-            return fault switch
+            var filter = fault switch
             {
                 Fault.None => $"Category=Integration&Platform!={other}{quarantine}",
                 Fault.AdmitsOtherHost => $"Category=Integration{quarantine}",
@@ -120,6 +120,7 @@ public sealed class IntegrationLaneFilterMockGateTests
                 Fault.OmitsQuarantineExclusion => $"Category=Integration&Platform!={other}",
                 _ => throw new ArgumentOutOfRangeException(nameof(fault), fault, "Unknown fault."),
             };
+            return filter + "&Category!=FederationProviders";
         }
     }
 }

@@ -12,9 +12,11 @@ sealed class IntegrationLaneFilter : IIntegrationLaneFilter
     /// <listheader><term>Date</term><description>Requirements; AC; change and reason</description></listheader>
     /// <item><term>2026-11-02</term><description>FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-1; TR-MCP-NUKE-020 AC-3: now built from the shared platform clause; the lane filter text is unchanged.</description></item>
     /// <item><term>2026-11-07</term><description>FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-8: appends the quarantine exclusion, so the lane runs no quarantined case and every lane project filter and logged filter line shows the exclusion; PlatformClause, which TestGroups uses, is unchanged, so TestGroups still runs a named class's quarantined cases (TR-MCP-NUKE-020 AC-1). Added after mock gate ug-qr-mockgate-1.</description></item>
+    /// <item><term>2026-12-04</term><description>TR-MCP-FEDERATION-013; TEST-MCP-234: reserve provider fixture cases for their dedicated lane.</description></item>
     /// </list>
     /// </remarks>
-    public string Compose(IntegrationLaneHost host) => "Category=Integration&" + PlatformClause(host) + "&" + TestQuarantine.Exclusion;
+    public string Compose(IntegrationLaneHost host) => "Category=Integration&" + PlatformClause(host) + "&" + TestQuarantine.Exclusion
+        + "&" + FederationProviderLaneSelection.Exclusion;
 
     /// <summary>
     /// TR-MCP-NUKE-019 AC-1 and TR-MCP-NUKE-020 AC-4: the host platform clause the lane and TestGroups share. It excludes

@@ -109,7 +109,8 @@ partial class Build
 internal static class UnitTestFilter
 {
     /// <summary>The filter Test passes to the runner for every project it runs.</summary>
-    internal const string Filter = "Category!=AiReview&Category!=Integration&" + TestQuarantine.Exclusion;
+    /// <remarks>2026-12-04, TR-MCP-FEDERATION-013, TEST-MCP-234: reserve provider fixture cases for their dedicated lane.</remarks>
+    internal const string Filter = "Category!=AiReview&Category!=Integration&" + TestQuarantine.Exclusion + "&" + FederationProviderLaneSelection.Exclusion;
 
     /// <summary>The line Test logs before it runs <paramref name="project"/>.</summary>
     /// <param name="project">The test project name.</param>

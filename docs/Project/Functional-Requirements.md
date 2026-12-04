@@ -2602,11 +2602,6 @@ Scope: layer-1+
 - [ ] Valid output creates one BUG-TRIAGE-### backlog TODO; invalid output creates no TODO and exposes failure status.
 - [ ] MCP Server core and MCP Server plugin bugs are grouped into the registered McpServer workspace when that workspace exists; otherwise they stay in the submitting workspace.
 
-## FR-MCP-TRIAGE-002-REKEY-CANONICAL-20261115 FR-MCP-TRIAGE-002
-
-Placeholder requirement backfilled for TODO link FR-MCP-TRIAGE-002.
-Scope: layer-1+
-
 ## FR-MCP-TRIAGE-003 REPL triage parity
 
 The REPL exposes the complete triage surface through client passthrough and typed workflow wrappers.
@@ -3211,8 +3206,3 @@ Scope: layer-1+
 - [ ] Saving hourly and daily caps persists on the agent configuration.
 - [ ] When the hourly cap is exceeded, a new dispatch for that agent fails closed and the TODO stays pending or failed, not silently running.
 - [ ] Clearing caps restores unlimited dispatch for that agent.
-
-## FR-WF-005 FR-WF-005
-
-Placeholder requirement backfilled for TODO link FR-WF-005.
-Scope: layer-1+

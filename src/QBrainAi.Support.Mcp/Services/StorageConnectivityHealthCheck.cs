@@ -13,6 +13,8 @@ namespace QBrainAi.Support.Mcp.Services;
 /// <c>/health</c> 200 + byte-for-byte nonce echo and a storage outage must not flip agents to
 /// <c>MCP_UNTRUSTED</c>.
 /// </summary>
+/// <remarks>2026-12-04: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+/// The scoped relational context selects the Dolt connection for exactly the same reachability probe.</remarks>
 public sealed class StorageConnectivityHealthCheck : IHealthCheck
 {
     /// <summary>TR-MCP-HEALTH-003: registered health-check name.</summary>

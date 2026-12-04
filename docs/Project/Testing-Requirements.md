@@ -300,7 +300,7 @@
   Scope: layer-1+
 - TEST-MCP-135: Current vote state endpoint: `GET /questions/{id}/votes` returns one row per active voter from `QaVoteEntity` after a sequence of apply / change / revoke calls; revoked voters do not appear; workspace isolation enforced.
   Scope: layer-1+
-- TEST-MCP-136: Test local read/write/restart during outage, version commit publication, project isolation and reviewed convergence using TEST-MCP-222..237. Retain explicit DirectProxy loop-protection and route tests. Replace LocalProxy hub-authority, queued-write and read-switch assertions for Dolt mode.
+- TEST-MCP-136: Test local read/write/restart during outage, version commit publication, project isolation and reviewed convergence using federation cases TEST-MCP-222 through TEST-MCP-237. Retain explicit DirectProxy loop-protection and route tests. Replace LocalProxy hub-authority, queued-write and read-switch assertions for Dolt mode.
   Scope: layer-1+
   **Acceptance Criteria:**
   - [ ] Given a local commit during outage, when reconnect runs, then history is exchanged without replaying the original command.

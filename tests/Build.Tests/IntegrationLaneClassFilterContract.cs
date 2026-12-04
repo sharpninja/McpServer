@@ -15,11 +15,11 @@ internal static class IntegrationLaneClassFilterContract
 {
     /// <summary>The Linux host filter (TR-MCP-NUKE-019 AC-1 and AC-8).</summary>
     /// <remarks>2026-11-07, FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-8: ends with the quarantine exclusion.</remarks>
-    internal const string LinuxHost = "Category=Integration&Platform!=Windows&" + IntegrationLaneFilterContract.QuarantineExclusion;
+    internal const string LinuxHost = "Category=Integration&Platform!=Windows&" + IntegrationLaneFilterContract.QuarantineExclusion + "&Category!=FederationProviders";
 
     /// <summary>The Windows host filter (TR-MCP-NUKE-019 AC-1 and AC-8).</summary>
     /// <remarks>2026-11-07, FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-8: ends with the quarantine exclusion.</remarks>
-    internal const string WindowsHost = "Category=Integration&Platform!=Linux&" + IntegrationLaneFilterContract.QuarantineExclusion;
+    internal const string WindowsHost = "Category=Integration&Platform!=Linux&" + IntegrationLaneFilterContract.QuarantineExclusion + "&Category!=FederationProviders";
 
     /// <summary>The two classes AC-2 names, in its order.</summary>
     internal static readonly string[] SupportClasses = ["RequirementScopeLayerReplIntegrationTests", "QuadBrainOllamaEndpointIntegrationTests"];

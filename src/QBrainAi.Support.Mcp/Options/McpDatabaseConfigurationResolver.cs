@@ -64,6 +64,8 @@ internal static class McpDatabaseConfigurationResolver
     /// <param name="configuration">Application configuration.</param>
     /// <param name="instanceName">Optional MCP instance name.</param>
     /// <returns>The resolved runtime options.</returns>
+    /// <remarks>2026-12-04: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// Dolt uses its own named connection settings across HTTP and stdio startup.</remarks>
     public static McpDatabaseRuntimeOptions ResolveRuntimeOptions(IConfiguration configuration, string? instanceName)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -79,6 +81,7 @@ internal static class McpDatabaseConfigurationResolver
             McpDatabaseProviderKind.Sqlite => ResolveSqliteConnectionString(configuration, instanceName),
             McpDatabaseProviderKind.PostgreSql => ResolvePostgreSqlConnectionString(configuration, instanceName),
             McpDatabaseProviderKind.SqlServer => ResolveSqlServerConnectionString(configuration, instanceName),
+            McpDatabaseProviderKind.Dolt => ResolveDoltConnectionString(configuration, instanceName),
             _ => throw new InvalidOperationException($"Unsupported MCP database provider '{requestedProvider}'."),
         };
 
@@ -86,12 +89,25 @@ internal static class McpDatabaseConfigurationResolver
         if (autoMigrateRaw is not null && !bool.TryParse(autoMigrateRaw, out _))
             throw new InvalidOperationException("Mcp:Database:AutoMigrate must be true or false.");
         var autoMigrate = autoMigrateRaw is null || bool.Parse(autoMigrateRaw);
+        var role = ResolveDatabaseRole(GetEffectiveDatabaseValue(configuration, instanceName, "Role"));
 
         return new McpDatabaseRuntimeOptions(
             McpDatabaseProviderFactory.CreateOptions(requestedProvider, connectionString, migrationsAssembly),
             ResolveEncryptionOptions(configuration, instanceName),
-            autoMigrate);
+            autoMigrate,
+            role);
     }
+
+    /// <summary>Resolves the selected database's startup schema ownership.</summary>
+    /// <remarks>2026-12-04: FR-MCP-186 ac-VersionedProjectNotMigratedAtStartup, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
+    private static McpDatabaseRole ResolveDatabaseRole(string? value)
+        => value?.Trim().ToLowerInvariant() switch
+        {
+            null or "standalone" => McpDatabaseRole.Standalone,
+            "control" => McpDatabaseRole.Control,
+            "versioned-project" => McpDatabaseRole.VersionedProject,
+            _ => throw new InvalidOperationException("Mcp:Database:Role must be standalone, control, or versioned-project."),
+        };
 
     private static bool ShouldUseInMemoryDatabase(IConfiguration configuration, string? instanceName)
     {
@@ -165,6 +181,20 @@ internal static class McpDatabaseConfigurationResolver
         }
 
         return resolved;
+    }
+
+    /// <summary>Requires an explicit Dolt connection without reusing another provider's settings.</summary>
+    private static string ResolveDoltConnectionString(IConfiguration configuration, string? instanceName)
+    {
+        var resolved = GetEffectiveDatabaseValue(configuration, instanceName, "Dolt:ConnectionString")
+            ?? McpInstanceResolver.GetEffectiveMcpValue(configuration, instanceName, "DoltConnectionString")
+            ?? configuration.GetConnectionString("McpDolt")
+            ?? QBrainAi.Common.AgentCli.ProductEnvironment.GetLegacy("MCP_DOLT_CONNECTION_STRING");
+
+        return !string.IsNullOrWhiteSpace(resolved)
+            ? resolved
+            : throw new InvalidOperationException(
+                "Mcp:Database:Dolt:ConnectionString (or ConnectionStrings:McpDolt) is required when Mcp:DatabaseProvider is dolt.");
     }
 
     private static string ResolveRequestedProvider(IConfiguration configuration, string? instanceName)

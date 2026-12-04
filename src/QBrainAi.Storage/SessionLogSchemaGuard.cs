@@ -31,6 +31,8 @@ public static class SessionLogSchemaGuard
     /// the four nullable agent-header columns. In-memory providers are treated as ready.
     /// </summary>
     /// <param name="db">The workspace database.</param>
+    /// <remarks>2026-12-04: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// A Dolt connection can observe different branch schemas, so it always probes the current catalog.</remarks>
     public static void EnsureAgentSessionHeaderColumns(McpDbContext db)
     {
         ArgumentNullException.ThrowIfNull(db);
@@ -41,7 +43,7 @@ public static class SessionLogSchemaGuard
         // Each SQLite :memory: connection is its own database. The connection
         // string is identical, so a ready database must not skip the probe on
         // a different missing-column database.
-        if (IsSqliteMemory(db))
+        if (IsSqliteMemory(db) || db.Database.IsMySql())
         {
             if (!Probe(db))
                 throw new SessionLogSchemaPendingMigrationException();
@@ -87,6 +89,8 @@ public static class SessionLogSchemaGuard
                 return ProbeSqlite(db);
             if (provider.Contains("SqlServer", StringComparison.OrdinalIgnoreCase))
                 return ProbeSqlServer(db);
+            if (db.Database.IsMySql())
+                return ProbeDolt(db);
             if (provider.Contains("Npgsql", StringComparison.OrdinalIgnoreCase)
                 || provider.Contains("Postgre", StringComparison.OrdinalIgnoreCase))
             {
@@ -174,6 +178,16 @@ public static class SessionLogSchemaGuard
 
         return true;
     }
+
+    /// <summary>Checks the active Dolt catalog for each session header column.</summary>
+    private static bool ProbeDolt(McpDbContext db)
+        => RequiredColumns.All(column => CountSql(
+            db,
+            """
+            SELECT COUNT(*) FROM information_schema.columns
+            WHERE table_schema = DATABASE() AND table_name = 'SessionLogs' AND column_name = {0}
+            """,
+            column) == 1);
 
     private static int CountSql(McpDbContext db, string sql, string column)
     {

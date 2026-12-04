@@ -22,8 +22,8 @@ public sealed class UnitTestFilterTests
     public void ProductionFilter_UsesTheSharedQuarantineExclusion()
     {
         Assert.Equal(IntegrationLaneFilterContract.QuarantineExclusion, TestQuarantine.Exclusion);
-        Assert.EndsWith("&" + TestQuarantine.Exclusion, UnitTestFilter.Filter, StringComparison.Ordinal);
-        Assert.EndsWith("&" + TestQuarantine.Exclusion, new IntegrationLaneFilter().Compose(IntegrationLaneHost.Linux), StringComparison.Ordinal);
-        Assert.EndsWith("&" + TestQuarantine.Exclusion, new IntegrationLaneFilter().Compose(IntegrationLaneHost.Windows), StringComparison.Ordinal);
+        Assert.Contains(TestQuarantine.Exclusion, UnitTestFilter.Filter.Split('&'));
+        Assert.Contains(TestQuarantine.Exclusion, new IntegrationLaneFilter().Compose(IntegrationLaneHost.Linux).Split('&'));
+        Assert.Contains(TestQuarantine.Exclusion, new IntegrationLaneFilter().Compose(IntegrationLaneHost.Windows).Split('&'));
     }
 }
