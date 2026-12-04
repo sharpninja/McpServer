@@ -1,0 +1,58 @@
+{
+  "taskId": "TASK-FEDPH0-004",
+  "mode": "B2 selected operational writer feasibility fixture",
+  "localCompleted": "2026-11-24T09:56:23",
+  "host": "PAYTON-LEGION2",
+  "sessionId": "Codex-20261124T153140Z-plugin-session",
+  "requestId": "req-20261124T153300Z-resolve-fedph0-004",
+  "base": "98c4e8623119b00463521cc046a8c49e139a4c92",
+  "sourcePins": {
+    "Phase0Task004NativeBindingTests.cs": {
+      "rawSha256": "8E8D6CC50EB2ACC0B1792944B02CAD82631F6F297C93C6881DE390ED0D712E70",
+      "lfSha256": "53DCCEC25EEDB9FE39F9A71A3E1F718546392D72AC546B3C952F9F4332B5740B"
+    },
+    "Phase0Task004NativeAdapters.cs": {
+      "rawSha256": "60CC97F7EDC758F41F732615CB8CD8B91B44E83AF541DBE231D32E7A40A97E9E",
+      "lfSha256": "A38B847E15F83F04C9C96B1BF5A40FD828A88F5227BADCCA591CBA744E47AF76"
+    }
+  },
+  "test": {
+    "projectObservation": "Independent Dolt main, WORKING and STAGED roots after every dispatch",
+    "skipped": 0,
+    "workingHash": "8sj9nqf9ggulsqvrplunkup53apk9o6h",
+    "runId": "20261124T095930-task004-operational-windows",
+    "passed": 1,
+    "durableHostedWrites": 8,
+    "editingLease": "Independent unversioned read remains null after every dispatch",
+    "actualResultRows": 1,
+    "stagedHash": "8sj9nqf9ggulsqvrplunkup53apk9o6h",
+    "command": "./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeOperationalTests' --test-run-id 20261124T095930-task004-operational-windows",
+    "failed": 0,
+    "nukeExit": 0
+  },
+  "dolt": {
+    "stopVerifiedByParent": true,
+    "processId": 39824,
+    "port": 62589,
+    "version": "2.7.4",
+    "readyOwnershipSha256": "80E72F871C33435997584E86C68FA29F2B4FB9A94D2DEE17FDD59F5DFEDDB537",
+    "stoppedOwnershipSha256": "F05FB4D766E087D1F94A0BF3918A0C5427C2298652756ECB3D45A081F584BCE8"
+  },
+  "stores": {
+    "projectProvider": "Dolt",
+    "retainedControlRoot": "C:/Users/kingd/AppData/Local/Temp/qbrain-task004-zl10mxrn.2su",
+    "controlProvider": "file SQLite",
+    "reopenedConnectionPooling": false
+  },
+  "copy": {
+    "readbackMatchesOriginal": true,
+    "path": "windows-operational-trx-and-nuke.zip",
+    "evidence": {
+      "build.2026-11-24_09-56-12.log": "6100588D9D002ECA03CBB46AD91478B0514ECAFE68A4ABB8AE0CAA47719F2CD2",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx": "046128F5686F45CACA21FB6FDDA80F94CD931A6C188DEED7BE791AB380997BE7"
+    },
+    "sha256": "8766913BF88324FF90F36590DBC70F3B54ABC4853F1BD291A483856E2FF47687",
+    "originalsRetained": true
+  },
+  "limits": "Covers eight Phase 0 test-owned hosted control dispatches through AssertBackgroundIsolation. Production current writer routing and the separate 15-operation owned/unowned AssertIsolation remain open."
+}

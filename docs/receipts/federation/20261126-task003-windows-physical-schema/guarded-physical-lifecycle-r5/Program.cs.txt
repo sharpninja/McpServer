@@ -1,0 +1,365 @@
+using System.Diagnostics;
+using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Data.Sqlite;
+
+if (args is ["request", var fixtureOrigin, var fixtureCa, var fixturePin])
+    return await PublicationObserver.RequestAsync(fixtureOrigin, fixtureCa, fixturePin);
+if (args is ["read", var dataRoot])
+    return PublicationObserver.ReadDurable(dataRoot);
+if (args is ["advance-fixture-generation", var competingFixtureRoot])
+    return PublicationObserver.AdvanceFixtureGeneration(competingFixtureRoot);
+if (args is not [var root, var dolt, var fault] ||
+    fault is not ("None" or "ReplyLost" or "BeforeMove" or "AfterMove" or "AfterReceipt" or "StaleHeadConflict"))
+    return 2;
+var authorization = await Console.In.ReadLineAsync();
+if (authorization?.Length != 32) return 2;
+SQLitePCL.Batteries_V2.Init();
+var publisher = new Publisher(root, dolt, authorization, fault);
+publisher.Initialize();
+using var caKey = RSA.Create(2048);
+var caRequest = new CertificateRequest("CN=Task003 Publication CA", caKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+caRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+caRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+using var ca = caRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-3), DateTimeOffset.UtcNow.AddHours(1));
+using var key = RSA.Create(2048);
+var leafRequest = new CertificateRequest("CN=Task003 Publication Gateway", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+var san = new SubjectAlternativeNameBuilder();
+san.AddIpAddress(IPAddress.Loopback);
+leafRequest.CertificateExtensions.Add(san.Build());
+leafRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+leafRequest.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, true));
+using var issued = leafRequest.Create(ca, DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(45), RandomNumberGenerator.GetBytes(16));
+using var leaf = issued.CopyWithPrivateKey(key);
+var localPassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+var pfx = leaf.Export(X509ContentType.Pkcs12, localPassword);
+using var serverLeaf = X509CertificateLoader.LoadPkcs12(pfx, localPassword, X509KeyStorageFlags.UserKeySet);
+CryptographicOperations.ZeroMemory(pfx);
+var caPath = Path.Combine(root, $"publication-ca-{Environment.ProcessId}.pem");
+await File.WriteAllTextAsync(caPath, ca.ExportCertificatePem());
+var pin = Convert.ToBase64String(SHA256.HashData(key.ExportSubjectPublicKeyInfo()));
+var builder = WebApplication.CreateSlimBuilder();
+builder.Logging.ClearProviders();
+builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listener =>
+{
+    listener.Protocols = HttpProtocols.Http1AndHttp2;
+    listener.UseHttps(serverLeaf);
+}));
+await using var app = builder.Build();
+app.MapPost("/qbrainai/federation/publication/accept", (Delegate)publisher.AcceptAsync);
+await app.StartAsync();
+var origin = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+Console.WriteLine(JsonSerializer.Serialize(new { origin, caPath, pin, pid = Environment.ProcessId }));
+using var lifetime = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+await Console.In.ReadLineAsync(lifetime.Token);
+await app.StopAsync();
+return 0;
+
+/// <summary>Canonical publication input. Node identity is bound to authenticated context.</summary>
+/// <remarks>2026-11-26 TASK-FEDPH0-003 and FR-MCP-178/TR-MCP-FEDERATION-005/TEST-MCP-226.</remarks>
+internal sealed record PublicationRequest(Guid RequestId, Guid ProjectId, string Branch, Guid HubEpoch,
+    string CandidateHead, string ExpectedPublishedHead);
+
+/// <summary>Fixed fixture identities and data, independent of a caller's request.</summary>
+/// <remarks>2026-11-26 TASK-FEDPH0-003, FR-MCP-185 and TEST-MCP-233.</remarks>
+internal sealed record Seed(Guid NodeId, Guid ProjectId, Guid HubEpoch, string IncomingHead, Guid ReceiptId);
+
+/// <summary>Stable result returned only after the real native ref move and durable receipt.</summary>
+/// <remarks>2026-11-26 TASK-FEDPH0-003, FR-MCP-181/TR-MCP-FEDERATION-008/TEST-MCP-229.</remarks>
+internal sealed record PublicationReceipt(Guid RequestId, Guid HubEpoch, string PublishedHead, long PublishedGeneration, Guid ReceiptId);
+
+/// <summary>Disposable fenced publisher using real native Dolt refs and separate durable control rows.</summary>
+/// <remarks>2026-11-26 TASK-FEDPH0-003, FR-MCP-178/181/185, TR-MCP-FEDERATION-005/008/012, TEST-MCP-226/229/233.
+/// Fault boundaries are only configured at startup for this owned fixture. They are not part of the HTTP contract.</remarks>
+internal sealed partial class Publisher(string root, string dolt, string authorization, string fault)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow };
+    private readonly Seed seed = JsonSerializer.Deserialize<Seed>(File.ReadAllText(Path.Combine(root, "seed.json")), Json)!;
+    private readonly string database = Path.Combine(root, "publication.db");
+    private readonly string publicRepo = Path.Combine(root, "public");
+    private int faultUsed;
+
+    public void Initialize()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS control (slot INTEGER PRIMARY KEY CHECK(slot=1), generation INTEGER NOT NULL);
+            INSERT OR IGNORE INTO control VALUES(1, 7);
+            CREATE TABLE IF NOT EXISTS intents (
+                requestId TEXT PRIMARY KEY, nodeId TEXT NOT NULL, projectId TEXT NOT NULL, branch TEXT NOT NULL,
+                epoch TEXT NOT NULL, candidate TEXT NOT NULL, expected TEXT NOT NULL, state TEXT NOT NULL,
+                receiptId TEXT, generation INTEGER, publishedHead TEXT);
+            """;
+        command.ExecuteNonQuery();
+    }
+
+    public async Task<IResult> AcceptAsync(HttpContext context)
+    {
+        if (!ValidateReference(context))
+            return Error(401, "invalid_token");
+
+        PublicationRequest? input;
+        try { input = await context.Request.ReadFromJsonAsync<PublicationRequest>(Json, context.RequestAborted); }
+        catch (JsonException) { return Error(400, "invalid_publication"); }
+        if (input is null || input.RequestId == Guid.Empty || !IsHash(input.CandidateHead) ||
+            !IsHash(input.ExpectedPublishedHead) || !IsHash(seed.IncomingHead))
+            return Error(400, "invalid_publication");
+        if (input.ProjectId != seed.ProjectId || input.Branch != "main")
+            return Error(403, "unauthorized_project");
+
+        Trace("Authorization", "allowed");
+        var preflightHead = await HeadAsync();
+        var check = await VerifyPhysicalAsync(preflightHead, input.CandidateHead, preflightHead == input.ExpectedPublishedHead);
+        Trace("Verify", check.Result, check);
+        await WaitForFixtureHeadChangeAsync(context);
+
+        FileStream fence;
+        try { fence = File.Open(Path.Combine(root, "publication.fence"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException) { return Error(409, "publication_in_progress"); }
+        using (fence)
+        {
+            Trace("Fence", "allowed");
+            using var connection = Open();
+            var prior = ReadIntent(connection, input.RequestId);
+            if (prior is not null && prior.Input != input)
+                return Error(409, "request_id_conflict");
+            if (prior?.Receipt is not null)
+                return Results.Ok(prior.Receipt);
+
+            var current = await HeadAsync();
+            var shape = await ReadShapeAsync(publicRepo, current);
+            var atApply = await ObserveAtApplyAsync(connection, current, shape);
+            Console.WriteLine(JsonSerializer.Serialize(atApply, Json));
+            if (prior is not null && current == input.CandidateHead)
+            {
+                if (input.HubEpoch != seed.HubEpoch)
+                    return Error(409, "hub_epoch_conflict");
+
+                // A matching persisted intent and exact already-live root may finish the receipt only.
+                // Reverify the original immutable parent and typed projection before accepting that move.
+                var prepared = await VerifyPhysicalAsync(input.ExpectedPublishedHead, current, matchesSubmittedHead: true);
+                var parentsOfLive = await ReadParentsAsync(publicRepo, current);
+                var expectedParentsOfLive = new[] { input.ExpectedPublishedHead, seed.IncomingHead }.Order(StringComparer.Ordinal);
+                if (prepared.Result != "equivalent" || !parentsOfLive.SequenceEqual(expectedParentsOfLive))
+                    return Error(409, "candidate_conflict");
+                if (!ValidateReference(context))
+                    return Error(401, "invalid_token");
+
+                Trace("ResumePrepared", "receipt_only");
+                return DeliverReceipt(connection, input, context);
+            }
+            if (check.Target != shape)
+            {
+                check = await VerifyPhysicalAsync(current, input.CandidateHead, current == input.ExpectedPublishedHead);
+                Trace("Verify", check.Result, check);
+            }
+            if (check.Result != "equivalent")
+                return Error(409, "incompatible_schema");
+            if (input.HubEpoch != seed.HubEpoch)
+                return Error(409, "hub_epoch_conflict");
+            Trace("Epoch", "allowed");
+            if (current != input.ExpectedPublishedHead)
+            {
+                Trace("ExpectedHead", "denied");
+                return Error(409, "head_changed");
+            }
+            Trace("ExpectedHead", "allowed");
+
+            // The verified stage is independent of the public ref. Recheck the exact fetched candidate.
+            await RunAsync("fetch", "candidate-upload", "main");
+            var candidate = await SingleAsync("SELECT DOLT_HASHOF('candidate-upload/main') AS candidate");
+            var expectedParents = new[] { current, seed.IncomingHead }.Order(StringComparer.Ordinal);
+            if (candidate != input.CandidateHead ||
+                !(await ReadParentsAsync(publicRepo, candidate)).SequenceEqual(expectedParents))
+                return Error(409, "candidate_conflict");
+            if ((await RowsAsync($"SELECT * FROM DOLT_SCHEMA_DIFF('{current}','{candidate}')")).Length != 0)
+                return Error(409, "incompatible_schema");
+            Trace("Domain", "allowed");
+
+            if (prior is null) InsertIntent(connection, input);
+            if (!ValidateReference(context))
+                return Error(401, "invalid_token");
+            Trace("CommitAuthorization", "allowed");
+            Fault("BeforeMove", context);
+            await RunAsync("merge", "--ff-only", input.CandidateHead);
+            Console.WriteLine(JsonSerializer.Serialize(new { nativeOperation = "merge", arguments = new[] { "--ff-only" } }, Json));
+            if (await HeadAsync() != input.CandidateHead)
+                return Error(500, "publication_ref_uncertain");
+            Trace("MoveRef", "main");
+            Fault("AfterMove", context);
+
+            return DeliverReceipt(connection, input, context);
+        }
+    }
+
+    /// <summary>Persists one completed fixture receipt before attempting the wire response.</summary>
+    private IResult DeliverReceipt(SqliteConnection connection, PublicationRequest input, HttpContext context)
+    {
+        var receipt = Complete(connection, input);
+        Trace("PersistReceipt", "generation");
+        Fault("AfterReceipt", context);
+        Fault("ReplyLost", context);
+        return Results.Ok(receipt);
+    }
+
+    private static long ReadGeneration(SqliteConnection connection)
+    {
+        using var query = connection.CreateCommand();
+        query.CommandText = "SELECT generation FROM control WHERE slot=1";
+        return (long)(query.ExecuteScalar() ?? throw new InvalidOperationException("Missing durable generation."));
+    }
+
+    /// <summary>Coordinates one deterministic concurrent test update between preflight and the fence.</summary>
+    private async Task WaitForFixtureHeadChangeAsync(HttpContext context)
+    {
+        if (fault != "StaleHeadConflict" || Interlocked.Exchange(ref faultUsed, 1) != 0)
+            return;
+
+        await File.WriteAllTextAsync(Path.Combine(root, "stale-preflight-ready"), Environment.ProcessId.ToString(),
+            context.RequestAborted);
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        wait.CancelAfter(TimeSpan.FromSeconds(20));
+        while (!File.Exists(Path.Combine(root, "stale-preflight-released")))
+            await Task.Delay(TimeSpan.FromMilliseconds(20), wait.Token);
+    }
+
+    private bool ValidateReference(HttpContext context)
+    {
+        var headers = context.Request.Headers;
+        var values = headers.Authorization;
+        return !headers.ContainsKey("Proxy-Authorization") && values.Count == 1 &&
+            CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(values[0] ?? ""),
+                Encoding.ASCII.GetBytes("Bearer " + authorization));
+    }
+
+    private static bool IsHash(string? value) => value is not null && Regex.IsMatch(value, "^[0-9a-v]{32}$");
+    private static IResult Error(int code, string applicationCode) => Results.Json(new { code = applicationCode }, statusCode: code);
+
+    private void Fault(string boundary, HttpContext context)
+    {
+        if (fault != boundary || Interlocked.Exchange(ref faultUsed, 1) != 0) return;
+        Console.WriteLine(JsonSerializer.Serialize(new { boundary, pid = Environment.ProcessId }));
+        Console.Out.Flush();
+        if (boundary == "ReplyLost") context.Abort();
+        else Environment.Exit(85);
+    }
+
+    private SqliteConnection Open()
+    {
+        var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database, Pooling = false }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA synchronous=FULL;";
+        command.ExecuteNonQuery();
+        return connection;
+    }
+
+    private sealed record Prior(PublicationRequest Input, PublicationReceipt? Receipt);
+
+    private Prior? ReadIntent(SqliteConnection c, Guid request)
+    {
+        using var select = c.CreateCommand();
+        select.CommandText = "SELECT nodeId,projectId,branch,epoch,candidate,expected,state,receiptId,generation,publishedHead FROM intents WHERE requestId=$id";
+        select.Parameters.AddWithValue("$id", request.ToString());
+        using var row = select.ExecuteReader();
+        if (!row.Read()) return null;
+        if (Guid.Parse(row.GetString(0)) != seed.NodeId)
+            throw new InvalidOperationException("Stored publication node binding differs.");
+        var input = new PublicationRequest(request, Guid.Parse(row.GetString(1)), row.GetString(2),
+            Guid.Parse(row.GetString(3)), row.GetString(4), row.GetString(5));
+        var receipt = row.GetString(6) == "Completed"
+            ? new PublicationReceipt(request, input.HubEpoch, row.GetString(9), row.GetInt64(8), Guid.Parse(row.GetString(7)))
+            : null;
+        return new Prior(input, receipt);
+    }
+
+    private void InsertIntent(SqliteConnection c, PublicationRequest input)
+    {
+        using var insert = c.CreateCommand();
+        insert.CommandText = """
+            INSERT INTO intents(requestId,nodeId,projectId,branch,epoch,candidate,expected,state)
+            VALUES($request,$node,$project,$branch,$epoch,$candidate,$expected,'Prepared')
+            """;
+        insert.Parameters.AddWithValue("$request", input.RequestId.ToString());
+        insert.Parameters.AddWithValue("$node", seed.NodeId.ToString());
+        insert.Parameters.AddWithValue("$project", input.ProjectId.ToString());
+        insert.Parameters.AddWithValue("$branch", input.Branch);
+        insert.Parameters.AddWithValue("$epoch", input.HubEpoch.ToString());
+        insert.Parameters.AddWithValue("$candidate", input.CandidateHead);
+        insert.Parameters.AddWithValue("$expected", input.ExpectedPublishedHead);
+        if (insert.ExecuteNonQuery() != 1) throw new InvalidOperationException("Intent persistence failed.");
+    }
+
+    private PublicationReceipt Complete(SqliteConnection c, PublicationRequest input)
+    {
+        using var transaction = c.BeginTransaction();
+        using var generation = c.CreateCommand();
+        generation.Transaction = transaction;
+        generation.CommandText = "UPDATE control SET generation=generation+1 WHERE slot=1 RETURNING generation";
+        var next = (long)(generation.ExecuteScalar() ?? throw new InvalidOperationException("No publication generation."));
+        var receipt = new PublicationReceipt(input.RequestId, input.HubEpoch, input.CandidateHead, next, seed.ReceiptId);
+        using var finish = c.CreateCommand();
+        finish.Transaction = transaction;
+        finish.CommandText = """
+            UPDATE intents SET state='Completed',receiptId=$receipt,generation=$generation,publishedHead=$head
+            WHERE requestId=$id AND state='Prepared'
+            """;
+        finish.Parameters.AddWithValue("$receipt", receipt.ReceiptId.ToString());
+        finish.Parameters.AddWithValue("$generation", next);
+        finish.Parameters.AddWithValue("$head", receipt.PublishedHead);
+        finish.Parameters.AddWithValue("$id", receipt.RequestId.ToString());
+        if (finish.ExecuteNonQuery() != 1) throw new InvalidOperationException("Publication receipt persistence failed.");
+        transaction.Commit();
+        return receipt;
+    }
+
+    private Task<string> HeadAsync() => SingleAsync("SELECT DOLT_HASHOF('HEAD') AS head");
+
+    private async Task<string> SingleAsync(string query) =>
+        (await RowsAsync(query)).Single();
+
+    private async Task<string[]> RowsAsync(string query) =>
+        (await RunAsync("sql", "-r", "csv", "-q", query)).Split(['\r','\n'],
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Skip(1).ToArray();
+
+    private Task<string> RunAsync(params string[] arguments) => RunAtAsync(publicRepo, arguments);
+
+    private async Task<string> RunAtAsync(string repository, params string[] arguments)
+    {
+        var start = new ProcessStartInfo(dolt)
+        {
+            WorkingDirectory = repository, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (var arg in arguments) start.ArgumentList.Add(arg);
+        foreach (var name in start.Environment.Keys.Where(name => name.StartsWith("DOLT_", StringComparison.OrdinalIgnoreCase)).ToArray())
+            start.Environment.Remove(name);
+        start.Environment["PATH"] = "C:/msys64/mingw64/bin;" + start.Environment["PATH"];
+        start.Environment["DOLT_ROOT_PATH"] = Path.Combine(root, "config");
+        start.Environment["DOLT_DISABLE_VERSION_CHECKS"] = "true";
+        start.Environment["DOLT_DISABLE_EVENT_FLUSH"] = "true";
+        start.Environment["DOLT_DISABLE_CHUNK_JOURNAL"] = "true";
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Native Dolt process did not start.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        try { await process.WaitForExitAsync(deadline.Token); }
+        catch (OperationCanceledException) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); throw; }
+        var diagnostic = await error;
+        if (process.ExitCode != 0)
+        {
+            Console.Error.WriteLine(JsonSerializer.Serialize(new { operation = arguments[0], exitCode = process.ExitCode, diagnostic }));
+            throw new InvalidOperationException("Native Dolt publication step failed.");
+        }
+        return await output;
+    }
+}

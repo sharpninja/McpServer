@@ -1,0 +1,48 @@
+{
+  "taskId": "TASK-FEDPH0-004",
+  "sessionId": "Codex-20261124T132529Z-plugin-session",
+  "requestId": "req-20261124T132529Z-resume-fedph0-task004-sol-high",
+  "candidate": "fb93c7d846d0dd7692c20371318e2de3123f031b",
+  "sshExit": 0,
+  "launch": "Windows PowerShell.MCP Git SSH using BatchMode and literal pwsh -NoProfile -NonInteractive -File on LAB-OMARCHY",
+  "helper": {
+    "sha256": "E9786B87596973FAB5C2709B27CFADCDC530DD37AA23EC1919B1CFEB97B55EE0",
+    "parserErrors": 0,
+    "scriptAnalyzerWarningsOrErrors": 0,
+    "whatIfHostChecked": true
+  },
+  "labResult": {
+    "timestampLocal": "2026-11-24T07:48:29",
+    "host": "LAB-OMARCHY",
+    "head": "fb93c7d846d0dd7692c20371318e2de3123f031b",
+    "tree": "84acb11cae2c7f1d2f0f9c7618cb47f4549d9ffe",
+    "worktree": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b4-20261124",
+    "runId": "20261124T074635-task004-b4-native-grammar-linux",
+    "nukeExit": 0,
+    "passed": 2106,
+    "failed": 0,
+    "skipped": 0,
+    "actualResultRows": 2106,
+    "ordinalTestNameMultisetSha256": "C2E080CB336FB439342EB9016A712C925FDFF1F78F3F8F383BCC206B2636623B",
+    "trxPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b4-20261124/TestResults/20261124T074635-task004-b4-native-grammar-linux/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+    "trxSha256": "218F235F3FD69DA082DD7CE7E07E9613D728E45317662F5CB135A91DC5658F7E",
+    "logPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b4-20261124/.nuke/temp/build.2026-11-24_07-47-28.log",
+    "logSha256": "994C4090C959E607660A41C18FF4A3FB7F3AC666F6A825B9972DCB526CEC9286"
+  },
+  "command": "./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeBindingTests' --test-run-id 20261124T074635-task004-b4-native-grammar-linux",
+  "windows": {
+    "receipt": "windows-native-grammar.json",
+    "receiptSha256": "C9FA5BF978560D6D133D2ADF8BE31BA74CEE34E8E7C7A14F518A299F9951A4B1",
+    "runId": "20261124T074111-task004-b4-native-grammar",
+    "resultRows": 2106,
+    "ordinalTestNameMultisetSha256": "C2E080CB336FB439342EB9016A712C925FDFF1F78F3F8F383BCC206B2636623B",
+    "matchesLabRoster": true
+  },
+  "archive": {
+    "path": "linux-native-trx-and-nuke-log.zip",
+    "sha256": "7FCC8986A152B7AACA226921ACC5FAD8CB3506A61D0EB516F98327E2B61D5AF0",
+    "sha256ReadbackMatchesOriginal": true,
+    "labOriginalsRetained": true
+  },
+  "scope": "Both hosts executed the same 2,106 exact native grammar fixture cases. B2/B3, other B4 bindings, acceptance and final Phase 0 gates remain pending."
+}

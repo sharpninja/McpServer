@@ -1,0 +1,127 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "os": "Windows",
+  "sourceHead": "017ec923934fb84f315553783c2c20a0a811b320",
+  "canonical": "64fabe4071f32c9659a8d0a7bdf2b2626abe9c52",
+  "ownerSession": "Codex-20261126T144553Z-task003-windows-20261126t120951z",
+  "ownerRequest": "req-20261126T144552Z-task003-mixed-schema-native-prestart",
+  "exactMockSha256": "3355268489EF7B97CBB900C78B6260F0A8353BB41B4A99057AE780F81A7F8CEE",
+  "baseMatchedSchemaHost": "4617DCC8393F63AF675D1F49B2E049DB4391BAAFDA6179C05877336F79B91370",
+  "doltSha256": "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820",
+  "buildExitCode": 0,
+  "buildOptions": [
+    "Release",
+    "--disable-build-servers",
+    "-p:RestoreSources=",
+    "-p:NuGetAudit=false"
+  ],
+  "source": [
+    {
+      "name": "Program.cs",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r1\\Program.cs.txt",
+      "sha256": "2A8862753ACF4A66AD47C5AD525138A6631066B091D6EAC4A32BDA47B8C5AC39"
+    },
+    {
+      "name": "PhysicalCompatibility.cs",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r1\\PhysicalCompatibility.cs.txt",
+      "sha256": "5B052BB379F8CA2AB82A19EA22CA89FEE80522C2EF25BE23B9ADA2B400EF53A1"
+    },
+    {
+      "name": "PublicationObserver.cs",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r1\\PublicationObserver.cs.txt",
+      "sha256": "D111BFB99DFCAAB35FA2C7DD2E6D30D046BE7D037D8D0A784580FD981CD8D083"
+    },
+    {
+      "name": "PublicationFixture.csproj",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r1\\PublicationFixture.csproj.txt",
+      "sha256": "AB0AA9322BB648A1A8C5FC5865580EDE0CAE75F20300C954BE3F194DB758269F"
+    },
+    {
+      "name": "Invoke-PhysicalGuardedPublication.ps1",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r1\\Invoke-PhysicalGuardedPublication.ps1.txt",
+      "sha256": "1812FF4EBAEDE731C52D4A336A33E1A2620994BEF5240EE70483E4551E0EA745"
+    },
+    {
+      "name": "build.stdout",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r1\\build.stdout.txt",
+      "sha256": "243ABAAECA6714D6248DE4D6B89AA4A47E0800F1697F8BF93340A37E866FC9F9"
+    },
+    {
+      "name": "build.stderr",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r1\\build.stderr.txt",
+      "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+    }
+  ],
+  "binaries": [
+    {
+      "name": "PublicationFixture.dll",
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r1\\bin\\Release\\net10.0\\PublicationFixture.dll",
+      "sha256": "BFBD9ACAB2D84C4C6C9B1F369D9A252AD0286382B8CAAB80A917D2337F0B20F2"
+    },
+    {
+      "name": "PublicationFixture.runtimeconfig.json",
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r1\\bin\\Release\\net10.0\\PublicationFixture.runtimeconfig.json",
+      "sha256": "41442586A8262BC96A1C80F82F4D9384C03BFD465D221CBF01FB3563170F9E65"
+    },
+    {
+      "name": "PublicationFixture.deps.json",
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r1\\bin\\Release\\net10.0\\PublicationFixture.deps.json",
+      "sha256": "25204317F8C574164AC3DC96C304805FF6C2328F054B4A1C512B7D26B23730F3"
+    },
+    {
+      "name": "Microsoft.Data.Sqlite.dll",
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r1\\bin\\Release\\net10.0\\Microsoft.Data.Sqlite.dll",
+      "sha256": "1DFBF0E7BC0ACE8F9D411ABDBC64362D5225BDF53AD68444B792AF35AC611E29"
+    },
+    {
+      "name": "SQLitePCLRaw.batteries_v2.dll",
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r1\\bin\\Release\\net10.0\\SQLitePCLRaw.batteries_v2.dll",
+      "sha256": "94AC800C6B93AE50A025F247547781DEBE18391110667C5E242F51D8AC188FFB"
+    },
+    {
+      "name": "SQLitePCLRaw.core.dll",
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r1\\bin\\Release\\net10.0\\SQLitePCLRaw.core.dll",
+      "sha256": "3D2ED8E186F124F988EBDB45D0354185B424357BE2433BBA0033AB9EC31BD25B"
+    },
+    {
+      "name": "SQLitePCLRaw.provider.e_sqlite3.dll",
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r1\\bin\\Release\\net10.0\\SQLitePCLRaw.provider.e_sqlite3.dll",
+      "sha256": "232990C8372AFF30574EEF9CC280B486EE6F39F8A66F83EA495DD0DBAE98740C"
+    },
+    {
+      "name": "e_sqlite3.dll",
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r1\\bin\\Release\\net10.0\\e_sqlite3.dll",
+      "sha256": "B7385D722C83FB52142A00477A726723745916D22A555711EE89834C1111FB2E"
+    }
+  ],
+  "receipts": [
+    {
+      "case": "StoredFieldLoss",
+      "file": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\windows-native-guarded-field-loss-r1.json",
+      "sha256": "16C9B84F1F495184A9FF7E2D0BCDE026B6D5F77AD14D6D8ADDE494C5E42DE8CB",
+      "statuses": [
+        409,
+        409
+      ],
+      "publisherPids": [
+        35880,
+        37868
+      ],
+      "ownedExited": true
+    },
+    {
+      "case": "Reconciled",
+      "file": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\windows-native-guarded-reconciled-r1.json",
+      "sha256": "AAD51754A6F5603868A5614B1C56E6143755628C677E84F9B5A0074BD9DB896E",
+      "statuses": [
+        200,
+        200
+      ],
+      "publisherPids": [
+        20860,
+        24264
+      ],
+      "ownedExited": true
+    }
+  ]
+}

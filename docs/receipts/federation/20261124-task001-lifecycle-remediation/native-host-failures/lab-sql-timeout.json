@@ -1,0 +1,143 @@
+{
+  "host": "LAB-OMARCHY",
+  "time": "2026-11-24T14:28:33",
+  "command": {
+    "exit": 255,
+    "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T142543",
+    "name": "failure-sql-timeout",
+    "elapsed": {
+      "Ticks": 497144937,
+      "Days": 0,
+      "Hours": 0,
+      "Milliseconds": 714,
+      "Microseconds": 493,
+      "Nanoseconds": 700,
+      "Minutes": 0,
+      "Seconds": 49,
+      "TotalDays": 0.0005753992326388889,
+      "TotalHours": 0.013809581583333333,
+      "TotalMilliseconds": 49714.4937,
+      "TotalMicroseconds": 49714493.7,
+      "TotalNanoseconds": 49714493700.0,
+      "TotalMinutes": 0.828574895,
+      "TotalSeconds": 49.7144937
+    },
+    "count": 0,
+    "line": "",
+    "started": "2026-11-24T14:27:43.8304371-06:00",
+    "ended": "2026-11-24T14:28:33.5460456-06:00",
+    "invocationPid": 3078361
+  },
+  "observation": {
+    "exitCode": 255,
+    "reason": "sql-timeout",
+    "attempts": 3,
+    "readyRecordPublished": false,
+    "activeOwnedProcesses": [],
+    "retainedLogs": true,
+    "siblingSqlResult": 1,
+    "retainedData": true,
+    "terminalFailed": true,
+    "resultCount": 0,
+    "elapsed": "00:00:49.7144937",
+    "foreignProcessAlive": true
+  },
+  "actions": [
+    {
+      "runId": "4d26f6046ef14ed2b81e7de75cc1f90f",
+      "port": 43581,
+      "processId": 3078904,
+      "birth": 7865581,
+      "operation": "SIGSTOP",
+      "time": "2026-11-24T14:27:52.5229943-06:00"
+    },
+    {
+      "runId": "34cb14997b9d44a98a194e0b87a10a1f",
+      "port": 44249,
+      "processId": 3079214,
+      "birth": 7866434,
+      "operation": "SIGSTOP",
+      "time": "2026-11-24T14:28:02.2897313-06:00"
+    },
+    {
+      "runId": "c60d52d96ee6472cb91dd079d85c22ce",
+      "port": 45273,
+      "processId": 3079947,
+      "birth": 7867287,
+      "operation": "SIGSTOP",
+      "time": "2026-11-24T14:28:09.6302235-06:00"
+    }
+  ],
+  "foreignListenersAfter": [],
+  "attempts": [
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "34cb14997b9d44a98a194e0b87a10a1f",
+        "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T142543/TestResults/dolt-test-instances/34cb14997b9d44a98a194e0b87a10a1f",
+        "processId": 3079214,
+        "port": 44249,
+        "binary": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T142543/TestResults/dolt-test-instances/runtime/fadb033e05f345bb95d87f8c5c217b52/dolt-linux-amd64/bin/dolt",
+        "binarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+        "birth": 7866434,
+        "owner": "1000:1000:1000:1000",
+        "invocation": "558d52ff8d234e0e963f05a9498f1ee4",
+        "callerId": 3078553,
+        "callerBirth": 7865017,
+        "attempt": 2,
+        "failure": "sql-timeout",
+        "error": "Dolt SQL readiness exceeded five seconds."
+      },
+      "log": "Starting server with Config HP=\"127.0.0.1:44249\"|T=\"28800000\"|R=\"false\"|L=\"info\"|S=\"dolt.sock\"\ntime=\"2026-11-24T14:28:02-06:00\" level=info msg=\"Creating root@localhost superuser\"\n",
+      "workerExit": null
+    },
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "4d26f6046ef14ed2b81e7de75cc1f90f",
+        "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T142543/TestResults/dolt-test-instances/4d26f6046ef14ed2b81e7de75cc1f90f",
+        "processId": 3078904,
+        "port": 43581,
+        "binary": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T142543/TestResults/dolt-test-instances/runtime/fadb033e05f345bb95d87f8c5c217b52/dolt-linux-amd64/bin/dolt",
+        "binarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+        "birth": 7865581,
+        "owner": "1000:1000:1000:1000",
+        "invocation": "558d52ff8d234e0e963f05a9498f1ee4",
+        "callerId": 3078553,
+        "callerBirth": 7865017,
+        "attempt": 1,
+        "failure": "sql-timeout",
+        "error": "Dolt SQL readiness exceeded five seconds."
+      },
+      "log": "Starting server with Config HP=\"127.0.0.1:43581\"|T=\"28800000\"|R=\"false\"|L=\"info\"|S=\"dolt.sock\"\ntime=\"2026-11-24T14:27:52-06:00\" level=info msg=\"Creating root@localhost superuser\"\n",
+      "workerExit": null
+    },
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "c60d52d96ee6472cb91dd079d85c22ce",
+        "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T142543/TestResults/dolt-test-instances/c60d52d96ee6472cb91dd079d85c22ce",
+        "processId": 3079947,
+        "port": 45273,
+        "binary": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T142543/TestResults/dolt-test-instances/runtime/fadb033e05f345bb95d87f8c5c217b52/dolt-linux-amd64/bin/dolt",
+        "binarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+        "birth": 7867287,
+        "owner": "1000:1000:1000:1000",
+        "invocation": "558d52ff8d234e0e963f05a9498f1ee4",
+        "callerId": 3078553,
+        "callerBirth": 7865017,
+        "attempt": 3,
+        "failure": "sql-timeout",
+        "error": "Dolt SQL readiness exceeded five seconds."
+      },
+      "log": "Starting server with Config HP=\"127.0.0.1:45273\"|T=\"28800000\"|R=\"false\"|L=\"info\"|S=\"dolt.sock\"\ntime=\"2026-11-24T14:28:09-06:00\" level=info msg=\"Creating root@localhost superuser\"\n",
+      "workerExit": null
+    }
+  ]
+}

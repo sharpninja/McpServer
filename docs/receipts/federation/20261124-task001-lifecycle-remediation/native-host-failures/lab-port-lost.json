@@ -1,0 +1,153 @@
+{
+  "host": "LAB-OMARCHY",
+  "time": "2026-11-24T14:29:15",
+  "command": {
+    "exit": 255,
+    "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T142543",
+    "name": "failure-port-lost",
+    "elapsed": {
+      "Ticks": 147953903,
+      "Days": 0,
+      "Hours": 0,
+      "Milliseconds": 795,
+      "Microseconds": 390,
+      "Nanoseconds": 300,
+      "Minutes": 0,
+      "Seconds": 14,
+      "TotalDays": 0.00017124294328703705,
+      "TotalHours": 0.004109830638888889,
+      "TotalMilliseconds": 14795.3903,
+      "TotalMicroseconds": 14795390.3,
+      "TotalNanoseconds": 14795390300.0,
+      "TotalMinutes": 0.24658983833333334,
+      "TotalSeconds": 14.7953903
+    },
+    "count": 0,
+    "line": "",
+    "started": "2026-11-24T14:29:00.0090370-06:00",
+    "ended": "2026-11-24T14:29:14.8055696-06:00",
+    "invocationPid": 3083716
+  },
+  "observation": {
+    "exitCode": 255,
+    "reason": "port-lost",
+    "attempts": 3,
+    "readyRecordPublished": false,
+    "activeOwnedProcesses": [],
+    "retainedLogs": true,
+    "siblingSqlResult": 1,
+    "retainedData": true,
+    "terminalFailed": true,
+    "resultCount": 0,
+    "elapsed": "00:00:14.7953903",
+    "foreignProcessAlive": true
+  },
+  "actions": [
+    {
+      "runId": "0db3e257e325406a93141ed3b8a61ea2",
+      "port": 39417,
+      "controllerPid": 3081874,
+      "operation": "bind",
+      "time": "2026-11-24T14:29:07.3254419-06:00"
+    },
+    {
+      "runId": "8727fef5731c4ca5814963939abb2a9a",
+      "port": 37187,
+      "controllerPid": 3081874,
+      "operation": "bind",
+      "time": "2026-11-24T14:29:09.4647101-06:00"
+    },
+    {
+      "runId": "878aca043fc64f68a3df125ba6cdc2ad",
+      "port": 46207,
+      "controllerPid": 3081874,
+      "operation": "bind",
+      "time": "2026-11-24T14:29:11.4066934-06:00"
+    }
+  ],
+  "foreignListenersAfter": [
+    {
+      "port": 39417,
+      "stillOwnedByController": true
+    },
+    {
+      "port": 37187,
+      "stillOwnedByController": true
+    },
+    {
+      "port": 46207,
+      "stillOwnedByController": true
+    }
+  ],
+  "attempts": [
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "0db3e257e325406a93141ed3b8a61ea2",
+        "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T142543/TestResults/dolt-test-instances/0db3e257e325406a93141ed3b8a61ea2",
+        "processId": 3084627,
+        "port": 39417,
+        "binary": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T142543/TestResults/dolt-test-instances/runtime/70af0ca02f644f679a7da08cd7ded6aa/dolt-linux-amd64/bin/dolt",
+        "binarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+        "birth": 7873227,
+        "owner": "1000:1000:1000:1000",
+        "invocation": "211a5bc83a6e4e11b7da9363d7736475",
+        "callerId": 3084028,
+        "callerBirth": 7872651,
+        "attempt": 1,
+        "failure": "port-lost",
+        "error": "Port 39417 is not exclusively owned by the expected Dolt loopback process."
+      },
+      "log": "Starting server with Config HP=\"127.0.0.1:39417\"|T=\"28800000\"|R=\"false\"|L=\"info\"|S=\"dolt.sock\"\nPort 39417 already in use.\n",
+      "workerExit": "Dolt child exited with code 1."
+    },
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "8727fef5731c4ca5814963939abb2a9a",
+        "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T142543/TestResults/dolt-test-instances/8727fef5731c4ca5814963939abb2a9a",
+        "processId": 3084766,
+        "port": 37187,
+        "binary": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T142543/TestResults/dolt-test-instances/runtime/70af0ca02f644f679a7da08cd7ded6aa/dolt-linux-amd64/bin/dolt",
+        "binarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+        "birth": 7873430,
+        "owner": "1000:1000:1000:1000",
+        "invocation": "211a5bc83a6e4e11b7da9363d7736475",
+        "callerId": 3084028,
+        "callerBirth": 7872651,
+        "attempt": 2,
+        "failure": "port-lost",
+        "error": "Dolt exited while a different process owned loopback port 37187."
+      },
+      "log": "Starting server with Config HP=\"127.0.0.1:37187\"|T=\"28800000\"|R=\"false\"|L=\"info\"|S=\"dolt.sock\"\nPort 37187 already in use.\n",
+      "workerExit": "Dolt child exited with code 1."
+    },
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "878aca043fc64f68a3df125ba6cdc2ad",
+        "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T142543/TestResults/dolt-test-instances/878aca043fc64f68a3df125ba6cdc2ad",
+        "processId": 3084942,
+        "port": 46207,
+        "binary": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T142543/TestResults/dolt-test-instances/runtime/70af0ca02f644f679a7da08cd7ded6aa/dolt-linux-amd64/bin/dolt",
+        "binarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+        "birth": 7873573,
+        "owner": "1000:1000:1000:1000",
+        "invocation": "211a5bc83a6e4e11b7da9363d7736475",
+        "callerId": 3084028,
+        "callerBirth": 7872651,
+        "attempt": 3,
+        "failure": "port-lost",
+        "error": "Dolt exited while a different process owned loopback port 46207."
+      },
+      "log": "Starting server with Config HP=\"127.0.0.1:46207\"|T=\"28800000\"|R=\"false\"|L=\"info\"|S=\"dolt.sock\"\nPort 46207 already in use.\n",
+      "workerExit": "Dolt child exited with code 1."
+    }
+  ]
+}

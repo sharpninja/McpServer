@@ -31,6 +31,8 @@
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.0" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.0" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />
+    <!-- 2026-11-27, TR-MCP-NUKE-019 and TEST-MCP-NUKE-019: use the currently restored EF SQL Server client's version for the Nuke readiness check. -->
+    <PackageVersion Include="Microsoft.Data.SqlClient" Version="6.1.1" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.0" />
     <!-- Test-only wire stack retained from accepted Dolt Phase 0 fixture. -->
     <PackageVersion Include="Google.Protobuf" Version="3.36.1" />
@@ -42,7 +44,6 @@
     <!-- 2026-12-04: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
          Use the exact B1 provider and connector pair verified against Dolt 2.7.4. -->
     <PackageVersion Include="Microting.EntityFrameworkCore.MySql" Version="10.0.0-preview.1" />
-    <PackageVersion Include="MySqlConnector" Version="2.6.2" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.0" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Analyzers" Version="10.0.0" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.0" />
@@ -107,6 +108,10 @@
     <PackageVersion Include="Duende.IdentityServer" Version="7.4.7" />
     <PackageVersion Include="Duende.IdentityServer.AspNetIdentity" Version="7.4.6" />
     <PackageVersion Include="Duende.IdentityServer.EntityFramework" Version="7.4.6" />
+    <!-- 2026-11-19, TASK-FEDPH0-005; FR-MCP-185 ac-LocalAppUserCannotPush; TR-MCP-FEDERATION-012;
+         TEST-MCP-233: use the secure MIT MySqlConnector 2.6.2 patch within the provider's >=2.5.0 range for
+         the disposable native Dolt permission binding; versions below 2.6.1 are affected by GHSA-473q-m89c-ghf8. -->
+    <PackageVersion Include="MySqlConnector" Version="2.6.2" />
     <PackageVersion Include="Terminal.Gui" Version="2.0.0" />
     <PackageVersion Include="Nuke.Common" Version="9.0.4" />
     <PackageVersion Include="Microsoft.VSSDK.BuildTools" Version="17.14.2120" />

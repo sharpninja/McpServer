@@ -1,0 +1,32 @@
+{
+  "host": "LAB-OMARCHY",
+  "time": "2026-11-24T14:31:01",
+  "runId": "t001-hv-native-20261124T142526",
+  "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546",
+  "adapter": {
+    "tests/NukeBuild.IntegrationTests/DoltTestInstanceNativeBindingTests.cs": "AA65E456778050CCCEF01717F9C57677C652F0B9C94B5F447D5DEDB2329BAFD8",
+    "tests/NukeBuild.IntegrationTests/Fixtures/Measure-DoltTestInstance.ps1": "5ADBE40F9F4C5A5795D14B392F3C4423B8C61D8E6FE53CEF2962BFB472CDE97F",
+    "tests/NukeBuild.IntegrationTests/Fixtures/DoltTestInstanceWindowsFaultController.cs": "C343020A39DD8CDE7F917E8AFF271361B81C2CF099784495154526A181EFEBE4",
+    "tools/powershell/federation/Invoke-DoltTestInstance.ps1": "FCC38434D3FF5459D17B53A2BED6A8284CEE7DC4E418ADA7ABCFCCF9DFD97710"
+  },
+  "hashes": {
+    "lab-contract.trx": "D43B34D39888672427DD4FA244145EACBD6720FFAE268B05B8AC0948D662AC80",
+    "lab-native.trx": "4568004119D4287C1EB41EEC7F0174E7D68453E99DA5B341DB1288E34CE28E12",
+    "lab-testgroups.log": "BAD62028F35C7F1E2A428DCCE8C3EBE848731B9EB86DB7DB71E2F53CDC74EF76",
+    "lab-invalid-public-selectors.json": "5F8F2C433C88B08CFBF9C988769A0A1D76C3FFB13CEE328F3736F5703446AF0B",
+    "lab-native-observations.json": "4F9720CF608B14CF88B4B44B6B218E459FC93169AC7758BAB788D357CD9EC50A",
+    "lab-process-exited.json": "EA3BCD17C5E02C36A47B7BD08B31EA6A8D71FECA6A6E6900390116615917B473",
+    "lab-sql-timeout.json": "FA548182F241DC1CCE3D0E8A5CB76F82A10D5675908FCF72A0D166F7A6C990F2",
+    "lab-port-lost.json": "1442A9E6990F763770AC4BE0CB865011F036C7030276D98B15EA7790E97AFA8A"
+  },
+  "raw": {
+    "lab-contract.trx": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/t001-hv-native-20261124T142526/groups/Build.Tests/Build.Tests.trx",
+    "lab-native.trx": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/t001-hv-native-20261124T142526/groups/NukeBuild.IntegrationTests/NukeBuild.IntegrationTests.trx",
+    "lab-testgroups.log": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/t001-hv-native-20261124T142526/nuke-testgroups.log",
+    "lab-invalid-public-selectors.json": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/t001-hv-native-20261124T142526/u02-cli/public-invalid-selectors.json",
+    "lab-native-observations.json": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/dolt-native-binding-05644e72e4ea47949d474abd36223758/native-observations.json",
+    "lab-process-exited.json": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/dolt-native-binding-46fc5b68aa434fb985f716e0a82ca7b8/native-failure.json",
+    "lab-sql-timeout.json": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/dolt-native-binding-5ba575b12e3d4ebcb0f6b4679c3deaff/native-failure.json",
+    "lab-port-lost.json": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/dolt-native-binding-db61d2cd0a234b51801cfa8b46a14eb1/native-failure.json"
+  }
+}

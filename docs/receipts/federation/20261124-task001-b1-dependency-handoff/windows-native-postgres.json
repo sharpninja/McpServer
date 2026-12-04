@@ -1,0 +1,36 @@
+{
+  "task": "TASK-FEDPH0-001",
+  "host": "PAYTON-LEGION2",
+  "time": "2026-11-24T09:49:44",
+  "sourceHead": "8c1a6348a5d5f4cb784b15b8aab73ace535e866e",
+  "runId": "20261124T0949-task001-b1-windows-postgres",
+  "group": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests:BugTriage139SixteenthPostgreSqlBoundaryTests",
+  "nukeExit": 0,
+  "externalOverrideBefore": false,
+  "externalOverridePassed": false,
+  "scratchRoot": "C:\\Users\\kingd\\AppData\\Local\\Temp\\fedph0-task001-stale-20261124T093628\\WindowsPostgreSqlGate",
+  "testCounters": {
+    "total": "3",
+    "executed": "3",
+    "passed": "3",
+    "failed": "0",
+    "notExecuted": "0"
+  },
+  "trx": "F:\\GitHub\\McpServer\\.worktrees\\federation-phase0-20261117\\TestResults\\20261124T0949-task001-b1-windows-postgres\\groups\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+  "trxSha256": "4B4346853BEE4866062A5F95EA25E5B2CFC4A826DB80010426A68EE53A4AF6D4",
+  "observedNativeFixtures": [
+    {
+      "dataDirectory": "C:\\Users\\kingd\\AppData\\Local\\Temp\\fedph0-task001-stale-20261124T093628\\WindowsPostgreSqlGate\\temp\\mcp-test-pgdata-793f85a7878948eeab8072074e6942c0",
+      "pid": 38304,
+      "port": 64668,
+      "executable": "C:\\Program Files\\PostgreSQL\\17\\bin\\postgres.exe",
+      "version": [
+        "postgres (PostgreSQL) 17.10"
+      ],
+      "postmasterStatus": "ready"
+    }
+  ],
+  "ownedPidsRemaining": [],
+  "ownedDataDirectoriesRemaining": [],
+  "restoreOrBuildError": false
+}

@@ -1,0 +1,12 @@
+{
+  "task": "TASK-FEDPH0-001",
+  "host": "LAB-OMARCHY",
+  "time": "2026-11-24T09:44:56",
+  "probeSha256": "1F6FCEABC655D92D70B58B924E365C163AF4243492853F6CF958235642416D0D",
+  "managedNupkgSha256": "A787E8342FE25835B0832133171755C9A360EB111EAD34C8A2EC64EE0D86D5D3",
+  "managedAssembly": "Microsoft.Data.Sqlite, Version=10.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60",
+  "nativePackage": "SQLitePCLRaw.lib.e_sqlite3/3.53.3",
+  "nativeBinarySha256": "B0F5C48026FEDCF9F05CF31C6FADF9E1E001CA59CD85AA68B8B6814E52C18A07",
+  "engineVersion": "3.53.3",
+  "readiness": 1
+}

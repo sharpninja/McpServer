@@ -1,0 +1,90 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "host": "PAYTON-LEGION2",
+  "baselineCommit": "2ad2f06b8c5e82f39f61ddad89b7afdb45505094",
+  "scope": "Windows native same-head stale compatible schema recheck on a real referenced Dolt table.",
+  "requirements": [
+    "FR-MCP-181",
+    "ac-CompatibleSchemaDifferenceDoesNotBlockSync",
+    "TR-MCP-FEDERATION-008",
+    "TEST-MCP-229"
+  ],
+  "sources": {
+    "bindingPath": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task003PhysicalPublicationTests.cs",
+    "gatewayAndObserver": "docs/receipts/federation/20261126-task003-windows-physical-schema/guarded-physical-precision-denial-r8",
+    "bindingSha256": "45E1F0A5F4F2C2F6B7DC08EFAA2B614180F32726E166F4DEF38D67D803CE1C4F",
+    "previousDisposables": "docs/receipts/federation/20261126-task003-windows-physical-schema/guarded-physical-missing-r10"
+  },
+  "compile": {
+    "nugetWarnings": 0,
+    "logSha256": "7FFDCBC4D0C1EA6BF58D8A29BD7E7344BAD9BF1C2F7355478DD61294B73263F3",
+    "historicalAnalyzerWarningCount": 137,
+    "fixtureSha256": "F57985FA73AB192053723286B5814442908AB02D90AE192B09A8884A81ADD47E",
+    "errors": 0,
+    "target": "Nuke Compile"
+  },
+  "oracle": {
+    "msbuildOptIn": "McpPhase0DisposableTests=true",
+    "failed": 0,
+    "run": "20261204T050930-task003-windows-compatible-replay",
+    "passed": 14,
+    "skipped": 0,
+    "testGroups": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task003PhysicalPublicationTests"
+  },
+  "hostOutcome": {
+    "protectedHead": "s25jb4jfkamj34kq6h8gsonfapcj7iqf",
+    "verifiedTargets": [
+      {
+        "head": "s25jb4jfkamj34kq6h8gsonfapcj7iqf",
+        "version": 2,
+        "schemaFingerprint": "A97F09D08FC671FDB3135682B70701CFFC75F9F1B906923792A740D88CD8018F"
+      },
+      {
+        "head": "s25jb4jfkamj34kq6h8gsonfapcj7iqf",
+        "version": 2,
+        "schemaFingerprint": "8D719E1859E024FF61C8CCF0814BFC2F3DADD6371CE5A67D6B15F1DBC142807C"
+      }
+    ],
+    "publisherPids": [
+      45532,
+      37132
+    ],
+    "statuses": [
+      200,
+      200
+    ],
+    "publishedHead": "4ltprp0s99furg232tvri3cqcpf9i522",
+    "ownedChildrenExited": true
+  },
+  "artifacts": [
+    {
+      "file": "windows-native-physical-schema-StaleSchemaCompatible-r11.json",
+      "sha256": "0EAE0A2DCC5D4F2C7A108241BD5EC01A816554ED57CB373E1166D58FFD36B74E"
+    },
+    {
+      "file": "windows-compatible-recheck-native-oracle.trx",
+      "sha256": "EBBB0A0F801F07744EB7B10197BD7801021F8FE044F289CD67FCDCDA9DAFD2DF"
+    },
+    {
+      "file": "Invoke-CompatibleRecheck.ps1.txt",
+      "sha256": "32A3A67BBEF699104EB861813E2D8F0C10DB7C7F0B8EF15A79F04D3AEF8E2AD0"
+    },
+    {
+      "file": "Invoke-ReferencedSchemaGeometry.ps1.txt",
+      "sha256": "FB5CC792478D651DC81CC0C2C3069AE1FAC6203E3B64E3536A41248FED80C4FD"
+    },
+    {
+      "file": "PhysicalCompatibility.cs.txt",
+      "sha256": "094B767B32BD44268EA2854C9DFD634A311025E2EAC05F2A32873E865E66E045"
+    },
+    {
+      "file": "referenced-schema-geometry.json",
+      "sha256": "6AB4F0E4738258CF0EA3820B78B4D0107E1CDD903830D8CA1206A9D3B0DCB3B0"
+    },
+    {
+      "file": "referenced-schema-dolt-operands.zip",
+      "sha256": "EA363C22688D0D429937C44DE5E324822C23012A91445CA218EDDD39B616721C",
+      "fileCount": 88
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "task": "TASK-FEDPH0-001",
+  "host": "LAB-OMARCHY",
+  "time": "2026-11-24T09:52:43",
+  "sourceHead": "6b8df92fa8ad43448ed54c8f3c5429544ed11eef",
+  "probeSha256": "93A25F9FE9309A18D2E67F8DA5E4FFA61E30994151D3D78E66D484597E8E1FDF",
+  "runId": "20261124T0950-task001-b1-lab-postgres18",
+  "group": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests:BugTriage139SixteenthPostgreSqlBoundaryTests",
+  "image": "postgres@sha256:1090bc3a8ccfb0b55f78a494d76f8d603434f7e4553543d6e807bc7bd6bbd17f",
+  "owner": "75d5c3d976874beb8a241ac5a8c55ff0",
+  "container": "c846768779cec23b25bc9c04971c6f1f4f44c1950bc351c979f8999dca124830",
+  "loopbackPort": 32773,
+  "sqlVersionAndReadiness": null,
+  "nukeExit": -1,
+  "testCounters": null,
+  "trx": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/20261124T0950-task001-b1-lab-postgres18/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+  "trxSha256": null,
+  "nativeFailure": "The exact PostgreSQL 18.1 fixture did not return SQL readiness.",
+  "ownedContainerAbsent": true,
+  "retainedData": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/20261124T0950-task001-b1-lab-postgres18/postgres-data"
+}

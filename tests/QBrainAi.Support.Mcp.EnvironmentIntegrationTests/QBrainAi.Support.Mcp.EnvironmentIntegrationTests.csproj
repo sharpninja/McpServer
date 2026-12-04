@@ -32,6 +32,15 @@
     <RootNamespace>QBrainAi.Support.Mcp.EnvironmentIntegrationTests</RootNamespace>
     <McpRepositoryRoot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..'))</McpRepositoryRoot>
   </PropertyGroup>
+  <!-- 2026-11-26, TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013; TEST-MCP-234.
+       Register the disposable Phase 0 fixture tests only in their explicit, provisioned TestGroups processes, with
+       the same source and assertions. The SCM proof owns its independent Windows opt-in even when Phase 0 is off. -->
+  <ItemGroup Condition="'$(McpPhase0DisposableTests)' != 'true'">
+    <_McpPhase0DisposableSource Include="Federation/Phase0/**/*.cs"
+                                Exclude="Federation/Phase0/Phase0Task008WindowsScm*.cs" />
+    <Compile Remove="@(_McpPhase0DisposableSource)" />
+    <Compile Remove="QBrainAi/Support/Mcp/EnvironmentIntegrationTests/Federation/Phase0/Migrations/**/*.cs" />
+  </ItemGroup>
   <ItemGroup>
     <!-- 2026-11-07, TR-MCP-USECASE-018 AC-006; TR-MCP-NUKE-019 AC-7: the linked UnitSuitePlatformScanner parses C# with
          Roslyn for UnitSuitePlatformScannerTests (slice S6). -->
@@ -41,10 +50,32 @@
     <PackageReference Include="Grpc.AspNetCore.Server" />
     <PackageReference Include="Grpc.Net.Client" />
     <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
+    <!-- 2026-11-19, TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish and ac-LocalAppUserCannotPush;
+         TR-MCP-FEDERATION-012; TEST-MCP-233: bind the existing contracts to the exact restored Duende 7.4 EF stores,
+         three SQL Server identity contexts with test-owned migrations and the secure MySqlConnector 2.6.2 Dolt SQL
+         channel selected within the provider's >=2.5.0 range. EF Design is private tooling used only to scaffold the
+         test-owned context-specific migration histories. -->
+    <PackageReference Include="Duende.IdentityServer" />
+    <PackageReference Include="Duende.IdentityServer.AspNetIdentity" />
+    <PackageReference Include="Duende.IdentityServer.EntityFramework" />
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <PackageReference Include="MySqlConnector" />
+    <!-- 2026-11-26: TASK-FEDPH0-002, FR-MCP-186 ac-DoltBaselineAndUpgrade, TR-MCP-FEDERATION-013,
+         TEST-MCP-234. Use the exact EF10 candidate verified in the Windows B1 handoff only in the native harness. -->
+    <PackageReference Include="Microting.EntityFrameworkCore.MySql" VersionOverride="10.0.0-preview.1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <PackageReference Include="coverlet.collector" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 2026-11-19, TASK-FEDPH0-005 B5; real in-process Kestrel/IdentityServer binding, not a production host change. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\QBrainAi.Support.Mcp\QBrainAi.Support.Mcp.csproj" />
@@ -82,19 +113,10 @@
     <Compile Include="..\QBrainAi.Support.Mcp.Tests\Federation\Phase1\DoltMigrationContract.cs" Link="Shared\Federation\Phase1\DoltMigrationContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase1/DoltProviderResolutionContract.cs" Link="Shared/Federation/Phase1/DoltProviderResolutionContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase1/ConfiguredProviderResolutionProbe.cs" Link="Shared/Federation/Phase1/ConfiguredProviderResolutionProbe.cs" />
-    <!-- Retain accepted Phase 0 assertion code as a single shared source, exercised on live Phase 1 fixtures. -->
-    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0StorageBoundaryContract.cs" Link="Shared/Federation/Phase0/Phase0StorageBoundaryContract.cs" />
-    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0QueryTransactionContract.cs" Link="Shared/Federation/Phase0/Phase0QueryTransactionContract.cs" />
-    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0DoltFullModelContract.cs" Link="Shared/Federation/Phase0/Phase0DoltFullModelContract.cs" />
-    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IndexedIdentityContract.cs" Link="Shared/Federation/Phase0/Phase0IndexedIdentityContract.cs" />
-    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0RelationalModelContract.cs" Link="Shared/Federation/Phase0/Phase0RelationalModelContract.cs" />
-    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0RelationalWriteContract.cs" Link="Shared/Federation/Phase0/Phase0RelationalWriteContract.cs" />
-    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0WorkspaceKeyConversionContract.cs" Link="Shared/Federation/Phase0/Phase0WorkspaceKeyConversionContract.cs" />
+    <!-- The desired schema pin supplies the independent expectation for the live Phase 1 fixture. -->
     <EmbeddedResource Include="Federation/Phase1/Fixtures/desired-dolt-standalone-schema.json" LogicalName="Federation.Phase0.desired-dolt-standalone-schema.json" />
     <!-- 2026-12-04: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
          Retain the accepted publication assertions and both native capture sets as reproducible prototype evidence. -->
-    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0MixedVersionPublicationContract.cs" Link="Shared/Federation/Phase0/Phase0MixedVersionPublicationContract.cs" />
-    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0RemotePublicationContract.cs" Link="Shared/Federation/Phase0/Phase0RemotePublicationContract.cs" />
     <EmbeddedResource Include="Federation/Phase1/Fixtures/phase0-publication-captures.zip" LogicalName="Federation.Phase0.phase0-publication-captures.zip" />
     <Compile Include="..\QBrainAi.Support.Mcp.Tests\HermeticUserProfileFixture.cs" Link="Shared\HermeticUserProfileFixture.cs" />
     <Compile Include="..\QBrainAi.Support.Mcp.Tests\TestSupport\ProcessEnvironmentCollection.cs" Link="Shared\TestSupport\ProcessEnvironmentCollection.cs" />
@@ -227,6 +249,24 @@
   <ItemGroup>
     <Compile Include="..\QBrainAi.Support.Mcp.Tests\Ingestion\ImportRecoveryIngestionFakes.cs" Link="Shared\Ingestion\ImportRecoveryIngestionFakes.cs" />
   </ItemGroup>
+  <!-- 2026-11-19, TASK-FEDPH0-001 B1; FR-MCP-186 ac-FourProvidersResolve; TR-MCP-FEDERATION-013;
+       TEST-MCP-234: link the already mock-proven B1 inventory and host-lifecycle assertions into the
+       environment-integration assembly so the native adapter executes the same cases without copying or
+       weakening their assertions. -->
+  <ItemGroup>
+    <Compile Include="..\QBrainAi.Support.Mcp.Tests\Federation\Phase0\Phase0B1EvidenceContract.cs" Link="Shared\Federation\Phase0\Phase0B1EvidenceContract.cs" />
+    <!-- TASK-FEDPH0-003: run the unchanged mixed-version and publication assertions on owned Windows native observations. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0MixedVersionPublicationContract.cs" Link="Shared/Federation/Phase0/Phase0MixedVersionPublicationContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0RemotePublicationContract.cs" Link="Shared/Federation/Phase0/Phase0RemotePublicationContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0B1RuntimeContract.cs" Link="Shared/Federation/Phase0/Phase0B1RuntimeContract.cs" />
+    <Compile Include="..\QBrainAi.Support.Mcp.Tests\Federation\Phase0\Phase0HostLifecycleContract.cs" Link="Shared\Federation\Phase0\Phase0HostLifecycleContract.cs" />
+    <!-- 2026-11-19, TASK-FEDPH0-005 B5; FR-MCP-185 ac-RevokedNodeCannotPublish and ac-LocalAppUserCannotPush;
+         TR-MCP-FEDERATION-012; TEST-MCP-233: same-source native binding of all four approved identity contracts. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityPlatformContract.cs" Link="Shared/Federation/Phase0/Phase0IdentityPlatformContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityManagementContract.cs" Link="Shared/Federation/Phase0/Phase0IdentityManagementContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityAdmissionContract.cs" Link="Shared/Federation/Phase0/Phase0IdentityAdmissionContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0WorkerPermissionContract.cs" Link="Shared/Federation/Phase0/Phase0WorkerPermissionContract.cs" />
+  </ItemGroup>
   <!-- 2026-11-07, TEST-MCP-USECASE-019-AC005; TR-MCP-NUKE-019 AC-7: the Agent Help fixtures that BugTriage139FifteenthHarnessTests
        reads beside the test assembly, linked from QBrainAi.Support.Mcp.Tests (slice S8), whose unit cases read them too. -->
   <ItemGroup>
@@ -254,5 +294,116 @@
     <Compile Remove="Storage\BugTriage139EighteenthLinuxTests.cs" />
     <Compile Remove="Services\RequirementsFourteenthLinuxNativeTests.cs" />
     <Compile Remove="Documentation\BugTriage139SixteenthWindowsProcessTests.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 2026-11-24: TASK-FEDPH0-004 B4; FR-MCP-182 ac-TwoNodesCreateDistinctIds and ac-LegacyIdsRemainValid;
+         TR-MCP-FEDERATION-009; TEST-MCP-230. Share the pinned assertions and fixtures with the native grammar binding. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityGrammarContract.cs"
+             Link="Shared/Federation/Phase0/Phase0IdentityGrammarContract.cs" />
+    <!-- Task005's linked platform contract also uses the pinned lifecycle publication reply. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityLifecycleContract.cs"
+             Link="Shared/Federation/Phase0/Phase0IdentityLifecycleContract.cs" />
+    <!-- 2026-11-24: TASK-FEDPH0-004 B4; FR-MCP-182 ac-LegacyCollisionPreservesReferences and ac-DifferentIdsSameTodoDetected.
+         TR-MCP-FEDERATION-009; TEST-MCP-230. Reuse the unchanged reconciliation assertions with disposable native stores. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityReconciliationContract.cs"
+             Link="Shared/Federation/Phase0/Phase0IdentityReconciliationContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityDtoBoundaryContract.cs"
+             Link="Shared/Federation/Phase0/Phase0IdentityDtoBoundaryContract.cs" />
+  </ItemGroup>
+  <!-- 2026-11-24: TASK-FEDPH0-004 B2/B3; FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch;
+       FR-MCP-182 ac-LegacyIdsRemainValid; TR-MCP-FEDERATION-009/011; TEST-MCP-230/232.
+       Use the unchanged mock-proven assertions and exact manifest inputs in the native bindings. -->
+  <ItemGroup>
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityIsolationContract.cs"
+             Link="Shared/Federation/Phase0/Phase0IdentityIsolationContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0AllocatorSafetyContract.cs" Link="Shared/Federation/Phase0/Phase0AllocatorSafetyContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0AutomaticWriterContract.cs"
+             Link="Shared/Federation/Phase0/Phase0AutomaticWriterContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0ReferenceManifestContract.cs"
+             Link="Shared/Federation/Phase0/Phase0ReferenceManifestContract.cs" />
+    <!-- 2026-11-26: TASK-FEDPH0-006 B9, FR-MCP-189 ac-LeaseLostDuringWriteRejected, TR-MCP-FEDERATION-016
+         and TEST-MCP-237. Use the original BDPv4 assertions without a second copy. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SafetyBoundaryContract.cs"
+             Link="Shared/Federation/Phase0/Phase0SafetyBoundaryContract.cs" />
+    <!-- 2026-11-26, TASK-FEDPH0-006 B9; bind the existing supplemental owner assertions unchanged. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0Task006SupplementContract.cs"
+             Link="Shared/Federation/Phase0/Phase0Task006SupplementContract.cs" />
+    <!-- 2026-11-26: TASK-FEDPH0-006 B6, TEST-MCP-228. Reuse the shared retention payload oracle. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0CandidateRetentionContract.cs"
+             Link="Shared/Federation/Phase0/Phase0CandidateRetentionContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0ReviewTransportContract.cs"
+             Link="Shared/Federation/Phase0/Phase0ReviewTransportContract.cs" />
+    <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/proposed-storage-classification.json"
+                      LogicalName="Federation.Phase0.proposed-storage-classification.json" />
+    <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/relational-mcp-sqlite-model-r2.json"
+                      LogicalName="Federation.Phase0.relational-mcp-sqlite-model-r2.json" />
+    <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/relational-identity-sqlite-model-r2.json"
+                      LogicalName="Federation.Phase0.relational-identity-sqlite-model-r2.json" />
+    <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/relational-transaction-sqlite-model-r2.json"
+                      LogicalName="Federation.Phase0.relational-transaction-sqlite-model-r2.json" />
+  </ItemGroup>
+  <!-- 2026-11-26: TASK-FEDPH0-002, ACs ac-DoltBaselineAndUpgrade, ac-PooledConnectionDoesNotLeakBranch
+       and ac-SaveDoesNotPublish. The Windows native adapters execute the same pinned assertions as the mock gate. -->
+  <ItemGroup>
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0StorageBoundaryContract.cs"
+             Link="Shared/Federation/Phase0/Phase0StorageBoundaryContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0QueryTransactionContract.cs"
+             Link="Shared/Federation/Phase0/Phase0QueryTransactionContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0RelationalModelContract.cs"
+             Link="Shared/Federation/Phase0/Phase0RelationalModelContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0DoltFullModelContract.cs"
+             Link="Shared/Federation/Phase0/Phase0DoltFullModelContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0RelationalWriteContract.cs"
+             Link="Shared/Federation/Phase0/Phase0RelationalWriteContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0OriginalMigrationContract.cs"
+             Link="Shared/Federation/Phase0/Phase0OriginalMigrationContract.cs" />
+    <!-- 2026-11-26: FR-MCP-186 ac-DoltBaselineAndUpgrade, TR-MCP-FEDERATION-013 and TEST-MCP-234.
+         Discriminating indexed-identity assertions are shared from their green mock gate. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0WorkspaceKeyConversionContract.cs"
+             Link="Shared/Federation/Phase0/Phase0WorkspaceKeyConversionContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IndexedIdentityContract.cs"
+             Link="Shared/Federation/Phase0/Phase0IndexedIdentityContract.cs" />
+    <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/desired-dolt-standalone-schema.json"
+                      LogicalName="Phase0Task002.DesiredDoltStandaloneSchema.json" />
+    <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/original-provider-migration-baseline.json"
+                      LogicalName="Federation.Phase0.original-provider-migration-baseline.json" />
+    <EmbeddedResource Include="../../docs/receipts/federation/20261117-phase0-source-catalog/relational-mcp-postgresql-model-r2.json;
+                              ../../docs/receipts/federation/20261117-phase0-source-catalog/relational-mcp-sqlserver-model-r2.json"
+                      LogicalName="Federation.Phase0.%(Filename)%(Extension)" />
+  </ItemGroup>
+  <!-- 2026-11-26: TASK-FEDPH0-006 B7; TEST-MCP-229 and TEST-MCP-234. The disposable native adapter
+       invokes the exact baseline and mixed-version assertion contracts from the approved mock gate. -->
+  <ItemGroup>
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SchemaReadinessContract.cs" Link="Shared/Federation/Phase0/Phase0SchemaReadinessContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SchemaEvolutionContract.cs" Link="Shared/Federation/Phase0/Phase0SchemaEvolutionContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SchemaSyncContract.cs" Link="Shared/Federation/Phase0/Phase0SchemaSyncContract.cs" />
+  </ItemGroup>
+  <!-- 2026-11-26: TASK-FEDPH0-007, plan section 5 B10; keep fixture-scale measurements on the mock-proven assertion path. -->
+  <ItemGroup>
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0OperationsReadinessContract.cs"
+             Link="Shared/Federation/Phase0/Phase0OperationsReadinessContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SubscriptionStateContract.cs"
+             Link="Shared/Federation/Phase0/Phase0SubscriptionStateContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SubscriptionPolicyContract.cs"
+             Link="Shared/Federation/Phase0/Phase0SubscriptionPolicyContract.cs" />
+    <!-- 2026-12-04: FR-MCP-185 ac-SqlPortUnreachableAcrossLink, TEST-MCP-233. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0SqlNetworkContract.cs"
+             Link="Shared/Federation/Phase0/Phase0SqlNetworkContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0ReviewOperationsContract.cs"
+             Link="Shared/Federation/Phase0/Phase0ReviewOperationsContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/TestSupport/TriggeredTimerTimeProvider.cs"
+             Link="Shared/TestSupport/TriggeredTimerTimeProvider.cs" />
+  </ItemGroup>
+  <!-- 2026-11-26: TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013;
+       TEST-MCP-234. The physical PAYTON-LEGION2 evidence case is selected explicitly through TestGroups. -->
+  <ItemGroup Condition="'$(McpTask008ScmProof)' != 'true' Or !$([MSBuild]::IsOSPlatform('Windows'))">
+    <Compile Remove="Federation/Phase0/Phase0Task008WindowsScm*.cs" />
+  </ItemGroup>
+  <!-- 2026-11-26: TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013;
+       TEST-MCP-234. Link the same mock-proven three-peer assertion contract into native integration.
+       2026-12-04: use the contract for ordinary-account native fixture runs on both platforms. -->
+  <ItemGroup Condition="'$(McpPhase0DisposableTests)' == 'true' Or ('$(McpTask008ScmProof)' == 'true' And $([MSBuild]::IsOSPlatform('Windows')))">
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0FixtureProvisioningContract.cs"
+             Link="Shared/Federation/Phase0/Phase0FixtureProvisioningContract.cs" />
   </ItemGroup>
 </Project>

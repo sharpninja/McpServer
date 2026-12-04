@@ -1,0 +1,62 @@
+{
+  "capturedLocal": "2026-11-24T07:34:35",
+  "taskId": "TASK-FEDPH0-004",
+  "parentTaskGroup": "GRP-FEDPH0-001",
+  "taskStatus": "Started",
+  "host": "PAYTON-LEGION2",
+  "agent": "Codex",
+  "model": "gpt-6.2-sol",
+  "effort": "high",
+  "sessionId": "Codex-20261124T132529Z-plugin-session",
+  "requestId": "req-20261124T132529Z-resume-fedph0-task004-sol-high",
+  "baseCommit": "5a9479fd86129d7e1af2345b60da7a572f564556",
+  "requirements": [
+    "FR-MCP-182",
+    "TR-MCP-FEDERATION-009",
+    "TEST-MCP-230"
+  ],
+  "priorMockGate": {
+    "archive": "docs/receipts/federation/20261119-task004-parent-readiness/paired-trx-and-logs.zip",
+    "sha256": "D74A764AFA48750A9D2F2909D7EDE3007D05C914137BBFEB627A4199D5263379",
+    "windows": {
+      "failed": 0,
+      "skipped": 0,
+      "passed": 30608
+    },
+    "linux": {
+      "failed": 0,
+      "skipped": 0,
+      "passed": 30608
+    },
+    "assertionLfPinsMatched": 14,
+    "assertionLfPinsTotal": 14,
+    "b4GrammarPositiveCases": 2106,
+    "b4GrammarNegativeControls": 7867
+  },
+  "adapter": {
+    "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task004NativeAdapters.cs",
+    "sha256": "A07177AC10C66EE4DC1E1037A1C701702691F4F66A6D280D2886FD74E5010D55",
+    "scope": "Disposable generated identity formatting, parsing and scoped numeric ordering",
+    "initialVerification": {
+      "code": "command_timeout",
+      "status": "failed",
+      "timeoutSeconds": 60
+    },
+    "repeatVerification": {
+      "status": "succeeded",
+      "timeoutSeconds": 180
+    }
+  },
+  "audit": {
+    "codeEdits": 1,
+    "lastBuildStatus": "succeeded",
+    "todoUpdateRequestId": "req-20261124T133235Z-cb20",
+    "todoNoteSha256": "142426F72AF958DB2E8165F32E6F2845AC8F25770E35FBD7AB4A57F920730699"
+  },
+  "pending": [
+    "Exact source-linked native grammar test execution",
+    "Remaining Task004 native bindings",
+    "Required provider and both-host gates",
+    "Task acceptance"
+  ]
+}

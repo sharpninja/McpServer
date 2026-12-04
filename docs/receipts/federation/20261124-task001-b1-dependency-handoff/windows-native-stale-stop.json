@@ -1,0 +1,92 @@
+{
+  "task": "TASK-FEDPH0-001",
+  "host": "PAYTON-LEGION2",
+  "time": "2026-11-24T09:36:58",
+  "administrator": false,
+  "sourceHead": "9d445974e8260199ce29d2072dc616fa1e06c7e6",
+  "runnerSha256": "D9723562C5EBFC47D14409F05AD72E7134BD097797D730A57B7ACD0952481986",
+  "warmArchiveSha256": "E23523E25F865EB7D8AA98BC5E318D377342172643DFDED0B5E8D6C30D0355BE",
+  "warmBinarySha256": "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A",
+  "firstStart": {
+    "label": "first-start",
+    "operation": "Start",
+    "processSelector": 0,
+    "portSelector": 0,
+    "exitCode": 0,
+    "hasResult": true,
+    "result": {
+      "port": 57380,
+      "processId": 22636
+    },
+    "exitedDiagnostic": false
+  },
+  "secondStart": {
+    "label": "second-start",
+    "operation": "Start",
+    "processSelector": 0,
+    "portSelector": 0,
+    "exitCode": 0,
+    "hasResult": true,
+    "result": {
+      "port": 57384,
+      "processId": 20948
+    },
+    "exitedDiagnostic": false
+  },
+  "crash": {
+    "pid": 22636,
+    "exactPath": true,
+    "exactBirth": true,
+    "sameUser": true,
+    "exclusiveListener": true,
+    "listenerAbsent": true
+  },
+  "crashedPidStop": {
+    "label": "crashed-pid-rejected",
+    "operation": "Stop",
+    "processSelector": 22636,
+    "portSelector": 0,
+    "exitCode": 1,
+    "hasResult": false,
+    "result": null,
+    "exitedDiagnostic": true
+  },
+  "stalePortStop": {
+    "label": "stale-port-rejected",
+    "operation": "Stop",
+    "processSelector": 0,
+    "portSelector": 57380,
+    "exitCode": 1,
+    "hasResult": false,
+    "result": null,
+    "exitedDiagnostic": false
+  },
+  "siblingSql": "SELECT 1 AS ready",
+  "siblingResult": 1,
+  "siblingStop": {
+    "label": "sibling-stop",
+    "operation": "Stop",
+    "processSelector": 0,
+    "portSelector": 57384,
+    "exitCode": 0,
+    "hasResult": true,
+    "result": {
+      "port": 57384,
+      "processId": 20948
+    },
+    "exitedDiagnostic": false
+  },
+  "ownedRunRoots": [
+    "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-impl-20261119\\TestResults\\dolt-test-instances\\2cbbc21a12ad473fb67c43551fed20d2",
+    "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-impl-20261119\\TestResults\\dolt-test-instances\\b97b282a2a7b4ecfbbcfe78a3c8d5ac1"
+  ],
+  "retainedStates": [
+    "Stale",
+    "Stopped"
+  ],
+  "ownedPidsAbsent": true,
+  "ownedListenersAbsent": true,
+  "dataAndLogsRetained": true,
+  "fFreeBefore": 152981504,
+  "fFreeAfter": 151511040
+}

@@ -1,0 +1,178 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "platform": "Windows",
+  "contract": "64fabe4071f32c9659a8d0a7bdf2b2626abe9c52",
+  "amendmentLines": [
+    9,
+    11,
+    32,
+    34
+  ],
+  "parentSource": "1c30ed6fddd51f9a294da47bca3dac7153fa8284",
+  "ownerSession": "Codex-20261126T144553Z-task003-windows-20261126t120951z",
+  "ownerRequest": "req-20261126T144552Z-task003-mixed-schema-native-prestart",
+  "priorMock": {
+    "scope": "QBrainAi.Support.Mcp.Tests:Phase0RemotePublicationMockGateTests",
+    "passed": 372,
+    "failed": 0,
+    "skipped": 0,
+    "rawSha256": "0573E08F424F14D6347A5964F840BCE28C3A53AD2982B0CF964F46DD9049BA95",
+    "defaultIndependentlyRejectedObservations": 167
+  },
+  "actual": {
+    "source": "4hkl3nm8gdu1j6f2tlh7aa0h1bm0ul84",
+    "target": "vr0rvmpnifhon9b2darrr0h3vpip59iu",
+    "candidate": "7abdvp1lokd3mb3su15m2iglavd47pej",
+    "candidateParents": [
+      "4hkl3nm8gdu1j6f2tlh7aa0h1bm0ul84",
+      "vr0rvmpnifhon9b2darrr0h3vpip59iu"
+    ],
+    "omittedField": "stored_rank",
+    "sourceStoredRank": 7,
+    "independentlyStagedStoredRank": 9,
+    "status": [
+      409,
+      409
+    ],
+    "httpVersion": "2.0",
+    "applicationCode": "incompatible_schema",
+    "compatibility": {
+      "kind": "Verify",
+      "outcome": "persisted_default",
+      "compatibility": {
+        "candidateHead": "4hkl3nm8gdu1j6f2tlh7aa0h1bm0ul84",
+        "target": {
+          "head": "vr0rvmpnifhon9b2darrr0h3vpip59iu",
+          "version": 1,
+          "schemaFingerprint": "9D4CCA7F5DA9E603CCCB65F2C2DB52BC83D983A61FBA6051C19BAB323F323EF2"
+        },
+        "result": "persisted_default",
+        "projectedRows": [
+          {
+            "id": 1,
+            "parentId": null,
+            "title": "parent",
+            "amount": 9.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": false,
+            "annotation": null
+          },
+          {
+            "id": 2,
+            "parentId": 1,
+            "title": "original",
+            "amount": 1.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": false,
+            "annotation": null
+          },
+          {
+            "id": 3,
+            "parentId": 1,
+            "title": "new row",
+            "amount": 3.75,
+            "storedRank": 9,
+            "hasAnnotationColumn": false,
+            "annotation": null
+          }
+        ]
+      }
+    },
+    "generation": 7,
+    "intents": 0,
+    "ownedChildrenExited": true
+  },
+  "exactBuild": {
+    "exit": 0,
+    "host": "A8CB6C3CD72C56343743798188C737B29C7DCD84054CF865D7A42D21D92057BC",
+    "nativeDolt": "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820"
+  },
+  "nativeTest": {
+    "exit": 0,
+    "passed": 9,
+    "failed": 0,
+    "skipped": 0,
+    "newDefaultCases": 1,
+    "run": "20261126T101944-fedph0-task003-physical-default-denial-native-r1",
+    "scope": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task003PhysicalPublicationTests",
+    "testDllSha256": "524F4BB0F52DA30B0D132553BC956C3416F5CAE8C6C475603D984A87CF0A8823"
+  },
+  "sameHeadDeniedRetainedFrom": "1c30ed6fddd51f9a294da47bca3dac7153fa8284",
+  "pending": {
+    "precision": "Both failed native sender conflict variants retained, no publication reached; private alignment ancestry needs new mock gate",
+    "otherRemaining": "Linux and hostile validation remain pending"
+  },
+  "source": {
+    "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task003PhysicalPublicationTests.cs",
+    "sha256": "25CDE3EA4EB26C0A7644ECD82BFE33270E8A845F26FC0A5875C16477A2F5520D",
+    "gitBlob": "50f6acf59d25be3d08de308a5d91c525ec1ef7d8"
+  },
+  "sharedSourceSha256": "AB72A7E08981A3B979599CD79941217F332A530E4AE570FF7AADFF371D52C21A",
+  "artifacts": [
+    {
+      "file": "Invoke-DoltPhysicalRefusalOperands.ps1.txt",
+      "sha256": "BB640F8D5BB12C4279E2BA34278985C77EABB6DED7A2ACC2609C630965DD9DEF",
+      "bytes": 10236
+    },
+    {
+      "file": "Invoke-PhysicalGuardedPublication.r7-original.ps1.txt",
+      "sha256": "ED7608572F24440E7C029C06AA4E8AEAF4406C0B539F701BB704EE96ED498ED0",
+      "bytes": 35452
+    },
+    {
+      "file": "Invoke-PhysicalGuardedPublication.r7b-baseline.ps1.txt",
+      "sha256": "C3A90E576106E41250846660003647C9308481EB89FF2477319922B011E0394D",
+      "bytes": 36838
+    },
+    {
+      "file": "Phase0Task003PhysicalPublicationTests.cs.txt",
+      "sha256": "25CDE3EA4EB26C0A7644ECD82BFE33270E8A845F26FC0A5875C16477A2F5520D",
+      "bytes": 36854
+    },
+    {
+      "file": "PhysicalCompatibility.cs.txt",
+      "sha256": "9C61A6E8B5CF60D251D0DC53B02421A7E77666E62A357C02C8E36BAA277EA825",
+      "bytes": 15620
+    },
+    {
+      "file": "Program.cs.txt",
+      "sha256": "5E0AC4642DEEBB2A7EC96B1C1D499518422D2AEA6CCB91CE0A4B1E91927D5EFF",
+      "bytes": 21038
+    },
+    {
+      "file": "PublicationFixture.csproj.txt",
+      "sha256": "AB0AA9322BB648A1A8C5FC5865580EDE0CAE75F20300C954BE3F194DB758269F",
+      "bytes": 1447
+    },
+    {
+      "file": "PublicationObserver.cs.txt",
+      "sha256": "6A343C9B2C2247ABA9586A6D25EBB1D2DCB94419CD0FB199681C36818AEF9EA4",
+      "bytes": 5956
+    },
+    {
+      "file": "refusal-operands-r1.json",
+      "sha256": "3177EF0B36F3D58F66D67746FEC52E5097ADA7342DB7F3440A809EB6538257F5",
+      "bytes": 26400
+    },
+    {
+      "file": "windows-native-physical-schema-PhysicalChangedDefault-r7.json",
+      "sha256": "9B87AA4925EC6306536154F198C66AA89ED9D0C2FB9A5D39C764EC8ED395BEB9",
+      "bytes": 86787
+    },
+    {
+      "file": "windows-native-physical-schema-PhysicalPrecisionLoss-r7.json",
+      "sha256": "5624D632921ED4BED9454DB4275291EE6C2D4EB9BB8D43F8ECEDE7A0581A9CB5",
+      "bytes": 5139
+    },
+    {
+      "file": "windows-native-physical-schema-PhysicalPrecisionLoss-r7b.json",
+      "sha256": "CB63335D0E707D380E8637ABCA780A492EFF0B2E02E4A4ABDE0D54E542899370",
+      "bytes": 6532
+    },
+    {
+      "file": "windows-physical-default-denial-native.trx",
+      "sha256": "8E30919E92D9B06759C95711566C671B0B5D6725F80B0156C61EBD2A6A80694E",
+      "bytes": 18701
+    }
+  ]
+}

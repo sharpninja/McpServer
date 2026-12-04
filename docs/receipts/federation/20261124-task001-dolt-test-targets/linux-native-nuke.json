@@ -1,0 +1,112 @@
+{
+  "host": "LAB-OMARCHY",
+  "time": "2026-11-24T08:06:57",
+  "baseCommit": "6b8df92fa8ad43448ed54c8f3c5429544ed11eef",
+  "worktree": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424",
+  "invocation": "pwsh -NoProfile -NonInteractive -File ./build.ps1",
+  "sourceSha256": {
+    "build/Build.DoltTestInstances.cs": "B3AB216DE6D6A303B5F831D9B964D4AF126DCE54B5E37F91AC8BCCFAB28345F2",
+    "tools/powershell/federation/Invoke-DoltTestInstance.ps1": "9A31F14D14A324F6415772BAFCA4845D121DC5822F816D8B8367D2EEC814AE19",
+    "tests/Build.Tests/DoltTestInstanceContractTests.cs": "65B96843EA727C4C2E70E76ECE794FFA7C7860685F3CC4FB68C777F907F2D2CE"
+  },
+  "parserErrors": 0,
+  "analyzerWarningsOrErrors": 0,
+  "starts": [
+    {
+      "arguments": [
+        "StartDoltTestInstance"
+      ],
+      "started": "2026-11-24T08:06:28",
+      "exit": 0,
+      "result": {
+        "port": 33561,
+        "processId": 1903077
+      },
+      "log": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/t001-linux-nuke/start-a.log",
+      "logSha256": "9CD8E772B4E5010679F94C4D387FD69D3F7CA8CF4DAF8690727EBC0EB881FADE"
+    },
+    {
+      "arguments": [
+        "StartDoltTestInstance"
+      ],
+      "started": "2026-11-24T08:06:38",
+      "exit": 0,
+      "result": {
+        "port": 33023,
+        "processId": 1903407
+      },
+      "log": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/t001-linux-nuke/start-b.log",
+      "logSha256": "76FF48741BC68A6984C5C327FBBBFA65EAAE75C14908AC58491CB4FA689783B7"
+    }
+  ],
+  "stops": [
+    {
+      "arguments": [
+        "StopDoltTestInstance",
+        "--dolt-test-port",
+        "33561"
+      ],
+      "started": "2026-11-24T08:06:45",
+      "exit": 0,
+      "result": {
+        "port": 33561,
+        "processId": 1903077
+      },
+      "log": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/t001-linux-nuke/stop-a.log",
+      "logSha256": "DCC2B6FD3C109D57FFC5FABC9DF778268CCC99DBFFC63E91CE3EF04DA0A93D2D"
+    },
+    {
+      "arguments": [
+        "StopDoltTestInstance",
+        "--dolt-test-process-id",
+        "1903407"
+      ],
+      "started": "2026-11-24T08:06:51",
+      "exit": 0,
+      "result": {
+        "port": 33023,
+        "processId": 1903407
+      },
+      "log": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/t001-linux-nuke/stop-b.log",
+      "logSha256": "772A0D8B74EB2B870796E6B105311F27ACA4A8FC77BCA458C3957BDB0678EFDC"
+    }
+  ],
+  "listeners": [
+    "LISTEN 0      4096   127.0.0.1:33561 0.0.0.0:* users:((\"dolt\",pid=1903077,fd=8))",
+    "LISTEN 0      4096   127.0.0.1:33023 0.0.0.0:* users:((\"dolt\",pid=1903407,fd=8))"
+  ],
+  "descendantsObserved": [],
+  "siblingListener": "LISTEN 0      4096   127.0.0.1:33023 0.0.0.0:* users:((\"dolt\",pid=1903407,fd=8))",
+  "siblingSql": [
+    "ready",
+    "1"
+  ],
+  "remainingOwnedProcesses": [],
+  "remainingListeners": [],
+  "retained": [
+    {
+      "schema": 1,
+      "state": "Stopped",
+      "published": true,
+      "runId": "0ca1f37969ed4ec1af946e0b489befd7",
+      "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/dolt-test-instances/0ca1f37969ed4ec1af946e0b489befd7",
+      "processId": 1903077,
+      "port": 33561,
+      "binary": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/dolt-test-instances/runtime/925872a5213743ddac848a4fc9439c52/dolt-linux-amd64/bin/dolt",
+      "binarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+      "birth": 5578160
+    },
+    {
+      "schema": 1,
+      "state": "Stopped",
+      "published": true,
+      "runId": "582e292ee8cb47c7933d522e01079397",
+      "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/dolt-test-instances/582e292ee8cb47c7933d522e01079397",
+      "processId": 1903407,
+      "port": 33023,
+      "binary": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/dolt-test-instances/runtime/1c0d3e38312e4e6c9a9c92e2628736e8/dolt-linux-amd64/bin/dolt",
+      "binarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+      "birth": 5578872
+    }
+  ]
+}

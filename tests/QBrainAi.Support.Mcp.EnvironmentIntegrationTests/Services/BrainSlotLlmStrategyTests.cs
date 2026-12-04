@@ -20,7 +20,11 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Services;
 /// </remarks>
 public sealed class BrainSlotLlmStrategyTests
 {
-    /// <remarks>Integration: reads the live server project file to check its package and project references (TR-MCP-USECASE-018 AC-006).</remarks>
+    /// <summary>Checks the factory and the server project's exact package and project references.</summary>
+    /// <remarks>
+    /// <para>Integration: reads the live server project file (TR-MCP-USECASE-018 AC-006).</para>
+    /// <para>2026-12-04, FR-MCP-186 ac-DoltBaselineAndUpgrade; TR-MCP-FEDERATION-013; TEST-MCP-234: include the approved Dolt migration assembly in the explicit reference list while retaining the no-new-agent-SDK assertion.</para>
+    /// </remarks>
     [Trait("Category", "Integration")]
     [Fact]
     public void Factory_CreateStrategy_ExistsWithoutNewAgentSdk()
@@ -57,6 +61,7 @@ public sealed class BrainSlotLlmStrategyTests
             @"..\QBrainAi.Storage.SqliteMigrations\QBrainAi.Storage.SqliteMigrations.csproj",
             @"..\QBrainAi.Storage.PostgreSqlMigrations\QBrainAi.Storage.PostgreSqlMigrations.csproj",
             @"..\QBrainAi.Storage.SqlServerMigrations\QBrainAi.Storage.SqlServerMigrations.csproj",
+            @"..\QBrainAi.Storage.DoltMigrations\QBrainAi.Storage.DoltMigrations.csproj",
             @"..\QBrainAi.Services\QBrainAi.Services.csproj",
             @"..\QBrainAi.SessionLog.Transcripts\QBrainAi.SessionLog.Transcripts.csproj",
             @"..\QBrainAi.GraphRag\QBrainAi.GraphRag.csproj",

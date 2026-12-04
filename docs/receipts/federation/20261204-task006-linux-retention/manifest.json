@@ -1,0 +1,496 @@
+{
+  "archiveSha256": "D1C21B04C416CF299ABE304E4FEE6BE64C52682DCC36E2959D7B4D7D25544EDF",
+  "fileCount": 85,
+  "head": "6d8f9e797e1f859b71260545d0851930de44de9f",
+  "groups": {
+    "total": 5,
+    "passed": 5,
+    "failed": 0,
+    "skipped": 0,
+    "rowCount": 5,
+    "sha256": "523A9A2C26F1B0DD10F607EF148F8BE02A97553C8BD585B6CD70F88EF0D34AE8"
+  },
+  "nativeSql": 66,
+  "transportAndRetention": [
+    {
+      "kind": "cell",
+      "retention": false,
+      "transfers": 13,
+      "helperCalls": 214.0
+    },
+    {
+      "kind": "delete",
+      "retention": false,
+      "transfers": 13,
+      "helperCalls": 217.0
+    },
+    {
+      "kind": "schema",
+      "retention": false,
+      "transfers": 13,
+      "helperCalls": 211.0
+    },
+    {
+      "kind": "constraint",
+      "retention": false,
+      "transfers": 13,
+      "helperCalls": 225.0
+    },
+    {
+      "kind": "schema",
+      "retention": true,
+      "transfers": 13,
+      "helperCalls": 214.0
+    },
+    {
+      "kind": "constraint",
+      "retention": true,
+      "transfers": 13,
+      "helperCalls": 224.0
+    },
+    {
+      "kind": "delete",
+      "retention": true,
+      "transfers": 13,
+      "helperCalls": 216.0
+    },
+    {
+      "kind": "cell",
+      "retention": true,
+      "transfers": 13,
+      "helperCalls": 219.0
+    }
+  ],
+  "processEpochs": 32,
+  "predecessorLinks": 24,
+  "gcInvocations": 8,
+  "unresolvedCleanupRefusals": 4,
+  "files": [
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/terminal.json",
+      "sha256": "17C41AE24D8BC6D354555D59E2F5423FA2BBB9703F61749FE86968520641BBCB",
+      "bytes": 4590
+    },
+    {
+      "entry": "home/sharpninja/github/McpServer/.worktrees/fedph0-linux-final-828c166e/TestResults/20261204T062647-task006-linux-retention/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "sha256": "523A9A2C26F1B0DD10F607EF148F8BE02A97553C8BD585B6CD70F88EF0D34AE8",
+      "bytes": 11277
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/test.log",
+      "sha256": "7183DE3901E0BC9E39EF62068B55A695B3540C5F0747F0790CA119F1F4340DF1",
+      "bytes": 6329
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T061921-task006-linux-runtime/terminal.json",
+      "sha256": "A1F476F561E5C9E92D30239F72794D7F7AA55E13B649BC415E1DB9EF9F135A46",
+      "bytes": 823
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T061921-task006-linux-runtime/nuke-compile.log",
+      "sha256": "E968317554A1871F3771FF6DD14481E6FD7AE47D775234AFB7597346DBB89C1A",
+      "bytes": 2927
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T061921-task006-linux-runtime/fixture/src/gateway/Program.cs",
+      "sha256": "37C9EB8ED4C3D280890BEA98AD98B0265EE1DC92E8ED488989327F1A1426BE4F",
+      "bytes": 20727
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T061921-task006-linux-runtime/fixture/owned-review-backend.go",
+      "sha256": "4EFEC163A06058DDE5428C6AEF407CF346C1109D4AC190F29DF2788DE50F32F8",
+      "bytes": 8927
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Build-Task006LinuxReviewRuntimeR3.ps1",
+      "sha256": "D3864DB7CE22B249F52B9997C49180DBEFF2A9776FD1E2E4C907504AA8B5BF6F",
+      "bytes": 7321
+    },
+    {
+      "entry": "mnt/legion2-github/McpServer/.worktrees/fedph0-git-raw-harness-20261126T200639/TestResults/20261204T050616-task003-windows-compatible-recheck/Invoke-Task006LinuxReviewRetentionR2.ps1",
+      "sha256": "2670FA7CB5FC5D91A574DDACC86BE662AFF18CFA24365B14FC02631D890F6D61",
+      "bytes": 8369
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/64fd5c3fbec949a680be2420850e3036/cell/wire-receipt.json",
+      "sha256": "003294809706CC6598935D55F6FD4FF7C63FFEE5F4F58C75D1BA209C70B4AF76",
+      "bytes": 142075
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/64fd5c3fbec949a680be2420850e3036/delete/wire-receipt.json",
+      "sha256": "2E348210AB6060943702F50DA7001D1BF434CB060C4C04BE23CA7EDC68A730E4",
+      "bytes": 142550
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/64fd5c3fbec949a680be2420850e3036/schema/wire-receipt.json",
+      "sha256": "9F44F582937F0C2BDA7DF4DBDCE61A4829968CB7930011872428592A83DD2D2C",
+      "bytes": 142558
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/64fd5c3fbec949a680be2420850e3036/constraint/wire-receipt.json",
+      "sha256": "0FB147B20EB593D35628E7F0E4F7140D8E1E6197B5039F86A7BD1CB64C3D5DDF",
+      "bytes": 145722
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/wire-receipt.json",
+      "sha256": "927B14CA49AD7AE77C5C862FF92B660F3B9ADF3456954116238B3349C480D6D7",
+      "bytes": 1022900
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/source-owner/d48612cf14c946a1abb656877b1e84e7/Ready.json",
+      "sha256": "C15E666E5AC29D80DD0B4DEDDA4C741D942FC62DC19BAC385B4F8A6E46CDD43B",
+      "bytes": 852
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/source-owner/d48612cf14c946a1abb656877b1e84e7/Stopped.json",
+      "sha256": "F3887B501C976FEE71B9BDD1EC848A3E1952250711F5C7EC925D785B04026D3B",
+      "bytes": 851
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/source-owner/735660843c6d454ca603d806b9e3d559/Ready.json",
+      "sha256": "3E66A5771316B50B335E74BB0B49537929856282CD24D5CA06605EC75422A08E",
+      "bytes": 956
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/source-owner/735660843c6d454ca603d806b9e3d559/Stopped.json",
+      "sha256": "5177239F4CFE0C6FDBEB3FB81D6A949B6C226055C50FB6B52717F21C1B862886",
+      "bytes": 956
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/source-owner/957c5b0dfda942cca0ba7dfb9edca06e/Ready.json",
+      "sha256": "752823B6D9E55AA1650DC343CCE7BC37978A859B025D9CF6A2FCF91D8DDCBB48",
+      "bytes": 957
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/source-owner/957c5b0dfda942cca0ba7dfb9edca06e/Stopped.json",
+      "sha256": "0CE20EE1BB57D33022793E6809E680CA86B897D6BA1912C75B9AD8364B22A2EF",
+      "bytes": 956
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/source-owner/df600a15a60a4e328380487cfffaa4c2/Ready.json",
+      "sha256": "3CC9959BA811B3B1521C013AB7634CA25CC545D81CC58D60F45B253AAFA40624",
+      "bytes": 957
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/source-owner/df600a15a60a4e328380487cfffaa4c2/Stopped.json",
+      "sha256": "109A92C24D26B3B9E2DC1BEAE586F5F2ECB301E0E18EE4CD0D825643714C6C4A",
+      "bytes": 954
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/remote-owner/0dcf5d42c2d34b51a2b6c372f5e57caa/Ready.json",
+      "sha256": "95311C1968E924A15721B8CF82BD9B0CE6B752228AEA862270A6C79867B246F1",
+      "bytes": 852
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/remote-owner/0dcf5d42c2d34b51a2b6c372f5e57caa/Stopped.json",
+      "sha256": "B2BB8E1F26C2EDD49D87BEDD0068120AED41DB218CADA668AD86C08B82283D84",
+      "bytes": 851
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/remote-owner/7802a77b9e8341f8a5ae6beb03091a37/Ready.json",
+      "sha256": "6DC6293D00A6B509B083C8B02B596ED092FEA488C026919B3CAA9DB63338212D",
+      "bytes": 957
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/remote-owner/7802a77b9e8341f8a5ae6beb03091a37/Stopped.json",
+      "sha256": "9E2BFB3F6D1425BBB9EAFC29D80E09CDC01CE3C7A9A175DAD4EE6FAB86939FD6",
+      "bytes": 956
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/remote-owner/aa3b7d04592b4883ab76c9cc7467aa3e/Ready.json",
+      "sha256": "4DC83B033A61AA811049A2B7A84E7EE2A39CBA7376423EB70B9CB879BB64E813",
+      "bytes": 957
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/remote-owner/aa3b7d04592b4883ab76c9cc7467aa3e/Stopped.json",
+      "sha256": "22A10215B1A4C40D21A1E6289337425C1FE393323B7D85B5F6C8FB94E9CA92AA",
+      "bytes": 956
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/remote-owner/51db377814fb4b43a5781f4115308c03/Ready.json",
+      "sha256": "ECBDAE61A2D52F7B99ABB6A4CF3F857773827A3EE6C5D6AFADC7FD6A129DE248",
+      "bytes": 957
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/1b934961977b4c6d8b77c2cbfa8d4ee6/schema/remote-owner/51db377814fb4b43a5781f4115308c03/Stopped.json",
+      "sha256": "6B092693DE388D2F817B273BF6ACA0A97AF5CEC90F0D106A6D2878DC2420EDAC",
+      "bytes": 956
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/wire-receipt.json",
+      "sha256": "C57343D8A99D72A6649404131EFE016052D990D3EB11C869A85C05810CDAB3C2",
+      "bytes": 1028589
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/source-owner/b253473fc6234f7e8fd7797fedc6049b/Ready.json",
+      "sha256": "62B9C5337836DF499134413D3270EAB3A79F48438CFCE0F70F33C6A201CD3FC8",
+      "bytes": 859
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/source-owner/b253473fc6234f7e8fd7797fedc6049b/Stopped.json",
+      "sha256": "8A6B80D9ACAB2C639765E878F501B07F4B4E1B79252B8F1C722FC473836125BF",
+      "bytes": 859
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/source-owner/951a9ae5bd76439bbc533f951b2bfee9/Ready.json",
+      "sha256": "73154874A93D842133407414C145DEDB85253010BF3D38DD9704965BE57FB8AB",
+      "bytes": 965
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/source-owner/951a9ae5bd76439bbc533f951b2bfee9/Stopped.json",
+      "sha256": "2BA28132C0E718B14DC4DA050891E57C2CCEBEA2085DEF2793731F8D501627F2",
+      "bytes": 964
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/source-owner/a90b09ee9cce41b09a4155f0782407f0/Ready.json",
+      "sha256": "6273791C2F97E8ADF3214A4E4271A3E0D138683BC269BDA47900C9889F6A9BF0",
+      "bytes": 965
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/source-owner/a90b09ee9cce41b09a4155f0782407f0/Stopped.json",
+      "sha256": "27AA1E0797956071F6AA1DAB51F958A63F1A2CCAD7A0DFA08F7A54C8872D2DE6",
+      "bytes": 964
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/source-owner/fb8584a8375b49da836158497a0b44ea/Ready.json",
+      "sha256": "86BDCE16E21164FB51A9DA06B57F739F06F3969701ABC5F3F243E05A6D2EB785",
+      "bytes": 965
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/source-owner/fb8584a8375b49da836158497a0b44ea/Stopped.json",
+      "sha256": "DE4E6F0C12E6E2D72978DE9F00B93493027E0874CF661F6CCE5C5C1CBA2019E6",
+      "bytes": 963
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/remote-owner/db8a10c9fde84064ad286293e7da4cce/Ready.json",
+      "sha256": "09F9A1E93C657B421E42CFFE082A280D66E845505D39A342C91D93C91A044998",
+      "bytes": 860
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/remote-owner/db8a10c9fde84064ad286293e7da4cce/Stopped.json",
+      "sha256": "C22AD4A4267AC571AE305D954A6EA6E54B12F6E38946B458AA455555A6C5614E",
+      "bytes": 859
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/remote-owner/ac3f9250bfde435db8222f3ee72dd124/Ready.json",
+      "sha256": "E2FCE2509BB18007A568AF268A6DF2C753408237DCD092A600912FD9BF3277B6",
+      "bytes": 965
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/remote-owner/ac3f9250bfde435db8222f3ee72dd124/Stopped.json",
+      "sha256": "5BC58078AC0DFF7A399E99ED4628DDF7FFBF7C58F9C85F5DC1154FF7B9A44A98",
+      "bytes": 964
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/remote-owner/2c52afcd8dd047ab8c34b3966fb4c031/Ready.json",
+      "sha256": "BFE897237EAFB0DF50D041FD7282F521706DEE872A17003A6049B544D26121BE",
+      "bytes": 964
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/remote-owner/2c52afcd8dd047ab8c34b3966fb4c031/Stopped.json",
+      "sha256": "63BF1BDB473BBB2C9670FE4C20BE46018802B76DC957E2099E099C90DE4344D9",
+      "bytes": 964
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/remote-owner/c86c00b2668c40d1a00ec7663fe14bc5/Ready.json",
+      "sha256": "303677617ADBF09FBD536E727103AF42C02F4A0BC2F599F12886A54F62B57DA0",
+      "bytes": 965
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/872da0de7e604ebda9565a361948b6f8/constraint/remote-owner/c86c00b2668c40d1a00ec7663fe14bc5/Stopped.json",
+      "sha256": "D6E33820E616D3E07AD402A5D3BE1836964700DF1152B01C232F9DE03D2BEC19",
+      "bytes": 964
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/wire-receipt.json",
+      "sha256": "3C862B55D97FE67FC3D196968BA9D42243DE8B0F1CBFBA8F177C86657CB9C08E",
+      "bytes": 908758
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/source-owner/cdbdd0324602404bb366560d302d5cf3/Ready.json",
+      "sha256": "DD9513A4E9D10A9639031117CED6FCE7CDFB19EDD0B2F3305901D7193588A371",
+      "bytes": 852
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/source-owner/cdbdd0324602404bb366560d302d5cf3/Stopped.json",
+      "sha256": "A69E77AFB6E07C9145AB54429D640779D561BFB4A6DB68BC84F9326E2A12FE1E",
+      "bytes": 851
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/source-owner/1183202554f4468eaacbd4a5a54de0a0/Ready.json",
+      "sha256": "E8D14A0E11FD0306D3C2A1BEEEB497926EF0BD668758A1918CCC2CBC55C01D63",
+      "bytes": 957
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/source-owner/1183202554f4468eaacbd4a5a54de0a0/Stopped.json",
+      "sha256": "1C0F46557060E316DA6E12B594425BAAE947B136A9BDE20CEB03386C6F58D216",
+      "bytes": 956
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/source-owner/233eefa728814694bd80a1ee113dab20/Ready.json",
+      "sha256": "AED04D94079D837B04A319D45F7A937B380127866BAD9C2819079E56D6F5A794",
+      "bytes": 957
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/source-owner/233eefa728814694bd80a1ee113dab20/Stopped.json",
+      "sha256": "FE01AE2DDACAB4DBEDE21DC0674E8D1C74C2A33C6892646AA756252F8BD864BF",
+      "bytes": 956
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/source-owner/71e19774de48415eaa889c49fdd88d54/Ready.json",
+      "sha256": "77876643EB03A429DB75D3C7D828F96E3E913A3951669D83A3933720B118A875",
+      "bytes": 957
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/source-owner/71e19774de48415eaa889c49fdd88d54/Stopped.json",
+      "sha256": "E10EB9E67EC1A55EA1D4D9E3C76C715FBB87F19193F152D06EBE5396ECFD9111",
+      "bytes": 956
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/remote-owner/4b0af4cd7d0e4fdf91d4ab2bd44f81cf/Ready.json",
+      "sha256": "A0E2BE94F00B66494757EC1284229BC28CEDE686507607DC14574C15A2FFCDE0",
+      "bytes": 852
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/remote-owner/4b0af4cd7d0e4fdf91d4ab2bd44f81cf/Stopped.json",
+      "sha256": "EBB49E256851841056B997811F14936566350E25641E6E3C941FC3D09ECF88BB",
+      "bytes": 851
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/remote-owner/2283821bc2f64fb9854aae128bf22a49/Ready.json",
+      "sha256": "80503778701E996E607E7456D8D01425E96AFD15DA1BDA224F4DD8E6EBD1BEF4",
+      "bytes": 957
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/remote-owner/2283821bc2f64fb9854aae128bf22a49/Stopped.json",
+      "sha256": "6214E95B5DCDE57AF74D00E37426A8971A9167C3F2D7EF023C65ABA61C573891",
+      "bytes": 956
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/remote-owner/9fc9dd044f11407ba04de920d10b8cb6/Ready.json",
+      "sha256": "F54452EF822CA02DDC62EDA2AACDC65902F21F2FFA8733B3EF4AA5E939DE4BF2",
+      "bytes": 956
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/remote-owner/9fc9dd044f11407ba04de920d10b8cb6/Stopped.json",
+      "sha256": "C81D92EABC36FA5C3389F1471985EE797665F1DDF8B1CBF5E918B6C0CF378E5E",
+      "bytes": 956
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/remote-owner/b69a1a48d6424438950c5e6b62bedd96/Ready.json",
+      "sha256": "A6B0781E5D8762981508189B8988689C194C949E0B4AE62632CAFF21569B818D",
+      "bytes": 956
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/402eb7e670c946069b2f56b99cd94e9e/delete/remote-owner/b69a1a48d6424438950c5e6b62bedd96/Stopped.json",
+      "sha256": "9B5747F0764D059551A6C0872B251673FA4D2139163DC95C13B45B425EE117B6",
+      "bytes": 956
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/wire-receipt.json",
+      "sha256": "F8EBA44F2E1CA6080C2BE4D45EEBAE726879A453FE92CAB39B50AF9020018A8B",
+      "bytes": 909173
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/source-owner/f32e926bb0cb47769c2ef6466a947471/Ready.json",
+      "sha256": "8AF7258E1A5520128CBD1C5E569862E96F89E6D9CA9BC61390C68DB954F93C58",
+      "bytes": 848
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/source-owner/f32e926bb0cb47769c2ef6466a947471/Stopped.json",
+      "sha256": "24C1318876887F71445B2350FEE5D1F5575C9E66DF84211EFF4DD98DF482D602",
+      "bytes": 847
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/source-owner/dec1c546aa2749858b9d6d202949f58d/Ready.json",
+      "sha256": "78D2B66DBCD944D9E110726A990FAC598346C3710A401FBAA02205E5113AF5AD",
+      "bytes": 953
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/source-owner/dec1c546aa2749858b9d6d202949f58d/Stopped.json",
+      "sha256": "7F3E420A5C4750AFC29AEA3E4998E1CF7BD0E5C10F2DD91D6492C2F21FD842E8",
+      "bytes": 951
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/source-owner/bf4c630762c341b48f8a4b9e35bf2bb6/Ready.json",
+      "sha256": "06213830639FDD2D1917BD9B83507A62EAB1FB07D8092CA4AC3A96B3DA0A82FE",
+      "bytes": 952
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/source-owner/bf4c630762c341b48f8a4b9e35bf2bb6/Stopped.json",
+      "sha256": "03CB2F54C664EA69EC73D275E01B879A5E3D05327047CFE7AFFBD376F27C1905",
+      "bytes": 952
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/source-owner/56146acae68a464186a18208b35c7fdb/Ready.json",
+      "sha256": "C009D54A524895B952528A23FB6AEC1B59BBCCB355440F8576D425ED15C7180A",
+      "bytes": 952
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/source-owner/56146acae68a464186a18208b35c7fdb/Stopped.json",
+      "sha256": "8233D908C99512CFA9207B4B92E158521D1B5AAD1FAF571EDD615F2A7376AF7A",
+      "bytes": 952
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/remote-owner/9bb2afaf8b674f04931b89a6e57e96f6/Ready.json",
+      "sha256": "7AE82A57A752BA236968763B185640764EE361BC7C592CCC9E31DB026B9D20DE",
+      "bytes": 848
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/remote-owner/9bb2afaf8b674f04931b89a6e57e96f6/Stopped.json",
+      "sha256": "C6142D3062E1BD7592F9DC38A5FCBE25E2F03624F0FA27091ABC9AE75C61CD46",
+      "bytes": 847
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/remote-owner/55719e00ee604448b4097fe5dfa1ccab/Ready.json",
+      "sha256": "10B867B6A1AC4BD40DEF8B047B495966390A656531E7E52B19C4B359323F3545",
+      "bytes": 953
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/remote-owner/55719e00ee604448b4097fe5dfa1ccab/Stopped.json",
+      "sha256": "3473BE5FFEBE69F19A5F779A2AED0F9723A7D336FFA1B3B7FB3F073431AD9D17",
+      "bytes": 952
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/remote-owner/2ce7a81d8617407a85ac0be44edd8c21/Ready.json",
+      "sha256": "BBDEB9F6F8DE81C3AED763298FB0BF47B4F16AA1D1FEB2986BE972773397FECB",
+      "bytes": 953
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/remote-owner/2ce7a81d8617407a85ac0be44edd8c21/Stopped.json",
+      "sha256": "95FFD11C8975B34B3222D26DC678A1805D155AFB580A33533895A4D10603C0B6",
+      "bytes": 951
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/remote-owner/04eb582c698e4f099d3438ffb106cdf3/Ready.json",
+      "sha256": "8EE7858D8D7196D1F347478DBD4052C8FB72C04EDA235E0EC36B174A445FC474",
+      "bytes": 953
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T062647-task006-linux-retention/fixture/2983379b43544e2a84de2fc81a19c288/cell/remote-owner/04eb582c698e4f099d3438ffb106cdf3/Stopped.json",
+      "sha256": "8595C9276CE5BD3C3A9C852CE3F0B37E966D15E4EDDF561720D19CBCE4AEFB03",
+      "bytes": 952
+    },
+    {
+      "entry": "home/sharpninja/github/McpServer/.worktrees/fedph0-linux-final-828c166e/TestResults/20261204T052538-task006-linux-sql-native/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "sha256": "AD0EF31B5F52FADF652D58FAAE0CD8B726BE9CBAF5D5F302D68697C94046A99B",
+      "bytes": 281117
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T052538-task006-linux-sql-native/terminal.json",
+      "sha256": "A9697381DEDB6618CC04E775F9942E199DF4DAFC0E679199747CEADC41FBBE1B",
+      "bytes": 784
+    },
+    {
+      "entry": "home/sharpninja/github/McpServer/.worktrees/fedph0-linux-final-828c166e/TestResults/20261204T053517-task006-linux-archive-schema/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "sha256": "60AAE13683BC6F60EBB9215B155EC3C32C85B0C79E240A411924B080D1E5CC42",
+      "bytes": 3939153
+    },
+    {
+      "entry": "mnt/dev/mcpserver-fedph0-5e40ae31/20261204T053517-task006-linux-archive-schema/terminal.json",
+      "sha256": "9C7A416C80BC49132264965ADC9F6E9B46BD08467E6170CD860B6378D7DD7FE9",
+      "bytes": 2869
+    }
+  ],
+  "observed": "2026-12-04T06:36:35"
+}

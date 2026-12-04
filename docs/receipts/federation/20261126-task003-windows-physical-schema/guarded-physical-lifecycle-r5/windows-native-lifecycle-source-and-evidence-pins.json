@@ -1,0 +1,438 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "platform": "Windows",
+  "scope": "Guarded mixed-physical-schema two-parent publication over owned HTTPS loopback",
+  "contractAnchor": "64fabe4071f32c9659a8d0a7bdf2b2626abe9c52",
+  "frozenStartedDefinitionSha256": "6BA6B4C37D1419B0268A6C0C1C1BF5AAE2B389B55D3A498CC3EA7415FBF061A3",
+  "owner": {
+    "session": "Codex-20261126T144553Z-task003-windows-20261126t120951z",
+    "request": "req-20261126T144552Z-task003-mixed-schema-native-prestart",
+    "branch": "codex/fedph0-task003-compat-20261126T084807",
+    "parentSource": "21d9ca6b3d27aff2f613b7829b8a91c07e7960b0"
+  },
+  "fixtureSourceOnly": true,
+  "priorBaseline": {
+    "index": "windows-lifecycle-baseline-pins.json",
+    "sourceCommit": "21d9ca6b3d27aff2f613b7829b8a91c07e7960b0",
+    "passed": 3,
+    "failed": 1,
+    "failedBoundary": "AfterRef",
+    "actualReplayHttpStatus": 409,
+    "actualReplayApplicationCode": "incompatible_schema",
+    "retainedRaw": "windows-native-physical-lifecycle-AfterRef-r1.json"
+  },
+  "mockGate": {
+    "suite": "QBrainAi.Support.Mcp.Tests:Phase0RemotePublicationMockGateTests",
+    "passed": 366,
+    "failed": 0,
+    "skipped": 0,
+    "newPassingBoundaryRows": 4,
+    "newFaultMutationGroups": 4,
+    "separatelyObservedCorruptions": 96,
+    "receipt": "windows-two-parent-lifecycle-mock-pins.json",
+    "trx": "windows-two-parent-lifecycle-mock.trx"
+  },
+  "nativeBuild": {
+    "exit": 0,
+    "doltSha256": "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820",
+    "host": {
+      "path": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-lifecycle-r5\\bin\\Release\\net10.0\\PublicationFixture.dll",
+      "sha256": "1C27641B962627C2E0A4C30E1D2C5B2E1E91858B5E6777EB97015948E3990552",
+      "bytes": 87552
+    },
+    "runner": {
+      "path": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-lifecycle-r5\\Invoke-PhysicalPublicationLifecycle.ps1",
+      "sha256": "4955F317EBD76DBEE1D69942CE49F02FF2C1D79F793F575E93E27BE9CB4ADBD2",
+      "bytes": 25880
+    }
+  },
+  "nativeGate": {
+    "command": "build.ps1 TestGroups --test-groups QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task003PhysicalPublicationTests",
+    "runId": "20261126T095646-fedph0-task003-mixed-lifecycle-native-r1",
+    "exit": 0,
+    "passed": 7,
+    "failed": 0,
+    "skipped": 0,
+    "actualLifecycleCases": 4,
+    "retainedCases": 3,
+    "trx": "windows-two-parent-lifecycle-native.trx",
+    "testAssembly": {
+      "path": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\20261126T095646-fedph0-task003-mixed-lifecycle-native-r1\\dotnet-artifacts\\bin\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\\debug\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.dll",
+      "sha256": "EC196D18F51473025EC79A0BE86B272178C3E3E20EEF71BA967D1FBBA2BE3EE0",
+      "bytes": 6219776
+    }
+  },
+  "nativeCases": [
+    {
+      "fault": "BeforeRef",
+      "case": "Reconciled",
+      "runnerExit": 0,
+      "rawEvidence": "windows-native-physical-lifecycle-BeforeRef-r5.json",
+      "actualBoundary": "BeforeMove",
+      "firstPublisherTerminated": true,
+      "firstPublisherExit": 85,
+      "publisherPids": [
+        9656,
+        32676,
+        8244
+      ],
+      "allOwnedChildrenExited": true,
+      "requestId": "19533c65-c792-4f2b-9970-9c18e7e76cab",
+      "expectedPublicHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+      "sourceCommit": "21tj050qtbugtchrtb6ntado5ris2116",
+      "candidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "candidateParents": [
+        "21tj050qtbugtchrtb6ntado5ris2116",
+        "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+      ],
+      "distinctConflictCandidate": "21tj050qtbugtchrtb6ntado5ris2116",
+      "initialTransportLoss": true,
+      "actualStatusSequence": [
+        null,
+        200,
+        200,
+        409
+      ],
+      "actualHttpVersionSequence": [
+        null,
+        "2.0",
+        "2.0",
+        "2.0"
+      ],
+      "applicationCodeSequence": [
+        null,
+        null,
+        null,
+        "request_id_conflict"
+      ],
+      "firstRestartHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+      "firstRestartGeneration": 7,
+      "firstRestartIntentStates": "Prepared",
+      "firstRestartHasReceipt": false,
+      "recoveredHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "recoveredGeneration": 8,
+      "durableReceipt": "35c913bc-4e24-4692-8837-284630272305",
+      "conflictingRetryHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "conflictingRetryGeneration": 8,
+      "senderCompleted": true,
+      "nativeMovePid": 32676,
+      "nativeMoveArguments": [
+        "--ff-only"
+      ],
+      "receiptOnlyRecovery": []
+    },
+    {
+      "fault": "AfterRef",
+      "case": "Reconciled",
+      "runnerExit": 0,
+      "rawEvidence": "windows-native-physical-lifecycle-AfterRef-r5.json",
+      "actualBoundary": "AfterMove",
+      "firstPublisherTerminated": true,
+      "firstPublisherExit": 85,
+      "publisherPids": [
+        44156,
+        5904,
+        36352
+      ],
+      "allOwnedChildrenExited": true,
+      "requestId": "19533c65-c792-4f2b-9970-9c18e7e76cab",
+      "expectedPublicHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+      "sourceCommit": "21tj050qtbugtchrtb6ntado5ris2116",
+      "candidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "candidateParents": [
+        "21tj050qtbugtchrtb6ntado5ris2116",
+        "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+      ],
+      "distinctConflictCandidate": "21tj050qtbugtchrtb6ntado5ris2116",
+      "initialTransportLoss": true,
+      "actualStatusSequence": [
+        null,
+        200,
+        200,
+        409
+      ],
+      "actualHttpVersionSequence": [
+        null,
+        "2.0",
+        "2.0",
+        "2.0"
+      ],
+      "applicationCodeSequence": [
+        null,
+        null,
+        null,
+        "request_id_conflict"
+      ],
+      "firstRestartHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "firstRestartGeneration": 7,
+      "firstRestartIntentStates": "Prepared",
+      "firstRestartHasReceipt": false,
+      "recoveredHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "recoveredGeneration": 8,
+      "durableReceipt": "35c913bc-4e24-4692-8837-284630272305",
+      "conflictingRetryHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "conflictingRetryGeneration": 8,
+      "senderCompleted": true,
+      "nativeMovePid": 44156,
+      "nativeMoveArguments": [
+        "--ff-only"
+      ],
+      "receiptOnlyRecovery": [
+        {
+          "pid": 5904,
+          "outcome": "receipt_only"
+        }
+      ]
+    },
+    {
+      "fault": "AfterReceipt",
+      "case": "Reconciled",
+      "runnerExit": 0,
+      "rawEvidence": "windows-native-physical-lifecycle-AfterReceipt-r5.json",
+      "actualBoundary": "AfterReceipt",
+      "firstPublisherTerminated": true,
+      "firstPublisherExit": 85,
+      "publisherPids": [
+        44720,
+        38176,
+        43772
+      ],
+      "allOwnedChildrenExited": true,
+      "requestId": "19533c65-c792-4f2b-9970-9c18e7e76cab",
+      "expectedPublicHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+      "sourceCommit": "21tj050qtbugtchrtb6ntado5ris2116",
+      "candidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "candidateParents": [
+        "21tj050qtbugtchrtb6ntado5ris2116",
+        "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+      ],
+      "distinctConflictCandidate": "21tj050qtbugtchrtb6ntado5ris2116",
+      "initialTransportLoss": true,
+      "actualStatusSequence": [
+        null,
+        200,
+        200,
+        409
+      ],
+      "actualHttpVersionSequence": [
+        null,
+        "2.0",
+        "2.0",
+        "2.0"
+      ],
+      "applicationCodeSequence": [
+        null,
+        null,
+        null,
+        "request_id_conflict"
+      ],
+      "firstRestartHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "firstRestartGeneration": 8,
+      "firstRestartIntentStates": "Completed",
+      "firstRestartHasReceipt": true,
+      "recoveredHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "recoveredGeneration": 8,
+      "durableReceipt": "35c913bc-4e24-4692-8837-284630272305",
+      "conflictingRetryHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "conflictingRetryGeneration": 8,
+      "senderCompleted": true,
+      "nativeMovePid": 44720,
+      "nativeMoveArguments": [
+        "--ff-only"
+      ],
+      "receiptOnlyRecovery": []
+    },
+    {
+      "fault": "DropReply",
+      "case": "Reconciled",
+      "runnerExit": 0,
+      "rawEvidence": "windows-native-physical-lifecycle-DropReply-r5.json",
+      "actualBoundary": "ReplyLost",
+      "firstPublisherTerminated": false,
+      "firstPublisherExit": 0,
+      "publisherPids": [
+        45304,
+        27552,
+        21748
+      ],
+      "allOwnedChildrenExited": true,
+      "requestId": "19533c65-c792-4f2b-9970-9c18e7e76cab",
+      "expectedPublicHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+      "sourceCommit": "21tj050qtbugtchrtb6ntado5ris2116",
+      "candidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "candidateParents": [
+        "21tj050qtbugtchrtb6ntado5ris2116",
+        "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+      ],
+      "distinctConflictCandidate": "21tj050qtbugtchrtb6ntado5ris2116",
+      "initialTransportLoss": true,
+      "actualStatusSequence": [
+        null,
+        200,
+        200,
+        409
+      ],
+      "actualHttpVersionSequence": [
+        null,
+        "2.0",
+        "2.0",
+        "2.0"
+      ],
+      "applicationCodeSequence": [
+        null,
+        null,
+        null,
+        "request_id_conflict"
+      ],
+      "firstRestartHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "firstRestartGeneration": 8,
+      "firstRestartIntentStates": "Completed",
+      "firstRestartHasReceipt": true,
+      "recoveredHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "recoveredGeneration": 8,
+      "durableReceipt": "35c913bc-4e24-4692-8837-284630272305",
+      "conflictingRetryHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "conflictingRetryGeneration": 8,
+      "senderCompleted": true,
+      "nativeMovePid": 45304,
+      "nativeMoveArguments": [
+        "--ff-only"
+      ],
+      "receiptOnlyRecovery": []
+    }
+  ],
+  "trackedTestSources": [
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0MixedVersionPublicationContract.cs",
+      "sha256": "AB72A7E08981A3B979599CD79941217F332A530E4AE570FF7AADFF371D52C21A",
+      "gitBlob": "393dca909870a8188089c5e435ab08e6ff375174"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0MixedVersionPublicationMockGateTests.cs",
+      "sha256": "E67045E2B9AFF5F5F9F8E9F928EDEA131050BAC0CE7003E76BBAE509BE66E000",
+      "gitBlob": "d90f2682cb733bb16112a6b31903f8717da73955"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task003PhysicalPublicationTests.cs",
+      "sha256": "14006477BDF496D8F3691D38CA5D75941061200A81443DD92079CB4ACB880E6B",
+      "gitBlob": "a498406437249d95a7e712be45489a57bc1cbf48"
+    }
+  ],
+  "artifactFiles": [
+    {
+      "file": "build.stderr.txt",
+      "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
+      "bytes": 0
+    },
+    {
+      "file": "build.stdout.txt",
+      "sha256": "968F849F1ED9F473FAFF3DD5D89FC4291A998464AD42949948CCF523692CCA67",
+      "bytes": 472
+    },
+    {
+      "file": "Invoke-PhysicalPublicationLifecycle.ps1.txt",
+      "sha256": "4955F317EBD76DBEE1D69942CE49F02FF2C1D79F793F575E93E27BE9CB4ADBD2",
+      "bytes": 25880
+    },
+    {
+      "file": "Phase0MixedVersionPublicationContract.cs.txt",
+      "sha256": "AB72A7E08981A3B979599CD79941217F332A530E4AE570FF7AADFF371D52C21A",
+      "bytes": 13269
+    },
+    {
+      "file": "Phase0MixedVersionPublicationMockGateTests.cs.txt",
+      "sha256": "E67045E2B9AFF5F5F9F8E9F928EDEA131050BAC0CE7003E76BBAE509BE66E000",
+      "bytes": 32609
+    },
+    {
+      "file": "Phase0Task003PhysicalPublicationTests.cs.txt",
+      "sha256": "14006477BDF496D8F3691D38CA5D75941061200A81443DD92079CB4ACB880E6B",
+      "bytes": 28232
+    },
+    {
+      "file": "PhysicalCompatibility.cs.txt",
+      "sha256": "0D38EACAE73B46BC6AF9235294A9780603963F4C37A666125BE326CB9DBF33BA",
+      "bytes": 11085
+    },
+    {
+      "file": "Program.cs.txt",
+      "sha256": "1368BB7A105EECD0693134E580E8923CD6AFC0264B39C0EAF8759E093B2EF027",
+      "bytes": 20855
+    },
+    {
+      "file": "PublicationFixture.csproj.txt",
+      "sha256": "AB0AA9322BB648A1A8C5FC5865580EDE0CAE75F20300C954BE3F194DB758269F",
+      "bytes": 1447
+    },
+    {
+      "file": "PublicationObserver.cs.txt",
+      "sha256": "6A343C9B2C2247ABA9586A6D25EBB1D2DCB94419CD0FB199681C36818AEF9EA4",
+      "bytes": 5956
+    },
+    {
+      "file": "windows-lifecycle-baseline-pins.json",
+      "sha256": "E453926FA92F744A41F81F89B38F1E86BE991BDBF877362B34D965E8979FD709",
+      "bytes": 3119
+    },
+    {
+      "file": "windows-native-physical-lifecycle-AfterReceipt-r1.json",
+      "sha256": "D85CF4D3955D85CDBE86AFFA063343262D9A105BA6F8C2431BE5D9EEAE16AD77",
+      "bytes": 124533
+    },
+    {
+      "file": "windows-native-physical-lifecycle-AfterReceipt-r5.json",
+      "sha256": "25EF440EC4F38172F45D86A5272E4D8ED2C1DE4E074BD7D91F29C954FA5938B5",
+      "bytes": 131847
+    },
+    {
+      "file": "windows-native-physical-lifecycle-AfterRef-r1.json",
+      "sha256": "819E45D29EF35670864FA8BB73F658D5611BCDE13A595D9149831CB9C60448AC",
+      "bytes": 76926
+    },
+    {
+      "file": "windows-native-physical-lifecycle-AfterRef-r5.json",
+      "sha256": "39F9011112C04CAB5D8F046DC8D08AEFC5337ED7B76BCD32E353554F14B1F29F",
+      "bytes": 134732
+    },
+    {
+      "file": "windows-native-physical-lifecycle-BeforeRef-r1.json",
+      "sha256": "3CE086011A3F4019D7B054B8B0C62DE7EF733C4F07A14BDA1FBE908C81CFF606",
+      "bytes": 128071
+    },
+    {
+      "file": "windows-native-physical-lifecycle-BeforeRef-r5.json",
+      "sha256": "AFE15E00C0441343DA26D87D28DDAB683113972102DF81ACA17B77B5CE00108B",
+      "bytes": 135134
+    },
+    {
+      "file": "windows-native-physical-lifecycle-DropReply-r1.json",
+      "sha256": "259F6A81BE05D225114E89CA8FEC5BACDA62D05FCD0A0315569C8C97C750DC1F",
+      "bytes": 124595
+    },
+    {
+      "file": "windows-native-physical-lifecycle-DropReply-r5.json",
+      "sha256": "C797B2D51C083682D18645361E0F6E5576CA6740DBEC5604CFF033B6D648CD7C",
+      "bytes": 131930
+    },
+    {
+      "file": "windows-two-parent-lifecycle-mock-pins.json",
+      "sha256": "E12078C0C7C9F80C9AA0099C4AF9151347B9CBC20A708A5C77C3E11E658789D4",
+      "bytes": 4119
+    },
+    {
+      "file": "windows-two-parent-lifecycle-mock.trx",
+      "sha256": "25FC5EF7F2BABA96A575A369367006A1A964425131D5CCA9DB6096E4AD288D88",
+      "bytes": 673678
+    },
+    {
+      "file": "windows-two-parent-lifecycle-native.trx",
+      "sha256": "3BA2048BCC1423A6EC42AF4D0C3EDB39759DBC9579B1C3E6CB81C48AB6D83DDB",
+      "bytes": 14902
+    }
+  ],
+  "unboundByThisCheckpoint": [
+    "physical schema-only stale recheck variants",
+    "changed persisted default and precision-specific candidate rejection",
+    "Linux execution and hostile validation"
+  ]
+}

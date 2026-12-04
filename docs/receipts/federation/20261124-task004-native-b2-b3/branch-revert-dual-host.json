@@ -1,0 +1,436 @@
+{
+  "taskId": "TASK-FEDPH0-004",
+  "mode": "B4 disposable local branch revert and independent native allocator receipt preservation",
+  "receiptLocal": "2026-11-24T11:21:05",
+  "sourceCommit": "5ada445091b28e04ad3162d907181404bebf5051",
+  "sessionId": "Codex-20261124T153140Z-plugin-session",
+  "requestId": "req-20261124T170947Z-resolve-fedph0-004-branch-revert",
+  "parentSessionId": "Codex-20261123T205700Z-plugin-session",
+  "parentRequestId": "req-20261124T152941Z-resolve-fedph0",
+  "traceability": [
+    "FR-MCP-182 ac-BranchRevertDoesNotReuseSequence",
+    "TR-MCP-FEDERATION-009",
+    "TEST-MCP-230"
+  ],
+  "sharedAssertion": "Phase0IdentityLifecycleContract.AssertBranchRevert",
+  "mock": {
+    "host": "PAYTON-LEGION2",
+    "runId": "20261124T111003-task004-identity-lifecycle-mock",
+    "command": "./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.Tests:Phase0IdentityLifecycleMockGateTests' --test-run-id 20261124T111003-task004-identity-lifecycle-mock",
+    "exitCode": 0,
+    "passed": 137,
+    "failed": 0,
+    "skipped": 0,
+    "branchCorrect": 2,
+    "branchExpectedNegativeControls": 17,
+    "completeMockBreakdown": [
+      {
+        "Count": 2,
+        "Name": "CorrectBranchRevertPasses"
+      },
+      {
+        "Count": 2,
+        "Name": "CorrectConcurrentReservationPasses"
+      },
+      {
+        "Count": 1,
+        "Name": "CorrectOfflinePublicationPasses"
+      },
+      {
+        "Count": 17,
+        "Name": "WrongAllocatorOutcomeIsRejected"
+      },
+      {
+        "Count": 21,
+        "Name": "WrongOfflineOutcomeIsRejected"
+      },
+      {
+        "Count": 94,
+        "Name": "WrongReservationOutcomeIsRejected"
+      }
+    ],
+    "trxSha256": "6C4AFDF7EC2B5BAEB2507F3F963C77CC64261627946FD11EEC4C288697ADD14E",
+    "logSha256": "C1F3D2CF0ED2B0822102914B2A91FC0F04F57C90E5504146A41D95943FBA0B53",
+    "baselineArchive": "docs/receipts/federation/20261119-task004-parent-readiness/paired-trx-and-logs.zip:windows.trx",
+    "exactCaseNameRoster": true
+  },
+  "initialWindows": {
+    "facts": {
+      "host": "PAYTON-LEGION2",
+      "startedLocal": "2026-11-24T11:14:40",
+      "runId": "20261124T111438-task004-branch-revert-windows",
+      "instance": "qbrain-task004-e129f524",
+      "doltPort": 64655,
+      "doltPid": 39052,
+      "doltReadySha256": "197D977E275E5D044B07F31E29DFB2E5989A346D0585949796E54FCCBB0C6C3B",
+      "localDbCreateExit": 0,
+      "localDbStartExit": 0,
+      "localDbInfoBefore": [
+        "Name:               qbrain-task004-e129f524",
+        "Version:            16.0.1000.6",
+        "State:              Running"
+      ],
+      "nukeExit": -1,
+      "command": "./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeBranchRevertTests' --test-run-id 20261124T111438-task004-branch-revert-windows",
+      "nukeLog": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T111438-task004-branch-revert-windows.nuke.log",
+      "completedLocal": "2026-11-24T11:15:00",
+      "localDbStopExit": 0,
+      "localDbStopped": true,
+      "localDbInfoAfter": [
+        "Name:               qbrain-task004-e129f524",
+        "Version:            16.0.1000.6",
+        "State:              Stopped"
+      ]
+    },
+    "counters": {
+      "passed": 0,
+      "failed": 4,
+      "skipped": 0,
+      "total": 4
+    },
+    "observedFailure": "Fixture expected first revert output to be an integer based on online docs. Dolt 2.7.4 returned the new commit hash first, causing a scalar conversion FormatException on each provider before the durable oracle resumed.",
+    "rawFailures": [
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"PostgreSQL\")",
+        "outcome": "Failed",
+        "message": "System.FormatException : The input string '2ka6jol013r9i97t5g0bavfak497tof9' was not in a correct format."
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"SQLite\")",
+        "outcome": "Failed",
+        "message": "System.FormatException : The input string '2m7p926r9etkahn5pisqcahph71c3qnm' was not in a correct format."
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"Dolt\")",
+        "outcome": "Failed",
+        "message": "System.FormatException : The input string 'oc9dmrajtvgipg0hao64b9e77b4o46kc' was not in a correct format."
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"SQL Server\")",
+        "outcome": "Failed",
+        "message": "System.FormatException : The input string 'kqdtm61keq7m9ctlfmq07nl9g3bcgmut' was not in a correct format."
+      }
+    ],
+    "originalProbeSha256": "E0749A7286A2D6EF2AC89E7E81A89B002A35A624DB011AB822948A1F65DB2861",
+    "trxSha256": "BD465B6977A142C219669E5EC8FC005342734565F1BB761673038A5A14A807BB",
+    "nukeLogSha256": "37F1366E48E9FCB13925D2A91C6E543228A8D88AF751ADA890B3BCC240E68F24"
+  },
+  "correction": {
+    "pinnedReturnSchema": "https://github.com/dolthub/dolt/blob/v2.7.4/go/libraries/doltcore/sqle/dprocedures/dolt_revert.go#L27-L60",
+    "observed": "Read hash and signed 64-bit counters from the one native result record. The returned hash matches the separate active-branch HEAD query, data/schema/constraint counts are zero, the earlier hash remains in the native log, and the content root returns to baseline. The control high-water and exact row and receipt assertions are unchanged.",
+    "sharedAllocatorChanges": "Test-internal visibility only for SeedControl and Allocate. Both original method bodies are unchanged."
+  },
+  "windows": {
+    "facts": {
+      "host": "PAYTON-LEGION2",
+      "startedLocal": "2026-11-24T11:16:33",
+      "runId": "20261124T111630-task004-branch-revert-windows",
+      "instance": "qbrain-task004-2084812a",
+      "doltPort": 64655,
+      "doltPid": 39052,
+      "doltReadySha256": "197D977E275E5D044B07F31E29DFB2E5989A346D0585949796E54FCCBB0C6C3B",
+      "localDbCreateExit": 0,
+      "localDbStartExit": 0,
+      "localDbInfoBefore": [
+        "Name:               qbrain-task004-2084812a",
+        "Version:            16.0.1000.6",
+        "State:              Running"
+      ],
+      "nukeExit": 0,
+      "command": "./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeBranchRevertTests' --test-run-id 20261124T111630-task004-branch-revert-windows",
+      "nukeLog": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T111630-task004-branch-revert-windows.nuke.log",
+      "completedLocal": "2026-11-24T11:16:51",
+      "localDbStopExit": 0,
+      "localDbStopped": true,
+      "localDbInfoAfter": [
+        "Name:               qbrain-task004-2084812a",
+        "Version:            16.0.1000.6",
+        "State:              Stopped"
+      ]
+    },
+    "cases": [
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"PostgreSQL\")",
+        "outcome": "Passed",
+        "provider": "PostgreSQL",
+        "version": "17.10",
+        "stdout": "Task004 branch-revert provider pair: PostgreSQL control / Dolt project\r\nTask004 native allocator control version: 17.10\r\nTask004 native branch commits: allocation=phcsas9fr94j73ed2gipaddop6ltj97m, revert=a6hkg1rfbcq665kl2ul4p7c11t6kab0t\r\nTask004 new branch durable identity: EXEC-TODO-LA-043"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"SQLite\")",
+        "outcome": "Passed",
+        "provider": "SQLite",
+        "version": "3.53.3",
+        "stdout": "Task004 branch-revert provider pair: SQLite control / Dolt project\r\nTask004 native allocator control version: 3.53.3\r\nTask004 native branch commits: allocation=9aaoboihsdhpkgkl7lo0lvamsfinat6p, revert=chqcio4dss4s60t18j3bltph28l2rn9t\r\nTask004 new branch durable identity: EXEC-TODO-LA-043"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"SQL Server\")",
+        "outcome": "Passed",
+        "provider": "SQL Server",
+        "version": "16.0.1000.6",
+        "stdout": "Task004 branch-revert provider pair: SQL Server control / Dolt project\r\nTask004 native allocator control version: 16.0.1000.6\r\nTask004 native branch commits: allocation=glij9psibu97hoph4jeu5kka5fjapodb, revert=2v2jbb7vrelbe6qk1aerma8utqfsitg8\r\nTask004 new branch durable identity: EXEC-TODO-LA-043"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"Dolt\")",
+        "outcome": "Passed",
+        "provider": "Dolt",
+        "version": "2.7.4",
+        "stdout": "Task004 branch-revert provider pair: Dolt control / Dolt project\r\nTask004 native allocator control version: 2.7.4\r\nTask004 native branch commits: allocation=htif61gjlqqojbfa2qdpedbffnlo8boj, revert=v0ta9ff3alfpf2bf3lffoll14cbk7frp\r\nTask004 new branch durable identity: EXEC-TODO-LA-043"
+      }
+    ],
+    "passed": 4,
+    "failed": 0,
+    "skipped": 0,
+    "trxSha256": "79EE0FEE47B57DE9342A28F5E4D52E6318953DDF3133B0ECF52C7491ADE3D21F",
+    "runnerQualified": {
+      "parserErrors": 0,
+      "analyzerWarningsErrors": 0,
+      "whatIfSucceeded": true,
+      "sha256": "998E8681D5E8ED9F82B1635F8686C51B662BF9D1A6D8B4FBCEE941D8FC86EC4F"
+    },
+    "exactLocalDbInstancesStopped": [
+      "qbrain-task004-e129f524",
+      "qbrain-task004-2084812a"
+    ],
+    "nativeDolt": {
+      "pid": 39052,
+      "port": 64655,
+      "ownershipPath": "F:/GitHub/McpServer/.worktrees/fedph0-task001-impl-20261119/TestResults/dolt-test-instances/2b8c33e1aa8c4ef098e44c1e0d529948/ownership.json",
+      "startExit": 0,
+      "stopExit": 0,
+      "state": "Stopped",
+      "processAbsentObservedByCoordinator": true,
+      "listenerAbsentObservedByCoordinator": true,
+      "readyOwnershipSha256": "197D977E275E5D044B07F31E29DFB2E5989A346D0585949796E54FCCBB0C6C3B",
+      "stoppedOwnershipSha256": "B384CBE0C77E027D44A3C2946DBB61BA0CD54FEEDD73D1A6A28CCBBC98789150"
+    }
+  },
+  "linux": {
+    "sshExit": 0,
+    "report": {
+      "host": "LAB-OMARCHY",
+      "timestampLocal": "2026-11-24T11:17:54",
+      "head": "5ada445091b28e04ad3162d907181404bebf5051",
+      "worktree": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124",
+      "runId": "20261124T111733-task004-branch-revert-linux",
+      "controlProviders": {
+        "postgresql": {
+          "kind": "postgresql",
+          "id": "bda23926aaa28ca8a68ad6f3bd4558ee057ef80c72bc8711c8b789fd9bff59a0",
+          "name": "qbrain-phase0-task004-postgresql-7a55fa688bba497da06372b7dbee33ea",
+          "image": "postgres@sha256:1090bc3a8ccfb0b55f78a494d76f8d603434f7e4553543d6e807bc7bd6bbd17f",
+          "imageSha": "sha256:1090bc3a8ccfb0b55f78a494d76f8d603434f7e4553543d6e807bc7bd6bbd17f",
+          "scope": "7a55fa688bba497da06372b7dbee33ea",
+          "containerCreateExit": 0,
+          "containerStartExit": 0,
+          "port": 32778,
+          "retainedData": "/tmp/qbrain-task004-allocator-c3F3O5/postgres-data",
+          "sqlReadiness": "180001|1",
+          "stopExit": 0,
+          "removeExit": 0,
+          "absent": true
+        },
+        "sqlserver": {
+          "kind": "sqlserver",
+          "id": "1a3742ef61b0f9ac9983475e3afad5128bda36ba32d926940c5c42316f978ea4",
+          "name": "qbrain-phase0-task004-sqlserver-7a55fa688bba497da06372b7dbee33ea",
+          "image": "mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04@sha256:05644dad1266ca3d445d1e8f6d2ebb9a6a03df9a39376e0f7b48917356dca9d9",
+          "imageSha": "sha256:05644dad1266ca3d445d1e8f6d2ebb9a6a03df9a39376e0f7b48917356dca9d9",
+          "scope": "7a55fa688bba497da06372b7dbee33ea",
+          "containerCreateExit": 0,
+          "containerStartExit": 0,
+          "port": 32779,
+          "retainedVolume": "qbrain-phase0-task004-sql-7a55fa688bba497da06372b7dbee33ea",
+          "sqlReadiness": "17.0.5065.9|1",
+          "stopExit": 0,
+          "removeExit": 0,
+          "absent": true
+        }
+      },
+      "controlCleanupFailures": [],
+      "native": {
+        "port": 38413,
+        "processId": 2423800,
+        "ownershipPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/dolt-test-instances/6580328ca74742d29db165497a87862f/ownership.json",
+        "readyOwnershipSha256": "CF8CBEBA2A61AA6DC404612F3AEFE757AECD7E33378A55049039FFD049EB6E46",
+        "startExit": 0,
+        "stopExit": 0,
+        "stoppedLocal": "2026-11-24T11:19:38",
+        "stoppedOwnershipSha256": "D1E2A18BAF86CDD14DD4F7F23E90739A8A0A1F8AC1ABC62C498FE2D38938E675"
+      },
+      "nukeExit": 0,
+      "command": "pwsh -NoLogo -NoProfile -NonInteractive -File ./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeBranchRevertTests' --test-run-id 20261124T111733-task004-branch-revert-linux",
+      "credentialFreeGateOutput": true,
+      "credentialFreeTrx": true,
+      "trxPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124/TestResults/20261124T111733-task004-branch-revert-linux/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "trxSha256": "706B339DF48FE4D99831F0FBBC5A1B2927198A8A3F00B204BE95D5D3C5FA8CAD",
+      "counters": {
+        "passed": 4,
+        "failed": 0,
+        "skipped": 0,
+        "total": 4
+      },
+      "cases": {
+        "passed": 4,
+        "failed": 0,
+        "skipped": 0,
+        "actualResultRows": 4,
+        "controlProviders": [
+          "SQLite",
+          "Dolt",
+          "PostgreSQL",
+          "SQL Server"
+        ],
+        "projectProvider": "Dolt"
+      },
+      "completedLocal": "2026-11-24T11:19:21",
+      "name": [
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"Dolt\")",
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"SQLite\")",
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"PostgreSQL\")",
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"SQL Server\")"
+      ],
+      "stdout": [
+        "Task004 branch-revert provider pair: Dolt control / Dolt project\nTask004 native allocator control version: 2.7.4\nTask004 native branch commits: allocation=ii097e58rvh1rmvae5dj8ap1bdt7mtju, revert=troaf62h23vert0ni5n6epdv4bhl59q7\nTask004 new branch durable identity: EXEC-TODO-LA-043",
+        "Task004 branch-revert provider pair: SQLite control / Dolt project\nTask004 native allocator control version: 3.53.3\nTask004 native branch commits: allocation=mrjfpuofohoeb342n179vmmvb36v5fbn, revert=icpup8ge9om6ivcrk98l3hdqbn796akt\nTask004 new branch durable identity: EXEC-TODO-LA-043",
+        "Task004 branch-revert provider pair: PostgreSQL control / Dolt project\nTask004 native allocator control version: 18.1 (Debian 18.1-1.pgdg13+2)\nTask004 native branch commits: allocation=hg0qv6muj066gp70kjd5vvv7armescgk, revert=q1uuh5fbd347dk7h7atrge3gl57lr18p\nTask004 new branch durable identity: EXEC-TODO-LA-043",
+        "Task004 branch-revert provider pair: SQL Server control / Dolt project\nTask004 native allocator control version: 17.0.5065.9\nTask004 native branch commits: allocation=l9bqupkg9pk1156guigadk7609hvo97v, revert=djv73frdrp4s6382bm1ua8k9msvh0gqb\nTask004 new branch durable identity: EXEC-TODO-LA-043"
+      ],
+      "nukeLogPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124/.nuke/temp/build.2026-11-24_11-18-22.log",
+      "credentialFreeNukeLog": true,
+      "nukeLogSha256": "A9A4DDD1BA98EED84E8E11BC0ED34348E2087F96723AB9AE904EAF44FDD7690F"
+    },
+    "cases": [
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"Dolt\")",
+        "outcome": "Passed",
+        "provider": "Dolt",
+        "version": "2.7.4",
+        "stdout": "Task004 branch-revert provider pair: Dolt control / Dolt project\nTask004 native allocator control version: 2.7.4\nTask004 native branch commits: allocation=ii097e58rvh1rmvae5dj8ap1bdt7mtju, revert=troaf62h23vert0ni5n6epdv4bhl59q7\nTask004 new branch durable identity: EXEC-TODO-LA-043"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"SQLite\")",
+        "outcome": "Passed",
+        "provider": "SQLite",
+        "version": "3.53.3",
+        "stdout": "Task004 branch-revert provider pair: SQLite control / Dolt project\nTask004 native allocator control version: 3.53.3\nTask004 native branch commits: allocation=mrjfpuofohoeb342n179vmmvb36v5fbn, revert=icpup8ge9om6ivcrk98l3hdqbn796akt\nTask004 new branch durable identity: EXEC-TODO-LA-043"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"PostgreSQL\")",
+        "outcome": "Passed",
+        "provider": "PostgreSQL",
+        "version": "18.1 (Debian 18.1-1.pgdg13+2)",
+        "stdout": "Task004 branch-revert provider pair: PostgreSQL control / Dolt project\nTask004 native allocator control version: 18.1 (Debian 18.1-1.pgdg13+2)\nTask004 native branch commits: allocation=hg0qv6muj066gp70kjd5vvv7armescgk, revert=q1uuh5fbd347dk7h7atrge3gl57lr18p\nTask004 new branch durable identity: EXEC-TODO-LA-043"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeBranchRevertTests.BranchRevertRetainsHighWater(controlProvider: \"SQL Server\")",
+        "outcome": "Passed",
+        "provider": "SQL Server",
+        "version": "17.0.5065.9",
+        "stdout": "Task004 branch-revert provider pair: SQL Server control / Dolt project\nTask004 native allocator control version: 17.0.5065.9\nTask004 native branch commits: allocation=l9bqupkg9pk1156guigadk7609hvo97v, revert=djv73frdrp4s6382bm1ua8k9msvh0gqb\nTask004 new branch durable identity: EXEC-TODO-LA-043"
+      }
+    ],
+    "processAbsentObservedByRunner": true,
+    "runnerQualified": {
+      "parserErrors": 0,
+      "analyzerWarningsErrors": 0,
+      "sshWhatIfExit": 0,
+      "sha256": "B44272BB529AF72A3087982A3AC3ECA6E853D18B69C1E51B2B1074CA4EE393F0"
+    },
+    "bundleSha256": "C70BF2B18D7BB5D1BEE2D09834163949C5DCDAFB40B254F60F2BCCE2C7E8DD01"
+  },
+  "exactCaseNamesMatchAcrossHosts": true,
+  "observed": {
+    "doltProjectVersion": "2.7.4",
+    "issueOnOriginalLocalFeature": 42,
+    "revertedCommitRetainedInHistory": true,
+    "projectContentRootRevertedBeforeNewBranch": true,
+    "independentlyReopenedControlAfterRevertHighWater": 42,
+    "newBranchIssuedSequence": 43,
+    "newBranchReopenedId": "EXEC-TODO-LA-043",
+    "originalAndNewAllocationReceiptsRetained": true
+  },
+  "boundary": "One local branch-revert feasibility case per each of four control providers on each host. SQLite and Dolt versions match across these runs, while approved Windows native PostgreSQL and LocalDB candidate versions differ from LAB pinned images. This scope leaves additional lifecycle and reconciliation contracts, production branch routing and remote merge/publication, and B-output or group acceptance to their separate gates.",
+  "archive": {
+    "path": "branch-revert-dual-host.zip",
+    "sha256": "0A0D0894CB045BEB7C0B98B2B6FD1F7200A2CDDDB603200743A53F2DD5A85EF4",
+    "pairedRunOriginalsRetained": true,
+    "entries": {
+      "mock/windows.trx": {
+        "bytes": 220809,
+        "sha256": "6C4AFDF7EC2B5BAEB2507F3F963C77CC64261627946FD11EEC4C288697ADD14E",
+        "retainedCopy": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-impl-20261119\\TestResults\\20261124T111003-task004-identity-lifecycle-mock\\groups\\QBrainAi.Support.Mcp.Tests\\QBrainAi.Support.Mcp.Tests.trx"
+      },
+      "mock/windows.nuke.log": {
+        "bytes": 6221,
+        "sha256": "C1F3D2CF0ED2B0822102914B2A91FC0F04F57C90E5504146A41D95943FBA0B53",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T111003-task004-identity-lifecycle-mock.nuke.log"
+      },
+      "windows/initial.trx": {
+        "bytes": 23885,
+        "sha256": "BD465B6977A142C219669E5EC8FC005342734565F1BB761673038A5A14A807BB",
+        "retainedCopy": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-impl-20261119\\TestResults\\20261124T111438-task004-branch-revert-windows\\groups\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx"
+      },
+      "windows/initial.nuke.log": {
+        "bytes": 19288,
+        "sha256": "37F1366E48E9FCB13925D2A91C6E543228A8D88AF751ADA890B3BCC240E68F24",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T111438-task004-branch-revert-windows.nuke.log"
+      },
+      "windows/initial-probe.cs": {
+        "bytes": 11717,
+        "sha256": "E0749A7286A2D6EF2AC89E7E81A89B002A35A624DB011AB822948A1F65DB2861",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\Task004BranchRevertInitialProbe.cs"
+      },
+      "windows/native.trx": {
+        "bytes": 10286,
+        "sha256": "79EE0FEE47B57DE9342A28F5E4D52E6318953DDF3133B0ECF52C7491ADE3D21F",
+        "retainedCopy": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-impl-20261119\\TestResults\\20261124T111630-task004-branch-revert-windows\\groups\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx"
+      },
+      "windows/native.nuke.log": {
+        "bytes": 6500,
+        "sha256": "4857940CDA80EC74DE76031FA71EA3812EA8BF5C4B12305ED76BB90B825814F4",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T111630-task004-branch-revert-windows.nuke.log"
+      },
+      "windows/final-dolt-ownership.json": {
+        "bytes": 576,
+        "sha256": "B384CBE0C77E027D44A3C2946DBB61BA0CD54FEEDD73D1A6A28CCBBC98789150",
+        "retainedCopy": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-impl-20261119\\TestResults\\dolt-test-instances\\2b8c33e1aa8c4ef098e44c1e0d529948\\ownership.json"
+      },
+      "windows/runner.ps1": {
+        "bytes": 4234,
+        "sha256": "998E8681D5E8ED9F82B1635F8686C51B662BF9D1A6D8B4FBCEE941D8FC86EC4F",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\Invoke-Task004BranchRevertWindows.ps1"
+      },
+      "linux/native.trx": {
+        "bytes": 10238,
+        "sha256": "706B339DF48FE4D99831F0FBBC5A1B2927198A8A3F00B204BE95D5D3C5FA8CAD",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\20261124T111733-task004-branch-revert-linux-copied.trx"
+      },
+      "linux/native.nuke.log": {
+        "bytes": 7232,
+        "sha256": "A9A4DDD1BA98EED84E8E11BC0ED34348E2087F96723AB9AE904EAF44FDD7690F",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\20261124T111733-task004-branch-revert-linux-copied.nuke.log"
+      },
+      "linux/final-dolt-ownership.json": {
+        "bytes": 620,
+        "sha256": "D1E2A18BAF86CDD14DD4F7F23E90739A8A0A1F8AC1ABC62C498FE2D38938E675",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\20261124T111733-task004-branch-revert-linux-copied.ownership.json"
+      },
+      "linux/native.stdout.log": {
+        "bytes": 9601,
+        "sha256": "3AEBB04353A62476A038A42CAFEB8AF8D9AA330DFE6483FE1E4EFEA0ABC2C546",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\20261124T111733-task004-branch-revert-linux.stdout.log"
+      },
+      "linux/native.stderr.log": {
+        "bytes": 64,
+        "sha256": "1C495441EDC25A553D5DE2BF041AA0DAD4B0DE1E81FA57BD6FCF1DF33B676286",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\20261124T111733-task004-branch-revert-linux.stderr.log"
+      },
+      "linux/runner.ps1": {
+        "bytes": 16677,
+        "sha256": "B44272BB529AF72A3087982A3AC3ECA6E853D18B69C1E51B2B1074CA4EE393F0",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\Invoke-Task004BranchRevertLinux.ps1"
+      }
+    }
+  }
+}

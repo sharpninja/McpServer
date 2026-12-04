@@ -1,0 +1,2330 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "kind": "Windows physical-schema guarded publication",
+  "case": "Missing",
+  "passed": true,
+  "stage": "stop-reopen-retry",
+  "failure": null,
+  "run": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\bound-compatibility-fixture-20261204\\src\\PublicationFixture\\run-Missing-680b64e0a227",
+  "expected": {
+    "raw": "21tj050qtbugtchrtb6ntado5ris2116",
+    "target": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+    "staged": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+    "originalTitle": "original",
+    "publishedTitle": "published",
+    "row2": "2,1,published,2.250,7,hub data",
+    "parents": [
+      "21tj050qtbugtchrtb6ntado5ris2116",
+      "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+    ],
+    "originalRow1": "1,,parent,9.250,7,hub parent",
+    "originalRow2": "2,1,original,1.250,7,hub data"
+  },
+  "fixtureIdentity": {
+    "nodeId": "a129208d-3fb4-43ee-987b-a09bc673643a",
+    "projectId": "e16f1602-07df-4438-9e20-3495a8262ef1",
+    "hubEpoch": "6aaa06b7-1862-4858-8f38-92d8a8a71deb",
+    "incomingHead": "21tj050qtbugtchrtb6ntado5ris2116",
+    "receiptId": "35c913bc-4e24-4692-8837-284630272305"
+  },
+  "publisherProcesses": [
+    {
+      "pid": 2648,
+      "mode": "None",
+      "origin": "https://127.0.0.1:65391"
+    },
+    {
+      "pid": 3228,
+      "mode": "None",
+      "origin": "https://127.0.0.1:65411"
+    }
+  ],
+  "ownedChildrenExited": true,
+  "doltSha256": "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820",
+  "hostSha256": "4B4E7F5BEB8A037F6D9AC0C1187C4394822C78AC8E9FA53AAE26B6E361EA5510",
+  "captureSha256": "33B8A52E241D77117EF6638B473EC6F627214CDDAD659BE29A88E75B0E729671",
+  "checks": [
+    {
+      "statuses": [
+        409,
+        409
+      ],
+      "initialPublisher": 2648,
+      "reopenedPublisher": 3228,
+      "firstPublisherExited": true,
+      "secondPublisherExited": true,
+      "admission": [
+        {
+          "kind": "Authorization",
+          "outcome": "allowed",
+          "compatibility": null
+        },
+        {
+          "kind": "Verify",
+          "outcome": "missing",
+          "compatibility": {
+            "candidateHead": "21tj050qtbugtchrtb6ntado5ris2116",
+            "target": {
+              "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+              "version": 2,
+              "schemaFingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800"
+            },
+            "result": "missing",
+            "projectedRows": null
+          }
+        },
+        {
+          "kind": "Fence",
+          "outcome": "allowed",
+          "compatibility": null
+        }
+      ],
+      "atApply": {
+        "checkpoint": "AtApply",
+        "target": {
+          "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+          "version": 2,
+          "schemaFingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800"
+        },
+        "committedRows": [
+          {
+            "id": 1,
+            "parentId": null,
+            "title": "parent",
+            "amount": 9.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": true,
+            "annotation": "hub parent"
+          },
+          {
+            "id": 2,
+            "parentId": 1,
+            "title": "original",
+            "amount": 1.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": true,
+            "annotation": "hub data"
+          }
+        ],
+        "workingRows": [
+          {
+            "id": 1,
+            "parentId": null,
+            "title": "parent",
+            "amount": 9.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": true,
+            "annotation": "hub parent"
+          },
+          {
+            "id": 2,
+            "parentId": 1,
+            "title": "original",
+            "amount": 1.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": true,
+            "annotation": "hub data"
+          }
+        ],
+        "generation": 7,
+        "pendingOrCompletedIntents": 0,
+        "sourceHead": "21tj050qtbugtchrtb6ntado5ris2116",
+        "sourceTitle": "published",
+        "sourceWorkingTitle": "source-draft",
+        "sourceHistory": "commit_hash,parent_hash\n21tj050qtbugtchrtb6ntado5ris2116,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nrlm8lta4bau99a8et2p1j3bku3r8pte8,",
+        "publicHistory": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,",
+        "hubHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "hubWorkingTitle": "hub-draft",
+        "otherHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "featureHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "uploadHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+        "senderIntent": {
+          "requestId": "19533c65-c792-4f2b-9970-9c18e7e76cab",
+          "projectId": "e16f1602-07df-4438-9e20-3495a8262ef1",
+          "branch": "main",
+          "hubEpoch": "6aaa06b7-1862-4858-8f38-92d8a8a71deb",
+          "candidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+          "expectedPublishedHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+        },
+        "senderCompleted": false
+      }
+    }
+  ],
+  "events": [
+    {
+      "kind": "compatibility-evidence-unavailable",
+      "at": "preflight"
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "branch",
+      "arguments": [
+        "branch",
+        "fixture-branch"
+      ],
+      "pid": 42736,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-q",
+        "UPDATE fixture SET title='hub-draft' WHERE id=2"
+      ],
+      "pid": 41856,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-q",
+        "UPDATE fixture SET title='source-draft' WHERE id=2"
+      ],
+      "pid": 41684,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF '484ngnm68j8sdtp7g56a4ou9d1dl5mj9' ORDER BY id"
+      ],
+      "pid": 48280,
+      "exit": 0
+    },
+    {
+      "kind": "source-candidate-base",
+      "commitHash": "484ngnm68j8sdtp7g56a4ou9d1dl5mj9",
+      "rows": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,original,1.250,7"
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 8636,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 20100,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF '21tj050qtbugtchrtb6ntado5ris2116' ORDER BY id"
+      ],
+      "pid": 30696,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 20412,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 16936,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 35240,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 9408,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'c8ekdrnko1ddrjifjkqakv9b8h2ckg6a' ORDER BY id"
+      ],
+      "pid": 47612,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 6912,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 29880,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 46628,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 820,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'c8ekdrnko1ddrjifjkqakv9b8h2ckg6a' ORDER BY id"
+      ],
+      "pid": 26656,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 6108,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 25152,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 44060,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 34360,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'c8ekdrnko1ddrjifjkqakv9b8h2ckg6a' ORDER BY id"
+      ],
+      "pid": 31692,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 29588,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 32604,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('fixture-branch') AS head"
+      ],
+      "pid": 45324,
+      "exit": 0
+    },
+    {
+      "kind": "state",
+      "name": "Before",
+      "source": {
+        "head": "21tj050qtbugtchrtb6ntado5ris2116",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "C8D61E706F0D2753339839D037CA808FFB2B7F6D0840FA35C5E3FD034268A2EB",
+        "committed": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,published,2.250,7",
+        "working": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,source-draft,2.250,7",
+        "history": "commit_hash,parent_hash\n21tj050qtbugtchrtb6ntado5ris2116,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "public": {
+        "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "hub": {
+        "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,hub-draft,1.250,7,hub data",
+        "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "other": {
+        "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "feature": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+      "upload": null,
+      "durable": {
+        "generation": 7,
+        "intents": []
+      },
+      "senderIntent": {
+        "requestId": "19533c65-c792-4f2b-9970-9c18e7e76cab",
+        "projectId": "e16f1602-07df-4438-9e20-3495a8262ef1",
+        "branch": "main",
+        "hubEpoch": "6aaa06b7-1862-4858-8f38-92d8a8a71deb",
+        "candidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+        "expectedPublishedHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+      },
+      "senderCompleted": false
+    },
+    {
+      "kind": "dolt",
+      "repository": "run",
+      "command": "clone",
+      "arguments": [
+        "clone",
+        "file:///E:/Temp/McpServer-task003-windows-20261126T120951Z/bound-compatibility-fixture-20261204/src/PublicationFixture/run-Missing-680b64e0a227/stageOrigin/.dolt/noms",
+        "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\bound-compatibility-fixture-20261204\\src\\PublicationFixture\\run-Missing-680b64e0a227\\upload"
+      ],
+      "pid": 34796,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "remote",
+      "arguments": [
+        "remote",
+        "add",
+        "candidate-upload",
+        "file:///E:/Temp/McpServer-task003-windows-20261126T120951Z/bound-compatibility-fixture-20261204/src/PublicationFixture/run-Missing-680b64e0a227/upload/.dolt/noms"
+      ],
+      "pid": 48316,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 40756,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 28208,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF '21tj050qtbugtchrtb6ntado5ris2116' ORDER BY id"
+      ],
+      "pid": 26172,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 6928,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 376,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 25664,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 43932,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'c8ekdrnko1ddrjifjkqakv9b8h2ckg6a' ORDER BY id"
+      ],
+      "pid": 2732,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 6636,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 39244,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 21660,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 18172,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'c8ekdrnko1ddrjifjkqakv9b8h2ckg6a' ORDER BY id"
+      ],
+      "pid": 14744,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 33580,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 21392,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 8544,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 46708,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'c8ekdrnko1ddrjifjkqakv9b8h2ckg6a' ORDER BY id"
+      ],
+      "pid": 46312,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 25516,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 10040,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('fixture-branch') AS head"
+      ],
+      "pid": 13992,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "upload",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 12172,
+      "exit": 0
+    },
+    {
+      "kind": "state",
+      "name": "Uploaded",
+      "source": {
+        "head": "21tj050qtbugtchrtb6ntado5ris2116",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "C8D61E706F0D2753339839D037CA808FFB2B7F6D0840FA35C5E3FD034268A2EB",
+        "committed": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,published,2.250,7",
+        "working": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,source-draft,2.250,7",
+        "history": "commit_hash,parent_hash\n21tj050qtbugtchrtb6ntado5ris2116,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "public": {
+        "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "hub": {
+        "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,hub-draft,1.250,7,hub data",
+        "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "other": {
+        "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "feature": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+      "upload": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "durable": {
+        "generation": 7,
+        "intents": []
+      },
+      "senderIntent": {
+        "requestId": "19533c65-c792-4f2b-9970-9c18e7e76cab",
+        "projectId": "e16f1602-07df-4438-9e20-3495a8262ef1",
+        "branch": "main",
+        "hubEpoch": "6aaa06b7-1862-4858-8f38-92d8a8a71deb",
+        "candidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+        "expectedPublishedHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+      },
+      "senderCompleted": false
+    },
+    {
+      "kind": "dolt",
+      "repository": "upload",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 12340,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "upload",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 28268,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "upload",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 's5vnfca3fcgjuq8lbk3dhg3av09cb65e' ORDER BY id"
+      ],
+      "pid": 42484,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "upload",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 24596,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "upload",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 38124,
+      "exit": 0
+    },
+    {
+      "kind": "staged-native-read",
+      "read": {
+        "head": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,published,2.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,published,2.250,7,hub data",
+        "history": "commit_hash,parent_hash\n21tj050qtbugtchrtb6ntado5ris2116,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,\ns5vnfca3fcgjuq8lbk3dhg3av09cb65e,21tj050qtbugtchrtb6ntado5ris2116\ns5vnfca3fcgjuq8lbk3dhg3av09cb65e,c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+      },
+      "parents": [
+        "21tj050qtbugtchrtb6ntado5ris2116",
+        "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+      ]
+    },
+    {
+      "kind": "request-sent",
+      "publisherPid": 2648,
+      "clientPid": 43472,
+      "tuple": {
+        "requestId": "19533c65-c792-4f2b-9970-9c18e7e76cab",
+        "projectId": "e16f1602-07df-4438-9e20-3495a8262ef1",
+        "branch": "main",
+        "hubEpoch": "6aaa06b7-1862-4858-8f38-92d8a8a71deb",
+        "candidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+        "expectedPublishedHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+      }
+    },
+    {
+      "kind": "request",
+      "publisherPid": 2648,
+      "clientPid": 43472,
+      "result": {
+        "status": 409,
+        "version": "2.0",
+        "reply": {
+          "code": "incompatible_schema"
+        }
+      }
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 26224,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 44240,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF '21tj050qtbugtchrtb6ntado5ris2116' ORDER BY id"
+      ],
+      "pid": 35284,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 44264,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 22256,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 20848,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 36856,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'c8ekdrnko1ddrjifjkqakv9b8h2ckg6a' ORDER BY id"
+      ],
+      "pid": 43336,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 31040,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 32464,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 24952,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 12300,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'c8ekdrnko1ddrjifjkqakv9b8h2ckg6a' ORDER BY id"
+      ],
+      "pid": 38156,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 38896,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 44560,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 22716,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 18288,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'c8ekdrnko1ddrjifjkqakv9b8h2ckg6a' ORDER BY id"
+      ],
+      "pid": 28388,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 40592,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 48912,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('fixture-branch') AS head"
+      ],
+      "pid": 26468,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "upload",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 47092,
+      "exit": 0
+    },
+    {
+      "kind": "state",
+      "name": "Attempted",
+      "source": {
+        "head": "21tj050qtbugtchrtb6ntado5ris2116",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "C8D61E706F0D2753339839D037CA808FFB2B7F6D0840FA35C5E3FD034268A2EB",
+        "committed": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,published,2.250,7",
+        "working": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,source-draft,2.250,7",
+        "history": "commit_hash,parent_hash\n21tj050qtbugtchrtb6ntado5ris2116,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "public": {
+        "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "hub": {
+        "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,hub-draft,1.250,7,hub data",
+        "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "other": {
+        "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "feature": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+      "upload": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "durable": {
+        "generation": 7,
+        "intents": []
+      },
+      "senderIntent": {
+        "requestId": "19533c65-c792-4f2b-9970-9c18e7e76cab",
+        "projectId": "e16f1602-07df-4438-9e20-3495a8262ef1",
+        "branch": "main",
+        "hubEpoch": "6aaa06b7-1862-4858-8f38-92d8a8a71deb",
+        "candidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+        "expectedPublishedHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+      },
+      "senderCompleted": false
+    },
+    {
+      "kind": "host-observation",
+      "pid": 2648,
+      "entry": {
+        "kind": "Authorization",
+        "outcome": "allowed",
+        "compatibility": null
+      }
+    },
+    {
+      "kind": "host-observation",
+      "pid": 2648,
+      "entry": {
+        "kind": "Verify",
+        "outcome": "missing",
+        "compatibility": {
+          "candidateHead": "21tj050qtbugtchrtb6ntado5ris2116",
+          "target": {
+            "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+            "version": 2,
+            "schemaFingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800"
+          },
+          "result": "missing",
+          "projectedRows": null
+        }
+      }
+    },
+    {
+      "kind": "host-observation",
+      "pid": 2648,
+      "entry": {
+        "kind": "Fence",
+        "outcome": "allowed",
+        "compatibility": null
+      }
+    },
+    {
+      "kind": "host-observation",
+      "pid": 2648,
+      "entry": {
+        "checkpoint": "AtApply",
+        "target": {
+          "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+          "version": 2,
+          "schemaFingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800"
+        },
+        "committedRows": [
+          {
+            "id": 1,
+            "parentId": null,
+            "title": "parent",
+            "amount": 9.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": true,
+            "annotation": "hub parent"
+          },
+          {
+            "id": 2,
+            "parentId": 1,
+            "title": "original",
+            "amount": 1.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": true,
+            "annotation": "hub data"
+          }
+        ],
+        "workingRows": [
+          {
+            "id": 1,
+            "parentId": null,
+            "title": "parent",
+            "amount": 9.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": true,
+            "annotation": "hub parent"
+          },
+          {
+            "id": 2,
+            "parentId": 1,
+            "title": "original",
+            "amount": 1.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": true,
+            "annotation": "hub data"
+          }
+        ],
+        "generation": 7,
+        "pendingOrCompletedIntents": 0,
+        "sourceHead": "21tj050qtbugtchrtb6ntado5ris2116",
+        "sourceTitle": "published",
+        "sourceWorkingTitle": "source-draft",
+        "sourceHistory": "commit_hash,parent_hash\n21tj050qtbugtchrtb6ntado5ris2116,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nrlm8lta4bau99a8et2p1j3bku3r8pte8,",
+        "publicHistory": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,",
+        "hubHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "hubWorkingTitle": "hub-draft",
+        "otherHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "featureHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "uploadHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+        "senderIntent": {
+          "requestId": "19533c65-c792-4f2b-9970-9c18e7e76cab",
+          "projectId": "e16f1602-07df-4438-9e20-3495a8262ef1",
+          "branch": "main",
+          "hubEpoch": "6aaa06b7-1862-4858-8f38-92d8a8a71deb",
+          "candidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+          "expectedPublishedHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+        },
+        "senderCompleted": false
+      }
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 19276,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 45980,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF '21tj050qtbugtchrtb6ntado5ris2116' ORDER BY id"
+      ],
+      "pid": 31356,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 43188,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 31240,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 14236,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 16592,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'c8ekdrnko1ddrjifjkqakv9b8h2ckg6a' ORDER BY id"
+      ],
+      "pid": 36668,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 31008,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 42976,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 39848,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 14640,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'c8ekdrnko1ddrjifjkqakv9b8h2ckg6a' ORDER BY id"
+      ],
+      "pid": 31396,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 7100,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 15788,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 19292,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 34060,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'c8ekdrnko1ddrjifjkqakv9b8h2ckg6a' ORDER BY id"
+      ],
+      "pid": 34768,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 27636,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 11496,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('fixture-branch') AS head"
+      ],
+      "pid": 27032,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "upload",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 42948,
+      "exit": 0
+    },
+    {
+      "kind": "state",
+      "name": "Reopened",
+      "source": {
+        "head": "21tj050qtbugtchrtb6ntado5ris2116",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "C8D61E706F0D2753339839D037CA808FFB2B7F6D0840FA35C5E3FD034268A2EB",
+        "committed": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,published,2.250,7",
+        "working": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,source-draft,2.250,7",
+        "history": "commit_hash,parent_hash\n21tj050qtbugtchrtb6ntado5ris2116,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "public": {
+        "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "hub": {
+        "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,hub-draft,1.250,7,hub data",
+        "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "other": {
+        "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "feature": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+      "upload": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "durable": {
+        "generation": 7,
+        "intents": []
+      },
+      "senderIntent": {
+        "requestId": "19533c65-c792-4f2b-9970-9c18e7e76cab",
+        "projectId": "e16f1602-07df-4438-9e20-3495a8262ef1",
+        "branch": "main",
+        "hubEpoch": "6aaa06b7-1862-4858-8f38-92d8a8a71deb",
+        "candidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+        "expectedPublishedHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+      },
+      "senderCompleted": false
+    },
+    {
+      "kind": "request-sent",
+      "publisherPid": 3228,
+      "clientPid": 28572,
+      "tuple": {
+        "requestId": "19533c65-c792-4f2b-9970-9c18e7e76cab",
+        "projectId": "e16f1602-07df-4438-9e20-3495a8262ef1",
+        "branch": "main",
+        "hubEpoch": "6aaa06b7-1862-4858-8f38-92d8a8a71deb",
+        "candidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+        "expectedPublishedHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+      }
+    },
+    {
+      "kind": "request",
+      "publisherPid": 3228,
+      "clientPid": 28572,
+      "result": {
+        "status": 409,
+        "version": "2.0",
+        "reply": {
+          "code": "incompatible_schema"
+        }
+      }
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 28140,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 18148,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF '21tj050qtbugtchrtb6ntado5ris2116' ORDER BY id"
+      ],
+      "pid": 45316,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 16296,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 45880,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 31560,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 21312,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'c8ekdrnko1ddrjifjkqakv9b8h2ckg6a' ORDER BY id"
+      ],
+      "pid": 10596,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 17764,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 44800,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 30292,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 10416,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'c8ekdrnko1ddrjifjkqakv9b8h2ckg6a' ORDER BY id"
+      ],
+      "pid": 33164,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 41060,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "hub",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 13116,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 15312,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 8536,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'c8ekdrnko1ddrjifjkqakv9b8h2ckg6a' ORDER BY id"
+      ],
+      "pid": 43572,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 25212,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "other",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 11620,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "public",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('fixture-branch') AS head"
+      ],
+      "pid": 36368,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "upload",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 4080,
+      "exit": 0
+    },
+    {
+      "kind": "state",
+      "name": "Retried",
+      "source": {
+        "head": "21tj050qtbugtchrtb6ntado5ris2116",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "C8D61E706F0D2753339839D037CA808FFB2B7F6D0840FA35C5E3FD034268A2EB",
+        "committed": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,published,2.250,7",
+        "working": "id,parent_id,title,amount,stored_rank\n1,,parent,9.250,7\n2,1,source-draft,2.250,7",
+        "history": "commit_hash,parent_hash\n21tj050qtbugtchrtb6ntado5ris2116,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "public": {
+        "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "hub": {
+        "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,hub-draft,1.250,7,hub data",
+        "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "other": {
+        "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "schema": "fixture @ working\nCREATE TABLE `fixture` (\n  `id` int NOT NULL,\n  `parent_id` int,\n  `title` varchar(40) NOT NULL,\n  `amount` decimal(9,3) NOT NULL,\n  `stored_rank` int NOT NULL DEFAULT '7',\n  `annotation` varchar(40),\n  PRIMARY KEY (`id`),\n  KEY `fk_fixture_parent` (`parent_id`),\n  CONSTRAINT `fk_fixture_parent` FOREIGN KEY (`parent_id`) REFERENCES `fixture` (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;\n\n",
+        "fingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800",
+        "committed": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "working": "id,parent_id,title,amount,stored_rank,annotation\n1,,parent,9.250,7,hub parent\n2,1,original,1.250,7,hub data",
+        "history": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,"
+      },
+      "feature": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+      "upload": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "durable": {
+        "generation": 7,
+        "intents": []
+      },
+      "senderIntent": {
+        "requestId": "19533c65-c792-4f2b-9970-9c18e7e76cab",
+        "projectId": "e16f1602-07df-4438-9e20-3495a8262ef1",
+        "branch": "main",
+        "hubEpoch": "6aaa06b7-1862-4858-8f38-92d8a8a71deb",
+        "candidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+        "expectedPublishedHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+      },
+      "senderCompleted": false
+    },
+    {
+      "kind": "host-observation",
+      "pid": 3228,
+      "entry": {
+        "kind": "Authorization",
+        "outcome": "allowed",
+        "compatibility": null
+      }
+    },
+    {
+      "kind": "host-observation",
+      "pid": 3228,
+      "entry": {
+        "kind": "Verify",
+        "outcome": "missing",
+        "compatibility": {
+          "candidateHead": "21tj050qtbugtchrtb6ntado5ris2116",
+          "target": {
+            "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+            "version": 2,
+            "schemaFingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800"
+          },
+          "result": "missing",
+          "projectedRows": null
+        }
+      }
+    },
+    {
+      "kind": "host-observation",
+      "pid": 3228,
+      "entry": {
+        "kind": "Fence",
+        "outcome": "allowed",
+        "compatibility": null
+      }
+    },
+    {
+      "kind": "host-observation",
+      "pid": 3228,
+      "entry": {
+        "checkpoint": "AtApply",
+        "target": {
+          "head": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+          "version": 2,
+          "schemaFingerprint": "F93D69535322596AC1A701D29BF31124B00BCC131DB117B155A2330F3BB47800"
+        },
+        "committedRows": [
+          {
+            "id": 1,
+            "parentId": null,
+            "title": "parent",
+            "amount": 9.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": true,
+            "annotation": "hub parent"
+          },
+          {
+            "id": 2,
+            "parentId": 1,
+            "title": "original",
+            "amount": 1.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": true,
+            "annotation": "hub data"
+          }
+        ],
+        "workingRows": [
+          {
+            "id": 1,
+            "parentId": null,
+            "title": "parent",
+            "amount": 9.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": true,
+            "annotation": "hub parent"
+          },
+          {
+            "id": 2,
+            "parentId": 1,
+            "title": "original",
+            "amount": 1.25,
+            "storedRank": 7,
+            "hasAnnotationColumn": true,
+            "annotation": "hub data"
+          }
+        ],
+        "generation": 7,
+        "pendingOrCompletedIntents": 0,
+        "sourceHead": "21tj050qtbugtchrtb6ntado5ris2116",
+        "sourceTitle": "published",
+        "sourceWorkingTitle": "source-draft",
+        "sourceHistory": "commit_hash,parent_hash\n21tj050qtbugtchrtb6ntado5ris2116,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nrlm8lta4bau99a8et2p1j3bku3r8pte8,",
+        "publicHistory": "commit_hash,parent_hash\n484ngnm68j8sdtp7g56a4ou9d1dl5mj9,rlm8lta4bau99a8et2p1j3bku3r8pte8\nc8ekdrnko1ddrjifjkqakv9b8h2ckg6a,484ngnm68j8sdtp7g56a4ou9d1dl5mj9\nrlm8lta4bau99a8et2p1j3bku3r8pte8,",
+        "hubHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "hubWorkingTitle": "hub-draft",
+        "otherHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "featureHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "uploadHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+        "senderIntent": {
+          "requestId": "19533c65-c792-4f2b-9970-9c18e7e76cab",
+          "projectId": "e16f1602-07df-4438-9e20-3495a8262ef1",
+          "branch": "main",
+          "hubEpoch": "6aaa06b7-1862-4858-8f38-92d8a8a71deb",
+          "candidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+          "expectedPublishedHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a"
+        },
+        "senderCompleted": false
+      }
+    }
+  ]
+}

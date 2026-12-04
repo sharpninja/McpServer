@@ -1,0 +1,80 @@
+{
+  "host": "LAB-OMARCHY",
+  "localTime": "2026-11-24T14:30:26",
+  "fixture": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T142543",
+  "start": {
+    "name": "start",
+    "arguments": [
+      "StartDoltTestInstance"
+    ],
+    "exit": 0,
+    "resultCount": 1,
+    "result": {
+      "port": 33391,
+      "processId": 3090452
+    },
+    "elapsed": "00:00:11.6180065",
+    "sha256": "D369374E77653BDA19C3F2AC6E5CAAA869C7D094AA24D716ABE7AFBB95FD1B2B"
+  },
+  "rejections": [
+    {
+      "name": "reject-start-port",
+      "arguments": [
+        "StartDoltTestInstance",
+        "--dolt-test-port",
+        "33391"
+      ],
+      "exit": 255,
+      "resultCount": 0,
+      "result": null,
+      "elapsed": "00:00:05.1373035",
+      "sha256": "6436AA238B3EA5C6973F9E2139B3ECBD09AAE57303E9102C77DE207D2C44F5AF"
+    },
+    {
+      "name": "reject-stop-neither",
+      "arguments": [
+        "StopDoltTestInstance"
+      ],
+      "exit": 255,
+      "resultCount": 0,
+      "result": null,
+      "elapsed": "00:00:05.1713725",
+      "sha256": "783D97A3C7D14DFD566506025648FB440075B41F464B82581E58843D99362602"
+    },
+    {
+      "name": "reject-stop-both",
+      "arguments": [
+        "StopDoltTestInstance",
+        "--dolt-test-port",
+        "33391",
+        "--dolt-test-process-id",
+        "3090452"
+      ],
+      "exit": 255,
+      "resultCount": 0,
+      "result": null,
+      "elapsed": "00:00:05.1348414",
+      "sha256": "6FA7E15B86FE57C0C18BD3BC540D3244ADF8F8D62965774874EF2C419CC17626"
+    }
+  ],
+  "siblingSql": [
+    "ready",
+    "1"
+  ],
+  "stop": {
+    "name": "stop",
+    "arguments": [
+      "StopDoltTestInstance",
+      "--dolt-test-process-id",
+      "3090452"
+    ],
+    "exit": 0,
+    "resultCount": 1,
+    "result": {
+      "port": 33391,
+      "processId": 3090452
+    },
+    "elapsed": "00:00:08.2186047",
+    "sha256": "A01BFA66A9FD69E9B1E60CF5B7D25806B1CDBA951DB368CA8AEC4213AFFC9790"
+  }
+}

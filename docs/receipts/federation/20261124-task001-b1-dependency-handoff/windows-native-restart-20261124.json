@@ -1,0 +1,42 @@
+{
+  "taskId": "TASK-FEDPH0-001",
+  "runId": "t001-process-20261124T073222",
+  "time": "2026-11-24T07:32:31",
+  "host": "PAYTON-LEGION2",
+  "administrator": false,
+  "doltVersion": "2.7.4",
+  "archiveSha256": "E23523E25F865EB7D8AA98BC5E318D377342172643DFDED0B5E8D6C30D0355BE",
+  "binarySha256": "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A",
+  "dataRoot": "F:/GitHub/McpServer/.worktrees/fedph0-task001-impl-20261119/TestResults/t001-process-20261124T073222/data",
+  "firstStart": {
+    "pid": 10864,
+    "executable": "F:/GitHub/McpServer/.worktrees/fedph0-task001-impl-20261119/TestResults/t001-cache-20261119T143130/native/windows/tools/dolt/dolt-windows-amd64/bin/dolt.exe",
+    "sameUserSid": true,
+    "listener": "127.0.0.1",
+    "port": 55291
+  },
+  "readiness": 1,
+  "firstStop": {
+    "stoppedPid": 10864,
+    "processExited": true,
+    "listenerAbsent": true,
+    "mechanism": "forced-process-tree-stop"
+  },
+  "restart": {
+    "pid": 10216,
+    "executable": "F:/GitHub/McpServer/.worktrees/fedph0-task001-impl-20261119/TestResults/t001-cache-20261119T143130/native/windows/tools/dolt/dolt-windows-amd64/bin/dolt.exe",
+    "sameUserSid": true,
+    "listener": "127.0.0.1",
+    "port": 55291
+  },
+  "committedReadback": 247,
+  "finalStop": {
+    "stoppedPid": 10216,
+    "processExited": true,
+    "listenerAbsent": true,
+    "mechanism": "forced-process-tree-stop"
+  },
+  "namedServiceAbsent": true,
+  "scmProof": "pending-group-exit",
+  "b1Accepted": false
+}

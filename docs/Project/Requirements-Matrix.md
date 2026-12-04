@@ -1518,7 +1518,6 @@ Traceability policy: see `Requirements-Traceability-Policy.md`.
 | TR-MCP-FED-ROUTE-001 | Tracked | Technical-Requirements.md |
 | TR-MCP-FED-WSSYNC-001 | Tracked | Technical-Requirements.md |
 | TR-MCP-PROFILE-001 | Tracked | Technical-Requirements.md |
-| TR-MCP-TRIAGE-004-REKEY-CANONICAL-20261115 | Tracked | Technical-Requirements.md |
 | TEST-MCP-222 | Tracked | federation-dolt/Testing-Requirements.md |
 | TEST-MCP-223 | Tracked | federation-dolt/Testing-Requirements.md |
 | TEST-MCP-224 | Tracked | federation-dolt/Testing-Requirements.md |
@@ -1537,3 +1536,4 @@ Traceability policy: see `Requirements-Traceability-Policy.md`.
 | TEST-MCP-237 | Tracked | federation-dolt/Testing-Requirements.md |
 | TEST-MCP-238 | Tracked | Testing-Requirements.md |
 | TEST-MCP-HELP-009 | Tracked | Testing-Requirements.md |
+| TEST-MCP-NUKE-019 | Tracked | Testing-Requirements.md |

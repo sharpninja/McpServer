@@ -1,0 +1,149 @@
+<#
+.SYNOPSIS
+Measures distinct physical Dolt candidate and projected result hashes using disposable Windows clones.
+.DESCRIPTION
+The protected peer is read independently. Both merge attempts use a separate disposable copy.
+#>
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [Parameter(Mandatory)][string]$Runtime,
+    [Parameter(Mandatory)][string]$Dolt,
+    [Parameter(Mandatory)][string]$Receipt
+)
+$ErrorActionPreference='Stop'
+$sha=(Get-FileHash -LiteralPath $Dolt).Hash
+if($sha -cne 'A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820'){
+    throw 'Exact Windows R2 executable differs.'
+}
+if(Test-Path -LiteralPath $Receipt){throw 'Immutable proof receipt already exists.'}
+if(!$PSCmdlet.ShouldProcess($Runtime,'Measure physical schema and two native ancestry paths in disposable copies')){return}
+$null=New-Item -ItemType Directory -Path $Runtime
+$config=Join-Path $Runtime 'config'
+$null=New-Item -ItemType Directory -Path (Join-Path $config '.dolt')
+$utf=[Text.UTF8Encoding]::new($false)
+[IO.File]::WriteAllText((Join-Path $config '.dolt/config_global.json'),'{"metrics.disabled":"true"}',$utf)
+$source=Join-Path $Runtime 'incoming-v1'
+$public=Join-Path $Runtime 'protected-v2'
+$sandbox=Join-Path $Runtime 'projection-copy'
+$null=New-Item -ItemType Directory -Path $source
+$events=[Collections.Generic.List[object]]::new()
+$children=[Collections.Generic.List[Diagnostics.Process]]::new()
+$stage='seed'
+$failure=$null
+$pass=$false
+
+function Invoke-OwnedDolt {
+    param([string]$Repository,[string[]]$Arguments,[switch]$ExpectRefusal)
+    $start=[Diagnostics.ProcessStartInfo]::new($Dolt)
+    $start.WorkingDirectory=$Repository
+    $start.UseShellExecute=$false
+    $start.CreateNoWindow=$true
+    $start.RedirectStandardInput=$true
+    $start.RedirectStandardOutput=$true
+    $start.RedirectStandardError=$true
+    foreach($arg in $Arguments){[void]$start.ArgumentList.Add($arg)}
+    foreach($key in @($start.Environment.Keys|Where-Object {$_ -like 'DOLT_*' -or $_ -like 'QBRAIN_PHASE0_*'})){
+        [void]$start.Environment.Remove($key)
+    }
+    $start.Environment['DOLT_ROOT_PATH']=$config
+    $start.Environment['DOLT_DISABLE_VERSION_CHECKS']='true'
+    $start.Environment['DOLT_DISABLE_EVENT_FLUSH']='true'
+    $start.Environment['DOLT_DISABLE_CHUNK_JOURNAL']='true'
+    $start.Environment['TEMP']=$Runtime
+    $start.Environment['TMP']=$Runtime
+    $child=[Diagnostics.Process]::Start($start)
+    $children.Add($child)
+    $child.StandardInput.Close()
+    $output=$child.StandardOutput.ReadToEndAsync()
+    $err=$child.StandardError.ReadToEndAsync()
+    if(!$child.WaitForExit(15000)){
+        $child.Kill($true)
+        [void]$child.WaitForExit(3000)
+        throw 'Owned Dolt operation exceeded the deadline.'
+    }
+    $entry=[ordered]@{
+        repo=(Split-Path -Leaf $Repository);command=$Arguments[0];pid=$child.Id;
+        exit=$child.ExitCode;error=$err.Result.Trim();output=$output.Result.Trim()
+    }
+    $events.Add($entry)
+    if($ExpectRefusal -and $child.ExitCode -eq 0){throw 'Expected fast-forward refusal was absent.'}
+    if(!$ExpectRefusal -and $child.ExitCode -ne 0){throw ('Owned native command failed: '+$Arguments[0])}
+    $entry.output
+}
+
+function Read-OwnedState {
+    param([string]$Repository,[string]$Checkpoint)
+    $hash=(Invoke-OwnedDolt $Repository @('sql','-r','csv','-q',"SELECT DOLT_HASHOF('HEAD') AS h")) -split '\r?\n'
+    $schema=Invoke-OwnedDolt $Repository @('sql','-r','csv','-q',("SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE, COLUMN_DEFAULT, IS_NULLABLE " +
+        "FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='fixture' ORDER BY ORDINAL_POSITION"))
+    $rows=Invoke-OwnedDolt $Repository @('sql','-r','csv','-q','SELECT * FROM fixture ORDER BY id')
+    $history=Invoke-OwnedDolt $Repository @('sql','-r','csv','-q','SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash')
+    $check=[ordered]@{checkpoint=$Checkpoint;head=$hash[1];schema=$schema;rows=$rows;history=$history}
+    $events.Add($check)
+    $check
+}
+
+try {
+    $identity=@('Task003 Disposable Fixture','task003-mixed@example.invalid')
+    $null=Invoke-OwnedDolt $source @('init','--name',$identity[0],'--email',$identity[1])
+    $null=Invoke-OwnedDolt $source @('sql','-q',("CREATE TABLE fixture (id INT PRIMARY KEY,parent_id INT NULL,title VARCHAR(40) NOT NULL," +
+        "amount DECIMAL(9,3) NOT NULL,stored_rank INT NOT NULL DEFAULT 7,CONSTRAINT fk_fixture_parent FOREIGN KEY (parent_id) REFERENCES fixture(id));" +
+        "INSERT INTO fixture (id,parent_id,title,amount) VALUES (1,NULL,'parent',9.25);" +
+        "INSERT INTO fixture (id,parent_id,title,amount) VALUES (2,1,'original',1.25);"))
+    $null=Invoke-OwnedDolt $source @('add','fixture')
+    $null=Invoke-OwnedDolt $source @('commit','-m','fixture physical version one')
+    $base=Read-OwnedState $source 'common-v1-base'
+    Copy-Item -LiteralPath $source -Destination $public -Recurse
+    $null=Invoke-OwnedDolt $source @('sql','-q',"UPDATE fixture SET title='published', amount=2.25 WHERE id=2")
+    $null=Invoke-OwnedDolt $source @('add','fixture')
+    $null=Invoke-OwnedDolt $source @('commit','-m','fixture v1 shared fields')
+    $incoming=Read-OwnedState $source 'incoming-v1-candidate'
+    $null=Invoke-OwnedDolt $source @('sql','-q',"UPDATE fixture SET title='source-draft' WHERE id=2")
+    $null=Invoke-OwnedDolt $public @('sql','-q',("ALTER TABLE fixture ADD COLUMN annotation VARCHAR(40) NULL;" +
+        "UPDATE fixture SET annotation='hub parent' WHERE id=1; UPDATE fixture SET annotation='hub data' WHERE id=2;"))
+    $null=Invoke-OwnedDolt $public @('add','fixture')
+    $null=Invoke-OwnedDolt $public @('commit','-m','fixture physical version two and unrelated values')
+    $protected=Read-OwnedState $public 'protected-v2-before'
+    if($incoming.head -ceq $protected.head -or $incoming.schema -match '(?m)^annotation,' -or
+        $protected.schema -notmatch '(?m)^annotation,' -or $incoming.rows -notmatch '2,1,published,2\.250,7'){
+        throw 'Physical input fixture captures differ.'
+    }
+    Copy-Item -LiteralPath $public -Destination $sandbox -Recurse
+    $stage='private-transfer-and-refusal'
+    $incomingUri=([uri](Join-Path $source '.dolt/noms')).AbsoluteUri
+    $null=Invoke-OwnedDolt $sandbox @('remote','add','candidate-owned',$incomingUri)
+    $null=Invoke-OwnedDolt $sandbox @('fetch','candidate-owned','main')
+    $null=Invoke-OwnedDolt $sandbox @('merge','--ff-only',$incoming.head) -ExpectRefusal
+    $refused=Read-OwnedState $sandbox 'sandbox-after-direct-fast-forward-refusal'
+    if($refused.head -cne $protected.head -or $refused.rows -cne $protected.rows -or $refused.schema -cne $protected.schema){
+        throw 'Direct fast-forward refusal changed the disposable copy.'
+    }
+    $stage='disposable-native-merge'
+    $null=Invoke-OwnedDolt $sandbox @('merge','--no-ff','-m','fixture projected result',$incoming.head)
+    $materialized=Read-OwnedState $sandbox 'disposable-v2-materialized-result'
+    $end=Read-OwnedState $public 'untouched-protected-v2-after'
+    $sourceEnd=Read-OwnedState $source 'incoming-v1-after'
+    if($materialized.head -in @($incoming.head,$protected.head,$base.head) -or $materialized.schema -cne $protected.schema -or
+        $materialized.rows -notmatch '1,,parent,9\.250,7,hub parent' -or
+        $materialized.rows -notmatch '2,1,published,2\.250,7,hub data' -or
+        !$materialized.history.Contains($materialized.head+','+$protected.head) -or
+        !$materialized.history.Contains($materialized.head+','+$incoming.head) -or
+        $end.head -cne $protected.head -or $end.rows -cne $protected.rows -or $end.schema -cne $protected.schema -or
+        $sourceEnd.head -cne $incoming.head -or $sourceEnd.rows -notmatch '2,1,source-draft,2\.250,7'){
+        throw 'Materialized type, exact distinct ancestry, or preservation check differs.'
+    }
+    $pass=$true
+} catch {
+    $failure=$_.Exception.Message
+} finally {
+    foreach($child in $children){
+        if(!$child.HasExited){$child.Kill($true);[void]$child.WaitForExit(3000)}
+    }
+}
+$record=[ordered]@{
+    task='TASK-FEDPH0-003';windows=$true;kind='real disposable physical-schema and ancestry preflight';
+    passed=$pass;stage=$stage;failure=$failure;doltSha256=$sha;root=$Runtime.Replace('\','/');
+    allOwnedChildrenExited=@($children|Where-Object {!$_.HasExited}).Count -eq 0;observations=$events.ToArray()
+}
+[IO.File]::WriteAllText($Receipt,($record|ConvertTo-Json -Depth 12),$utf)
+[ordered]@{passed=$pass;stage=$stage;failure=$failure;sha256=(Get-FileHash -LiteralPath $Receipt).Hash;receipt=$Receipt}|ConvertTo-Json -Compress

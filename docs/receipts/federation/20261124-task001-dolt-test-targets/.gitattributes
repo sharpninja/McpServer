@@ -1,0 +1,4 @@
+# Keep recorded receipt streams byte-for-byte.
+*.json -text !eol
+*.trx -text !eol
+windows-same-worktree-c009.txt -text !eol

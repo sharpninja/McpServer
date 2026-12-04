@@ -1,0 +1,91 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "scope": "Windows owned physical native stale-head fixture",
+  "pass": true,
+  "exactSignedPrerequisite": "27979d08acf977a74434a1738896ee12d9d020f6",
+  "mock": {
+    "sha256": "C05225F9CBB95E7F0ABB0EA4D910236431FEB82919D027526574A5DC1FDD44CC",
+    "path": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\windows-stale-head-canonical-wire-mock.json",
+    "expectedCode": "head_changed",
+    "expectedStatus": 409
+  },
+  "raw": {
+    "sha256": "01D71A94D7563A3F421497679FCC416340CCA625EC2E8AAFC68DE0D38ECD1AF5",
+    "path": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r4-stale\\windows-native-oracle-input-StaleHeadConflict-r4.json",
+    "exitCode": 0
+  },
+  "retainedFailedRun": {
+    "reason": "missing explicit ExpectedHead denied observation",
+    "sha256": "EE1C3A8117AC5B93865A6741C422D13E7D704C294930E780FF8C306C099842AF",
+    "path": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r3-stale\\windows-native-oracle-input-StaleHeadConflict-r3.json",
+    "exitCode": 1
+  },
+  "host": {
+    "sha256": "69E7241182A091CE887DA4808EA7F13191F9D0BDE3B563E8E68C61D3F55D6FBD",
+    "path": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r4-stale\\bin\\Release\\net10.0\\PublicationFixture.dll",
+    "buildExitCode": 0
+  },
+  "nativeDoltSha256": "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820",
+  "publisherPids": [
+    5788,
+    25008
+  ],
+  "allOwnedChildrenExited": true,
+  "actualHttpStatuses": [
+    409,
+    409
+  ],
+  "actualStableCodes": [
+    "head_changed",
+    "head_changed"
+  ],
+  "initialProtectedHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+  "independentlyAdvancedProtectedHead": "8hb8pgp1ls0js2c43urcdvcfi3qn0nd4",
+  "submittedCandidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+  "publishedByAttempt": null,
+  "fencedGeneration": 8,
+  "fencedIntents": 0,
+  "order": [
+    "Authorization",
+    "Verify",
+    "Fence",
+    "Verify",
+    "Epoch",
+    "ExpectedHead"
+  ],
+  "source": [
+    {
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r4-stale\\Program.cs",
+      "sha256": "B580F5BD7F7F9251DDD7EB111CFAD59AD4B26D0E2B1AC27569E5F34BB4794696"
+    },
+    {
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r4-stale\\PhysicalCompatibility.cs",
+      "sha256": "0D38EACAE73B46BC6AF9235294A9780603963F4C37A666125BE326CB9DBF33BA"
+    },
+    {
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r4-stale\\PublicationObserver.cs",
+      "sha256": "6A343C9B2C2247ABA9586A6D25EBB1D2DCB94419CD0FB199681C36818AEF9EA4"
+    },
+    {
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r4-stale\\PublicationFixture.csproj",
+      "sha256": "AB0AA9322BB648A1A8C5FC5865580EDE0CAE75F20300C954BE3F194DB758269F"
+    },
+    {
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r4-stale\\Invoke-PhysicalGuardedPublication.ps1",
+      "sha256": "9AA2D71F93DAA2CB0C638ED959A8A17D2E7E35CCC0E7FB14B18CC34F7BC4180C"
+    },
+    {
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r4-stale\\build.stdout",
+      "sha256": "906509AEF8D517A13A6E25A7F384BC7BF42A2C5D7524B265F594B83DEEC41FE4"
+    },
+    {
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r4-stale\\build.stderr",
+      "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+    },
+    {
+      "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r4-stale\\Phase0Task003PhysicalPublicationTests.stale-draft.cs.txt",
+      "sha256": "7307A8BB4CE406D0769AF16E9509ECE171030F0B3FCE6D5602C8310CA34B53A1"
+    }
+  ],
+  "remaining": "Run the repository-owned focused Nuke binding class on the R4 capture after F: capacity permits."
+}

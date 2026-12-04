@@ -1,0 +1,199 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "platform": "Windows",
+  "contractAnchor": "64fabe4071f32c9659a8d0a7bdf2b2626abe9c52",
+  "amendmentLines": [
+    9,
+    11,
+    32,
+    34,
+    36
+  ],
+  "owner": {
+    "session": "Codex-20261126T144553Z-task003-windows-20261126t120951z",
+    "request": "req-20261126T144552Z-task003-mixed-schema-native-prestart",
+    "parentSource": "1cac2b57d4fe951ea85f15735790ac8d76ae3318"
+  },
+  "scope": "Guarded rejection of a deliberately lossy, sender-aligned native result",
+  "build": {
+    "exit": 0,
+    "hostSha256": "2BFBAE9D6F32E605AE825BECF55083B837FDF85B8DC56D14E880A43D4703C982",
+    "doltSha256": "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820",
+    "runnerSha256": "826862004C09C2BC8A960D346E32EB42057FA8499C46F4FB17E58E9B7F9C1C0A"
+  },
+  "mock": {
+    "suite": "QBrainAi.Support.Mcp.Tests:Phase0RemotePublicationMockGateTests",
+    "run": "20261126T102237-fedph0-task003-precision-alignment-mock-r1",
+    "passed": 384,
+    "failed": 0,
+    "skipped": 0,
+    "newAcceptedFixtureRows": 1,
+    "newIndividuallyRejectedObservations": 11,
+    "trx": "windows-precision-alignment-mock.trx"
+  },
+  "native": {
+    "suite": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task003PhysicalPublicationTests",
+    "run": "20261126T102843-fedph0-task003-physical-precision-native-r2",
+    "passed": 10,
+    "failed": 0,
+    "skipped": 0,
+    "trx": "windows-precision-alignment-native.trx",
+    "testAssemblySha256": "BA84458C7481609B025AF9FA3D32CC22B917E84A0205E8F3A5DA7D96FE4C7CC2",
+    "cases": [
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativeAlignedPrecisionLossRequiresCanonicalRefusal",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativeChangedDefaultRequiresCanonicalRefusal",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativeMixedPublicationRecoversTheExactSameRequest(fault: \"AfterReceipt\")",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativeMixedPublicationRecoversTheExactSameRequest(fault: \"AfterRef\")",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativeMixedPublicationRecoversTheExactSameRequest(fault: \"BeforeRef\")",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativeMixedPublicationRecoversTheExactSameRequest(fault: \"DropReply\")",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativePublicationSatisfiesFrozenSharedContract(reconciled: False)",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativePublicationSatisfiesFrozenSharedContract(reconciled: True)",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.StalePhysicalHeadRequiresCanonicalRejection",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.StalePhysicalSchemaAtSameHeadRequiresCanonicalRefusal"
+    ]
+  },
+  "actual": {
+    "originalSourceCommit": "ngj452vj3r85p2h89uf4g8oaomeinm3a",
+    "protectedCommit": "qpqnhlrt2ocntn2vf7tlr6okp7ug5v5a",
+    "alignedCommit": "qkl8reuqgc03m7rcbn0oqku44imedf7h",
+    "alignedParent": [
+      "ngj452vj3r85p2h89uf4g8oaomeinm3a"
+    ],
+    "stagedCommit": "qhldd15v5qiq27p3peaduldnb14itp7o",
+    "stagedParents": [
+      "qkl8reuqgc03m7rcbn0oqku44imedf7h",
+      "qpqnhlrt2ocntn2vf7tlr6okp7ug5v5a"
+    ],
+    "typedOriginal": "2.257",
+    "typedAligned": "2.26",
+    "typedStage": "2.26",
+    "targetSchema": {
+      "head": "qpqnhlrt2ocntn2vf7tlr6okp7ug5v5a",
+      "version": 1,
+      "schemaFingerprint": "C2AF3CA2E0127EA6B14D8CE9E0001E490796F8DD24D9C8F13CDC9751F1350B16"
+    },
+    "result": "loss",
+    "nativeStatus": [
+      409,
+      409
+    ],
+    "httpVersion": "2.0",
+    "applicationCode": "incompatible_schema",
+    "unchangedGeneration": 7,
+    "intents": 0,
+    "pids": [
+      18060,
+      32592
+    ],
+    "allOwnedChildrenExited": true
+  },
+  "priorBaselines": {
+    "r7SourceCommit": "1cac2b57d4fe951ea85f15735790ac8d76ae3318",
+    "directMergeSha256": "5624D632921ED4BED9454DB4275291EE6C2D4EB9BB8D43F8ECEDE7A0581A9CB5",
+    "conflictResolveSha256": "CB63335D0E707D380E8637ABCA780A492EFF0B2E02E4A4ABDE0D54E542899370",
+    "firstBinderFailedTrx": "windows-precision-alignment-native-baseline.trx"
+  },
+  "windowsPublicationScope": [
+    "clean compatible two-parent result",
+    "populated-source-field loss",
+    "stale competing head",
+    "four controlled lifecycle recoveries",
+    "same-head working-schema title-width denial",
+    "omitted stored default denial",
+    "precision loss denial"
+  ],
+  "stillOutsideThisProof": [
+    "clean compatible same-head DDL publication on overlapping table",
+    "specific unknown and stale-missing projections as distinct native observations",
+    "Linux both-host gate and final-head independent HV as specified by 2026-11-19-federation-native-client-contract.md line 49"
+  ],
+  "sourceTests": [
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0MixedVersionPublicationMockGateTests.cs",
+      "sha256": "77D85DE52D31E079AE484B7641ABA34EFA5A5E135DEDF4C4C2EC64B53F3C3563",
+      "gitBlob": "54780da184991405381485d28ae62424317b49e4"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0MixedVersionPublicationContract.cs",
+      "sha256": "7452C3EE383AF3E8D84F162E0F0FAF9C037BDE46099BE1C17ED9E57F29DB679F",
+      "gitBlob": "c474e117de529b1e781289fb0b526042894c366c"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task003PhysicalPublicationTests.cs",
+      "sha256": "01DB820AD5DDFB131A48A408691E38D1FFDB14D282D367E2A64EF6B779E4ADA8",
+      "gitBlob": "68ccf107d3273a22bfdffa1f10318bc3360c6b0d"
+    }
+  ],
+  "artifacts": [
+    {
+      "file": "Invoke-PhysicalGuardedPublication.ps1.txt",
+      "sha256": "826862004C09C2BC8A960D346E32EB42057FA8499C46F4FB17E58E9B7F9C1C0A",
+      "bytes": 36883
+    },
+    {
+      "file": "Phase0MixedVersionPublicationContract.cs.txt",
+      "sha256": "7452C3EE383AF3E8D84F162E0F0FAF9C037BDE46099BE1C17ED9E57F29DB679F",
+      "bytes": 15061
+    },
+    {
+      "file": "Phase0MixedVersionPublicationMockGateTests.cs.txt",
+      "sha256": "77D85DE52D31E079AE484B7641ABA34EFA5A5E135DEDF4C4C2EC64B53F3C3563",
+      "bytes": 37933
+    },
+    {
+      "file": "Phase0Task003PhysicalPublicationTests.cs.txt",
+      "sha256": "01DB820AD5DDFB131A48A408691E38D1FFDB14D282D367E2A64EF6B779E4ADA8",
+      "bytes": 42365
+    },
+    {
+      "file": "Phase0Task003PhysicalPublicationTests.native-baseline.cs.txt",
+      "sha256": "59D8624F77E63DD3B5651D98329AB59A0CA22C5AE8ECBE646A8E00BCA8A5152F",
+      "bytes": 42365
+    },
+    {
+      "file": "PhysicalCompatibility.build-baseline.cs.txt",
+      "sha256": "75CB2952203CE936FCDAB49CBFDC5708712231EA632D8EF46FD5E0931F7633C0",
+      "bytes": 16206
+    },
+    {
+      "file": "PhysicalCompatibility.cs.txt",
+      "sha256": "BE759A7813BC0DE2C9334BF63A497E6A724B17421E92833E9FDBC0EA324FDA8B",
+      "bytes": 16256
+    },
+    {
+      "file": "Program.cs.txt",
+      "sha256": "5E0AC4642DEEBB2A7EC96B1C1D499518422D2AEA6CCB91CE0A4B1E91927D5EFF",
+      "bytes": 21038
+    },
+    {
+      "file": "PublicationFixture.csproj.txt",
+      "sha256": "AB0AA9322BB648A1A8C5FC5865580EDE0CAE75F20300C954BE3F194DB758269F",
+      "bytes": 1447
+    },
+    {
+      "file": "PublicationObserver.cs.txt",
+      "sha256": "6A343C9B2C2247ABA9586A6D25EBB1D2DCB94419CD0FB199681C36818AEF9EA4",
+      "bytes": 5956
+    },
+    {
+      "file": "windows-native-physical-schema-PhysicalPrecisionLoss-r8.json",
+      "sha256": "5EA3F71B2428E113CC3A62500BE6027722BD84DAB882A8084C777BD32B273A82",
+      "bytes": 89863
+    },
+    {
+      "file": "windows-precision-alignment-mock.trx",
+      "sha256": "93CEFDDFAFB50DA3AFBAC1200E01E8E12F281D39BB8246447B7404DCE9C36719",
+      "bytes": 704048
+    },
+    {
+      "file": "windows-precision-alignment-native-baseline.trx",
+      "sha256": "E02186D1275D2E9F6E6543CF346AB13C8E3B64C6B05B18E714F842F8B35C76BE",
+      "bytes": 24453
+    },
+    {
+      "file": "windows-precision-alignment-native.trx",
+      "sha256": "EADE4FB068777FB9097652D4190CEB8BD9A5BCEDEF6AFDB1B74A6526217DF5BF",
+      "bytes": 20452
+    }
+  ]
+}

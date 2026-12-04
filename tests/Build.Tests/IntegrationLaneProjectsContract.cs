@@ -70,6 +70,7 @@ internal static class IntegrationLaneProjectsContract
     /// <para>2026-11-07, FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-2, AC-7: Build.IntegrationTests appended (slice S4).</para>
     /// <para>2026-11-07, FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-2, AC-7: QBrainAi.Support.Mcp.Environment.IntegrationTests appended (slice S5).</para>
     /// <para>2026-11-07, FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-2, AC-7: Build.IntegrationTests and QBrainAi.Support.Mcp.Environment.IntegrationTests renamed in place to NukeBuild.IntegrationTests and QBrainAi.Support.Mcp.EnvironmentIntegrationTests, their root namespaces (operator 2026-11-07: "Project names and root namespaces for the project should match, so fix the project name."); still 52 names in the same order.</para>
+    /// <para>2026-12-04, FR-MCP-186 ac-DoltBaselineAndUpgrade; TR-MCP-FEDERATION-013; TEST-MCP-234: append the Dolt migration assembly to the solution roster. TR-MCP-NUKE-019 AC-2 and AC-7 still select the same six integration projects.</para>
     /// </remarks>
     internal static readonly string[] Solution =
     [
@@ -88,6 +89,7 @@ internal static class IntegrationLaneProjectsContract
         "QBrainAi.SessionLog.Transcripts", "QBrainAi.PluginIntegration.Tests", "QBrainAi.ProcessTree.TestHelper",
         "QBrainAi.McpAgent.IntegrationTests", "QBrainAi.QBAgent.IntegrationTests", "NukeBuild.IntegrationTests",
         "QBrainAi.Support.Mcp.EnvironmentIntegrationTests",
+        "QBrainAi.Storage.DoltMigrations",
     ];
 
     /// <summary>The selection AC-2 and AC-7 require for <see cref="Solution"/>: the six lane projects, in run order.</summary>

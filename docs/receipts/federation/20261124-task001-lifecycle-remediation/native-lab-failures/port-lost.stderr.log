@@ -1,0 +1,7 @@
+[31;1mException: [0m/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824/tools/powershell/federation/Invoke-DoltTestInstance.ps1:500
+[36;1mLine |[0m
+[36;1m[36;1m 500 | [0m     [36;1mthrow "Dolt test startup failed after bounded retries. Retained l[0m …
+[36;1m     | [31;1m     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~[0m
+[36;1m[31;1m[31;1m[36;1m     | [31;1mDolt test startup failed after bounded retries. Retained logs are under[0m
+[36;1m[31;1m[31;1m[36;1m[31;1m[36;1m     | [31;1m/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824/TestResults/dolt-test-instances.[0m
+[36;1m[31;1m[31;1m[36;1m[31;1m[36;1m[31;1m[0m

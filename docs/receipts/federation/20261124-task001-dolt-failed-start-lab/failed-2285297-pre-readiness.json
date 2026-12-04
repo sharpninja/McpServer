@@ -1,0 +1,12 @@
+{
+  "utc": "2026-11-24T16:36:52.9039755+00:00",
+  "runId": "fadf5cbb729947bdbf2e7137f1148722",
+  "processId": 2285297,
+  "processBirth": 6479603,
+  "port": 38301,
+  "listener": "127.0.0.1",
+  "checksum": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+  "sameExecutableBirthCwdArgumentsAndUid": true,
+  "exclusiveListenerOwned": true,
+  "injectedSql": "SELECT AS ready"
+}

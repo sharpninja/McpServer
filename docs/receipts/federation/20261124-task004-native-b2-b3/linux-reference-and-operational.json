@@ -1,0 +1,54 @@
+{
+  "host": "LAB-OMARCHY",
+  "timestampLocal": "2026-11-24T09:59:51",
+  "head": "d9030afc9bf1128b43ca3bed3af23ae885d9d526",
+  "worktree": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124",
+  "runId": "20261124T095822-task004-b2-b3-linux",
+  "native": {
+    "port": 38779,
+    "processId": 2171950,
+    "ownershipPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/dolt-test-instances/949e6643daad41ba8ffdbe28b3f6e053/ownership.json",
+    "readyOwnershipSha256": "0FE5716165106F511C623CBDD7B8F1349EA892EA2CD39A03E69E0954AA9E7799",
+    "startExit": 0,
+    "stopExit": 0,
+    "stoppedOwnershipSha256": "96AA7CD9191DFE49875E38E40843C842F21FB76B8ED7E7F909EBAB953BD4D359"
+  },
+  "nukeExit": 0,
+  "cases": {
+    "passed": 2,
+    "failed": 0,
+    "skipped": 0,
+    "actualResultRows": 2,
+    "allGraphCases": 258,
+    "durableHostedWrites": 8
+  },
+  "name": [
+    "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeReferenceTests.ReviewedGraphSurvivesNativeStoreReopen",
+    "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeOperationalTests.HostedOperationalWritesLeaveVersionedMainClean"
+  ],
+  "stdout": [
+    "Task004 retained control store directory: /tmp/qbrain-task004-BH8es3",
+    "Task004 retained control store directory: /tmp/qbrain-task004-fmFux1\nTask004 clean Dolt working/staged root hashes: 8sj9nqf9ggulsqvrplunkup53apk9o6h/8sj9nqf9ggulsqvrplunkup53apk9o6h\nTask004 independently reread operational rows: 8"
+  ],
+  "trxPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124/TestResults/20261124T095822-task004-b2-b3-linux/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+  "trxSha256": "D4B915F35180743F61C01EDB42C3C325E880339DDB770146951DFD72E2053430",
+  "nukeLogPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124/.nuke/temp/build.2026-11-24_10-00-44.log",
+  "nukeLogSha256": "3103E3DC34353A63B5B41BEF585CEED95397E7D7FC38B9904C7C4CF77A24669F",
+  "sshExit": 0,
+  "bundleSha256": "04460FDD380B948886C425EE42AD0DA369782AC5E5769BF845343F5AACA8E51A",
+  "harness": {
+    "parserErrors": 0,
+    "scriptAnalyzerWarningsOrErrors": 0,
+    "sha256": "E975299D9ACFD704DBDDD53879CEA14F7948B90DBC3ACB75028AA1385D4A0110",
+    "whatIfSshExit": 0
+  },
+  "retention": {
+    "sameBytesVerified": true,
+    "path": "linux-reference-and-operational-trx-and-nuke.zip",
+    "originalsRetained": true,
+    "sha256": "5E82555F2F6D4A8D7E9B6DD34C1B6678E12711FAF29940305926AA9E1FE4EE76"
+  },
+  "sessionId": "Codex-20261124T153140Z-plugin-session",
+  "requestId": "req-20261124T153300Z-resolve-fedph0-004",
+  "limits": "The paired two-case proof covers the 258-case native reference graph and eight actual hosted fixture dispatches. The 15-operation AssertIsolation is a separate implementation gate."
+}

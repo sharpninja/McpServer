@@ -1,0 +1,109 @@
+{
+  "createdAt": "2026-11-24T14:30:58",
+  "task": "TASK-FEDPH0-001",
+  "productionHead": "05272fb9a050b07b10ab1103e2109a2c89f7124e",
+  "mockCommit": "92ca83d0c4c0ba95a4bb9cba68ff57c3545e0b84",
+  "sourceAssertions": {
+    "tests/NukeBuild.IntegrationTests/DoltTestInstanceNativeBindingTests.cs": "AA65E456778050CCCEF01717F9C57677C652F0B9C94B5F447D5DEDB2329BAFD8",
+    "tests/NukeBuild.IntegrationTests/Fixtures/Measure-DoltTestInstance.ps1": "5ADBE40F9F4C5A5795D14B392F3C4423B8C61D8E6FE53CEF2962BFB472CDE97F",
+    "tests/NukeBuild.IntegrationTests/Fixtures/DoltTestInstanceWindowsFaultController.cs": "C343020A39DD8CDE7F917E8AFF271361B81C2CF099784495154526A181EFEBE4"
+  },
+  "sourceBlobs": {
+    "tests/NukeBuild.IntegrationTests/DoltTestInstanceNativeBindingTests.cs": "0d41591fd83a6b0c75d528482dda59a84ef04e4b",
+    "tests/NukeBuild.IntegrationTests/Fixtures/Measure-DoltTestInstance.ps1": "c105bd8d96c1a89f1735c8f99307ac0baf18c15b",
+    "tests/NukeBuild.IntegrationTests/Fixtures/DoltTestInstanceWindowsFaultController.cs": "0bbd97f97e2ea8ecc29a2bd8fcb1b99496e8fd81"
+  },
+  "sourceRunner": "FCC38434D3FF5459D17B53A2BED6A8284CEE7DC4E418ADA7ABCFCCF9DFD97710",
+  "receiptSha256": {
+    "lab-contract.trx": "D43B34D39888672427DD4FA244145EACBD6720FFAE268B05B8AC0948D662AC80",
+    "lab-native.trx": "4568004119D4287C1EB41EEC7F0174E7D68453E99DA5B341DB1288E34CE28E12",
+    "lab-testgroups.log": "BAD62028F35C7F1E2A428DCCE8C3EBE848731B9EB86DB7DB71E2F53CDC74EF76",
+    "lab-invalid-public-selectors.json": "5F8F2C433C88B08CFBF9C988769A0A1D76C3FFB13CEE328F3736F5703446AF0B",
+    "lab-native-observations.json": "4F9720CF608B14CF88B4B44B6B218E459FC93169AC7758BAB788D357CD9EC50A",
+    "lab-process-exited.json": "EA3BCD17C5E02C36A47B7BD08B31EA6A8D71FECA6A6E6900390116615917B473",
+    "lab-sql-timeout.json": "FA548182F241DC1CCE3D0E8A5CB76F82A10D5675908FCF72A0D166F7A6C990F2",
+    "lab-port-lost.json": "1442A9E6990F763770AC4BE0CB865011F036C7030276D98B15EA7790E97AFA8A",
+    "lab-export-manifest.json": "0DB50EF8D212FA5B569D94A6080296C252F91D55C787C73CF45FC7BE94AA1469",
+    "windows-contract.trx": "BC29C6C516AA2520E4D4B73A4CC53820DDCD138C914E9E42F642E6F9A6714267",
+    "windows-native.trx": "66582C2CCC07C2DF8A997BC890FCE4BE97EF29CD07EADA59E89EB5E30E413CB4",
+    "windows-testgroups.log": "A93C84881D89E77190B3FDC37D972B07B8A9B8121D3DB2FA71C8D5782B8B4EE2",
+    "windows-native-observations.json": "5DCA14FCBAE3D06E26504F69A103917A915290DB4108C0C0005376EF6D3D05EF",
+    "windows-process-exited.json": "BB2C3A43C449AA5DD05FE71AE942C6E796BCBAB792FD6836A4495EBB7520405C",
+    "windows-port-lost.json": "DEFDAA018685EDFCCFB6FEB2F7D41560028469B433C1C2B08C2D734A050C97AD",
+    "windows-sql-timeout.json": "F752994B129BE4141540DEA718D963F167757A03A90ACAAED80BF150207438FB"
+  },
+  "lab": {
+    "skipped": 0,
+    "native": 4,
+    "host": "LAB-OMARCHY",
+    "focused": 39,
+    "runId": "t001-hv-native-20261124T142526",
+    "checkout": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546",
+    "failed": 0
+  },
+  "windows": {
+    "focused": 39,
+    "host": "PAYTON-LEGION2",
+    "observed": {
+      "positive": {
+        "worktrees": [
+          "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354",
+          "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141355"
+        ],
+        "source": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141353\\TestResults\\dolt-native-binding-0033aa5dccec4fc881bf32009bbdec1a\\native-observations.json"
+      },
+      "process-exited": {
+        "elapsed": "00:00:12.8501481",
+        "ports": [
+          56857,
+          56860,
+          56861
+        ],
+        "operation": "terminate-owned-handle",
+        "source": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141353\\TestResults\\dolt-native-binding-46632ae1031e4ef38aaab673abde92fe\\native-failure.json"
+      },
+      "port-lost": {
+        "elapsed": "00:00:13.6234020",
+        "ports": [
+          53386,
+          53389,
+          53393
+        ],
+        "operation": "bind",
+        "source": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141353\\TestResults\\dolt-native-binding-5fc104f9411d41edb62c1df462b0a81f\\native-failure.json"
+      },
+      "sql-timeout": {
+        "elapsed": "00:00:31.6934261",
+        "ports": [
+          53756,
+          53764,
+          58430
+        ],
+        "operation": "suspend-threads",
+        "source": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141353\\TestResults\\dolt-native-binding-6dd030c485c841d68197f60aedae94fe\\native-failure.json"
+      }
+    },
+    "runId": "t001-win-native-20261124T142109",
+    "checkout": "F:/GitHub/McpServer/.worktrees/fedph0-task001-hv-win-20261124T141353",
+    "native": 4,
+    "skipped": 0,
+    "failed": 0
+  },
+  "sharedCases": [
+    "Concurrent lifecycle and blocked result write",
+    "Foreign loopback port bind loss",
+    "Exact child termination before readiness",
+    "Owned listener held while SQL deadline elapsed"
+  ],
+  "openEvidence": [
+    "Historical all-nine Ready before original edit",
+    "Actual kernel recycled PID",
+    "Abrupt post-confirm/pre-output hard-kill window",
+    "Native loss of late OS process observation and deliberately inherited SQL stdout handles",
+    "Full phase suite and hostile review"
+  ],
+  "parentSessionId": "Codex-20261123T205700Z-plugin-session",
+  "parentRequestId": "req-20261124T192429Z-prompt-851e",
+  "sessionId": "Codex-20261124T192626Z-plugin-session",
+  "requestId": "req-20261124T192627Z-task001-lifecycle-remediation"
+}

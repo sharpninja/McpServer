@@ -1,0 +1,46 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="44c5850b-f3e9-404d-b962-a41b47c21a45" name="@LAB-OMARCHY 2026-11-24 09:56:31" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-24T09:56:31.4901759-06:00" queuing="2026-11-24T09:56:31.4901761-06:00" start="2026-11-24T09:56:26.6171816-06:00" finish="2026-11-24T09:56:31.4990324-06:00" />
+  <TestSettings name="default" id="bf0b3ef3-f768-4ed8-ae7e-8cb454630542">
+    <Deployment runDeploymentRoot="_LAB-OMARCHY_2026-11-24_09_56_31" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="e0b00a8f-13a7-4058-9d12-f01a00b3a4c5" testId="93ecd1a8-b2e5-45c6-b04c-e1b8ad9b7b84" testName="QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Storage.BugTriage139SixteenthPostgreSqlBoundaryTests.FreshPostgreSql_StatementTimeoutConcurrentWithCallerCancellation_IsPreserved" computerName="LAB-OMARCHY" duration="00:00:00.0831978" startTime="2026-11-24T09:56:31.2172112-06:00" endTime="2026-11-24T09:56:31.3005281-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e0b00a8f-13a7-4058-9d12-f01a00b3a4c5" />
+    <UnitTestResult executionId="38331f52-2ab8-4f63-bc5c-fa5f7a0cc067" testId="a959b48e-8bf2-3852-10ff-ee53ba4c29cf" testName="QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Storage.BugTriage139SixteenthPostgreSqlBoundaryTests.FreshPostgreSql_AdministrativeCancellationConcurrentWithCallerCancellation_IsPreserved" computerName="LAB-OMARCHY" duration="00:00:00.0650613" startTime="2026-11-24T09:56:31.3010936-06:00" endTime="2026-11-24T09:56:31.3662014-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="38331f52-2ab8-4f63-bc5c-fa5f7a0cc067" />
+    <UnitTestResult executionId="e4581168-2d8b-4757-b4af-633b7b7d1193" testId="e5928eb9-2943-ee1c-07ab-c5620bc07561" testName="QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Storage.BugTriage139SixteenthPostgreSqlBoundaryTests.FreshPostgreSql_ExactCallerTokenCancellation_RemainsCancellation" computerName="LAB-OMARCHY" duration="00:00:00.7952715" startTime="2026-11-24T09:56:30.3923872-06:00" endTime="2026-11-24T09:56:31.2012753-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e4581168-2d8b-4757-b4af-633b7b7d1193" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Storage.BugTriage139SixteenthPostgreSqlBoundaryTests.FreshPostgreSql_ExactCallerTokenCancellation_RemainsCancellation" storage="/home/sharpninja/github/mcpserver/.worktrees/fedph0-task001-linux-nuke-20261124t080424/testresults/20261124t0954-task001-b1-lab-postgres18-r2/artifacts/bin/qbrainai.support.mcp.environmentintegrationtests/debug/qbrainai.support.mcp.environmentintegrationtests.dll" id="e5928eb9-2943-ee1c-07ab-c5620bc07561">
+      <Execution id="e4581168-2d8b-4757-b4af-633b7b7d1193" />
+      <TestMethod codeBase="/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/20261124T0954-task001-b1-lab-postgres18-r2/artifacts/bin/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/debug/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Storage.BugTriage139SixteenthPostgreSqlBoundaryTests" name="FreshPostgreSql_ExactCallerTokenCancellation_RemainsCancellation" />
+    </UnitTest>
+    <UnitTest name="QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Storage.BugTriage139SixteenthPostgreSqlBoundaryTests.FreshPostgreSql_AdministrativeCancellationConcurrentWithCallerCancellation_IsPreserved" storage="/home/sharpninja/github/mcpserver/.worktrees/fedph0-task001-linux-nuke-20261124t080424/testresults/20261124t0954-task001-b1-lab-postgres18-r2/artifacts/bin/qbrainai.support.mcp.environmentintegrationtests/debug/qbrainai.support.mcp.environmentintegrationtests.dll" id="a959b48e-8bf2-3852-10ff-ee53ba4c29cf">
+      <Execution id="38331f52-2ab8-4f63-bc5c-fa5f7a0cc067" />
+      <TestMethod codeBase="/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/20261124T0954-task001-b1-lab-postgres18-r2/artifacts/bin/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/debug/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Storage.BugTriage139SixteenthPostgreSqlBoundaryTests" name="FreshPostgreSql_AdministrativeCancellationConcurrentWithCallerCancellation_IsPreserved" />
+    </UnitTest>
+    <UnitTest name="QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Storage.BugTriage139SixteenthPostgreSqlBoundaryTests.FreshPostgreSql_StatementTimeoutConcurrentWithCallerCancellation_IsPreserved" storage="/home/sharpninja/github/mcpserver/.worktrees/fedph0-task001-linux-nuke-20261124t080424/testresults/20261124t0954-task001-b1-lab-postgres18-r2/artifacts/bin/qbrainai.support.mcp.environmentintegrationtests/debug/qbrainai.support.mcp.environmentintegrationtests.dll" id="93ecd1a8-b2e5-45c6-b04c-e1b8ad9b7b84">
+      <Execution id="e0b00a8f-13a7-4058-9d12-f01a00b3a4c5" />
+      <TestMethod codeBase="/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/20261124T0954-task001-b1-lab-postgres18-r2/artifacts/bin/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/debug/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Storage.BugTriage139SixteenthPostgreSqlBoundaryTests" name="FreshPostgreSql_StatementTimeoutConcurrentWithCallerCancellation_IsPreserved" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="93ecd1a8-b2e5-45c6-b04c-e1b8ad9b7b84" executionId="e0b00a8f-13a7-4058-9d12-f01a00b3a4c5" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="a959b48e-8bf2-3852-10ff-ee53ba4c29cf" executionId="38331f52-2ab8-4f63-bc5c-fa5f7a0cc067" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="e5928eb9-2943-ee1c-07ab-c5620bc07561" executionId="e4581168-2d8b-4757-b4af-633b7b7d1193" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Completed">
+    <Counters total="3" executed="3" passed="3" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.5+1b188a7b0a (64-bit .NET 10.0.14)
+[xUnit.net 00:00:02.04]   Discovering: QBrainAi.Support.Mcp.EnvironmentIntegrationTests
+[xUnit.net 00:00:02.55]   Discovered:  QBrainAi.Support.Mcp.EnvironmentIntegrationTests
+[xUnit.net 00:00:02.85]   Starting:    QBrainAi.Support.Mcp.EnvironmentIntegrationTests
+[xUnit.net 00:00:04.07]   Finished:    QBrainAi.Support.Mcp.EnvironmentIntegrationTests (ID = 'efaf10528b751416627920483728232a2ea8192cd0bc7060394e37f4871842b4')
+</StdOut>
+    </Output>
+  </ResultSummary>
+</TestRun>

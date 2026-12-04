@@ -1,0 +1,75 @@
+​
+███╗   ██╗██╗   ██╗██╗  ██╗███████╗
+████╗  ██║██║   ██║██║ ██╔╝██╔════╝
+██╔██╗ ██║██║   ██║█████╔╝ █████╗  
+██║╚██╗██║██║   ██║██╔═██╗ ██╔══╝  
+██║ ╚████║╚██████╔╝██║  ██╗███████╗
+╚═╝  ╚═══╝ ╚═════╝ ╚═╝  ╚═╝╚══════╝
+​
+NUKE Execution Engine version 9.0.4 (Windows,.NETCoreApp,Version=v10.0)
+​
+​
+╬═══════════════
+║ TestGroups
+╬══════
+​
+14:14:06 [INF] Test group filter for Build.Tests: Platform!=Linux&(FullyQualifiedName~.DoltTestInstanceContractTests.)
+14:14:06 [INF] Test group filter for NukeBuild.IntegrationTests: Platform!=Linux&(FullyQualifiedName~.DoltTestInstanceNativeBindingTests.)
+14:14:06 [INF] > "C:\Program Files\dotnet\dotnet.exe" test F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\tests\Build.Tests\Build.Tests.csproj --configuration Debug --filter Platform!=Linux&(FullyQualifiedName~.DoltTestInstanceContractTests.) --verbosity minimal --results-directory F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\TestResults\t001-win-native-20261124T141347\groups\Build.Tests --logger trx;LogFileName=Build.Tests.trx
+14:14:07 [DBG]   Determining projects to restore...
+14:14:07 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\tests\Build.Tests\Build.Tests.csproj (in 504 ms).
+14:14:07 [DBG]   1 of 2 projects are up-to-date for restore.
+14:14:08 [DBG]   _build -> C:\Users\kingd\AppData\Local\Temp\McpServer-FedPh0-Task001-HV-20261124T132546\windows-artifacts\bin\_build\debug\_build.dll
+14:14:09 [ERR] CSC : error CS1566: Error reading resource 'Repository.templates.prompt-templates.yaml' -- 'Could not find a part of the path 'F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\templates\prompt-templates.yaml'.' [F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\tests\Build.Tests\Build.Tests.csproj]
+14:14:09 [ERR] Test group project Build.Tests failed.
+Nuke.Common.Tooling.ProcessException: Process 'dotnet.exe' exited with code 1.
+   > "C:\Program Files\dotnet\dotnet.exe" test F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\tests\Build.Tests\Build.Tests.csproj --configuration Debug --filter Platform!=Linux&(FullyQualifiedName~.DoltTestInstanceContractTests.) --verbosity minimal --results-directory F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\TestResults\t001-win-native-20261124T141347\groups\Build.Tests --logger trx;LogFileName=Build.Tests.trx
+   @ F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353
+Standard output:
+     Determining projects to restore...
+     Restored F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\tests\Build.Tests\Build.Tests.csproj (in 504 ms).
+     1 of 2 projects are up-to-date for restore.
+     _build -> C:\Users\kingd\AppData\Local\Temp\McpServer-FedPh0-Task001-HV-20261124T132546\windows-artifacts\bin\_build\debug\_build.dll
+   CSC : error CS1566: Error reading resource 'Repository.templates.prompt-templates.yaml' -- 'Could not find a part of the path 'F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\templates\prompt-templates.yaml'.' [F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\tests\Build.Tests\Build.Tests.csproj]
+
+   at Nuke.Common.Tooling.ProcessExtensions.AssertZeroExitCode(IProcess process) in /_/source/Nuke.Tooling/ProcessExtensions.cs:line 38
+   at Nuke.Common.Tooling.ToolTasks.<>c.<GetExitHandler>b__4_0(ToolOptions _, IProcess p) in /_/source/Nuke.Tooling/ToolTasks.ExitHandler.cs:line 27
+   at Nuke.Common.Tooling.ToolTasks.<>c__DisplayClass8_0.<GetExitHandlerInternal>b__3(ToolOptions o, IProcess p) in /_/source/Nuke.Tooling/ToolTasks.ExitHandler.cs:line 22
+   at Nuke.Common.Tooling.ToolTasks.Run[T](T options) in /_/source/Nuke.Tooling/ToolTasks.Run.cs:line 36
+   at Nuke.Common.Tools.DotNet.DotNetTasks.DotNetTest(Configure`1 configurator) in /_/source/Nuke.Common/Tools/DotNet/DotNet.Generated.cs:line 34
+   at Build.<get_TestGroups>b__188_1() in F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\build\Build.TestGroups.cs:line 66
+14:14:09 [INF] > "C:\Program Files\dotnet\dotnet.exe" test F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\tests\NukeBuild.IntegrationTests\NukeBuild.IntegrationTests.csproj --configuration Debug --filter Platform!=Linux&(FullyQualifiedName~.DoltTestInstanceNativeBindingTests.) --verbosity minimal --results-directory F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\TestResults\t001-win-native-20261124T141347\groups\NukeBuild.IntegrationTests --logger trx;LogFileName=NukeBuild.IntegrationTests.trx
+14:14:10 [DBG]   Determining projects to restore...
+14:14:11 [DBG]   Restored F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\tests\NukeBuild.IntegrationTests\NukeBuild.IntegrationTests.csproj (in 503 ms).
+14:14:11 [DBG]   1 of 2 projects are up-to-date for restore.
+14:14:11 [DBG]   _build -> C:\Users\kingd\AppData\Local\Temp\McpServer-FedPh0-Task001-HV-20261124T132546\windows-artifacts\bin\_build\debug\_build.dll
+14:14:12 [DBG]   NukeBuild.IntegrationTests -> C:\Users\kingd\AppData\Local\Temp\McpServer-FedPh0-Task001-HV-20261124T132546\windows-artifacts\bin\NukeBuild.IntegrationTests\debug\NukeBuild.IntegrationTests.dll
+14:14:12 [DBG] Test run for C:\Users\kingd\AppData\Local\Temp\McpServer-FedPh0-Task001-HV-20261124T132546\windows-artifacts\bin\NukeBuild.IntegrationTests\debug\NukeBuild.IntegrationTests.dll (.NETCoreApp,Version=v10.0)
+14:14:13 [DBG] A total of 1 test files matched the specified pattern.
+14:15:25 [DBG] Results File: F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\TestResults\t001-win-native-20261124T141347\groups\NukeBuild.IntegrationTests\NukeBuild.IntegrationTests.trx
+14:15:25 [DBG] 
+14:15:25 [DBG] Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 1 m 10 s - NukeBuild.IntegrationTests.dll (net10.0)
+14:15:25 [ERR] Target TestGroups has thrown an exception
+System.InvalidOperationException: Test group projects failed: Build.Tests
+   at Build.<get_TestGroups>b__188_1() in F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\build\Build.TestGroups.cs:line 88
+   at Nuke.Common.Execution.BuildExecutor.<>c.<Execute>b__4_2(Action x) in /_/source/Nuke.Build/Execution/BuildExecutor.cs:line 120
+   at System.Collections.Generic.List`1.ForEach(Action`1 action)
+   at Nuke.Common.Execution.BuildExecutor.Execute(NukeBuild build, ExecutableTarget target, IReadOnlyCollection`1 previouslyExecutedTargets, Boolean failureMode) in /_/source/Nuke.Build/Execution/BuildExecutor.cs:line 120
+​
+╬══════════════════════
+║ Errors & Warnings
+╬═════════════
+​
+[ERR] TestGroups: CSC : error CS1566: Error reading resource 'Repository.templates.prompt-templates.yaml' -- 'Could not find a part of the path 'F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\templates\prompt-templates.yaml'.' [F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\tests\Build.Tests\Build.Tests.csproj]
+[ERR] TestGroups: Test group project Build.Tests failed.
+[ERR] TestGroups: Target TestGroups has thrown an exception
+​
+═══════════════════════════════════════
+Target             Status      Duration
+───────────────────────────────────────
+TestGroups         Failed          1:19   // InvalidOperationException: Test group projects failed: Build.Tests
+───────────────────────────────────────
+Total                              1:19
+═══════════════════════════════════════
+​
+Build failed on 11/24/2026 2:15:25 PM. (╯°□°）╯︵ ┻━┻

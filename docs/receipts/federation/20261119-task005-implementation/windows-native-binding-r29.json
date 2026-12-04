@@ -1,0 +1,183 @@
+{
+  "task": "TASK-FEDPH0-005",
+  "requirements": [
+    "FR-MCP-185 ac-RevokedNodeCannotPublish",
+    "FR-MCP-185 ac-LocalAppUserCannotPush",
+    "TR-MCP-FEDERATION-012",
+    "TEST-MCP-233"
+  ],
+  "stage": "Windows native integration checkpoint",
+  "observedAt": "2026-11-24T07:39:26",
+  "host": "PAYTON-LEGION2",
+  "testedBase": "e00cb03c7f9ff1ef81ca7a9ed224417336c9e278",
+  "sharedDeclarationCommit": "553db2bf809889b76c183581a541972306119bfb",
+  "command": "./build.ps1 TestGroups --test-groups \"QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0IdentityNativeBindingTests,Phase0WorkerPermissionNativeBindingTests\" --test-run-id fedph0-task005-native-win-r29-20261124T073450",
+  "runId": "fedph0-task005-native-win-r29-20261124T073450",
+  "exitCode": 0,
+  "selected": 81,
+  "executed": 81,
+  "passed": 81,
+  "failed": 0,
+  "skipped": 0,
+  "notExecuted": 0,
+  "classCounts": [
+    {
+      "Name": "Phase0IdentityNativeBindingTests",
+      "Count": 69
+    },
+    {
+      "Name": "Phase0WorkerPermissionNativeBindingTests",
+      "Count": 12
+    }
+  ],
+  "caseNamesOrdinalUtf8LfSha256": "479A9CBA3E356593EF3153DE65DDCCD64216D0FFA99FDA92AFEDF0C7FB561CC0",
+  "sqlServer": {
+    "provider": "SQL Server LocalDB",
+    "version": "16.0.1000.6",
+    "databasesPerFixture": 3,
+    "fixtureDatabaseCountAfterRun": 0,
+    "databaseRoles": [
+      "Duende configuration",
+      "Duende operational",
+      "ASP.NET Identity"
+    ]
+  },
+  "dolt": {
+    "version": "2.7.4",
+    "sourcePath": "F:/GitHub/McpServer/.worktrees/fedph0-task001-impl-20261119/TestResults/t001-cache-20261119T143130/native/windows/tools/dolt/dolt-windows-amd64/bin/dolt.exe",
+    "sha256": "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A"
+  },
+  "artifacts": [
+    {
+      "path": "windows-native-binding-r29.trx",
+      "sourcePath": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task005-impl-20261119\\TestResults\\fedph0-task005-native-win-r29-20261124T073450\\groups\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "sha256": "92B89F352158A85A101970EE602D23BE3CD35F55FCDA582C763F38ECC4DADDF3"
+    },
+    {
+      "path": "windows-native-binding-r29.nuke.log.zip",
+      "sourcePath": "C:\\Users\\kingd\\AppData\\Local\\Temp\\codex-fedph0-task005-sol-high-20261124T072457\\fedph0-task005-native-win-r29-20261124T073450.nuke.log",
+      "sourceSha256": "629F72A1D6466C83E1D031ACCF9958DAEF4217E5A82098EF0A19621F0F57BFC4",
+      "archiveSha256": "C7C471C09EA5C6B3CB405024F8FC901430146E64C2A7F2B62BB932681335266E"
+    }
+  ],
+  "sourceFiles": [
+    {
+      "path": "Directory.Packages.props",
+      "sha256": "0209324DECDA429223AB9AFE5515B6207A1148E1EF955931950B66EF92E2ADA6",
+      "utf8LfSha256": "0209324DECDA429223AB9AFE5515B6207A1148E1EF955931950B66EF92E2ADA6"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Migrations/Configuration/20261119233856_InitialConfiguration.cs",
+      "sha256": "091E799A1B5650C978561A7C6210BDB325D3B8B1EC017182729D596FD5DADC02",
+      "utf8LfSha256": "9552270945567A2E92C2D267BB716C333DC0099A0FF25E7913261D02A3C83AE9"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Migrations/Configuration/20261119233856_InitialConfiguration.Designer.cs",
+      "sha256": "0F640BF1C9CFE9C0F49B95B916F50DF6A17C9213CFF9D8559DA0B2317A06BB0B",
+      "utf8LfSha256": "444AD36DD46DBD67778F26900590B52B69C5A008A6565FBAB2DAF6F6719A0F2E"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Migrations/HumanIdentity/20261119233940_InitialHumanIdentity.cs",
+      "sha256": "0503DD78E99B36AD1F6C5AF52C09A500C321A31531179024C9DB4312DC77346B",
+      "utf8LfSha256": "11BCC9BCBA57525B49A26224D53A7189365377983D813215618A6FB9690486D3"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Migrations/HumanIdentity/20261119233940_InitialHumanIdentity.Designer.cs",
+      "sha256": "C6B5CEC0696C15C5928FE91DAA8158B65DBB2BC6A743386AB6BC02D92E8896BA",
+      "utf8LfSha256": "42D18747630376F64D9B4B101D1C29C2DC61CE15983CFAB4695869D37FE1ADE9"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Migrations/Operational/20261119233931_InitialOperational.cs",
+      "sha256": "4BDC54FAA1FA5E0C6992EC8FD791185E63319528D09A7C7859AB66C0E6CD4037",
+      "utf8LfSha256": "70C96301A669B7CDF6F32455530CF9668F21AB521B01373A55E8C003B2218008"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Migrations/Operational/20261119233931_InitialOperational.Designer.cs",
+      "sha256": "AFC0B81EDA49921726030E4F5FF7BB487846638B934A1AF3ED53551F90B79890",
+      "utf8LfSha256": "5E91E2DB04148CFD66F1E2A42E2D24E6C4AA6D2A0A67CA4C625FAD9665C3896E"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0IdentityDesignTimeFactories.cs",
+      "sha256": "393DAA09D60FA971B393FCD33175B21313CD6F429EA1BE44B7E632B85A52975A",
+      "utf8LfSha256": "393DAA09D60FA971B393FCD33175B21313CD6F429EA1BE44B7E632B85A52975A"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0IdentityNativeAdapters.cs",
+      "sha256": "441ADEBFD2499E7D6C471AAA6C27CCB7D0A50E2875FDD8AA4EBF3123212D414B",
+      "utf8LfSha256": "441ADEBFD2499E7D6C471AAA6C27CCB7D0A50E2875FDD8AA4EBF3123212D414B"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0IdentityNativeBindingTests.cs",
+      "sha256": "9EC2B7D3A3E6F2A5AC4656565B50A4C7726F3971219AF2F9C188E38D16EAB6B3",
+      "utf8LfSha256": "9EC2B7D3A3E6F2A5AC4656565B50A4C7726F3971219AF2F9C188E38D16EAB6B3"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0IdentityNativeFixture.cs",
+      "sha256": "7D8591D5F9A86F2B5D2748CE8D87B8353146E796D8CD5BF94D27724F817743FD",
+      "utf8LfSha256": "7D8591D5F9A86F2B5D2748CE8D87B8353146E796D8CD5BF94D27724F817743FD"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0WorkerPermissionNativeAdapter.cs",
+      "sha256": "8D41F95526E7E22FDB8DA68C9EDA09F04E7B70F648D45B1D680799EE141DD892",
+      "utf8LfSha256": "8D41F95526E7E22FDB8DA68C9EDA09F04E7B70F648D45B1D680799EE141DD892"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.csproj",
+      "sha256": "7FEAD767C5F3E935341A47BDCB387D73514A22C8C6CD8C8F51EB383D478A17DA",
+      "utf8LfSha256": "7FEAD767C5F3E935341A47BDCB387D73514A22C8C6CD8C8F51EB383D478A17DA"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi/Support/Mcp/EnvironmentIntegrationTests/Federation/Phase0/Migrations/Configuration/ConfigurationDbContextModelSnapshot.cs",
+      "sha256": "CBF5CDADD9D5EC1CCCEFC8202A93B02EF628A0E3F8EA3C906139CBBB0CD5F638",
+      "utf8LfSha256": "594634FB0EA84D6726B5E96669FC3889306576D338A1757417B43141CF0FD4E9"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi/Support/Mcp/EnvironmentIntegrationTests/Federation/Phase0/Migrations/HumanIdentity/McpIdentityDbContextModelSnapshot.cs",
+      "sha256": "58BA9B789D4D8C89FDA4BC5B1A867970ED11BEF7880F1BDD2FE1A4180AE2BA63",
+      "utf8LfSha256": "6076635EB4983E60D2084F4EE9437BADDAD9CD760270928073FF051AC55D3395"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi/Support/Mcp/EnvironmentIntegrationTests/Federation/Phase0/Migrations/Operational/PersistedGrantDbContextModelSnapshot.cs",
+      "sha256": "3EC8204025D5A6FF423C4BD8C4001ACF09C73B34D2A916454A84827CF8AD5F6B",
+      "utf8LfSha256": "6BAE6952E2626B0CC6BCFE97C80AC642A8557D9A77D40CEFB4436A5CD0CC8FD6"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityAdmissionContract.cs",
+      "sha256": "05156F58AC125A212B8A1CFD9E007E8397D9969E975BBB941468C428094457A5",
+      "utf8LfSha256": "05156F58AC125A212B8A1CFD9E007E8397D9969E975BBB941468C428094457A5"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityManagementContract.cs",
+      "sha256": "80FF15ECBBAC0B48389BD5D157DC8409EB36494EADC376824672F3E8EC09218E",
+      "utf8LfSha256": "80FF15ECBBAC0B48389BD5D157DC8409EB36494EADC376824672F3E8EC09218E"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0IdentityPlatformContract.cs",
+      "sha256": "C8508CA8EF7E5D3D48F12F83058D3D7FC2808CC33AAF6D79921F60DC28168CCC",
+      "utf8LfSha256": "C8508CA8EF7E5D3D48F12F83058D3D7FC2808CC33AAF6D79921F60DC28168CCC"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0WorkerPermissionContract.cs",
+      "sha256": "760A0FF4A28B846BB20ABCADFA34B5868DE301B42992118620969C95B6AA3F7A",
+      "utf8LfSha256": "760A0FF4A28B846BB20ABCADFA34B5868DE301B42992118620969C95B6AA3F7A"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Storage/SqlServerTestConnection.cs",
+      "sha256": "E1D0B2DAB8665207A71C92FD756245AE782F60AE53C25F32A128A3404188F36C",
+      "utf8LfSha256": "E1D0B2DAB8665207A71C92FD756245AE782F60AE53C25F32A128A3404188F36C"
+    }
+  ],
+  "audit": {
+    "agent": "Codex",
+    "model": "gpt-6.2-sol",
+    "reasoningEffort": "high",
+    "sessionId": "Codex-20261124T132527Z-plugin-session",
+    "requestId": "req-20261124T132530Z-prompt-cbe5"
+  },
+  "pending": [
+    "Linux same-source test lane",
+    "Phase 0 exit gate",
+    "Independent hostile validation",
+    "Task acceptance"
+  ]
+}

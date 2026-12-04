@@ -1,0 +1,6 @@
+[31;1mException: [0mC:\Users\kingd\AppData\Local\Temp\fedph0-task001-failed-start-20261124T161709-r2\Invoke-DoltTestInstance-Controlled.ps1:363[0m
+[31;1m[0m[36;1mLine |[0m
+[31;1m[0m[36;1m[36;1m 363 | [0m     [36;1mthrow "Dolt test startup failed after three attempts. Retained ru[0m …[0m
+[31;1m[0m[36;1m[36;1m[0m[36;1m[0m[36;1m     | [31;1m     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~[0m
+[31;1m[0m[36;1m[36;1m[0m[36;1m[0m[36;1m[31;1m[31;1m[36;1m     | [31;1mDolt test startup failed after three attempts. Retained run logs are under[0m
+[31;1m[0m[36;1m[36;1m[0m[36;1m[0m[36;1m[31;1m[31;1m[36;1m[31;1m[36;1m     | [31;1mC:\Users\kingd\AppData\Local\Temp\fedph0-task001-failed-start-20261124T161709-r2\repo\TestResults\dolt-test-instances.[0m

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "state": "Stopped",
+  "published": true,
+  "runId": "16f32fd5b935492296948eba36b4f5e7",
+  "root": "C:\\Users\\kingd\\AppData\\Local\\Temp\\fedph0-task001-failed-start-20261124T161709\\repo\\TestResults\\dolt-test-instances\\16f32fd5b935492296948eba36b4f5e7",
+  "processId": 32960,
+  "port": 53120,
+  "binary": "C:\\Users\\kingd\\AppData\\Local\\Temp\\fedph0-task001-failed-start-20261124T161709\\repo\\TestResults\\dolt-test-instances\\runtime\\dolt-windows-amd64\\bin\\dolt.exe",
+  "binarySha256": "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A",
+  "birth": 639311340220020952
+}

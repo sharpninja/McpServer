@@ -1,0 +1,49 @@
+​
+███╗   ██╗██╗   ██╗██╗  ██╗███████╗
+████╗  ██║██║   ██║██║ ██╔╝██╔════╝
+██╔██╗ ██║██║   ██║█████╔╝ █████╗  
+██║╚██╗██║██║   ██║██╔═██╗ ██╔══╝  
+██║ ╚████║╚██████╔╝██║  ██╗███████╗
+╚═╝  ╚═══╝ ╚═════╝ ╚═╝  ╚═╝╚══════╝
+​
+NUKE Execution Engine version 9.0.4 (Linux,.NETCoreApp,Version=v10.0)
+​
+​
+╬═══════════════
+║ TestGroups
+╬══════
+​
+13:50:53 [INF] Test group filter for Build.Tests: Platform!=Windows&(FullyQualifiedName~.DoltTestInstanceContractTests.)
+13:50:53 [INF] Test group filter for NukeBuild.IntegrationTests: Platform!=Windows&(FullyQualifiedName~.DoltTestInstanceNativeBindingTests.)
+13:50:54 [INF] > /home/sharpninja/tools/dotnet test /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/Build.Tests/Build.Tests.csproj --configuration Debug --filter Platform!=Windows&(FullyQualifiedName~.DoltTestInstanceContractTests.) --verbosity minimal --results-directory /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/t001-hv-native-20261124T135024/groups/Build.Tests --logger trx;LogFileName=Build.Tests.trx
+13:50:54 [DBG]   Determining projects to restore...
+13:50:55 [DBG]   Restored /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/Build.Tests/Build.Tests.csproj (in 483 ms).
+13:50:55 [DBG]   1 of 2 projects are up-to-date for restore.
+13:50:56 [DBG]   _build -> /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/build/bin/Debug/_build.dll
+13:50:57 [DBG]   Build.Tests -> /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/Build.Tests/bin/Debug/net10.0/Build.Tests.dll
+13:50:57 [DBG] Test run for /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/Build.Tests/bin/Debug/net10.0/Build.Tests.dll (.NETCoreApp,Version=v10.0)
+13:50:57 [DBG] A total of 1 test files matched the specified pattern.
+13:50:59 [DBG] Results File: /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/t001-hv-native-20261124T135024/groups/Build.Tests/Build.Tests.trx
+13:50:59 [DBG] 
+13:50:59 [DBG] Passed!  - Failed:     0, Passed:    39, Skipped:     0, Total:    39, Duration: 97 ms - Build.Tests.dll (net10.0)
+13:50:59 [INF] > /home/sharpninja/tools/dotnet test /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/NukeBuild.IntegrationTests/NukeBuild.IntegrationTests.csproj --configuration Debug --filter Platform!=Windows&(FullyQualifiedName~.DoltTestInstanceNativeBindingTests.) --verbosity minimal --results-directory /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/t001-hv-native-20261124T135024/groups/NukeBuild.IntegrationTests --logger trx;LogFileName=NukeBuild.IntegrationTests.trx
+13:51:00 [DBG]   Determining projects to restore...
+13:51:01 [DBG]   Restored /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/NukeBuild.IntegrationTests/NukeBuild.IntegrationTests.csproj (in 477 ms).
+13:51:01 [DBG]   1 of 2 projects are up-to-date for restore.
+13:51:02 [DBG]   _build -> /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/build/bin/Debug/_build.dll
+13:51:10 [DBG]   NukeBuild.IntegrationTests -> /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/NukeBuild.IntegrationTests/bin/Debug/net10.0/NukeBuild.IntegrationTests.dll
+13:51:10 [DBG] Test run for /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/NukeBuild.IntegrationTests/bin/Debug/net10.0/NukeBuild.IntegrationTests.dll (.NETCoreApp,Version=v10.0)
+13:51:10 [DBG] A total of 1 test files matched the specified pattern.
+13:52:25 [DBG] Results File: /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/TestResults/t001-hv-native-20261124T135024/groups/NukeBuild.IntegrationTests/NukeBuild.IntegrationTests.trx
+13:52:25 [DBG] 
+13:52:25 [DBG] Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 1 m 12 s - NukeBuild.IntegrationTests.dll (net10.0)
+​
+═══════════════════════════════════════
+Target             Status      Duration
+───────────────────────────────────────
+TestGroups         Succeeded       1:31
+───────────────────────────────────────
+Total                              1:31
+═══════════════════════════════════════
+​
+Build succeeded on 11/24/2026 13:52:25. ＼（＾ᴗ＾）／

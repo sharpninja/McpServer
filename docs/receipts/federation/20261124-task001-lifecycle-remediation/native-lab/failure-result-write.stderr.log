@@ -1,0 +1,7 @@
+[31;1mException: [0m/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T135041/tools/powershell/federation/Invoke-DoltTestInstance.ps1:468
+[36;1mLine |[0m
+[36;1m[36;1m 468 | [0m … eq 'result-write') { [36;1mthrow "Dolt result handoff failed. See $root."[0m }
+[36;1m     | [31;1m                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~[0m
+[36;1m[31;1m[31;1m[36;1m     | [31;1mDolt result handoff failed. See[0m
+[36;1m[31;1m[31;1m[36;1m[31;1m[36;1m     | [31;1m/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T135041/TestResults/dolt-test-instances/2445a66148cc4773b05b88f31d7c0774.[0m
+[36;1m[31;1m[31;1m[36;1m[31;1m[36;1m[31;1m[0m

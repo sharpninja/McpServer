@@ -1,0 +1,16 @@
+{
+  "task": "TASK-FEDPH0-001",
+  "host": "LAB-OMARCHY",
+  "time": "2026-11-24T09:45:50",
+  "probeSha256": "23B65B18A722A1803F605C3EF98C4685E4CF4723E9E70D00C5EB9C48A6468BB8",
+  "dedicatedFixture": "qbrain-test-postgres",
+  "imagePin": "sha256:1090bc3a8ccfb0b55f78a494d76f8d603434f7e4553543d6e807bc7bd6bbd17f",
+  "inspectExit": 0,
+  "observed": [
+    "true sha256:e38411452a464af89e5adadb8d223bf53b898d47d6ef918b2d58c08707350449"
+  ],
+  "running": true,
+  "matchesPinnedImage": false,
+  "sqlExit": 0,
+  "sqlVersionAndReadiness": "170011|1"
+}

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "state": "Failed",
+  "published": false,
+  "runId": "f311957028604745a93234da0f949f90",
+  "root": "C:\\Users\\kingd\\AppData\\Local\\Temp\\fedph0-task001-failed-start-20261124T161709-r2\\repo\\TestResults\\dolt-test-instances\\f311957028604745a93234da0f949f90",
+  "processId": 13324,
+  "port": 53161,
+  "binary": "C:\\Users\\kingd\\AppData\\Local\\Temp\\fedph0-task001-failed-start-20261124T161709-r2\\repo\\TestResults\\dolt-test-instances\\runtime\\dolt-windows-amd64\\bin\\dolt.exe",
+  "binarySha256": "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A",
+  "birth": 639311340681233112,
+  "error": "Dolt SQL readiness exited 1: error on line 1 for query SELECT AS ready\nError parsing SQL: \nsyntax error at position 16 near 'ready'\nSELECT AS ready\n                ^\n"
+}

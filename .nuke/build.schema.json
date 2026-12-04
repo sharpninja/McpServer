@@ -34,6 +34,7 @@
         "CaptureSessionLifeUnitGate",
         "CheckSessionLifeUnitGate",
         "Clean",
+        "CleanupPhase0IdentityLinux",
         "Compile",
         "DeployQBAgentTool",
         "InstallOllama",
@@ -52,13 +53,16 @@
         "PublishNuGet",
         "PublishTrustedThirdParty",
         "Restore",
+        "StartDoltTestInstance",
         "StartServer",
+        "StopDoltTestInstance",
         "SyncAgentPlugins",
         "Test",
         "TestFederationProviders",
         "TestGraphRagSmoke",
         "TestGroups",
         "TestMultiInstance",
+        "TestPhase0IdentityLinux",
         "UpdateService",
         "UpdateTrustedThirdPartyService",
         "ValidateConfig",
@@ -161,6 +165,22 @@
         "Configuration": {
           "type": "string",
           "description": "Configuration to build - Default is 'Debug' (local) or 'Release' (server)"
+        },
+        "dolt-test-port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Loopback port returned by StartDoltTestInstance",
+          "format": "int32"
+        },
+        "dolt-test-process-id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Process ID returned by StartDoltTestInstance",
+          "format": "int32"
         },
         "FirstInstance": {
           "type": "string",

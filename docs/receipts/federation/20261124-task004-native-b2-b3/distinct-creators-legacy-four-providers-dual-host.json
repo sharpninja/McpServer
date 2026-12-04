@@ -1,0 +1,712 @@
+{
+  "title": "Task004 B4 paired native distinct-creator and legacy-preservation provider evidence",
+  "task": "TASK-FEDPH0-004",
+  "requirement": "FR-MCP-182",
+  "technicalRequirement": "TR-MCP-FEDERATION-009",
+  "testRequirement": "TEST-MCP-230",
+  "acceptanceCriteria": [
+    "ac-TwoNodesCreateDistinctIds",
+    "ac-LegacyIdsRemainValid"
+  ],
+  "recordedLocal": "2026-11-24T16:56:20",
+  "state": "Started/Open; done=false; independent hostile review pending",
+  "parent": {
+    "sessionId": "Codex-20261123T205700Z-plugin-session",
+    "requestId": "req-20261124T203953Z-prompt-7dec"
+  },
+  "agent": {
+    "effort": "high",
+    "name": "Codex",
+    "sessionId": "Codex-20261124T153140Z-plugin-session",
+    "requestId": "req-20261124T224820Z-resolve-fedph0-004-windows-replay",
+    "model": "gpt-6.2-sol"
+  },
+  "testSource": {
+    "task004SourceBlobs": [
+      {
+        "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task004AllocatorControl.cs",
+        "gitBlob": "8608252cdc62fe25dcbfeea268cc87d124562b68",
+        "windowsWorktreeSha256": "2EDC21142279D1AE0DEB1AFE0CF6BF082286F30D144DF3C03FADABB3AAA68E03"
+      },
+      {
+        "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task004NativeIdentityProbes.cs",
+        "gitBlob": "85c903382c59a0d7995dc5f6c0f5e26bbbc2bb53",
+        "windowsWorktreeSha256": "FEE74A05FAA455EA54BC81718E5A952595E0765047833B156ADC1E9FAB09C5C7"
+      },
+      {
+        "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task004NativeIdentityTests.cs",
+        "gitBlob": "aef0711b6ad47e9fde3e173f472198d510025603",
+        "windowsWorktreeSha256": "86AE1BBBD9136171794C1980B88CCCC656E33A47F0A1F72DD3CC1FE925CF5D3C"
+      },
+      {
+        "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task004NativeStateStore.cs",
+        "gitBlob": "516c9ded8c918af70fc4432b0d75b0bdbc322481",
+        "windowsWorktreeSha256": "F27E881E114A4486547E8E51AF9575CBB620007B2DA69E5C78FB4E7C8A8D947D"
+      }
+    ],
+    "windowsEvidenceOnlyDescendant": "2a727e5221bc84274909c238ca5bb678fcda07f8",
+    "exactCodeCommit": "f5cca91e53a1cebbb28aacdc04987e87f8853d30",
+    "completeGitDiffOnlyEvidence": true
+  },
+  "finding": "Both hosts passed the exact same eight cases. On Windows the first automatic public PID stop failed with the owned listener still present. A later exact public port recovery stopped the same instance and verified absence. This does not establish first-attempt Windows fixture reliability or hostile-review acceptance.",
+  "semantics": "Phase 0 test-owned Dolt repositories and four real control providers. Two independently allocated sequence-one TODO rows survived reconciliation into a third repository, and typed alias lookup preserved six original history records and validated twelve locators per provider. Cross-node merge/conflict behavior is owned by Task006.",
+  "previousEvidence": {
+    "diagnosticWindowsTrxExcluded": "355A7D0D7302856CB0865D7682A7AD4ED89F2F47C17373795DF72470DB5C2A46",
+    "manifestSha256": "F728E5985761F5568F02ED8CD3F39AD7B9C86B0F612816B95373E65039BDC020",
+    "discriminatingMockTestsPassed": 270,
+    "initialLabFailureTrxRetained": "4CAA0314DD19582CB69C1A1981B764D5941B7C1F877C0A7B4F66983E8190B945",
+    "archiveSha256": "737C7755A214535ACE121C397FCFA8D101BA22377312B6AAB8D6D7D99CF2B361",
+    "commit": "2a727e5221bc84274909c238ca5bb678fcda07f8",
+    "compiledReceiptGuardMockChecksPassed": 6,
+    "manifest": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T163148-task004-native-identity-matrix\\distinct-creators-legacy-four-providers-partial.json",
+    "archive": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T163148-task004-native-identity-matrix\\distinct-creators-legacy-four-providers-partial.zip"
+  },
+  "windows": {
+    "actualRun": {
+      "host": "PAYTON-LEGION2",
+      "runId": "20261124T165134-task004-identity-matrix-windows",
+      "head": "2a727e5221bc84274909c238ca5bb678fcda07f8",
+      "worktree": "F:/GitHub/McpServer/.worktrees/fedph0-task004-impl-20261119",
+      "nukeFixtureRunner": "F:/GitHub/McpServer/.worktrees/fedph0-task004-identity-nuke-20261124",
+      "nukeFixtureRunnerHead": "073d4287defb0b13f0d56475e9c25462713cf905",
+      "timestampLocal": "2026-11-24T16:51:37",
+      "startExit": 0,
+      "native": {
+        "port": 63840,
+        "processId": 19524,
+        "path": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-identity-nuke-20261124\\TestResults\\dolt-test-instances\\90000315c33a42a88d6283d8c5ad4dd5\\ownership.json",
+        "readyCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T165134-task004-identity-matrix-windows\\dolt-ready-ownership.json",
+        "readySha256": "E61A640F42D11C0BA461FE7E0448B9867B4F576469AACEB97D092433732CAA00",
+        "loopback": "127.0.0.1"
+      },
+      "nukeExit": 0,
+      "command": "pwsh -NoLogo -NoProfile -NonInteractive -File ./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeIdentityTests' --test-run-id 20261124T165134-task004-identity-matrix-windows",
+      "nukeLog": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T165134-task004-identity-matrix-windows\\nuke-identity.log",
+      "nukeLogSha256": "24E4F4ED22FE96BB8B6B97C4C3C53C2831709A030B8A3184A948F89C520CC0D7",
+      "credentialFree": true,
+      "counters": {
+        "passed": 8,
+        "failed": 0,
+        "skipped": 0,
+        "total": 8
+      },
+      "trx": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-impl-20261119\\TestResults\\20261124T165134-task004-identity-matrix-windows\\groups\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "trxSha256": "943F13B1E6988417B2ABB48A3656D304100D111925CB289AC40C4E0F720CA711",
+      "cases": [
+        {
+          "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRowsWithNativeControl(controlProvider: \"SQL Server\")",
+          "outcome": "Passed",
+          "output": "Task004 independent sequence-one TODOs: EXEC-TODO-LA-001, EXEC-TODO-LG-001\r\nTask004 source commits remain clean after both observed rows were ingested into a third native Dolt database.\r\nTask004 distinct-creator provider pair: SqlServer 17.0.4025.3 control / Dolt project"
+        },
+        {
+          "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRowsWithNativeControl(controlProvider: \"PostgreSQL\")",
+          "outcome": "Passed",
+          "output": "Task004 independent sequence-one TODOs: EXEC-TODO-LA-001, EXEC-TODO-LG-001\r\nTask004 source commits remain clean after both observed rows were ingested into a third native Dolt database.\r\nTask004 distinct-creator provider pair: PostgreSql 18.1 control / Dolt project"
+        },
+        {
+          "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRows",
+          "outcome": "Passed",
+          "output": "Task004 independent sequence-one TODOs: EXEC-TODO-LA-001, EXEC-TODO-LG-001\r\nTask004 source commits remain clean after both observed rows were ingested into a third native Dolt database.\r\nTask004 distinct-creator provider pair: Sqlite 3.53.3 control / Dolt project\r\nTask004 retained SQLite control files: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-g1xb0nwq.psx"
+        },
+        {
+          "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRowsWithNativeControl(controlProvider: \"Dolt\")",
+          "outcome": "Passed",
+          "output": "Task004 independent sequence-one TODOs: EXEC-TODO-LA-001, EXEC-TODO-LG-001\r\nTask004 source commits remain clean after both observed rows were ingested into a third native Dolt database.\r\nTask004 distinct-creator provider pair: Dolt 2.7.4 control / Dolt project"
+        },
+        {
+          "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistoryWithNativeControl(controlProvider: \"SQL Server\")",
+          "outcome": "Passed",
+          "output": "Task004 legacy-preservation provider pair: SqlServer 17.0.4025.3 control / Dolt project\r\nTask004 reopened 2 typed Dolt aliases and 6 original history records.\r\nTask004 scoped history locators validated across stores: 12"
+        },
+        {
+          "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistoryWithNativeControl(controlProvider: \"PostgreSQL\")",
+          "outcome": "Passed",
+          "output": "Task004 legacy-preservation provider pair: PostgreSql 18.1 control / Dolt project\r\nTask004 reopened 2 typed Dolt aliases and 6 original history records.\r\nTask004 scoped history locators validated across stores: 12"
+        },
+        {
+          "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistoryWithNativeControl(controlProvider: \"Dolt\")",
+          "outcome": "Passed",
+          "output": "Task004 legacy-preservation provider pair: Dolt 2.7.4 control / Dolt project\r\nTask004 reopened 2 typed Dolt aliases and 6 original history records.\r\nTask004 scoped history locators validated across stores: 12"
+        },
+        {
+          "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistory",
+          "outcome": "Passed",
+          "output": "Task004 legacy-preservation provider pair: Sqlite 3.53.3 control / Dolt project\r\nTask004 reopened 2 typed Dolt aliases and 6 original history records.\r\nTask004 scoped history locators validated across stores: 12\r\nTask004 retained history bytes: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-3rimwhsz.dnt"
+        }
+      ],
+      "providerLifecycle": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T165134-task004-identity-matrix-windows\\native-control-lifecycle.json",
+      "providerLifecycleSha256": "EB29407FB8A2B0BCD268AB2B716F20773CECB154CCA8676480CF010890B35242",
+      "stopExit": -1,
+      "completedLocal": "2026-11-24T16:52:46",
+      "failure": null,
+      "cleanupFailure": "Task004 Windows public fixture stop failed or has no ownership path.",
+      "nativeLog": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T165134-task004-identity-matrix-windows\\nuke-dolt-lifecycle.log",
+      "nativeLogSha256": "AB71C89F2DBE618EAB952E3FE1F7B585092C7DA7E36D0D155AC009D81675F60E"
+    },
+    "launcherExit": 1,
+    "automaticStopFailure": "Invoke-DoltTestInstance.ps1:393: The selected Dolt child still owns its listener.",
+    "independentReadyWitness": {
+      "timestampLocal": "2026-11-24T16:52:16",
+      "runId": "90000315c33a42a88d6283d8c5ad4dd5",
+      "ownershipPath": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-identity-nuke-20261124\\TestResults\\dolt-test-instances\\90000315c33a42a88d6283d8c5ad4dd5\\ownership.json",
+      "readySha256": "E61A640F42D11C0BA461FE7E0448B9867B4F576469AACEB97D092433732CAA00",
+      "workerPath": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-identity-nuke-20261124\\TestResults\\dolt-test-instances\\90000315c33a42a88d6283d8c5ad4dd5\\worker.json",
+      "workerSha256": "3F8EBC2BCD458B1F53EF94D12FEE0C8CA4BC054DEC48C71E9693A9CC9810CDB0",
+      "supervisorId": 32388,
+      "processId": 19524,
+      "birth": 639311575063795030,
+      "executable": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-identity-nuke-20261124\\TestResults\\dolt-test-instances\\runtime\\dolt-windows-amd64\\bin\\dolt.exe",
+      "runtimeSha256": "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A",
+      "loopback": "127.0.0.1",
+      "port": 63840,
+      "observedSupervisorChildren": [
+        {
+          "ProcessId": 32796,
+          "ParentProcessId": 32388,
+          "Name": "conhost.exe"
+        },
+        {
+          "ProcessId": 19524,
+          "ParentProcessId": 32388,
+          "Name": "dolt.exe"
+        }
+      ]
+    },
+    "authorizedExactRecovery": {
+      "before": {
+        "timestampLocal": "2026-11-24T16:55:09",
+        "state": "Ready",
+        "receiptSha256": "E61A640F42D11C0BA461FE7E0448B9867B4F576469AACEB97D092433732CAA00",
+        "workerSha256": "3F8EBC2BCD458B1F53EF94D12FEE0C8CA4BC054DEC48C71E9693A9CC9810CDB0",
+        "child": 19524,
+        "birth": 639311575063795030,
+        "executable": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-identity-nuke-20261124\\TestResults\\dolt-test-instances\\runtime\\dolt-windows-amd64\\bin\\dolt.exe",
+        "port": 63840,
+        "listenerOwner": 19524,
+        "supervisor": 32388,
+        "supervisorAbsent": true,
+        "consoleChild": 32796,
+        "consoleChildAbsent": true,
+        "runner": "F:/GitHub/McpServer/.worktrees/fedph0-task004-identity-nuke-20261124",
+        "runnerSha": "073d4287defb0b13f0d56475e9c25462713cf905",
+        "trackedClean": true
+      },
+      "command": "./build.ps1 StopDoltTestInstance --dolt-test-port 63840",
+      "stopExit": 0,
+      "after": {
+        "timestampLocal": "2026-11-24T16:55:17",
+        "state": "Stopped",
+        "ownershipSha256": "93EC20D691DA0BC0CAB1338367B0D3A563899334E50238F1DDFAFB066E5DCBAB",
+        "remainingProcessIds": [],
+        "remainingListeners": 0
+      },
+      "nukeLog": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\windows-dolt-public-port-recovery.log",
+      "nukeLogSha256": "9ECA7F73B0A61E4B4F4EADA6FE3DAEB693D6BD375DA6BDA9F0679E775AE0AB92"
+    },
+    "nativeControlLifecycle": [
+      "The files belonging to this database system will be owned by user \"kingd\".",
+      "This user must also own the server process.",
+      "",
+      "The database cluster will be initialized with locale \"C\".",
+      "The default text search configuration will be set to \"english\".",
+      "",
+      "Data page checksums are enabled.",
+      "",
+      "creating directory C:/Users/kingd/AppData/Local/Temp/20261124T165134-task004-identity-matrix-windows/postgresql/database ... ok",
+      "creating subdirectories ... ok",
+      "selecting dynamic shared memory implementation ... windows",
+      "selecting default \"max_connections\" ... 100",
+      "selecting default \"shared_buffers\" ... 128MB",
+      "selecting default time zone ... America/Chicago",
+      "creating configuration files ... ok",
+      "running bootstrap script ... ok",
+      "performing post-bootstrap initialization ... ok",
+      "syncing data to disk ... ok",
+      "",
+      "Success. You can now start the database server using:",
+      "",
+      "    ^\"C^:^\\Users^\\kingd^\\^.codex^\\receipts^\\McpServer^\\task001^-remediation^-20261124T132429^\\windows^-postgresql^-18^.1^\\payload^\\pgsql^\\bin^\\pg^_ctl^\" -D ^\"C^:^\\Users^\\kingd^\\AppData^\\Local^\\Temp^\\20261124T165134^-task004^-identity^-matrix^-windows^\\postgresql^\\database^\" -l logfile start",
+      "",
+      {
+        "Instance": "qbrain-task004-0ba1b7f3",
+        "TestRunId": "20261124T165134-task004-identity-matrix-windows",
+        "Elevated": false,
+        "AvailableVersions": [
+          "Microsoft SQL Server 2022 (16.0.1000.6)",
+          "Microsoft SQL Server 2025 (17.0.4025.3)"
+        ]
+      },
+      "LocalDB instance \"qbrain-task004-0ba1b7f3\" created with version 17.0.4025.3.",
+      "",
+      "LocalDB instance \"qbrain-task004-0ba1b7f3\" started.",
+      "",
+      "Name:               qbrain-task004-0ba1b7f3",
+      "",
+      "Version:            17.0.4025.3",
+      "",
+      "Shared name:        ",
+      "",
+      "Owner:              PAYTON-LEGION2\\kingd",
+      "",
+      "Auto-create:        No",
+      "",
+      "State:              Running",
+      "",
+      "Last start time:    11/24/2026 4:51:55 PM",
+      "",
+      "Instance pipe name: np:\\\\.\\pipe\\LOCALDB#8C8832E1\\tsql\\query",
+      "",
+      "LocalDB instance \"qbrain-task004-0ba1b7f3\" stopped.",
+      "",
+      "LocalDB instance \"qbrain-task004-0ba1b7f3\" deleted.",
+      "",
+      {
+        "Instance": "qbrain-task004-0ba1b7f3",
+        "TestRunId": "20261124T165134-task004-identity-matrix-windows",
+        "OwnedInstanceAbsent": true
+      },
+      "waiting for server to shut down.... done",
+      "server stopped",
+      "{\"runId\":\"20261124T165134-task004-identity-matrix-windows\",\"host\":\"PAYTON-LEGION2\",\"head\":\"2a727e5221bc84274909c238ca5bb678fcda07f8\",\"sourceSha256\":\"86AE1BBBD9136171794C1980B88CCCC656E33A47F0A1F72DD3CC1FE925CF5D3C\",\"port\":63846,\"processId\":42192,\"testExit\":0,\"stopExit\":0,\"remainingListeners\":0,\"remainingProcess\":false,\"time\":\"2026-11-24T16:52:39\"}"
+    ],
+    "previousFailedDiagnosticFixtureRecoverySha256": "8A64FBBE8BB3ADF56FB83BD696C487A359249A6CF482DA580D1368B2BBFCDEF4",
+    "parserErrors": 0,
+    "analyzerWarningsAndErrors": 0,
+    "preflightWhatIfs": 3,
+    "publicRecoveryWhatIf": true
+  },
+  "lab": {
+    "launcherExit": 0,
+    "parserErrors": 0,
+    "analyzerWarningsAndErrors": 0,
+    "whatIfExit": 0,
+    "report": {
+      "host": "LAB-OMARCHY",
+      "timestampLocal": "2026-11-24T16:28:34",
+      "head": "f5cca91e53a1cebbb28aacdc04987e87f8853d30",
+      "worktree": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124",
+      "runId": "20261124T162816-task004-identity-matrix-linux",
+      "nukeFixtureRunner": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-identity-nuke-20261124",
+      "nukeFixtureRunnerHead": "569e5459e98a95c471e7e37380ac04f191d678c2",
+      "controlProviders": {
+        "postgresql": {
+          "kind": "postgresql",
+          "id": "68af600aaacbebb7a780f12e2320d2f7fbdb4d6d754e1a0660345ad52c63421f",
+          "name": "qbrain-phase0-task004-postgresql-da3afe920346443891770e477f7d5c29",
+          "image": "postgres@sha256:1090bc3a8ccfb0b55f78a494d76f8d603434f7e4553543d6e807bc7bd6bbd17f",
+          "imageSha": "sha256:1090bc3a8ccfb0b55f78a494d76f8d603434f7e4553543d6e807bc7bd6bbd17f",
+          "scope": "da3afe920346443891770e477f7d5c29",
+          "containerCreateExit": 0,
+          "containerStartExit": 0,
+          "port": 32798,
+          "retainedData": "/tmp/qbrain-task004-identity-matrix-HlgpMm/postgres-data",
+          "sqlReadiness": "180001|1",
+          "stopExit": 0,
+          "removeExit": 0,
+          "absent": true
+        },
+        "sqlserver": {
+          "kind": "sqlserver",
+          "id": "8b53dfb07d52c2c1154ec83a7fe93a849df34aea2c80d9fec8c5b60be0b065a6",
+          "name": "qbrain-phase0-task004-sqlserver-da3afe920346443891770e477f7d5c29",
+          "image": "mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04@sha256:05644dad1266ca3d445d1e8f6d2ebb9a6a03df9a39376e0f7b48917356dca9d9",
+          "imageSha": "sha256:05644dad1266ca3d445d1e8f6d2ebb9a6a03df9a39376e0f7b48917356dca9d9",
+          "scope": "da3afe920346443891770e477f7d5c29",
+          "containerCreateExit": 0,
+          "containerStartExit": 0,
+          "port": 32799,
+          "retainedVolume": "qbrain-phase0-task004-sql-da3afe920346443891770e477f7d5c29",
+          "sqlReadiness": "17.0.5065.9|1",
+          "stopExit": 0,
+          "removeExit": 0,
+          "absent": true
+        }
+      },
+      "controlCleanupFailures": [],
+      "native": {
+        "port": 44573,
+        "processId": 3499902,
+        "ownershipPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-identity-nuke-20261124/TestResults/dolt-test-instances/71596e834ea54ffc95ef3ccde7d8ceb9/ownership.json",
+        "readyCopy": "/tmp/qbrain-task004-identity-matrix-HlgpMm/dolt-ready-ownership.json",
+        "readyOwnershipSha256": "7A925C8F50F107778128E6649001EBE867E4EBC197046D3F4B1FE559E8CB87C2",
+        "startExit": 0,
+        "listenerAbsent": true,
+        "processAbsent": true,
+        "stopExit": 0,
+        "stoppedLocal": "2026-11-24T16:30:04",
+        "stoppedOwnershipSha256": "F93271B98E36618C103D1F2FCA704FEF65337A35959D049EA9672A72A0258EB0"
+      },
+      "nukeExit": 0,
+      "command": "pwsh -NoLogo -NoProfile -NonInteractive -File ./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeIdentityTests' --test-run-id 20261124T162816-task004-identity-matrix-linux",
+      "credentialFreeGateOutput": true,
+      "credentialFreeTrx": true,
+      "trxPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124/TestResults/20261124T162816-task004-identity-matrix-linux/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "trxSha256": "03EA8A8D00F7AC38E4AA2CD3D5C6F8849387B95C35F8A93FAEA47FC08228F66C",
+      "counters": {
+        "passed": 8,
+        "failed": 0,
+        "skipped": 0,
+        "total": 8
+      },
+      "cases": {
+        "passed": 8,
+        "failed": 0,
+        "skipped": 0,
+        "actualResultRows": 8,
+        "controlProviders": [
+          "SQLite",
+          "Dolt",
+          "PostgreSQL",
+          "SQL Server"
+        ],
+        "projectProvider": "Dolt"
+      },
+      "completedLocal": "2026-11-24T16:29:38",
+      "name": [
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistory",
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRows",
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistoryWithNativeControl(controlProvider: \"PostgreSQL\")",
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRowsWithNativeControl(controlProvider: \"SQL Server\")",
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRowsWithNativeControl(controlProvider: \"PostgreSQL\")",
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistoryWithNativeControl(controlProvider: \"SQL Server\")",
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistoryWithNativeControl(controlProvider: \"Dolt\")",
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRowsWithNativeControl(controlProvider: \"Dolt\")"
+      ],
+      "stdout": [
+        "Task004 legacy-preservation provider pair: Sqlite 3.53.3 control / Dolt project\nTask004 reopened 2 typed Dolt aliases and 6 original history records.\nTask004 scoped history locators validated across stores: 12\nTask004 retained history bytes: /tmp/qbrain-task004-LhbH4S",
+        "Task004 independent sequence-one TODOs: EXEC-TODO-LA-001, EXEC-TODO-LG-001\nTask004 source commits remain clean after both observed rows were ingested into a third native Dolt database.\nTask004 distinct-creator provider pair: Sqlite 3.53.3 control / Dolt project\nTask004 retained SQLite control files: /tmp/qbrain-task004-vLMUwp",
+        "Task004 legacy-preservation provider pair: PostgreSql 18.1 (Debian 18.1-1.pgdg13+2) control / Dolt project\nTask004 reopened 2 typed Dolt aliases and 6 original history records.\nTask004 scoped history locators validated across stores: 12",
+        "Task004 independent sequence-one TODOs: EXEC-TODO-LA-001, EXEC-TODO-LG-001\nTask004 source commits remain clean after both observed rows were ingested into a third native Dolt database.\nTask004 distinct-creator provider pair: SqlServer 17.0.5065.9 control / Dolt project",
+        "Task004 independent sequence-one TODOs: EXEC-TODO-LA-001, EXEC-TODO-LG-001\nTask004 source commits remain clean after both observed rows were ingested into a third native Dolt database.\nTask004 distinct-creator provider pair: PostgreSql 18.1 (Debian 18.1-1.pgdg13+2) control / Dolt project",
+        "Task004 legacy-preservation provider pair: SqlServer 17.0.5065.9 control / Dolt project\nTask004 reopened 2 typed Dolt aliases and 6 original history records.\nTask004 scoped history locators validated across stores: 12",
+        "Task004 legacy-preservation provider pair: Dolt 2.7.4 control / Dolt project\nTask004 reopened 2 typed Dolt aliases and 6 original history records.\nTask004 scoped history locators validated across stores: 12",
+        "Task004 independent sequence-one TODOs: EXEC-TODO-LA-001, EXEC-TODO-LG-001\nTask004 source commits remain clean after both observed rows were ingested into a third native Dolt database.\nTask004 distinct-creator provider pair: Dolt 2.7.4 control / Dolt project"
+      ],
+      "nukeLogPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124/.nuke/temp/build.2026-11-24_16-28-57.log",
+      "credentialFreeNukeLog": true,
+      "nukeLogSha256": "6F85151E80483E2F451AC65BF104582F1A40BC1048348B31F189831C93488C0B"
+    }
+  },
+  "rawCaseReadback": [
+    {
+      "host": "PAYTON-LEGION2",
+      "scenario": "distinct-creator",
+      "provider": "SqlServer",
+      "version": "17.0.4025.3",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRowsWithNativeControl(controlProvider: \"SQL Server\")",
+      "outcome": "Passed"
+    },
+    {
+      "host": "PAYTON-LEGION2",
+      "scenario": "distinct-creator",
+      "provider": "PostgreSql",
+      "version": "18.1",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRowsWithNativeControl(controlProvider: \"PostgreSQL\")",
+      "outcome": "Passed"
+    },
+    {
+      "host": "PAYTON-LEGION2",
+      "scenario": "distinct-creator",
+      "provider": "Sqlite",
+      "version": "3.53.3",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRows",
+      "outcome": "Passed"
+    },
+    {
+      "host": "PAYTON-LEGION2",
+      "scenario": "distinct-creator",
+      "provider": "Dolt",
+      "version": "2.7.4",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRowsWithNativeControl(controlProvider: \"Dolt\")",
+      "outcome": "Passed"
+    },
+    {
+      "host": "PAYTON-LEGION2",
+      "scenario": "legacy-preservation",
+      "provider": "SqlServer",
+      "version": "17.0.4025.3",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistoryWithNativeControl(controlProvider: \"SQL Server\")",
+      "outcome": "Passed"
+    },
+    {
+      "host": "PAYTON-LEGION2",
+      "scenario": "legacy-preservation",
+      "provider": "PostgreSql",
+      "version": "18.1",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistoryWithNativeControl(controlProvider: \"PostgreSQL\")",
+      "outcome": "Passed"
+    },
+    {
+      "host": "PAYTON-LEGION2",
+      "scenario": "legacy-preservation",
+      "provider": "Dolt",
+      "version": "2.7.4",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistoryWithNativeControl(controlProvider: \"Dolt\")",
+      "outcome": "Passed"
+    },
+    {
+      "host": "PAYTON-LEGION2",
+      "scenario": "legacy-preservation",
+      "provider": "Sqlite",
+      "version": "3.53.3",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistory",
+      "outcome": "Passed"
+    },
+    {
+      "host": "LAB-OMARCHY",
+      "scenario": "legacy-preservation",
+      "provider": "Sqlite",
+      "version": "3.53.3",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistory",
+      "outcome": "Passed"
+    },
+    {
+      "host": "LAB-OMARCHY",
+      "scenario": "distinct-creator",
+      "provider": "Sqlite",
+      "version": "3.53.3",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRows",
+      "outcome": "Passed"
+    },
+    {
+      "host": "LAB-OMARCHY",
+      "scenario": "legacy-preservation",
+      "provider": "PostgreSql",
+      "version": "18.1 (Debian 18.1-1.pgdg13+2)",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistoryWithNativeControl(controlProvider: \"PostgreSQL\")",
+      "outcome": "Passed"
+    },
+    {
+      "host": "LAB-OMARCHY",
+      "scenario": "distinct-creator",
+      "provider": "SqlServer",
+      "version": "17.0.5065.9",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRowsWithNativeControl(controlProvider: \"SQL Server\")",
+      "outcome": "Passed"
+    },
+    {
+      "host": "LAB-OMARCHY",
+      "scenario": "distinct-creator",
+      "provider": "PostgreSql",
+      "version": "18.1 (Debian 18.1-1.pgdg13+2)",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRowsWithNativeControl(controlProvider: \"PostgreSQL\")",
+      "outcome": "Passed"
+    },
+    {
+      "host": "LAB-OMARCHY",
+      "scenario": "legacy-preservation",
+      "provider": "SqlServer",
+      "version": "17.0.5065.9",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistoryWithNativeControl(controlProvider: \"SQL Server\")",
+      "outcome": "Passed"
+    },
+    {
+      "host": "LAB-OMARCHY",
+      "scenario": "legacy-preservation",
+      "provider": "Dolt",
+      "version": "2.7.4",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistoryWithNativeControl(controlProvider: \"Dolt\")",
+      "outcome": "Passed"
+    },
+    {
+      "host": "LAB-OMARCHY",
+      "scenario": "distinct-creator",
+      "provider": "Dolt",
+      "version": "2.7.4",
+      "test": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRowsWithNativeControl(controlProvider: \"Dolt\")",
+      "outcome": "Passed"
+    }
+  ],
+  "noParallelFixtureOwnershipCollision": true,
+  "sequentialGeneratedSchemaCollision": {
+    "id": "C011",
+    "timestampLocal": "2026-11-24T16:50:18",
+    "witnesstype": "sequential handoff",
+    "scope": "Generated Nuke schema line endings only, before fixture launch",
+    "runner": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-identity-nuke-20261124",
+    "runnerHead": "073d4287defb0b13f0d56475e9c25462713cf905",
+    "copy": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\runner-generated-preflight-build.schema.json",
+    "generatedRawSha256": "AF88D76E12EEC53F86D6D8D76542514B06CC14C5EDE6A51106377A05A93FE449",
+    "normalizedGitBlob": "84cb46447ba6f98d5c2705361ebc2b591ea4fbdb",
+    "previousEol": "i/lf    w/crlf  attr/text=auto eol=lf \t.nuke/build.schema.json",
+    "restoredEol": "i/lf    w/lf    attr/text=auto eol=lf \t.nuke/build.schema.json",
+    "restoredRawSha256": "9CC135C53C2A1673E4BF0CE659552795D5EB33D15A3F7827270637B14143276D",
+    "trackedClean": true
+  },
+  "archive": {
+    "bytes": 43038,
+    "name": "distinct-creators-legacy-four-providers-dual-host.zip",
+    "verifiedMemberCount": 28,
+    "sha256": "F29CB6378964E4FA0400CADBAD2C9EB6CA40073F9C2A429C9D3F85FFCF664841",
+    "rawByteVerifiedMembers": [
+      {
+        "entry": "windows/windows.trx",
+        "source": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-impl-20261119\\TestResults\\20261124T165134-task004-identity-matrix-windows\\groups\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+        "length": 19186,
+        "sha256": "943F13B1E6988417B2ABB48A3656D304100D111925CB289AC40C4E0F720CA711"
+      },
+      {
+        "entry": "windows/windows-identity-nuke.log",
+        "source": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T165134-task004-identity-matrix-windows\\nuke-identity.log",
+        "length": 11330,
+        "sha256": "24E4F4ED22FE96BB8B6B97C4C3C53C2831709A030B8A3184A948F89C520CC0D7"
+      },
+      {
+        "entry": "windows/windows-automatic-fixture-lifecycle.log",
+        "source": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T165134-task004-identity-matrix-windows\\nuke-dolt-lifecycle.log",
+        "length": 8653,
+        "sha256": "AB71C89F2DBE618EAB952E3FE1F7B585092C7DA7E36D0D155AC009D81675F60E"
+      },
+      {
+        "entry": "windows/windows-automatic-run-receipt.json",
+        "source": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T165134-task004-identity-matrix-windows\\run-receipt.json",
+        "length": 6717,
+        "sha256": "30F42AF0AF1D2555E10DAED70EC38EFA80757F3362E4F74DCE5365C2522398C3"
+      },
+      {
+        "entry": "windows/windows-control-lifecycle.json",
+        "source": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T165134-task004-identity-matrix-windows\\native-control-lifecycle.json",
+        "length": 2891,
+        "sha256": "EB29407FB8A2B0BCD268AB2B716F20773CECB154CCA8676480CF010890B35242"
+      },
+      {
+        "entry": "windows/windows-dolt-ready-ownership.json",
+        "source": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T165134-task004-identity-matrix-windows\\dolt-ready-ownership.json",
+        "length": 784,
+        "sha256": "E61A640F42D11C0BA461FE7E0448B9867B4F576469AACEB97D092433732CAA00"
+      },
+      {
+        "entry": "windows/windows-dolt-stopped-ownership.json",
+        "source": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-identity-nuke-20261124\\TestResults\\dolt-test-instances\\90000315c33a42a88d6283d8c5ad4dd5\\ownership.json",
+        "length": 786,
+        "sha256": "93EC20D691DA0BC0CAB1338367B0D3A563899334E50238F1DDFAFB066E5DCBAB"
+      },
+      {
+        "entry": "windows/windows-dolt-ready-independent-witness.json",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\windows-dolt-ready-independent-witness.json",
+        "length": 1255,
+        "sha256": "344B163B7780E1A7AA925A7A2AA81EB2D7F8590E30655E9748FA86EE39286B4F"
+      },
+      {
+        "entry": "windows/windows-dolt-public-port-recovery.json",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\windows-dolt-public-port-recovery.json",
+        "length": 1425,
+        "sha256": "BFAAC77B8DDB2433A9C5F5812CD177164C09D3C073789CFFD78C67C8102117A8"
+      },
+      {
+        "entry": "windows/windows-dolt-public-port-recovery.log",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\windows-dolt-public-port-recovery.log",
+        "length": 1716,
+        "sha256": "9ECA7F73B0A61E4B4F4EADA6FE3DAEB693D6BD375DA6BDA9F0679E775AE0AB92"
+      },
+      {
+        "entry": "windows/windows-launcher-stdout.log",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\20261124T165134-task004-identity-matrix-windows.stdout.log",
+        "length": 100,
+        "sha256": "5FA26D44CDC8A9C0478387727968BE069D7F433AEF18E4C169B54D321B77F3A0"
+      },
+      {
+        "entry": "windows/windows-launcher-stderr.log",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\20261124T165134-task004-identity-matrix-windows.stderr.log",
+        "length": 716,
+        "sha256": "AAF861354A27A430C396BB4FD8540127AF9EBEDBAD84E46B10BD7F696E2B77C7"
+      },
+      {
+        "entry": "windows/windows-worker-observation.json",
+        "source": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-identity-nuke-20261124\\TestResults\\dolt-test-instances\\90000315c33a42a88d6283d8c5ad4dd5\\worker.json",
+        "length": 175,
+        "sha256": "3F8EBC2BCD458B1F53EF94D12FEE0C8CA4BC054DEC48C71E9693A9CC9810CDB0"
+      },
+      {
+        "entry": "windows/C011-nuke-generated-schema.json",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\C011-nuke-generated-schema.json",
+        "length": 944,
+        "sha256": "2BBEF320FD479A8A65E490436A083F4E8C7DDEF8182930F58A41320451D58372"
+      },
+      {
+        "entry": "windows/runner-generated-preflight-build.schema.json",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\runner-generated-preflight-build.schema.json",
+        "length": 11061,
+        "sha256": "AF88D76E12EEC53F86D6D8D76542514B06CC14C5EDE6A51106377A05A93FE449"
+      },
+      {
+        "entry": "windows/prior-diagnostic-recovery-witness.json",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\task001-remediation-20261124T132429\\f04-original-windows-stop-witness-20261124T164618.json",
+        "length": 1033,
+        "sha256": "8A64FBBE8BB3ADF56FB83BD696C487A359249A6CF482DA580D1368B2BBFCDEF4"
+      },
+      {
+        "entry": "windows/Invoke-Task004IdentityMatrixWindows.ps1",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\source-staging\\Invoke-Task004IdentityMatrixWindows.ps1",
+        "length": 11003,
+        "sha256": "13C048D46B00370B74A5E5AA92B8B299A46F2EB10C47BF3922FEC7E53F81C553"
+      },
+      {
+        "entry": "windows/Invoke-Task004IdentityPostgresWindows.ps1",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\source-staging\\Invoke-Task004IdentityPostgresWindows.ps1",
+        "length": 5900,
+        "sha256": "5E2CF61159BC09F6D6841D4C052063D76975859B78748052BD82B0D14A5B197F"
+      },
+      {
+        "entry": "windows/Invoke-Task004IdentityLocalDbWindows.ps1",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\source-staging\\Invoke-Task004IdentityLocalDbWindows.ps1",
+        "length": 3324,
+        "sha256": "8F99D1D5A1818B78EBB2660B273E0F0005693BF47339C005E92D0793898845B2"
+      },
+      {
+        "entry": "windows/Invoke-Task004WindowsDoltPortRecovery.ps1",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\source-staging\\Invoke-Task004WindowsDoltPortRecovery.ps1",
+        "length": 5383,
+        "sha256": "2779C724478B594A89947911613572DCD766AD8BA4920F41181D2635FAC5F158"
+      },
+      {
+        "entry": "paired-eight-case-roster-and-provider-readback.json",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\paired-eight-case-roster-and-provider-readback.json",
+        "length": 5587,
+        "sha256": "0F7C0C83312E2D38D2E8C266E7364E716D56B85CC885C08858DB2BCDA05414B0"
+      },
+      {
+        "entry": "lab/Invoke-Task004IdentityMatrixLinuxV2.ps1",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\lab-final\\Invoke-Task004IdentityMatrixLinuxV2.ps1",
+        "length": 18674,
+        "sha256": "A9D2D97C2E20CA1E5A8E2E520C55ACF0DD7F31C29765C55F19F6099CC5032FC6"
+      },
+      {
+        "entry": "lab/linux-dolt-ready-ownership.json",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\lab-final\\linux-dolt-ready-ownership.json",
+        "length": 761,
+        "sha256": "7A925C8F50F107778128E6649001EBE867E4EBC197046D3F4B1FE559E8CB87C2"
+      },
+      {
+        "entry": "lab/linux-dolt-stopped-ownership.json",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\lab-final\\linux-dolt-stopped-ownership.json",
+        "length": 763,
+        "sha256": "F93271B98E36618C103D1F2FCA704FEF65337A35959D049EA9672A72A0258EB0"
+      },
+      {
+        "entry": "lab/linux-nuke.log",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\lab-final\\linux-nuke.log",
+        "length": 7228,
+        "sha256": "6F85151E80483E2F451AC65BF104582F1A40BC1048348B31F189831C93488C0B"
+      },
+      {
+        "entry": "lab/linux.trx",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\lab-final\\linux.trx",
+        "length": 18684,
+        "sha256": "03EA8A8D00F7AC38E4AA2CD3D5C6F8849387B95C35F8A93FAEA47FC08228F66C"
+      },
+      {
+        "entry": "lab/windows-launcher-stderr.log",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\lab-final\\windows-launcher-stderr.log",
+        "length": 66,
+        "sha256": "4EDF6A116B35027A09E76F95A12FF2C37A699E950CCC397581E64CBC5CA1A034"
+      },
+      {
+        "entry": "lab/windows-launcher-stdout.log",
+        "source": "C:\\Users\\kingd\\.codex\\receipts\\McpServer\\20261124T165017-task004-windows-native-identity-replay\\lab-final\\windows-launcher-stdout.log",
+        "length": 10962,
+        "sha256": "548A56CCD3675AA9DC2796758AD29F7C56985A7F6CA731B490A65D61FE0A6736"
+      }
+    ]
+  }
+}

@@ -1,0 +1,187 @@
+{
+  "host": "PAYTON-LEGION2",
+  "time": "2026-11-24T14:24:34",
+  "roots": [
+    "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354",
+    "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141355"
+  ],
+  "starts": [
+    {
+      "exitCode": 0,
+      "port": 53400,
+      "processId": 28548,
+      "root": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354\\TestResults\\dolt-test-instances\\25e80200c3cf461f8e3c9066e2739e7c",
+      "address": "127.0.0.1",
+      "listenerOwners": [
+        28548
+      ],
+      "sqlResult": 1,
+      "usedElevation": false,
+      "createdService": false,
+      "resultCount": 1,
+      "actualOwner": "S-1-5-21-3617676308-3098392272-2605596663-1001",
+      "expectedOwner": "S-1-5-21-3617676308-3098392272-2605596663-1001",
+      "result": "{\"port\":53400,\"processId\":28548}"
+    },
+    {
+      "exitCode": 0,
+      "port": 53399,
+      "processId": 38964,
+      "root": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141355\\TestResults\\dolt-test-instances\\123d38c31f454ad598b3b033a54451dd",
+      "address": "127.0.0.1",
+      "listenerOwners": [
+        38964
+      ],
+      "sqlResult": 1,
+      "usedElevation": false,
+      "createdService": false,
+      "resultCount": 1,
+      "actualOwner": "S-1-5-21-3617676308-3098392272-2605596663-1001",
+      "expectedOwner": "S-1-5-21-3617676308-3098392272-2605596663-1001",
+      "result": "{\"port\":53399,\"processId\":38964}"
+    }
+  ],
+  "stops": [
+    {
+      "exitCode": 0,
+      "selectedProcessId": 28548,
+      "ownedBefore": [
+        31612,
+        28548,
+        21440,
+        35420
+      ],
+      "exitedProcessIds": [
+        31612,
+        28548,
+        21440,
+        35420
+      ],
+      "aliveOwnedAfter": [],
+      "selectedListenerGone": true,
+      "siblingSqlResult": 1,
+      "retainedData": true,
+      "retainedLogs": true
+    },
+    {
+      "exitCode": 0,
+      "selectedProcessId": 38964,
+      "ownedBefore": [
+        33392,
+        38964,
+        15472,
+        5288
+      ],
+      "exitedProcessIds": [
+        33392,
+        38964,
+        15472,
+        5288
+      ],
+      "aliveOwnedAfter": [],
+      "selectedListenerGone": true,
+      "siblingSqlResult": 1,
+      "retainedData": true,
+      "retainedLogs": true
+    }
+  ],
+  "rejects": [
+    {
+      "exitCode": -1,
+      "reason": "foreign-worktree",
+      "resultCount": 0,
+      "protectedBefore": [
+        33392,
+        38964,
+        15472,
+        5288
+      ],
+      "exitedProtectedIds": [],
+      "siblingStillReady": true
+    },
+    {
+      "exitCode": -1,
+      "reason": "port-recycled",
+      "resultCount": 0,
+      "protectedBefore": [
+        40568,
+        33392,
+        38964,
+        15472,
+        5288
+      ],
+      "exitedProtectedIds": [],
+      "siblingStillReady": true
+    }
+  ],
+  "failed": {
+    "exitCode": 1,
+    "reason": "result-write",
+    "attempts": 1,
+    "readyRecordPublished": false,
+    "activeOwnedProcesses": [],
+    "retainedLogs": true,
+    "siblingSqlResult": 1,
+    "retainedData": true,
+    "terminalFailed": true,
+    "resultCount": 0,
+    "elapsed": "00:00:07.0603130",
+    "foreignProcessAlive": true
+  },
+  "parallelCommands": [
+    {
+      "exit": 0,
+      "root": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354",
+      "name": "start-a",
+      "elapsed": {
+        "Ticks": 136242230,
+        "Days": 0,
+        "Hours": 0,
+        "Milliseconds": 624,
+        "Microseconds": 223,
+        "Nanoseconds": 0,
+        "Minutes": 0,
+        "Seconds": 13,
+        "TotalDays": 0.0001576877662037037,
+        "TotalHours": 0.003784506388888889,
+        "TotalMilliseconds": 13624.223,
+        "TotalMicroseconds": 13624223.0,
+        "TotalNanoseconds": 13624223000.0,
+        "TotalMinutes": 0.22707038333333332,
+        "TotalSeconds": 13.624223
+      },
+      "count": 1,
+      "line": "{\"port\":53400,\"processId\":28548}",
+      "started": "2026-11-24T14:23:20.2246001-06:00",
+      "ended": "2026-11-24T14:23:33.8555877-06:00",
+      "invocationPid": 40404
+    },
+    {
+      "exit": 0,
+      "root": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141355",
+      "name": "start-b",
+      "elapsed": {
+        "Ticks": 136187685,
+        "Days": 0,
+        "Hours": 0,
+        "Milliseconds": 618,
+        "Microseconds": 768,
+        "Nanoseconds": 500,
+        "Minutes": 0,
+        "Seconds": 13,
+        "TotalDays": 0.00015762463541666666,
+        "TotalHours": 0.00378299125,
+        "TotalMilliseconds": 13618.7685,
+        "TotalMicroseconds": 13618768.5,
+        "TotalNanoseconds": 13618768500.0,
+        "TotalMinutes": 0.226979475,
+        "TotalSeconds": 13.6187685
+      },
+      "count": 1,
+      "line": "{\"port\":53399,\"processId\":38964}",
+      "started": "2026-11-24T14:23:20.2425167-06:00",
+      "ended": "2026-11-24T14:23:33.8626007-06:00",
+      "invocationPid": 13864
+    }
+  ]
+}

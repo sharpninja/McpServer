@@ -1,0 +1,63 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "windows": true,
+  "result": "358/358, zero failures or skips",
+  "newRowCount": 5,
+  "controlCount": 4,
+  "controls": [
+    {
+      "testName": "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0RemotePublicationMockGateTests.WrongSenderReconciledMixedVersionHistoryIsRejected(fault: \"IncomingParentMissing\")",
+      "outcome": "Passed"
+    },
+    {
+      "testName": "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0RemotePublicationMockGateTests.CorrectSenderReconciledMixedVersionHistoryPasses",
+      "outcome": "Passed"
+    },
+    {
+      "testName": "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0RemotePublicationMockGateTests.WrongSenderReconciledMixedVersionHistoryIsRejected(fault: \"RawIncomingPublished\")",
+      "outcome": "Passed"
+    },
+    {
+      "testName": "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0RemotePublicationMockGateTests.WrongSenderReconciledMixedVersionHistoryIsRejected(fault: \"IncomingParentReplaced\")",
+      "outcome": "Passed"
+    },
+    {
+      "testName": "QBrainAi.Support.Mcp.Tests.Federation.Phase0.Phase0RemotePublicationMockGateTests.WrongSenderReconciledMixedVersionHistoryIsRejected(fault: \"UnexpectedThirdParent\")",
+      "outcome": "Passed"
+    }
+  ],
+  "nukeGroup": "QBrainAi.Support.Mcp.Tests:Phase0RemotePublicationMockGateTests",
+  "sourceHead": "017ec923934fb84f315553783c2c20a0a811b320",
+  "trx": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\windows-sender-reconciled-history-mock.trx",
+  "trxSha256": "50DC67D39E10690177AD26125E4068AC272A18AE96B7352159DA5A2CEDCC78CD",
+  "code": [
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0MixedVersionPublicationMockGateTests.cs",
+      "baseBlob": "c9c75c8efea5e0dfee5dc85bd43ac4865c8f9a64",
+      "actualBlob": "fdb020d3d4e593ff2bb7944709af8895872b501e",
+      "sha256": "31806543B4A05440C4312A0895E42F17480E48983558C347B99FB21001B678D7"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0MixedVersionPublicationContract.cs",
+      "baseBlob": "1c73f8cd5bb2a641c5ca8382a3699a5300e4e3b9",
+      "actualBlob": "1c73f8cd5bb2a641c5ca8382a3699a5300e4e3b9",
+      "sha256": "8833C2FF6BEC7CDDB51C29FADA33BD3281C65A902B567B1431AA5E2DBDF8459F"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0RemotePublicationContract.cs",
+      "baseBlob": "0c47fa5f92416f7bd3600816003d99e3b819696b",
+      "actualBlob": "0c47fa5f92416f7bd3600816003d99e3b819696b",
+      "sha256": "ED07B5E7DBB13D2E6B888D72493010A9507DD94877645131C3847B7DED3E8C14"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0RemotePublicationMockGateTests.cs",
+      "baseBlob": "40ed022847e8f66034949d324eb641c372d73cfb",
+      "actualBlob": "40ed022847e8f66034949d324eb641c372d73cfb",
+      "sha256": "1BA2FE66C940C278F51B012679F3CF6AEB205CC6962A760B12EB2C62BC13EF2A"
+    }
+  ],
+  "gateRun": "20261126T090140-fedph0-task003-parent-set-mock-r1",
+  "exitCode": 0,
+  "ownerSession": "Codex-20261126T144553Z-task003-windows-20261126t120951z",
+  "ownerRequest": "req-20261126T144552Z-task003-mixed-schema-native-prestart"
+}

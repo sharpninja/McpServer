@@ -1,0 +1,535 @@
+<#
+.SYNOPSIS
+Binds synthetic physical-schema operands to the Windows guarded publication route.
+.DESCRIPTION
+Uses run-owned copies, Dolt file staging, pinned HTTP/2 TLS, independent native
+store reads, and a real publication host restart.
+.NOTES
+TASK-FEDPH0-003. For exact pinned R2 Windows executable and sender history only.
+#>
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [Parameter(Mandatory)][string]$Runtime,
+    [Parameter(Mandatory)][string]$Operands,
+    [Parameter(Mandatory)][string]$Dolt,
+    [Parameter(Mandatory)][string]$Dotnet,
+    [Parameter(Mandatory)][string]$Receipt,
+    [Parameter(Mandatory)][ValidateSet('Reconciled','StoredFieldLoss','StaleHeadConflict','StaleSchemaConstraint')][string]$Case
+)
+$ErrorActionPreference='Stop'
+$assembly=Join-Path $Runtime 'bin/Release/net10.0/PublicationFixture.dll'
+foreach($inputFile in @($assembly,$Dolt,$Dotnet)){
+    if(!(Test-Path -LiteralPath $inputFile -PathType Leaf)){throw 'A pinned fixture binary is missing.'}
+}
+if((Get-FileHash -LiteralPath $Dolt).Hash -cne 'A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820'){
+    throw 'Windows R2 native executable hash differs.'
+}
+if(Test-Path -LiteralPath $Receipt){throw 'Receipt already exists.'}
+$run=Join-Path $Runtime ('run-'+$Case+'-'+[guid]::NewGuid().ToString('N').Substring(0,12))
+if(!$PSCmdlet.ShouldProcess($run,'Run owned physical-schema publication, refusal and reopen')){return}
+$null=New-Item -ItemType Directory -Path $run
+$encoding=[Text.UTF8Encoding]::new($false,$true)
+$config=Join-Path $run 'config'
+$null=New-Item -ItemType Directory -Path (Join-Path $config '.dolt')
+[IO.File]::WriteAllText((Join-Path $config '.dolt/config_global.json'),(@{'metrics.disabled'='true'}|ConvertTo-Json -Compress),$encoding)
+$repos=@{}
+$success=($Case -eq 'Reconciled')
+$stale=($Case -eq 'StaleHeadConflict')
+$schemaRace=($Case -ceq 'StaleSchemaConstraint')
+$reconciledGeometry=($success -or $stale -or $schemaRace)
+$root=if($reconciledGeometry){Join-Path $Operands 'run-r1'}else{Join-Path $Operands 'refusal-run-r1'}
+$sourceName=if($reconciledGeometry){'incoming-v1'}else{'field-source'}
+$targetName=if($reconciledGeometry){'protected-v2'}else{'field-protected'}
+$stageName=if($reconciledGeometry){'projection-copy'}else{'field-source'}
+$expected=if($reconciledGeometry){
+    [ordered]@{
+        raw='21tj050qtbugtchrtb6ntado5ris2116';target='c8ekdrnko1ddrjifjkqakv9b8h2ckg6a';
+        staged='s5vnfca3fcgjuq8lbk3dhg3av09cb65e';originalTitle='original';publishedTitle='published';
+        row2='2,1,published,2.250,7,hub data';parents=@('21tj050qtbugtchrtb6ntado5ris2116','c8ekdrnko1ddrjifjkqakv9b8h2ckg6a');
+        originalRow1='1,,parent,9.250,7,hub parent';originalRow2='2,1,original,1.250,7,hub data'
+    }
+}else{
+    [ordered]@{
+        raw='06uabgnr29fit4f7sgm810gbanat0njg';target='aq54onf4epi36n0f6dtm48qkvdnp3gbe';
+        staged='06uabgnr29fit4f7sgm810gbanat0njg';originalTitle='original';publishedTitle='original';
+        row2='2,1,original,1.250,7';parents=@('aq54onf4epi36n0f6dtm48qkvdnp3gbe');
+        originalRow1='1,,parent,9.250,7';originalRow2='2,1,original,1.250,7'
+    }
+}
+foreach($entry in ([ordered]@{'source'=$sourceName;'public'=$targetName;'hub'=$targetName;'other'=$targetName;'stageOrigin'=$stageName}).GetEnumerator()){
+    $destination=Join-Path $run $entry.Key
+    Copy-Item -LiteralPath (Join-Path $root $entry.Value) -Destination $destination -Recurse
+    $repos[$entry.Key]=$destination
+}
+$repos['upload']=Join-Path $run 'upload'
+$repos['run']=$run
+$identity=[ordered]@{
+    nodeId='a129208d-3fb4-43ee-987b-a09bc673643a';projectId='e16f1602-07df-4438-9e20-3495a8262ef1';
+    hubEpoch='6aaa06b7-1862-4858-8f38-92d8a8a71deb';incomingHead=$expected.raw;
+    receiptId='35c913bc-4e24-4692-8837-284630272305'
+}
+$requestId='19533c65-c792-4f2b-9970-9c18e7e76cab'
+[IO.File]::WriteAllText((Join-Path $run 'seed.json'),($identity|ConvertTo-Json -Compress),$encoding)
+$reference=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(16))
+$events=[Collections.Generic.List[object]]::new()
+$children=[Collections.Generic.List[Diagnostics.Process]]::new()
+$publishers=[Collections.Generic.List[object]]::new()
+$publisherHandles=[Collections.Generic.List[object]]::new()
+$checks=[Collections.Generic.List[object]]::new()
+$stage='prepare'
+$failure=$null
+$passed=$false
+
+function Start-OwnedFixtureProcess {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Executable,[string]$Directory,[string[]]$Arguments,[switch]$Native)
+    if (!$PSCmdlet.ShouldProcess($Executable,'Start owned fixture child')) {return}
+    $info=[Diagnostics.ProcessStartInfo]::new($Executable)
+    $info.UseShellExecute=$false
+    $info.CreateNoWindow=$true
+    $info.RedirectStandardInput=$true
+    $info.RedirectStandardOutput=$true
+    $info.RedirectStandardError=$true
+    $info.WorkingDirectory=$Directory
+    foreach ($arg in $Arguments) {$info.ArgumentList.Add($arg)}
+    foreach ($name in @($info.Environment.Keys|Where-Object {$_ -like 'DOLT_*' -or $_ -like 'QBRAIN_PHASE0_*'})) {
+        [void]$info.Environment.Remove($name)
+    }
+    $info.Environment['DOTNET_CLI_TELEMETRY_OPTOUT']='1'
+    $info.Environment['TEMP']=$run
+    $info.Environment['TMP']=$run
+    if ($Native) {
+        $info.Environment['PATH']='C:/msys64/mingw64/bin;'+$info.Environment['PATH']
+        $info.Environment['DOLT_ROOT_PATH']=$config
+        $info.Environment['DOLT_DISABLE_VERSION_CHECKS']='true'
+        $info.Environment['DOLT_DISABLE_EVENT_FLUSH']='true'
+        $info.Environment['DOLT_DISABLE_CHUNK_JOURNAL']='true'
+    }
+    $p=[Diagnostics.Process]::Start($info)
+    $children.Add($p)
+    $p
+}
+
+function Get-SafeOutput {
+    param([AllowEmptyString()][string]$Text)
+    if ($Text.Contains($reference,[StringComparison]::Ordinal)) {throw 'Fixture credential appeared in a public capture.'}
+    $Text
+}
+
+function Read-OwnedResult {
+    param([Diagnostics.Process]$Process,[switch]$AllowNativeProgress,[switch]$ExpectNativeFailure)
+    $output=$Process.StandardOutput.ReadToEndAsync()
+    $errors=$Process.StandardError.ReadToEndAsync()
+    if (!$Process.WaitForExit(45000)) {throw 'Owned child timed out.'}
+    $stdout=Get-SafeOutput $output.Result
+    $stderr=Get-SafeOutput $errors.Result
+    if($ExpectNativeFailure){
+        if($Process.ExitCode -eq 0 -or ($stdout+$stderr) -notmatch '(?i)(too long|truncat|out of range|character limit)'){
+            throw 'Expected an actual independent native title-width rejection.'
+        }
+        $events.Add([ordered]@{kind='native-constraint-control';pid=$Process.Id;exit=$Process.ExitCode;stdout=$stdout;stderr=$stderr})
+        return
+    }
+    if ($Process.ExitCode -ne 0 -or (!$AllowNativeProgress -and ![string]::IsNullOrEmpty($stderr))) {
+        throw ('Fixture command failed. Exit={0}; text={1}' -f $Process.ExitCode,$stderr)
+    }
+    if (![string]::IsNullOrEmpty($stderr)) {
+        $events.Add([ordered]@{kind='native-progress';pid=$Process.Id;stderr=$stderr})
+    }
+    $stdout
+}
+
+function Invoke-LocalDolt {
+    param([string]$Repository,[string[]]$Arguments,[switch]$ExpectNativeFailure)
+    $process=Start-OwnedFixtureProcess -Executable $Dolt -Directory $repos[$Repository] -Arguments $Arguments -Native
+    $process.StandardInput.Close()
+    $output=Read-OwnedResult $process -AllowNativeProgress -ExpectNativeFailure:$ExpectNativeFailure
+    $events.Add([ordered]@{kind='dolt';repository=$Repository;command=$Arguments[0];arguments=$Arguments;pid=$process.Id;exit=$process.ExitCode})
+    $output
+}
+
+function Read-LocalDoltValue {
+    param([string]$Repository,[string]$Query)
+    $text=Invoke-LocalDolt $Repository @('sql','-r','csv','-q',$Query)
+    $lines=@($text.Trim() -split '\r?\n')
+    if ($lines.Count -ne 2) {throw 'Expected exactly one native scalar row.'}
+    $lines[1]
+}
+
+function Start-PublicationFixture {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Boundary)
+    if (!$PSCmdlet.ShouldProcess($run,'Start owned TLS publication fixture')) {return}
+    $p=Start-OwnedFixtureProcess -Executable $Dotnet -Directory $run -Arguments @($assembly,$run,$Dolt,$Boundary)
+    $errors=$p.StandardError.ReadToEndAsync()
+    $p.StandardInput.WriteLine($reference)
+    $p.StandardInput.Flush()
+    $timeout=[Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(15))
+    try {$line=$p.StandardOutput.ReadLineAsync($timeout.Token).AsTask().GetAwaiter().GetResult()}
+    finally {$timeout.Dispose()}
+    $hint=(Get-SafeOutput $line)|ConvertFrom-Json -AsHashtable
+    if ($hint.pid -ne $p.Id -or ([uri]$hint.origin).Host -cne '127.0.0.1') {throw 'Publication fixture origin or PID differs.'}
+    $publishers.Add([ordered]@{pid=$p.Id;mode=$Boundary;origin=$hint.origin})
+    $handle=[pscustomobject]@{Process=$p;Hint=$hint;Errors=$errors;Stream=$p.StandardOutput.ReadToEndAsync()}
+    $publisherHandles.Add($handle)
+    $handle
+}
+
+function Start-PublicationRequest {
+    param($Server,[System.Collections.IDictionary]$InputTuple)
+    $p=Start-OwnedFixtureProcess -Executable $Dotnet -Directory $run -Arguments @($assembly,'request',$Server.Hint.origin,$Server.Hint.caPath,$Server.Hint.pin)
+    $p.StandardInput.WriteLine($reference)
+    $p.StandardInput.WriteLine(($InputTuple|ConvertTo-Json -Compress))
+    $events.Add([ordered]@{kind='request-sent';publisherPid=$Server.Process.Id;clientPid=$p.Id;tuple=$InputTuple})
+    $p.StandardInput.Close()
+    $p
+}
+
+function Read-PublicationRequest {
+    param($Server,$Client)
+    $response=(Read-OwnedResult $Client)|ConvertFrom-Json -AsHashtable
+    $events.Add([ordered]@{kind='request';publisherPid=$Server.Process.Id;clientPid=$Client.Id;result=$response})
+    $response
+}
+
+function Invoke-PublicationFixture {
+    param($Server,[System.Collections.IDictionary]$InputTuple)
+    $p=Start-PublicationRequest $Server $InputTuple
+    Read-PublicationRequest $Server $p
+}
+
+function Complete-CompetingCommit {
+    param($Server,$Client)
+    $ready=Join-Path $run 'stale-preflight-ready'
+    $limit=[Diagnostics.Stopwatch]::StartNew()
+    while(!(Test-Path -LiteralPath $ready -PathType Leaf)){
+        if($Client.HasExited -or $Server.Process.HasExited -or $limit.Elapsed.TotalSeconds -ge 15){
+            throw 'Stale fixture never reached its preflight-to-fence boundary.'
+        }
+        Start-Sleep -Milliseconds 30
+    }
+    if(([IO.File]::ReadAllText($ready)).Trim() -ne [string]$Server.Process.Id){throw 'Preflight PID differs.'}
+
+    $lock=Join-Path $run 'publication.fence'
+    $fence=[IO.File]::Open($lock,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    try {
+        if((Read-LocalDoltValue 'public' "SELECT DOLT_HASHOF('HEAD') AS head") -cne $expected.target){
+            throw 'Unexpected concurrent baseline before owned advance.'
+        }
+        $null=Invoke-LocalDolt 'public' @('fetch','concurrent-upload','main')
+        if((Read-LocalDoltValue 'public' "SELECT DOLT_HASHOF('concurrent-upload/main') AS head") -cne $expected.staleHead){
+            throw 'Competing stage differs from independently prepared commit.'
+        }
+        $null=Invoke-LocalDolt 'public' @('merge','--ff-only',$expected.staleHead)
+        if((Read-LocalDoltValue 'public' "SELECT DOLT_HASHOF('HEAD') AS head") -cne $expected.staleHead){
+            throw 'Competing fixture ref did not advance to its exact descendant.'
+        }
+        $generation=Start-OwnedFixtureProcess -Executable $Dotnet -Directory $run -Arguments @($assembly,'advance-fixture-generation',$run)
+        $generation.StandardInput.Close()
+        $control=(Read-OwnedResult $generation)|ConvertFrom-Json -AsHashtable
+        if($control.generation -ne 8 -or $control.pid -ne $generation.Id){throw 'Exact competing durable generation missing.'}
+        $events.Add([ordered]@{kind='competing-fixture-advance';oldHead=$expected.target;newHead=$expected.staleHead;
+            nativeMode='ff-only';generation=$control.generation;generationWriterPid=$generation.Id;
+            inFlightRequestPid=$Client.Id;inFlightPublisherPid=$Server.Process.Id;fenceHeld=$true})
+    } finally {
+        $fence.Dispose()
+    }
+    [IO.File]::WriteAllText((Join-Path $run 'stale-preflight-released'),$expected.staleHead,$encoding)
+}
+
+function Complete-WorkingSchemaChange {
+    param($Server,$Client)
+    $ready=Join-Path $run 'stale-preflight-ready'
+    $limit=[Diagnostics.Stopwatch]::StartNew()
+    while(!(Test-Path -LiteralPath $ready -PathType Leaf)){
+        if($Client.HasExited -or $Server.Process.HasExited -or $limit.Elapsed.TotalSeconds -ge 15){
+            throw 'Publication did not pause between compatibility preflight and the fence.'
+        }
+        Start-Sleep -Milliseconds 30
+    }
+    if(([IO.File]::ReadAllText($ready)).Trim() -cne [string]$Server.Process.Id){throw 'Preflight PID differs.'}
+    $fence=[IO.File]::Open((Join-Path $run 'publication.fence'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    try {
+        $before=Read-NativeRepo 'public'
+        $columnSql="SELECT CHARACTER_MAXIMUM_LENGTH AS points FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='fixture' AND COLUMN_NAME='title'"
+        $widthBefore=Read-LocalDoltValue 'public' $columnSql
+        $committedBefore=(Invoke-LocalDolt 'public' @('schema','show',$expected.target,'fixture'))
+        $null=Invoke-LocalDolt 'public' @('sql','-q',$titleDdl)
+        $after=Read-NativeRepo 'public'
+        $widthAfter=Read-LocalDoltValue 'public' $columnSql
+        $committedAfter=(Invoke-LocalDolt 'public' @('schema','show',$expected.target,'fixture'))
+        if($before.head -cne $expected.target -or $after.head -cne $before.head -or
+            $before.working -cne $after.working -or $before.committed -cne $after.committed -or
+            $widthBefore -cne '40' -or $widthAfter -cne '8' -or
+            $before.fingerprint -ceq $after.fingerprint -or $committedBefore -cne $committedAfter){
+            throw 'Actual working DDL race changed head/rows or did not independently narrow the title.'
+        }
+        $expected.revisedFingerprint=$after.fingerprint
+        $events.Add([ordered]@{kind='working-schema-race';before=$before;after=$after;titleWidthBefore=[int]$widthBefore;
+            titleWidthAfter=[int]$widthAfter;committedSchemaUnchanged=$true;fenceHeld=$true;
+            publisherPid=$Server.Process.Id;clientPid=$Client.Id})
+    } finally {
+        $fence.Dispose()
+    }
+    [IO.File]::WriteAllText((Join-Path $run 'stale-preflight-released'),$expected.revisedFingerprint,$encoding)
+}
+
+function Read-NativeRepo {
+    param([string]$Repository)
+    $head=Read-LocalDoltValue $Repository "SELECT DOLT_HASHOF('HEAD') AS head"
+    $schema=(Invoke-LocalDolt $Repository @('schema','show','fixture'))
+    $fingerprint=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($schema)))
+    $committed=(Invoke-LocalDolt $Repository @('sql','-r','csv','-q',"SELECT * FROM fixture AS OF '$head' ORDER BY id")).Trim()
+    $working=(Invoke-LocalDolt $Repository @('sql','-r','csv','-q','SELECT * FROM fixture ORDER BY id')).Trim()
+    $history=(Invoke-LocalDolt $Repository @('sql','-r','csv','-q',
+        'SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash')).Trim()
+    [ordered]@{head=$head;schema=$schema;fingerprint=$fingerprint;committed=$committed;working=$working;history=$history}
+}
+
+function Read-PhysicalState {
+    param([string]$Name)
+    $source=Read-NativeRepo 'source'
+    $public=Read-NativeRepo 'public'
+    $hub=Read-NativeRepo 'hub'
+    $other=Read-NativeRepo 'other'
+    $feature=Read-LocalDoltValue 'public' "SELECT DOLT_HASHOF('fixture-branch') AS head"
+    $upload=if(Test-Path -LiteralPath (Join-Path $repos.upload '.dolt/noms/manifest')){
+        Read-LocalDoltValue 'upload' "SELECT DOLT_HASHOF('HEAD') AS head"
+    }else{$null}
+    $reader=Start-OwnedFixtureProcess -Executable $Dotnet -Directory $run -Arguments @($assembly,'read',$run)
+    $reader.StandardInput.Close()
+    $durable=(Read-OwnedResult $reader)|ConvertFrom-Json -AsHashtable
+    $sender=([IO.File]::ReadAllText($prepared)|ConvertFrom-Json -AsHashtable)
+    $data=[ordered]@{kind='state';name=$Name;source=$source;public=$public;hub=$hub;other=$other;feature=$feature;upload=$upload;durable=$durable;senderIntent=$sender;senderCompleted=(Test-Path -LiteralPath (Join-Path $run 'sender-completed'))}
+    $events.Add($data)
+    $data
+}
+
+function Stop-PublicationFixture {
+    param([object]$Server)
+    if(!$Server.Process.HasExited){
+        $Server.Process.StandardInput.WriteLine('stop')
+        $Server.Process.StandardInput.Flush()
+    }
+    if(!$Server.Process.WaitForExit(10000) -or $Server.Process.ExitCode -ne 0){
+        throw 'Publisher did not exit normally.'
+    }
+    $errorOutput=Get-SafeOutput $Server.Errors.GetAwaiter().GetResult()
+    if(![string]::IsNullOrWhiteSpace($errorOutput)){throw ('Publisher error: '+$errorOutput)}
+    $trace=Get-SafeOutput $Server.Stream.GetAwaiter().GetResult()
+    foreach($line in ($trace -split '\r?\n')|Where-Object{$_}){
+        $entry=$line|ConvertFrom-Json -AsHashtable
+        $events.Add([ordered]@{kind='host-observation';pid=$Server.Process.Id;entry=$entry})
+    }
+}
+
+function Test-NativeOutcome {
+    param($State,$Initial,[string]$Head,[string]$Row2,[long]$Generation)
+    $schema=if($schemaRace -and $State.name -in @('Attempted','Reopened','Retried')){$expected.revisedFingerprint}else{$Initial.public.fingerprint}
+    if($State.public.head -cne $Head -or $State.feature -cne $Initial.feature -or
+        $State.public.fingerprint -cne $schema -or
+        $State.durable.generation -ne $Generation -or $State.upload -cne $expected.staged){
+        throw ('Public ref/schema/feature or staged generation differed at '+$State.name)
+    }
+    $lines=@($State.public.committed -split '\r?\n')
+    $row1=if($stale -and $Head -ceq $expected.staleHead){'1,,concurrent-parent,9.250,7,hub parent'}else{$expected.originalRow1}
+    if($State.public.committed -cne $State.public.working -or $lines.Count -ne 3 -or
+        $lines[1] -cne $row1 -or $lines[2] -cne $Row2){
+        throw ('Exact stored values or field membership differ at '+$State.name)
+    }
+    foreach($name in @('source','hub','other')){
+        if(($State[$name]|ConvertTo-Json -Compress) -cne ($Initial[$name]|ConvertTo-Json -Compress)){
+            throw ('$name changed outside the protected publication ref at '+$State.name)
+        }
+    }
+    if($Head -ceq $Initial.public.head -and $State.public.history -cne $Initial.public.history){
+        throw 'Refusal changed protected history.'
+    }
+}
+try {
+    $null=Invoke-LocalDolt 'public' @('branch','fixture-branch')
+    $null=Invoke-LocalDolt 'hub' @('sql','-q',"UPDATE fixture SET title='hub-draft' WHERE id=2")
+    $null=Invoke-LocalDolt 'source' @('sql','-q',"UPDATE fixture SET title='source-draft' WHERE id=2")
+    $tuple=[ordered]@{
+        requestId=$requestId;projectId=$identity.projectId;branch='main';hubEpoch=$identity.hubEpoch;
+        candidateHead=$expected.staged;expectedPublishedHead=$expected.target
+    }
+    $prepared=Join-Path $run 'sender-operation.json'
+    [IO.File]::WriteAllText($prepared,($tuple|ConvertTo-Json -Compress),$encoding)
+    if($stale){
+        $competing=Join-Path $run 'competing'
+        Copy-Item -LiteralPath (Join-Path $root $targetName) -Destination $competing -Recurse
+        $repos['competing']=$competing
+        $null=Invoke-LocalDolt 'competing' @('sql','-q',"UPDATE fixture SET title='concurrent-parent' WHERE id=1")
+        $null=Invoke-LocalDolt 'competing' @('add','fixture')
+        $null=Invoke-LocalDolt 'competing' @('commit','-m','competing owned fixture publication')
+        $measure=Read-NativeRepo 'competing'
+        $parents=@($measure.history -split '\r?\n'|ConvertFrom-Csv|Where-Object commit_hash -CEQ $measure.head|Select-Object -ExpandProperty parent_hash)
+        if($parents.Count -ne 1 -or $parents[0] -cne $expected.target -or $measure.committed -cnotmatch '1,,concurrent-parent,9\.250,7,hub parent'){
+            throw 'Competing native fixture does not have the independent C0 parent/data.'
+        }
+        $expected.staleHead=$measure.head
+        $events.Add([ordered]@{kind='competing-prepared';head=$measure.head;parents=$parents;native=$measure})
+        $concurrentUrl=([uri](Join-Path $competing '.dolt/noms')).AbsoluteUri
+        $null=Invoke-LocalDolt 'public' @('remote','add','concurrent-upload',$concurrentUrl)
+    }
+    if($schemaRace){
+        $titleDdl='ALTER TABLE fixture MODIFY COLUMN title VARCHAR(8) NOT NULL'
+        $repos['projectionProof']=Join-Path $run 'projectionProof'
+        Copy-Item -LiteralPath (Join-Path $root $targetName) -Destination $repos.projectionProof -Recurse
+        $null=Invoke-LocalDolt 'projectionProof' @('sql','-q',$titleDdl)
+        $null=Invoke-LocalDolt 'projectionProof' @('sql','-q',"UPDATE fixture SET title='published' WHERE id=2") -ExpectNativeFailure
+    }
+    $server=Start-PublicationFixture $(if($schemaRace){'StaleSchemaConstraint'}elseif($stale){'StaleHeadConflict'}else{'None'})
+    $common=if($reconciledGeometry){'484ngnm68j8sdtp7g56a4ou9d1dl5mj9'}else{$expected.target}
+    $baseRows=(Invoke-LocalDolt 'source' @('sql','-r','csv','-q',"SELECT * FROM fixture AS OF '$common' ORDER BY id")).Trim()
+    $events.Add([ordered]@{kind='source-candidate-base';commitHash=$common;rows=$baseRows})
+    $initial=Read-PhysicalState 'Before'
+    if($initial.source.head -cne $expected.raw -or $initial.public.head -cne $expected.target -or
+        $initial.durable.generation -ne 7 -or $initial.durable.intents.Count -ne 0 -or $initial.upload -or
+        $initial.source.working -notmatch 'source-draft' -or $initial.hub.working -notmatch 'hub-draft'){
+        throw 'Independent initial physical cp differs.'
+    }
+    $stage='stage-private-file-copy'
+    $stageUrl=([uri](Join-Path $repos.stageOrigin '.dolt/noms')).AbsoluteUri
+    $null=Invoke-LocalDolt 'run' @('clone',$stageUrl,$repos.upload)
+    $route=([uri](Join-Path $repos.upload '.dolt/noms')).AbsoluteUri
+    $null=Invoke-LocalDolt 'public' @('remote','add','candidate-upload',$route)
+    $uploaded=Read-PhysicalState 'Uploaded'
+    Test-NativeOutcome $uploaded $initial $expected.target $expected.originalRow2 7
+    $staged=Read-NativeRepo 'upload'
+    $actualParents=@($staged.history -split '\r?\n'|ConvertFrom-Csv|Where-Object commit_hash -CEQ $expected.staged|
+        Select-Object -ExpandProperty parent_hash)
+    if($staged.head -cne $expected.staged -or ($actualParents -join ',') -cne ($expected.parents -join ',')){
+        throw 'Exact already-prepared candidate and native immediate parents differ.'
+    }
+    $events.Add([ordered]@{kind='staged-native-read';read=$staged;parents=$actualParents})
+    $stage='first-guarded-publication'
+    if($stale){
+        $request=Start-PublicationRequest $server $tuple
+        Complete-CompetingCommit $server $request
+        $first=Read-PublicationRequest $server $request
+    }elseif($schemaRace){
+        $request=Start-PublicationRequest $server $tuple
+        Complete-WorkingSchemaChange $server $request
+        $first=Read-PublicationRequest $server $request
+    }else{
+        $first=Invoke-PublicationFixture $server $tuple
+    }
+    if($success -and $first.status -eq 200 -and $first.reply.receiptId -ceq $identity.receiptId){
+        [IO.File]::WriteAllText((Join-Path $run 'sender-completed'),$first.reply.receiptId,$encoding)
+    }
+    $attempted=Read-PhysicalState 'Attempted'
+    $matchHead=if($success){$expected.staged}elseif($stale){$expected.staleHead}else{$expected.target}
+    $generation=if($success -or $stale){8}else{7}
+    $appliedRow=if($stale -or $schemaRace){$expected.originalRow2}else{$expected.row2}
+    Test-NativeOutcome $attempted $initial $matchHead $appliedRow $generation
+    if($success){
+        $intent=@($attempted.durable.intents)
+        if($first.status -ne 200 -or $first.version -cne '2.0' -or $first.reply.publishedHead -cne $expected.staged -or
+            $first.reply.publishedGeneration -ne 8 -or $first.reply.requestId -cne $requestId -or
+            $first.reply.receiptId -cne $identity.receiptId -or $first.reply.hubEpoch -cne $identity.hubEpoch -or
+            $intent.Count -ne 1 -or $intent[0].state -cne 'Completed' -or
+            $intent[0].receiptId -cne $identity.receiptId -or $intent[0].publishedHead -cne $expected.staged -or
+            $intent[0].requestId -cne $requestId -or $intent[0].nodeId -cne $identity.nodeId -or
+            $intent[0].branch -cne 'main' -or $intent[0].projectId -cne $identity.projectId -or
+            $intent[0].generation -ne 8 -or $intent[0].epoch -cne $identity.hubEpoch -or
+            $intent[0].expected -cne $expected.target -or $intent[0].candidate -cne $expected.staged -or
+            $attempted.public.history -cne $staged.history){
+            throw 'Exact durable and delivered publication identity, history or receipt differs.'
+        }
+    }elseif($stale){
+        if($first.status -ne 409 -or $first.version -cne '2.0' -or $first.reply.code -cne 'head_changed' -or
+            $attempted.durable.intents.Count -ne 0 -or $attempted.public.history -cne $measure.history){
+            throw 'Stale expected head did not safely refuse the previously compatible staged candidate.'
+        }
+    }elseif($first.status -ne 409 -or $first.version -cne '2.0' -or $first.reply.code -cne 'incompatible_schema' -or
+        $attempted.durable.intents.Count -ne 0 -or $attempted.public.committed -cne $initial.public.committed){
+        throw 'The actual incompatible physical publication was not safely refused.'
+    }
+    $stage='stop-reopen-retry'
+    Stop-PublicationFixture $server
+    $firstPid=$server.Process.Id
+    $new=Start-PublicationFixture 'None'
+    if($new.Process.Id -eq $firstPid){throw 'Reopen did not use a new publisher process.'}
+    $reopened=Read-PhysicalState 'Reopened'
+    Test-NativeOutcome $reopened $initial $matchHead $appliedRow $generation
+    $retryTuple=([IO.File]::ReadAllText($prepared)|ConvertFrom-Json -AsHashtable)
+    $again=Invoke-PublicationFixture $new $retryTuple
+    $retried=Read-PhysicalState 'Retried'
+    Test-NativeOutcome $retried $initial $matchHead $appliedRow $generation
+    if(($first|ConvertTo-Json -Depth 8 -Compress) -cne ($again|ConvertTo-Json -Depth 8 -Compress) -or
+        ($attempted.durable|ConvertTo-Json -Depth 8 -Compress) -cne ($reopened.durable|ConvertTo-Json -Depth 8 -Compress) -or
+        ($attempted.durable|ConvertTo-Json -Depth 8 -Compress) -cne ($retried.durable|ConvertTo-Json -Depth 8 -Compress)){
+        throw 'Recovery changed the exact delivered response or durable store.'
+    }
+    Stop-PublicationFixture $new
+    $observed=@($events|Where-Object{$_.kind -ceq 'host-observation' -and $_.pid -eq $firstPid})
+    $guard=@($observed|Where-Object{$_.entry.checkpoint -ceq 'AtApply'})
+    $admission=@($observed|Where-Object{$_.entry.kind}|ForEach-Object{$_.entry})
+    $wanted=if($success){'Authorization,Verify,Fence,Epoch,ExpectedHead,Domain,CommitAuthorization,MoveRef,PersistReceipt'}else{'Authorization,Verify,Fence'}
+    $compat=@($admission|Where-Object kind -CEQ 'Verify')
+    if($stale){
+        if(($admission.kind -join ',') -cne 'Authorization,Verify,Fence,Verify,Epoch,ExpectedHead' -or
+            $guard.Count -ne 1 -or $compat.Count -ne 2 -or $guard[0].entry.target.head -cne $expected.staleHead -or
+            $guard[0].entry.generation -ne 8 -or $guard[0].entry.pendingOrCompletedIntents -ne 0 -or
+            $compat[0].compatibility.target.head -cne $expected.target -or
+            $compat[1].compatibility.target.head -cne $expected.staleHead -or
+            $compat[0].compatibility.candidateHead -cne $expected.raw -or
+            $compat[1].compatibility.candidateHead -cne $expected.raw -or
+            $compat[0].outcome -cne 'equivalent' -or $compat[1].outcome -cne 'equivalent' -or
+            $compat[1].compatibility.projectedRows[0].title -cne 'concurrent-parent' -or
+            $compat[1].compatibility.projectedRows[1].title -cne 'published' -or
+            $admission[-1].outcome -cne 'denied'){
+            throw 'Real stale head did not show both exact compatibility reads and denied expected head.'
+        }
+    }elseif($schemaRace){
+        if(($admission.kind -join ',') -cne 'Authorization,Verify,Fence,Verify' -or
+            $guard.Count -ne 1 -or $compat.Count -ne 2 -or $guard[0].entry.target.head -cne $expected.target -or
+            $guard[0].entry.target.schemaFingerprint -cne $expected.revisedFingerprint -or
+            $guard[0].entry.generation -ne 7 -or $guard[0].entry.pendingOrCompletedIntents -ne 0 -or
+            $compat[0].compatibility.target.head -cne $expected.target -or
+            $compat[0].compatibility.target.schemaFingerprint -cne $initial.public.fingerprint -or
+            $compat[1].compatibility.target.head -cne $expected.target -or
+            $compat[1].compatibility.target.schemaFingerprint -cne $expected.revisedFingerprint -or
+            $compat[0].compatibility.candidateHead -cne $expected.raw -or
+            $compat[1].compatibility.candidateHead -cne $expected.raw -or
+            $compat[0].outcome -cne 'equivalent' -or $compat[1].outcome -cne 'constraint' -or
+            $null -ne $compat[1].compatibility.projectedRows){
+            throw 'The real same-head schema race did not show both bound verifications and its denial.'
+        }
+    }elseif(($admission.kind -join ',') -cne $wanted -or $guard.Count -ne 1 -or $compat.Count -ne 1 -or
+        $guard[0].entry.target.head -cne $expected.target -or $guard[0].entry.generation -ne 7 -or
+        $compat[0].compatibility.candidateHead -cne $expected.raw -or $compat[0].compatibility.target.head -cne $expected.target -or
+        $compat[0].outcome -cne $(if($success){'equivalent'}else{'loss'})){
+        throw 'Actual guard/admission trace differed.'
+    }
+    $checks.Add([ordered]@{statuses=@($first.status,$again.status);initialPublisher=$firstPid;reopenedPublisher=$new.Process.Id;
+        firstPublisherExited=$server.Process.HasExited;secondPublisherExited=$new.Process.HasExited;admission=$admission;atApply=$guard[0].entry})
+    $passed=$true
+} catch {
+    $failure=Get-SafeOutput $_.ToString()
+} finally {
+    foreach($child in $children){
+        if(!$child.HasExited){$child.Kill($true);$child.WaitForExit(10000)|Out-Null}
+    }
+    foreach($handle in $publisherHandles){
+        if($handle.Errors.IsCompletedSuccessfully){
+            $line=Get-SafeOutput $handle.Errors.Result
+            if($line){$events.Add([ordered]@{kind='host-error';pid=$handle.Process.Id;text=$line})}
+        }
+        if($handle.Stream.IsCompletedSuccessfully -and !$passed){
+            $line=Get-SafeOutput $handle.Stream.Result
+            if($line){$events.Add([ordered]@{kind='failure-host-observation';pid=$handle.Process.Id;text=$line})}
+        }
+    }
+    $allExited=@($children|Where-Object{!$_.HasExited}).Count -eq 0
+    $record=[ordered]@{task='TASK-FEDPH0-003';kind='Windows physical-schema guarded publication';case=$Case;passed=$passed;
+        stage=$stage;failure=$failure;run=$run;expected=$expected;fixtureIdentity=$identity;publisherProcesses=$publishers;ownedChildrenExited=$allExited;
+        doltSha256=(Get-FileHash -LiteralPath $Dolt).Hash;hostSha256=(Get-FileHash -LiteralPath $assembly).Hash;
+        captureSha256=(Get-FileHash -LiteralPath $PSCommandPath).Hash;checks=$checks;events=$events}
+    [IO.File]::WriteAllText($Receipt,($record|ConvertTo-Json -Depth 21),$encoding)
+}
+if(!$passed -or !$allExited){throw ('Physical proof failed at '+$stage+': '+$failure)}
+[ordered]@{case=$Case;status='PASS';receipt=$Receipt;sha256=(Get-FileHash -LiteralPath $Receipt).Hash;
+    pids=@($publishers.pid);ownedChildrenExited=$allExited}|ConvertTo-Json -Compress

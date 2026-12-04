@@ -1,0 +1,20 @@
+diff --git a/.nuke/build.schema.json b/.nuke/build.schema.json
+index 24b44180..bd87a7e3 100644
+--- a/.nuke/build.schema.json
++++ b/.nuke/build.schema.json
+@@ -34,6 +34,7 @@
+         "CaptureSessionLifeUnitGate",
+         "CheckSessionLifeUnitGate",
+         "Clean",
++        "CleanupPhase0IdentityLinux",
+         "Compile",
+         "DeployQBAgentTool",
+         "InstallOllama",
+@@ -58,6 +59,7 @@
+         "TestGraphRagSmoke",
+         "TestGroups",
+         "TestMultiInstance",
++        "TestPhase0IdentityLinux",
+         "UpdateService",
+         "UpdateTrustedThirdPartyService",
+         "ValidateConfig",

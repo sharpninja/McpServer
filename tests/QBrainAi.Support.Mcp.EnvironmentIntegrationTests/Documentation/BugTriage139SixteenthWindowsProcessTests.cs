@@ -221,25 +221,30 @@ public sealed class BugTriage139SixteenthWindowsProcessTests
     /// TEST-MCP-USECASE-020: raw <c>Arguments</c> must keep multiple tokens. Wrapping the entire
     /// string as one quoted argument makes <c>git rev-parse --is-inside-work-tree</c> fail.
     /// </summary>
-    /// <remarks>Integration: starts the native git process against the actual checkout (TR-MCP-USECASE-018 AC-006).</remarks>
+    /// <remarks>
+    /// <para>Integration: starts the native git process against the actual checkout (TR-MCP-USECASE-018 AC-006).</para>
+    /// <para>2026-11-26, TR-MCP-USECASE-018 TR-MCP-USECASE-018-AC005 and TR-MCP-USECASE-018-AC006:
+    /// pin the raw overload's Git checkout with <c>-C</c> so test output may live outside the source tree;
+    /// retain the separate request that uses an explicit working directory.</para>
+    /// </remarks>
     [Fact]
     public async Task ProcessRunner_RawArguments_PreservesMultipleTokens()
     {
+        const string revisionArguments = "rev-parse --is-inside-work-tree";
+        var repositoryRoot = SourceRepositoryRoot();
+        var gitRepositoryRoot = repositoryRoot.Replace('\\', '/');
         var runner = CreateRunner();
         var overload = await runner
-            .RunAsync("git", "rev-parse --is-inside-work-tree", TestContext.Current.CancellationToken)
+            .RunAsync("git", $"-C \"{gitRepositoryRoot}\" {revisionArguments}", TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
         var request = await runner
             .RunAsync(
-                new ProcessRunRequest(
-                    "git",
-                    "rev-parse --is-inside-work-tree",
-                    WorkingDirectory: SourceRepositoryRoot()),
+                new ProcessRunRequest("git", revisionArguments, WorkingDirectory: repositoryRoot),
                 TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
 
-        Assert.Equal(0, overload.ExitCode);
-        Assert.Equal(0, request.ExitCode);
+        Assert.True(overload.ExitCode == 0, $"Git raw overload exited {overload.ExitCode}: {overload.Stderr}");
+        Assert.True(request.ExitCode == 0, $"Git explicit request exited {request.ExitCode}: {request.Stderr}");
         Assert.Contains("true", overload.Stdout, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("true", request.Stdout, StringComparison.OrdinalIgnoreCase);
     }

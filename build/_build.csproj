@@ -37,6 +37,10 @@
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" />
     <PackageReference Include="MySqlConnector" />
+    <!-- 2026-11-27, TR-MCP-NUKE-019 and TEST-MCP-NUKE-019: probe the selected Windows test endpoint
+         with the same SQL client and connection convention as the integration tests. -->
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+    <Compile Include="..\tests\QBrainAi.Support.Mcp.Tests\Storage\SqlServerTestConnection.cs" Link="Shared\SqlServerTestConnection.cs" />
   </ItemGroup>
 
 </Project>

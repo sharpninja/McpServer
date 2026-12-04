@@ -1,0 +1,143 @@
+{
+  "host": "PAYTON-LEGION2",
+  "time": "2026-11-24T14:21:57",
+  "command": {
+    "exit": -1,
+    "root": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354",
+    "name": "failure-process-exited",
+    "elapsed": {
+      "Ticks": 128501481,
+      "Days": 0,
+      "Hours": 0,
+      "Milliseconds": 850,
+      "Microseconds": 148,
+      "Nanoseconds": 100,
+      "Minutes": 0,
+      "Seconds": 12,
+      "TotalDays": 0.00014872856597222223,
+      "TotalHours": 0.0035694855833333333,
+      "TotalMilliseconds": 12850.1481,
+      "TotalMicroseconds": 12850148.1,
+      "TotalNanoseconds": 12850148100.0,
+      "TotalMinutes": 0.214169135,
+      "TotalSeconds": 12.8501481
+    },
+    "count": 0,
+    "line": "",
+    "started": "2026-11-24T14:21:44.4430935-06:00",
+    "ended": "2026-11-24T14:21:57.2943615-06:00",
+    "invocationPid": 39928
+  },
+  "observation": {
+    "exitCode": -1,
+    "reason": "process-exited",
+    "attempts": 3,
+    "readyRecordPublished": false,
+    "activeOwnedProcesses": [],
+    "retainedLogs": true,
+    "siblingSqlResult": 1,
+    "retainedData": true,
+    "terminalFailed": true,
+    "resultCount": 0,
+    "elapsed": "00:00:12.8501481",
+    "foreignProcessAlive": true
+  },
+  "actions": [
+    {
+      "runId": "93f6b3b0f94f44b7b81b50588de4686e",
+      "port": 56857,
+      "processId": 23520,
+      "birth": 639311485110397695,
+      "operation": "terminate-owned-handle",
+      "time": "2026-11-24T14:21:51.0826049-06:00"
+    },
+    {
+      "runId": "2f6b7d1d259149ab8c2f9580fa261e8a",
+      "port": 56860,
+      "processId": 32360,
+      "birth": 639311485137492136,
+      "operation": "terminate-owned-handle",
+      "time": "2026-11-24T14:21:53.7690559-06:00"
+    },
+    {
+      "runId": "1d71288958c949d3abd41cfc605006c3",
+      "port": 56861,
+      "processId": 37140,
+      "birth": 639311485156090475,
+      "operation": "terminate-owned-handle",
+      "time": "2026-11-24T14:21:55.6261137-06:00"
+    }
+  ],
+  "foreignListenersAfter": [],
+  "attempts": [
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "1d71288958c949d3abd41cfc605006c3",
+        "root": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354\\TestResults\\dolt-test-instances\\1d71288958c949d3abd41cfc605006c3",
+        "processId": 37140,
+        "port": 56861,
+        "binary": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354\\TestResults\\dolt-test-instances\\runtime\\dolt-windows-amd64\\bin\\dolt.exe",
+        "binarySha256": "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A",
+        "birth": 639311485156090475,
+        "owner": "S-1-5-21-3617676308-3098392272-2605596663-1001",
+        "invocation": "7609523325864032a78407a0d9566b09",
+        "callerId": 30340,
+        "callerBirth": 639311485068996850,
+        "attempt": 3,
+        "failure": "process-exited",
+        "error": "Dolt child exited before SQL readiness."
+      },
+      "log": null,
+      "workerExit": "Dolt child exited with code -1."
+    },
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "2f6b7d1d259149ab8c2f9580fa261e8a",
+        "root": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354\\TestResults\\dolt-test-instances\\2f6b7d1d259149ab8c2f9580fa261e8a",
+        "processId": 32360,
+        "port": 56860,
+        "binary": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354\\TestResults\\dolt-test-instances\\runtime\\dolt-windows-amd64\\bin\\dolt.exe",
+        "binarySha256": "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A",
+        "birth": 639311485137492136,
+        "owner": "S-1-5-21-3617676308-3098392272-2605596663-1001",
+        "invocation": "7609523325864032a78407a0d9566b09",
+        "callerId": 30340,
+        "callerBirth": 639311485068996850,
+        "attempt": 2,
+        "failure": "process-exited",
+        "error": "Dolt child exited before SQL readiness."
+      },
+      "log": null,
+      "workerExit": "Dolt child exited with code -1."
+    },
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "93f6b3b0f94f44b7b81b50588de4686e",
+        "root": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354\\TestResults\\dolt-test-instances\\93f6b3b0f94f44b7b81b50588de4686e",
+        "processId": 23520,
+        "port": 56857,
+        "binary": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354\\TestResults\\dolt-test-instances\\runtime\\dolt-windows-amd64\\bin\\dolt.exe",
+        "binarySha256": "6738042061E4802F2AFCBE35A79B0591FB94891FB1B3E22BFF25B8C58ABE016A",
+        "birth": 639311485110397695,
+        "owner": "S-1-5-21-3617676308-3098392272-2605596663-1001",
+        "invocation": "7609523325864032a78407a0d9566b09",
+        "callerId": 30340,
+        "callerBirth": 639311485068996850,
+        "attempt": 1,
+        "failure": "process-exited",
+        "error": "Dolt child exited before SQL readiness."
+      },
+      "log": null,
+      "workerExit": "Dolt child exited with code -1."
+    }
+  ]
+}

@@ -159,7 +159,7 @@ pwsh.exe -NoLogo -NoProfile -NonInteractive -File .\build.ps1 UpdateService
 On Linux, run the same target as root from the repository root. Its defaults are `mcpserver.service` and `/opt/mcpserver/app`.
 
 ```powershell
-sudo pwsh -NoProfile -NonInteractive -File ./build.ps1 UpdateService --skip-version-bump
+sudo pwsh -NoLogo -NoProfile -NonInteractive -File ./build.ps1 UpdateService --skip-version-bump
 ```
 
 The target publishes the replacement before stopping the service, preserves configuration and data, then starts the service and checks health. Use `--service-name`, `--install-path`, and `--port` to select an existing installation explicitly.

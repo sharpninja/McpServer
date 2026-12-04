@@ -1,0 +1,114 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "os": "Windows",
+  "exactSignedPrerequisite": "27979d08acf977a74434a1738896ee12d9d020f6",
+  "testSource": {
+    "sha256": "7307A8BB4CE406D0769AF16E9509ECE171030F0B3FCE6D5602C8310CA34B53A1",
+    "path": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\tests\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\\Federation\\Phase0\\Phase0Task003PhysicalPublicationTests.cs"
+  },
+  "unchangedAssertion": {
+    "gitBlob": "1c73f8cd5bb2a641c5ca8382a3699a5300e4e3b9",
+    "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0MixedVersionPublicationContract.cs"
+  },
+  "archivedInputs": [
+    {
+      "name": "Program.cs.txt",
+      "relativePath": "docs/receipts/federation/20261126-task003-windows-physical-schema/guarded-physical-source-r4-stale/Program.cs.txt",
+      "sha256": "B580F5BD7F7F9251DDD7EB111CFAD59AD4B26D0E2B1AC27569E5F34BB4794696"
+    },
+    {
+      "name": "PhysicalCompatibility.cs.txt",
+      "relativePath": "docs/receipts/federation/20261126-task003-windows-physical-schema/guarded-physical-source-r4-stale/PhysicalCompatibility.cs.txt",
+      "sha256": "0D38EACAE73B46BC6AF9235294A9780603963F4C37A666125BE326CB9DBF33BA"
+    },
+    {
+      "name": "PublicationObserver.cs.txt",
+      "relativePath": "docs/receipts/federation/20261126-task003-windows-physical-schema/guarded-physical-source-r4-stale/PublicationObserver.cs.txt",
+      "sha256": "6A343C9B2C2247ABA9586A6D25EBB1D2DCB94419CD0FB199681C36818AEF9EA4"
+    },
+    {
+      "name": "PublicationFixture.csproj.txt",
+      "relativePath": "docs/receipts/federation/20261126-task003-windows-physical-schema/guarded-physical-source-r4-stale/PublicationFixture.csproj.txt",
+      "sha256": "AB0AA9322BB648A1A8C5FC5865580EDE0CAE75F20300C954BE3F194DB758269F"
+    },
+    {
+      "name": "Invoke-PhysicalGuardedPublication.ps1.txt",
+      "relativePath": "docs/receipts/federation/20261126-task003-windows-physical-schema/guarded-physical-source-r4-stale/Invoke-PhysicalGuardedPublication.ps1.txt",
+      "sha256": "9AA2D71F93DAA2CB0C638ED959A8A17D2E7E35CCC0E7FB14B18CC34F7BC4180C"
+    },
+    {
+      "name": "build.stdout.txt",
+      "relativePath": "docs/receipts/federation/20261126-task003-windows-physical-schema/guarded-physical-source-r4-stale/build.stdout.txt",
+      "sha256": "906509AEF8D517A13A6E25A7F384BC7BF42A2C5D7524B265F594B83DEEC41FE4"
+    },
+    {
+      "name": "build.stderr.txt",
+      "relativePath": "docs/receipts/federation/20261126-task003-windows-physical-schema/guarded-physical-source-r4-stale/build.stderr.txt",
+      "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+    },
+    {
+      "name": "Phase0Task003PhysicalPublicationTests.stale-draft.cs.txt",
+      "relativePath": "docs/receipts/federation/20261126-task003-windows-physical-schema/guarded-physical-source-r4-stale/Phase0Task003PhysicalPublicationTests.stale-draft.cs.txt",
+      "sha256": "7307A8BB4CE406D0769AF16E9509ECE171030F0B3FCE6D5602C8310CA34B53A1"
+    },
+    {
+      "name": "native-source-and-raw-pins.json",
+      "relativePath": "docs/receipts/federation/20261126-task003-windows-physical-schema/guarded-physical-source-r4-stale/native-source-and-raw-pins.json",
+      "sha256": "5E9016723D18EB43EAF00345B51B4DD9531FC85DC6C5EB49EAA549FDBA9EA94D"
+    },
+    {
+      "name": "windows-native-oracle-input-StaleHeadConflict-r4.json",
+      "relativePath": "docs/receipts/federation/20261126-task003-windows-physical-schema/guarded-physical-source-r4-stale/windows-native-oracle-input-StaleHeadConflict-r4.json",
+      "sha256": "01D71A94D7563A3F421497679FCC416340CCA625EC2E8AAFC68DE0D38ECD1AF5"
+    },
+    {
+      "name": "windows-native-oracle-input-StaleHeadConflict-r3-failed.json",
+      "relativePath": "docs/receipts/federation/20261126-task003-windows-physical-schema/guarded-physical-source-r4-stale/windows-native-oracle-input-StaleHeadConflict-r3-failed.json",
+      "sha256": "EE1C3A8117AC5B93865A6741C422D13E7D704C294930E780FF8C306C099842AF"
+    }
+  ],
+  "rawTRX": {
+    "sha256": "922D12A815B4811D116E211AD4F9DE24DD19DE83E4594AA23D69AED90A167C4D",
+    "path": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r4-stale\\windows-native-stale-shared-oracle-r4.trx"
+  },
+  "testGroup": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task003PhysicalPublicationTests",
+  "runId": "20261126T093304-fedph0-task003-stale-shared-r1",
+  "exit": 0,
+  "passed": 3,
+  "failed": 0,
+  "skipped": 0,
+  "rows": [
+    {
+      "testName": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.StalePhysicalHeadRequiresCanonicalRejection",
+      "outcome": "Passed"
+    },
+    {
+      "testName": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativePublicationSatisfiesFrozenSharedContract(reconciled: False)",
+      "outcome": "Passed"
+    },
+    {
+      "testName": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativePublicationSatisfiesFrozenSharedContract(reconciled: True)",
+      "outcome": "Passed"
+    }
+  ],
+  "testAssembly": {
+    "sha256": "E4705E2CB567F1F276D838DF2D10655561BD7BEDE662911EDF967EFB6E163980",
+    "path": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\20261126T093304-fedph0-task003-stale-shared-r1\\dotnet-artifacts\\bin\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\\debug\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.dll"
+  },
+  "artifactsPath": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\20261126T093304-fedph0-task003-stale-shared-r1\\dotnet-artifacts",
+  "stdoutSha256": "2C71279B1BAE7C955E58D6F7854662EAE19A2964767C271F91B0C99D90D9CCE5",
+  "stderrSha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
+  "exactStaleMockGateSha256": "C05225F9CBB95E7F0ABB0EA4D910236431FEB82919D027526574A5DC1FDD44CC",
+  "nativeSourceAndRawManifestSha256": "5E9016723D18EB43EAF00345B51B4DD9531FC85DC6C5EB49EAA549FDBA9EA94D",
+  "priorFailedStaleRunSha256": "EE1C3A8117AC5B93865A6741C422D13E7D704C294930E780FF8C306C099842AF",
+  "freshNativeStaleRawSha256": "01D71A94D7563A3F421497679FCC416340CCA625EC2E8AAFC68DE0D38ECD1AF5",
+  "actualStaleCodes": [
+    "head_changed",
+    "head_changed"
+  ],
+  "oldProtectedHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+  "competingProtectedHead": "8hb8pgp1ls0js2c43urcdvcfi3qn0nd4",
+  "submittedCandidateHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+  "ownerSession": "Codex-20261126T144553Z-task003-windows-20261126t120951z",
+  "ownerRequest": "req-20261126T144552Z-task003-mixed-schema-native-prestart"
+}

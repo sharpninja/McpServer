@@ -1901,9 +1901,24 @@ Scope: layer-1+
 
 ## TR-MCP-NUKE-019
 
-**TR-MCP-NUKE-019** — Placeholder requirement backfilled for TODO link TR-MCP-NUKE-019.
+**Host-scoped Nuke integration lane and standard-account execution** — MigrationIntegrationTests executes the applicable host-scoped integration lane and supplies per-project TRXs under the named run ID using the platform, test isolation, project inventory and report rules in docs/plans/2026-10-19-unit-suite-green.md. The approved Federation Phase 0 standard-account amendment applies to integration prerequisite discovery and Task 008 Windows verification. Native Windows SCM observations for B1/B9 are acquired in a separate operational collection and remain mandatory.
+**Covered by:** FR: FR-MCP-BUILD-001. TEST: TEST-MCP-NUKE-019.
+**Acceptance criteria:** See the [approved criterion definitions](../plans/2026-11-27-federation-standard-account-integration-amendment.md#requirements-captured-in-qbrain).
 **Status:** pending
 Scope: layer-1+
+
+## TR-MCP-NUKE-020
+
+**Targeted test-group runs** — The Nuke target TestGroups runs only named groups of test classes, each group in one test project, and writes one TRX per project, so that a mock gate or binding after an edit runs the changed tests through Nuke instead of the full suite. The full gate set (Test, MigrationIntegrationTests, the build's infrastructure tests, ValidateTraceability) still runs once at phase exit.
+**Covered by:** FR: FR-MCP-BUILD-001
+**Status:** pending
+Scope: layer-1+
+**Acceptance Criteria:**
+- [x] Nuke target TestGroups runs only the test groups its --test-groups array names. Each group names one test project and one or more test classes, selected by class name whatever their category. The target requires --test-run-id and writes one TRX per selected project under TestResults/<run id>. It fails when a group names an unknown project, when a group selects no case, or when any selected case fails or is skipped.
+- [x] The group filters and TRX names come from the same composition MigrationIntegrationTests uses (TR-MCP-NUKE-019 AC-3), proved by the build's infrastructure tests over that composition. The run log names each filter it ran.
+- [x] TestGroups never changes which cases Test or MigrationIntegrationTests run.
+- [x] TestGroups excludes cases tagged for the other platform with the lane's host platform clause: on a Linux host Platform!=Windows, on a Windows host Platform!=Linux, untagged cases on both (TR-MCP-NUKE-019 AC-1). A group whose classes hold only other-platform cases selects no case and fails (operator 2026-11-02: "Add both ACs (Recommended)").
+- [x] Every class a group names runs at least one case in its project's TRX; a named class that runs no case fails the target and the failure names that class (operator 2026-11-02: "Add both ACs (Recommended)"). A class counts as run only when an executed result's test, joined to its definition by test id, belongs to that class (its definition's class name is the class, as the whole name or its last segment). A definition with no executed result, a namespace segment, and a display name or argument that mentions the class do not count; a custom display name counts through its test's class (operator 2026-11-02: "Strengthen 5 ACs, fix all 8 (Recommended)"; hostile validation finding R9-F1).
 
 ## TR-MCP-OPS-001
 
@@ -3709,12 +3724,6 @@ Scope: layer-1+
 Scope: layer-1+
 **Acceptance Criteria:**
 - [ ] Valid research output creates one backlog TODO and failed output creates none.
-
-## TR-MCP-TRIAGE-004-REKEY-CANONICAL-20261115
-
-**TR-MCP-TRIAGE-004** — Placeholder requirement backfilled for TODO link TR-MCP-TRIAGE-004.
-**Status:** pending
-Scope: layer-1+
 
 ## TR-MCP-TRIAGE-005
 

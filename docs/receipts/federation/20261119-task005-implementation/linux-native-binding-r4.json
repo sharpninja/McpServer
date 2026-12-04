@@ -1,0 +1,290 @@
+{
+  "task": "TASK-FEDPH0-005",
+  "requirements": [
+    "FR-MCP-185 ac-RevokedNodeCannotPublish",
+    "FR-MCP-185 ac-LocalAppUserCannotPush",
+    "TR-MCP-FEDERATION-012",
+    "TEST-MCP-233"
+  ],
+  "stage": "Windows/Linux native binding checkpoint",
+  "sourceCommit": "c94a95620544a4ae3ba3eaf1ba5c90d715a4adc9",
+  "observedAt": "2026-11-24T08:41:16",
+  "linuxNukeCompletedAt": "2026-11-24T08:38:44",
+  "host": "LAB-OMARCHY",
+  "hostIp": "10.42.0.214",
+  "runId": "fedph0-task005-native-linux-r4-20261124T083122",
+  "command": "./build.ps1 TestPhase0IdentityLinux --test-run-id fedph0-task005-native-linux-r4-20261124T083122 --test-groups \"QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0IdentityNativeBindingTests,Phase0WorkerPermissionNativeBindingTests\"",
+  "exitCode": 0,
+  "selected": 81,
+  "executed": 81,
+  "passed": 81,
+  "failed": 0,
+  "skipped": 0,
+  "notExecuted": 0,
+  "classCounts": [
+    {
+      "Name": "Phase0IdentityNativeBindingTests",
+      "Count": 69
+    },
+    {
+      "Name": "Phase0WorkerPermissionNativeBindingTests",
+      "Count": 12
+    }
+  ],
+  "caseNamesOrdinalUtf8LfSha256": "479A9CBA3E356593EF3153DE65DDCCD64216D0FFA99FDA92AFEDF0C7FB561CC0",
+  "windowsReceipt": {
+    "path": "windows-native-binding-r30.json",
+    "runId": "fedph0-task005-native-win-r30-20261124T082759",
+    "sha256": "9C0558CBDC8339F59831EAEC62ABAC40783318A5616164B84EC8034465A5AD26",
+    "trxSha256": "DCDB71541A963C2A2E90EF3D15A92B234379323E7E7F92D2466EFACEE6C73B2D",
+    "normalizedSameSourceFiles": 21
+  },
+  "sqlServer": {
+    "image": "mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04@sha256:05644dad1266ca3d445d1e8f6d2ebb9a6a03df9a39376e0f7b48917356dca9d9",
+    "imagePinReceipt": "Task001 B1 t001-lab-20261119T143347/native/linux/host.json",
+    "ownerLabel": "qbrain.phase0.identity.run",
+    "owner": "50019cadae3c49588871842ca8866822",
+    "container": "6786805dc8b230b57047858dbbe44b333a6db1e1ca34063ed301b46039466fb4",
+    "endpoint": "127.0.0.1:32771",
+    "authenticatedReadiness": true,
+    "authenticatedReadinessAt": "2026-11-24T08:32:36",
+    "databasesPerFixture": 3,
+    "databaseRoles": [
+      "Duende configuration",
+      "Duende operational",
+      "ASP.NET Identity"
+    ],
+    "cleanup": {
+      "observedAt": "2026-11-24T08:40:08",
+      "host": "LAB-OMARCHY",
+      "owner": "50019cadae3c49588871842ca8866822",
+      "ownedSqlContainers": 0,
+      "task005TemporaryDoltDirectories": 0,
+      "task005DoltWorkerProcesses": 0
+    }
+  },
+  "dolt": {
+    "version": "2.7.4",
+    "archiveUrl": "https://github.com/dolthub/dolt/releases/download/v2.7.4/dolt-linux-amd64.tar.gz",
+    "archiveSha256": "BFADC7C38C3883309770691445BF963BE84C99EA4274F782B398BE21E837C85C",
+    "linuxX64BinarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4"
+  },
+  "launcher": {
+    "sha256": "665162ABCD101F197C3392230E2ABD10AFB2F0F31BBDF9F0B2D6EBFEA33BC0C5",
+    "gitBundleSha256": "DFD16B328A0CBD90FA5777F6FCCDC72995846F9D8949C527956245C81BE28FC5",
+    "parserErrors": 0,
+    "scriptAnalyzerWarnings": 0,
+    "scriptAnalyzerErrors": 0,
+    "whatIfVerified": true
+  },
+  "teardownObserver": {
+    "sha256": "E9C3BF7EDBA607FB556140CE20285595A8802C8872948661353CD5A258D1E390",
+    "parserErrors": 0,
+    "scriptAnalyzerWarnings": 0,
+    "scriptAnalyzerErrors": 0
+  },
+  "priorRuns": [
+    {
+      "runId": "fedph0-task005-native-linux-r1-20261124T075257",
+      "sourceCommit": "5c6a4fbaabccf932c239ae45e93c33bdaa2e0efc",
+      "result": "SQL authenticated readiness and cleanup passed. Child Nuke process collided on .nuke/temp/build.log (C010). Tests did not launch.",
+      "rawNukeSha256": "30D83DE4087A2623275724A124C45E5E822625263565A6FB8F5D0A32D81B2AFE"
+    },
+    {
+      "runId": "fedph0-task005-native-linux-r2-20261124T080611",
+      "sourceCommit": "37450b16daa225f0c0b9b1c6012512c12a7ff23a",
+      "result": "SQL readiness timed out. Exact container exited 1 before cleanup. Tests did not launch. Cause of SQL Server exit remains unverified.",
+      "rawNukeSha256": "D2348E0038CA7A4EE0450631E8DB9EE9E0AD14532A64A6DBD1081E5B50975F23"
+    },
+    {
+      "runId": "fedph0-task005-native-linux-r3-20261124T081145",
+      "sourceCommit": "37450b16daa225f0c0b9b1c6012512c12a7ff23a",
+      "result": "69 identity cases passed. All 12 worker cases rejected the Linux executable under the Windows-only SHA expectation before permission assertions.",
+      "rawTrxSha256": "409164DED694E4851E8E99E4678758539842CB9D4EAFC74A7244DA7B3B837D69"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "dolt-platform-pin-mock.trx",
+      "sha256": "942DE7270DEF455D010B2156C8648E52FB41C99174C5CABDDC01BAEDE1623ADB",
+      "sourcePath": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task005-impl-20261119/TestResults/fedph0-task005-dolt-pin-mock-20261124T082453/groups/QBrainAi.Support.Mcp.Tests/QBrainAi.Support.Mcp.Tests.trx",
+      "sourceSha256": "942DE7270DEF455D010B2156C8648E52FB41C99174C5CABDDC01BAEDE1623ADB"
+    },
+    {
+      "path": "dolt-platform-pin-and-worker-bound.trx",
+      "sha256": "31D87CD9E5E66DBC15FEC6C308DC4743E740E6B92B3350E88E8CC00F52A5F6A2",
+      "sourcePath": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task005-impl-20261119/TestResults/fedph0-task005-dolt-pin-bound-20261124T082731/groups/QBrainAi.Support.Mcp.Tests/QBrainAi.Support.Mcp.Tests.trx",
+      "sourceSha256": "31D87CD9E5E66DBC15FEC6C308DC4743E740E6B92B3350E88E8CC00F52A5F6A2"
+    },
+    {
+      "path": "linux-single-nuke-schedule-mock.trx",
+      "sha256": "5745CC93160104D72F201DA5C5DB65BD47511B23C870A429680C23BB7E74DA8A",
+      "sourcePath": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task005-impl-20261119\\TestResults\\fedph0-task005-nuke-plan-mock-20261124T075811\\groups\\Build.Tests\\Build.Tests.trx",
+      "sourceSha256": "5745CC93160104D72F201DA5C5DB65BD47511B23C870A429680C23BB7E74DA8A"
+    },
+    {
+      "path": "linux-single-nuke-schedule-bound.trx",
+      "sha256": "FECAD7E690B35333C44591AADE52FEA0949040DF8DD52A161FF2A1F980B2C2C8",
+      "sourcePath": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task005-impl-20261119\\TestResults\\fedph0-task005-nuke-plan-bound-20261124T080048\\groups\\Build.Tests\\Build.Tests.trx",
+      "sourceSha256": "FECAD7E690B35333C44591AADE52FEA0949040DF8DD52A161FF2A1F980B2C2C8"
+    },
+    {
+      "path": "windows-linux-target-cleanup-after-setup-failure.nuke.log.zip",
+      "sha256": "DBA2CECA891C9CAEC67948BD78F46C0BD61489607710F531CCADD45E6147926C",
+      "sourcePath": "C:\\Users\\kingd\\AppData\\Local\\Temp\\codex-fedph0-task005-sol-high-20261124T072457\\fedph0-task005-nuke-failure-schedule-dry-20261124T080405.log",
+      "sourceSha256": "D78BA51A6E45D2BB3E3B481C9ADAC52706F36A3BFB45EB3CD2690701EA25899E"
+    },
+    {
+      "path": "linux-native-binding-r1.nuke.log.zip",
+      "sha256": "EB8B06BFA7486D31A7484FB112AB50DB23F34E6C08DBC073D3AE85BEB920C778",
+      "sourcePath": "C:\\Users\\kingd\\AppData\\Local\\Temp\\codex-fedph0-task005-sol-high-20261124T072457\\fedph0-task005-native-linux-r1-20261124T075257.nuke.log",
+      "sourceSha256": "30D83DE4087A2623275724A124C45E5E822625263565A6FB8F5D0A32D81B2AFE"
+    },
+    {
+      "path": "linux-native-binding-r2.nuke.log.zip",
+      "sha256": "7ED0E6372173830407F4180EE23C075F1B138063BAEB53D43814BABF05D7EE11",
+      "sourcePath": "C:\\Users\\kingd\\AppData\\Local\\Temp\\codex-fedph0-task005-sol-high-20261124T072457\\fedph0-task005-native-linux-r2-20261124T080611.nuke.log",
+      "sourceSha256": "D2348E0038CA7A4EE0450631E8DB9EE9E0AD14532A64A6DBD1081E5B50975F23"
+    },
+    {
+      "path": "linux-native-binding-r3.nuke.log.zip",
+      "sha256": "A273C3E7366A305FBF9B048806442335B08E59BF66C0642C5195A108DC4A777D",
+      "sourcePath": "C:\\Users\\kingd\\AppData\\Local\\Temp\\codex-fedph0-task005-sol-high-20261124T072457/fedph0-task005-native-linux-r3-20261124T081145.nuke.log",
+      "sourceSha256": "D287B754F151BAD7EA102323BBB5F36AFA3D71F26B67FC7AC516F2825CB7C823"
+    },
+    {
+      "path": "linux-native-binding-r3.trx",
+      "sha256": "409164DED694E4851E8E99E4678758539842CB9D4EAFC74A7244DA7B3B837D69",
+      "sourcePath": "C:\\Users\\kingd\\AppData\\Local\\Temp\\codex-fedph0-task005-sol-high-20261124T072457/fedph0-task005-native-linux-r3-20261124T081145.trx",
+      "sourceSha256": "409164DED694E4851E8E99E4678758539842CB9D4EAFC74A7244DA7B3B837D69"
+    },
+    {
+      "path": "task005-generated-nuke-schema-c008.diff",
+      "sha256": "8112DAEEE80E0D4689D3B233C143A4CFD086440DB90CF6CB94F74D206CD5B9DF",
+      "sourcePath": "C:\\Users\\kingd\\AppData\\Local\\Temp\\codex-fedph0-task005-sol-high-20261124T072457\\task005-generated-build-schema-after-schedule-plain.diff",
+      "sourceSha256": "8112DAEEE80E0D4689D3B233C143A4CFD086440DB90CF6CB94F74D206CD5B9DF"
+    },
+    {
+      "path": "linux-owned-sql-lifecycle-mock.trx",
+      "sha256": "5A4D0D91B6DEE810FD67D7FA3738F3492D2DB020C03B2D5C60C088559D61F389",
+      "sourcePath": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task005-impl-20261119\\TestResults\\fedph0-task005-linux-sql-mock-20261124T074530\\groups\\Build.Tests\\Build.Tests.trx",
+      "sourceSha256": "5A4D0D91B6DEE810FD67D7FA3738F3492D2DB020C03B2D5C60C088559D61F389"
+    },
+    {
+      "path": "linux-owned-sql-lifecycle-bound.trx",
+      "sha256": "3927EAEC65350BBEB3C5ABF562025F5C0D527C8D70E6D9196C681461449E615A",
+      "sourcePath": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task005-impl-20261119\\TestResults\\fedph0-task005-linux-sql-adapter-20261124T074829\\groups\\Build.Tests\\Build.Tests.trx",
+      "sourceSha256": "3927EAEC65350BBEB3C5ABF562025F5C0D527C8D70E6D9196C681461449E615A"
+    },
+    {
+      "path": "windows-native-binding-r27.nuke.log.zip",
+      "sha256": "56EE6442E3FE2E5FC8147D71DD1C7C6DCADF317F97E272C65F17FDCD958DC1DA",
+      "sourcePath": "C:\\Users\\kingd\\AppData\\Local\\Temp\\codex-fedph0-task005-sol-high-20261124T072457\\fedph0-task005-native-win-r27-20261124T072736.nuke.log",
+      "sourceSha256": "1B2436F57A137112BC336DD35274219F6A21803D67B658515B4F0D8872B5E61E"
+    },
+    {
+      "path": "windows-native-binding-r28.nuke.log.zip",
+      "sha256": "E5B9467C381C8668224CB5EC109D252D32317CF65B56B59E1125E6AEA9B23191",
+      "sourcePath": "C:\\Users\\kingd\\AppData\\Local\\Temp\\codex-fedph0-task005-sol-high-20261124T072457\\fedph0-task005-native-win-r28-20261124T073106.nuke.log",
+      "sourceSha256": "06AF99EC03512B895428653B6859F179F345405A07366B5F8D2FC17FFC30E9A9"
+    },
+    {
+      "path": "linux-native-binding-r4.trx",
+      "sha256": "24D1D822FF1D14582D4F872FAFFCAD651987D84A356619B82BC4E65D05704795",
+      "sourcePath": "C:\\Users\\kingd\\AppData\\Local\\Temp\\codex-fedph0-task005-sol-high-20261124T072457/fedph0-task005-native-linux-r4-20261124T083122.trx",
+      "sourceSha256": "24D1D822FF1D14582D4F872FAFFCAD651987D84A356619B82BC4E65D05704795"
+    },
+    {
+      "path": "linux-native-binding-r4.nuke.log.zip",
+      "sha256": "8DB78BFA65DB1B91747D3ECAB2FDB19BB2F25D15FBC1637DA5B176E13C4CDF76",
+      "sourcePath": "C:\\Users\\kingd\\AppData\\Local\\Temp\\codex-fedph0-task005-sol-high-20261124T072457/fedph0-task005-native-linux-r4-20261124T083122.nuke.log",
+      "sourceSha256": "F89992CAEC5F07AF9BF97CFF8633E948A31D4B1B144069C88614C906F22FF5F8"
+    },
+    {
+      "path": "linux-native-binding-r4.teardown.json",
+      "sha256": "9733BF2AFF71F9D8D2155BE46EA7E540E5E21E2ABC4950C1C923AC1FA05E8E02",
+      "sourcePath": "C:\\Users\\kingd\\AppData\\Local\\Temp\\codex-fedph0-task005-sol-high-20261124T072457/fedph0-task005-native-linux-r4-20261124T083122.teardown.json",
+      "sourceSha256": "9733BF2AFF71F9D8D2155BE46EA7E540E5E21E2ABC4950C1C923AC1FA05E8E02"
+    },
+    {
+      "path": "linux-native-binding-r2.docker-events.log.zip",
+      "sha256": "C0EB3D8A921134435613836717D7D2157D6D55870855B79B195B82E74797ED2A",
+      "sourcePath": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task005-impl-20261119\\docs\\receipts\\federation\\20261119-task005-implementation\\linux-native-binding-r2.docker-events.log",
+      "sourceSha256": "C91AE38F054F6DD0084A985EA0477EAA8A0C28CC3C2FE30E921DEE70D631CA3E"
+    },
+    {
+      "path": "linux-native-binding-r3.owned-sql-state.log.zip",
+      "sha256": "589F3EE064AF1B3520303E4CB8B79E330F41A9E4C114C5548D69170EC3B35DC7",
+      "sourcePath": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task005-impl-20261119\\docs\\receipts\\federation\\20261119-task005-implementation\\linux-native-binding-r3.owned-sql-state.log",
+      "sourceSha256": "769402919E56A28F6E019F4D428E63166267E25A3FF0EF96A937AC3C5691D88F"
+    },
+    {
+      "path": "linux-native-binding-r4.owned-sql-state.log.zip",
+      "sha256": "D7DA8130C1E150E5A6FF7E4F994C897E80263AA389F2E1EB2CC887A97FD0C4B1",
+      "sourcePath": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task005-impl-20261119\\docs\\receipts\\federation\\20261119-task005-implementation\\linux-native-binding-r4.owned-sql-state.log",
+      "sourceSha256": "0CA44A787526D874D7947E92B386C4CF6FF74669802AAE59CA9771D75746FA09"
+    }
+  ],
+  "audit": {
+    "agent": "Codex",
+    "model": "gpt-6.2-sol",
+    "reasoningEffort": "high",
+    "sessionId": "Codex-20261124T132527Z-plugin-session",
+    "requestId": "req-20261124T132530Z-prompt-cbe5"
+  },
+  "pending": [
+    "Phase 0 full exit gate on integrated head",
+    "Independent hostile validation and Task 005 acceptance"
+  ],
+  "byteExactEvidenceArchive": {
+    "path": "task005-native-binding-byte-exact-windows-artifacts.zip",
+    "sha256": "1D41C8467306025D19AD0C19E1630DC170DD7DB09440D1D9DC1A826FCFE8FEA0",
+    "reason": "Git applies LF normalization to the readable Windows artifacts. These ZIP members retain the original bytes and external SHA-256 receipts.",
+    "members": [
+      {
+        "path": "dolt-platform-pin-mock.trx",
+        "rawSha256": "942DE7270DEF455D010B2156C8648E52FB41C99174C5CABDDC01BAEDE1623ADB"
+      },
+      {
+        "path": "dolt-platform-pin-and-worker-bound.trx",
+        "rawSha256": "31D87CD9E5E66DBC15FEC6C308DC4743E740E6B92B3350E88E8CC00F52A5F6A2"
+      },
+      {
+        "path": "linux-single-nuke-schedule-mock.trx",
+        "rawSha256": "5745CC93160104D72F201DA5C5DB65BD47511B23C870A429680C23BB7E74DA8A"
+      },
+      {
+        "path": "linux-single-nuke-schedule-bound.trx",
+        "rawSha256": "FECAD7E690B35333C44591AADE52FEA0949040DF8DD52A161FF2A1F980B2C2C8"
+      },
+      {
+        "path": "linux-native-binding-r2.docker-events.log",
+        "rawSha256": "C91AE38F054F6DD0084A985EA0477EAA8A0C28CC3C2FE30E921DEE70D631CA3E"
+      },
+      {
+        "path": "linux-owned-sql-lifecycle-mock.trx",
+        "rawSha256": "5A4D0D91B6DEE810FD67D7FA3738F3492D2DB020C03B2D5C60C088559D61F389"
+      },
+      {
+        "path": "linux-owned-sql-lifecycle-bound.trx",
+        "rawSha256": "3927EAEC65350BBEB3C5ABF562025F5C0D527C8D70E6D9196C681461449E615A"
+      },
+      {
+        "path": "windows-native-binding-r29.json",
+        "rawSha256": "2B30F48CAA237E4BA58B7D977B759B0BC51190E3DB5B6E20D98AAFD33457C362"
+      },
+      {
+        "path": "windows-native-binding-r29.trx",
+        "rawSha256": "92B89F352158A85A101970EE602D23BE3CD35F55FCDA582C763F38ECC4DADDF3"
+      },
+      {
+        "path": "windows-native-binding-r30.json",
+        "rawSha256": "9C0558CBDC8339F59831EAEC62ABAC40783318A5616164B84EC8034465A5AD26"
+      },
+      {
+        "path": "windows-native-binding-r30.trx",
+        "rawSha256": "DCDB71541A963C2A2E90EF3D15A92B234379323E7E7F92D2466EFACEE6C73B2D"
+      }
+    ]
+  }
+}

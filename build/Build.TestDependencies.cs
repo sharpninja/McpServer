@@ -11,9 +11,6 @@ using static Nuke.Common.Tools.DotNet.DotNetTasks;
 
 partial class Build
 {
-    const string SqlLocalDbMsiUrl =
-        "https://download.microsoft.com/download/3/8/d/38de7036-2433-4207-8eae-06e247e17b25/SqlLocalDB.msi";
-
     const string PostgresBinariesZipUrl =
         "https://get.enterprisedb.com/postgresql/postgresql-17.5-1-windows-x64-binaries.zip";
 
@@ -51,17 +48,18 @@ partial class Build
             IntegrationLaneFilter.CurrentHost(), Environment.UserInteractive, () => { }));
 
     /// <summary>
-    /// Idempotent installer for the provider integration-test dependencies. On Windows: SQL Server
-    /// LocalDB (elevated MSI install when missing) and PostgreSQL server binaries (existing
-    /// installation preferred; otherwise the portable EDB binaries zip is downloaded to a
-    /// user-scoped tools directory, no elevation required). On other hosts (TR-MCP-NUKE-018): the
-    /// PostgreSQL and SQL Server endpoints come from the test-database env file and the dedicated
-    /// qbrain-test containers, and must accept connections. Re-running when everything is already
-    /// present is a no-op.
+    /// Validates the existing SQL Server fixture and prepares the user-scoped PostgreSQL tools on
+    /// Windows. On other hosts (TR-MCP-NUKE-018), provision provider endpoints from the test-database
+    /// env file and dedicated qbrain-test containers. Reuse ready fixtures on subsequent runs.
     /// </summary>
+    /// <remarks>
+    /// 2026-11-27, FR-MCP-BUILD-001, TR-MCP-NUKE-019 and TEST-MCP-NUKE-019,
+    /// ac-IntegrationRunsWithoutElevation and ac-InvalidSqlFixtureFailsBeforeDiscovery:
+    /// test preparation validates the selected SQL Server endpoint before provisioning or discovery.
+    /// </remarks>
     public Target InstallTestDependencies => _ => _
         .DependsOn(IntegrationLanePrecondition)
-        .Description("Ensure provider integration-test servers: LocalDB and PostgreSQL binaries on Windows; qbrain-test containers and env file elsewhere (idempotent)")
+        .Description("Validate existing SQL Server and prepare user-scoped provider test facilities")
         .Executes(() =>
         {
             if (!OperatingSystem.IsWindows())
@@ -70,9 +68,14 @@ partial class Build
                 return;
             }
 
-            EnsureSqlLocalDb();
-            var pgBin = EnsurePostgresBinaries();
-            Log.Information("Test dependencies ready. LocalDB: OK; PostgreSQL binaries: {PgBin}", pgBin);
+            WindowsIntegrationSqlPreflight.BeforeProviderProvisioning(
+                Environment.GetEnvironmentVariable(ProviderTestNames.SqlServerVariable),
+                WindowsIntegrationSqlPreflight.ReadServerVersion,
+                () =>
+                {
+                    var pgBin = EnsurePostgresBinaries();
+                    Log.Information("Test dependencies ready. SQL Server fixture: OK; PostgreSQL binaries: {PgBin}", pgBin);
+                });
         });
 
     /// <summary>
@@ -103,10 +106,10 @@ partial class Build
     /// Runs the <c>Category=Integration</c> tests living inside the unit-test projects, including
     /// the provider migration tests (SQLite in-memory, PostgreSQL, SQL Server LocalDB). The
     /// PostgreSQL tests boot their own ephemeral cluster with generated credentials on a free port
-    /// via their xUnit class fixture (or honor <c>MCP_TEST_POSTGRES_CONNECTION</c>); SQL Server
-    /// tests use an ad-hoc LocalDB database (auto-started) on Windows. On other hosts both
-    /// providers use the endpoints InstallTestDependencies provisions (TR-MCP-NUKE-018), and a
-    /// provisioning failure fails this target before any test runs. Integration tests run only through
+    /// via their xUnit class fixture (or honor <c>MCP_TEST_POSTGRES_CONNECTION</c>); on Windows,
+    /// SQL Server tests use the existing configured fixture or LocalDB the preparation step validates.
+    /// On other hosts both providers use the endpoints InstallTestDependencies provisions (TR-MCP-NUKE-018).
+    /// An unavailable prerequisite fails the lane before test discovery. Integration tests run only through
     /// this target: the default <c>Test</c> target excludes the category. The dedicated
     /// <c>*.IntegrationTests</c> projects remain separate (their classes carry the same trait).
     /// TR-MCP-NUKE-019: the selection is host-scoped through <see cref="IntegrationLaneFilter"/>; cases tagged
@@ -330,70 +333,6 @@ partial class Build
         }
     }
 
-    static void EnsureSqlLocalDb()
-    {
-        var existing = FindSqlLocalDbExe();
-        if (existing is not null)
-        {
-            var newest = GetNewestLocalDbEngineVersion(existing);
-            if (newest >= new Version(15, 0))
-            {
-                Log.Information("SQL Server LocalDB {Version} already installed: {Path}", newest, existing);
-                return;
-            }
-
-            Log.Information("SQL Server LocalDB {Version} is older than the required 15.0; installing 2022 ...", newest);
-        }
-        else
-        {
-            Log.Information("SQL Server LocalDB missing; downloading installer ...");
-        }
-        WindowsServiceHelper.AssertElevated(nameof(InstallTestDependencies));
-        var msiPath = Path.Combine(Path.GetTempPath(), "SqlLocalDB.msi");
-        DownloadFile(SqlLocalDbMsiUrl, msiPath);
-
-        Log.Information("Installing SQL Server LocalDB (silent) ...");
-        var install = Process.Start(new ProcessStartInfo
-        {
-            FileName = "msiexec",
-            Arguments = $"/i \"{msiPath}\" /qn IACCEPTSQLLOCALDBLICENSETERMS=YES",
-            UseShellExecute = false,
-        }) ?? throw new InvalidOperationException("Failed to start msiexec for SqlLocalDB.msi.");
-        install.WaitForExit();
-        if (install.ExitCode != 0)
-            throw new InvalidOperationException($"SqlLocalDB.msi install failed with exit code {install.ExitCode}.");
-
-        _ = FindSqlLocalDbExe()
-            ?? throw new InvalidOperationException("SqlLocalDB.exe not found after installation.");
-        Log.Information("SQL Server LocalDB installed.");
-    }
-
-    static Version GetNewestLocalDbEngineVersion(string sqlLocalDbExe)
-    {
-        var output = RunToolCapture(sqlLocalDbExe, "versions");
-        return System.Text.RegularExpressions.Regex.Matches(output, @"\((\d+)\.(\d+)")
-            .Select(m => new Version(
-                int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture),
-                int.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture)))
-            .DefaultIfEmpty(new Version(0, 0))
-            .Max() ?? new Version(0, 0);
-    }
-
-    static string? FindSqlLocalDbExe()
-    {
-        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Microsoft SQL Server");
-        if (!Directory.Exists(root))
-            return null;
-        var enumeration = new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            IgnoreInaccessible = true,
-        };
-        return Directory
-            .EnumerateFiles(root, "SqlLocalDB.exe", enumeration)
-            .OrderByDescending(p => p)
-            .FirstOrDefault();
-    }
 
     static string EnsurePostgresBinaries()
     {

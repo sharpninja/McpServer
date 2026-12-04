@@ -1,0 +1,192 @@
+{
+  "time": "2026-11-24T08:00:51",
+  "host": "PAYTON-LEGION2",
+  "runId": "t001-dolt-native-20261124T080037",
+  "starts": [
+    {
+      "command": [
+        "dotnet",
+        "build/bin/Debug/_build.dll",
+        "StartDoltTestInstance"
+      ],
+      "worktree": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-impl-20261119",
+      "invocationPid": 16720,
+      "startedAt": "2026-11-24T08:00:37.1363626-06:00",
+      "exit": 0,
+      "json": {
+        "port": 61849,
+        "processId": 13132
+      },
+      "jsonCount": 1
+    },
+    {
+      "command": [
+        "dotnet",
+        "build/bin/Debug/_build.dll",
+        "StartDoltTestInstance"
+      ],
+      "worktree": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-parallel-20261124T075236",
+      "invocationPid": 8184,
+      "startedAt": "2026-11-24T08:00:37.1402010-06:00",
+      "exit": 0,
+      "json": {
+        "port": 61850,
+        "processId": 26888
+      },
+      "jsonCount": 1
+    }
+  ],
+  "exactLoopbackListeners": [
+    {
+      "LocalAddress": "127.0.0.1",
+      "LocalPort": 61850,
+      "OwningProcess": 26888
+    },
+    {
+      "LocalAddress": "127.0.0.1",
+      "LocalPort": 61849,
+      "OwningProcess": 13132
+    }
+  ],
+  "rejects": [
+    {
+      "command": [
+        "dotnet",
+        "build/bin/Debug/_build.dll",
+        "StopDoltTestInstance"
+      ],
+      "worktree": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-impl-20261119",
+      "invocationPid": 7244,
+      "startedAt": "2026-11-24T08:00:40.9275468-06:00",
+      "exit": -1,
+      "json": null,
+      "jsonCount": 0
+    },
+    {
+      "command": [
+        "dotnet",
+        "build/bin/Debug/_build.dll",
+        "StopDoltTestInstance",
+        "--dolt-test-port",
+        "61849",
+        "--dolt-test-process-id",
+        "13132"
+      ],
+      "worktree": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-impl-20261119",
+      "invocationPid": 33244,
+      "startedAt": "2026-11-24T08:00:41.8116747-06:00",
+      "exit": -1,
+      "json": null,
+      "jsonCount": 0
+    },
+    {
+      "command": [
+        "dotnet",
+        "build/bin/Debug/_build.dll",
+        "StopDoltTestInstance",
+        "--dolt-test-process-id",
+        "26888"
+      ],
+      "worktree": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-impl-20261119",
+      "invocationPid": 27996,
+      "startedAt": "2026-11-24T08:00:42.6913872-06:00",
+      "exit": -1,
+      "json": null,
+      "jsonCount": 0
+    },
+    {
+      "command": [
+        "dotnet",
+        "build/bin/Debug/_build.dll",
+        "StopDoltTestInstance",
+        "--dolt-test-port",
+        "61849"
+      ],
+      "worktree": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-impl-20261119",
+      "invocationPid": 24256,
+      "startedAt": "2026-11-24T08:00:46.5802523-06:00",
+      "exit": -1,
+      "json": null,
+      "jsonCount": 0
+    }
+  ],
+  "secondSqlAfterForeignStop": [
+    "ready",
+    "1"
+  ],
+  "stops": [
+    {
+      "command": [
+        "dotnet",
+        "build/bin/Debug/_build.dll",
+        "StopDoltTestInstance",
+        "--dolt-test-port",
+        "61849"
+      ],
+      "worktree": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-impl-20261119",
+      "invocationPid": 28028,
+      "startedAt": "2026-11-24T08:00:44.0606095-06:00",
+      "exit": 0,
+      "json": {
+        "port": 61849,
+        "processId": 13132
+      },
+      "jsonCount": 1
+    },
+    {
+      "command": [
+        "dotnet",
+        "build/bin/Debug/_build.dll",
+        "StopDoltTestInstance",
+        "--dolt-test-process-id",
+        "26888"
+      ],
+      "worktree": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-parallel-20261124T075236",
+      "invocationPid": 28208,
+      "startedAt": "2026-11-24T08:00:48.0995296-06:00",
+      "exit": 0,
+      "json": {
+        "port": 61850,
+        "processId": 26888
+      },
+      "jsonCount": 1
+    }
+  ],
+  "siblingSql": [
+    "ready",
+    "1"
+  ],
+  "descendantsBeforeStop": [
+    {
+      "ProcessId": 21324,
+      "ParentProcessId": 13132,
+      "Name": "conhost.exe"
+    },
+    {
+      "ProcessId": 32240,
+      "ParentProcessId": 26888,
+      "Name": "conhost.exe"
+    }
+  ],
+  "descendantsAfterStop": [],
+  "runnerSha256": "9A31F14D14A324F6415772BAFCA4845D121DC5822F816D8B8367D2EEC814AE19",
+  "finalOwnedProcesses": [],
+  "finalListeners": [],
+  "retained": [
+    {
+      "runId": "6ae56e3a9d1a4e1d9fc4cbbd5ac2bd0a",
+      "root": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-impl-20261119\\TestResults\\dolt-test-instances\\6ae56e3a9d1a4e1d9fc4cbbd5ac2bd0a",
+      "port": 61849,
+      "processId": 13132,
+      "state": "Stopped"
+    },
+    {
+      "runId": "bfd1f2e384a54dee9a91f34266d2cfbe",
+      "root": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-parallel-20261124T075236\\TestResults\\dolt-test-instances\\bfd1f2e384a54dee9a91f34266d2cfbe",
+      "port": 61850,
+      "processId": 26888,
+      "state": "Stopped"
+    }
+  ],
+  "scmProof": "pending-group-exit"
+}

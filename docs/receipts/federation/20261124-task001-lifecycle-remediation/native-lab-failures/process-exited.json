@@ -1,0 +1,143 @@
+{
+  "host": "LAB-OMARCHY",
+  "time": "2026-11-24T14:10:35",
+  "command": {
+    "exit": 255,
+    "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824",
+    "name": "failure-process-exited",
+    "elapsed": {
+      "Ticks": 198146355,
+      "Days": 0,
+      "Hours": 0,
+      "Milliseconds": 814,
+      "Microseconds": 635,
+      "Nanoseconds": 500,
+      "Minutes": 0,
+      "Seconds": 19,
+      "TotalDays": 0.00022933605902777777,
+      "TotalHours": 0.005504065416666666,
+      "TotalMilliseconds": 19814.6355,
+      "TotalMicroseconds": 19814635.5,
+      "TotalNanoseconds": 19814635500.0,
+      "TotalMinutes": 0.330243925,
+      "TotalSeconds": 19.8146355
+    },
+    "count": 0,
+    "line": "",
+    "started": "2026-11-24T14:10:15.4085548-06:00",
+    "ended": "2026-11-24T14:10:35.2242736-06:00",
+    "invocationPid": 3000967
+  },
+  "observation": {
+    "exitCode": 255,
+    "reason": "process-exited",
+    "attempts": 3,
+    "readyRecordPublished": false,
+    "activeOwnedProcesses": [],
+    "retainedLogs": true,
+    "siblingSqlResult": 1,
+    "retainedData": true,
+    "terminalFailed": true,
+    "resultCount": 0,
+    "elapsed": "00:00:19.8146355",
+    "foreignProcessAlive": true
+  },
+  "actions": [
+    {
+      "runId": "c917f35b89eb442895026dd234be8e3a",
+      "port": 34303,
+      "processId": 3001474,
+      "birth": 7760697,
+      "operation": "SIGKILL",
+      "time": "2026-11-24T14:10:23.6136544-06:00"
+    },
+    {
+      "runId": "2c2e2960383a4ab2879d8705e52f62dd",
+      "port": 37323,
+      "processId": 3002029,
+      "birth": 7761445,
+      "operation": "SIGKILL",
+      "time": "2026-11-24T14:10:31.0757058-06:00"
+    },
+    {
+      "runId": "9be01525863e4700b9282cd2d1acd9ca",
+      "port": 40255,
+      "processId": 3002203,
+      "birth": 7761633,
+      "operation": "SIGKILL",
+      "time": "2026-11-24T14:10:32.9357007-06:00"
+    }
+  ],
+  "foreignListenersAfter": [],
+  "attempts": [
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "2c2e2960383a4ab2879d8705e52f62dd",
+        "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824/TestResults/dolt-test-instances/2c2e2960383a4ab2879d8705e52f62dd",
+        "processId": 3002029,
+        "port": 37323,
+        "binary": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824/TestResults/dolt-test-instances/runtime/ff6c945441d3485d92aff7c0d0979c3e/dolt-linux-amd64/bin/dolt",
+        "binarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+        "birth": 7761445,
+        "owner": "1000:1000:1000:1000",
+        "invocation": "dc50791657b34784908c0a9ef593b417",
+        "callerId": 3001205,
+        "callerBirth": 7760168,
+        "attempt": 2,
+        "failure": "process-exited",
+        "error": "Dolt child exited before its listener became ready."
+      },
+      "log": null,
+      "workerExit": "Dolt child exited with code 137."
+    },
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "9be01525863e4700b9282cd2d1acd9ca",
+        "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824/TestResults/dolt-test-instances/9be01525863e4700b9282cd2d1acd9ca",
+        "processId": 3002203,
+        "port": 40255,
+        "binary": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824/TestResults/dolt-test-instances/runtime/ff6c945441d3485d92aff7c0d0979c3e/dolt-linux-amd64/bin/dolt",
+        "binarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+        "birth": 7761633,
+        "owner": "1000:1000:1000:1000",
+        "invocation": "dc50791657b34784908c0a9ef593b417",
+        "callerId": 3001205,
+        "callerBirth": 7760168,
+        "attempt": 3,
+        "failure": "process-exited",
+        "error": "Dolt child exited before SQL readiness."
+      },
+      "log": null,
+      "workerExit": "Dolt child exited with code 137."
+    },
+    {
+      "run": {
+        "schema": 2,
+        "state": "Failed",
+        "published": false,
+        "runId": "c917f35b89eb442895026dd234be8e3a",
+        "root": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824/TestResults/dolt-test-instances/c917f35b89eb442895026dd234be8e3a",
+        "processId": 3001474,
+        "port": 34303,
+        "binary": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T140824/TestResults/dolt-test-instances/runtime/ff6c945441d3485d92aff7c0d0979c3e/dolt-linux-amd64/bin/dolt",
+        "binarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+        "birth": 7760697,
+        "owner": "1000:1000:1000:1000",
+        "invocation": "dc50791657b34784908c0a9ef593b417",
+        "callerId": 3001205,
+        "callerBirth": 7760168,
+        "attempt": 1,
+        "failure": "process-exited",
+        "error": "Dolt child exited before its listener became ready."
+      },
+      "log": null,
+      "workerExit": "Dolt child exited with code 137."
+    }
+  ]
+}

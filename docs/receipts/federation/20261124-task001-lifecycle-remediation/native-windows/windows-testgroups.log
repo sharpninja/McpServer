@@ -1,0 +1,47 @@
+​
+███╗   ██╗██╗   ██╗██╗  ██╗███████╗
+████╗  ██║██║   ██║██║ ██╔╝██╔════╝
+██╔██╗ ██║██║   ██║█████╔╝ █████╗  
+██║╚██╗██║██║   ██║██╔═██╗ ██╔══╝  
+██║ ╚████║╚██████╔╝██║  ██╗███████╗
+╚═╝  ╚═══╝ ╚═════╝ ╚═╝  ╚═╝╚══════╝
+​
+NUKE Execution Engine version 9.0.4 (Windows,.NETCoreApp,Version=v10.0)
+​
+​
+╬═══════════════
+║ TestGroups
+╬══════
+​
+14:17:03 [INF] Test group filter for Build.Tests: Platform!=Linux&(FullyQualifiedName~.DoltTestInstanceContractTests.)
+14:17:03 [INF] Test group filter for NukeBuild.IntegrationTests: Platform!=Linux&(FullyQualifiedName~.DoltTestInstanceNativeBindingTests.)
+14:17:03 [INF] > "C:\Program Files\dotnet\dotnet.exe" test F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\tests\Build.Tests\Build.Tests.csproj --configuration Debug --filter Platform!=Linux&(FullyQualifiedName~.DoltTestInstanceContractTests.) --verbosity minimal --results-directory F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\TestResults\t001-win-native-20261124T141652\groups\Build.Tests --logger trx;LogFileName=Build.Tests.trx
+14:17:04 [DBG]   Determining projects to restore...
+14:17:04 [DBG]   All projects are up-to-date for restore.
+14:17:05 [DBG]   _build -> C:\Users\kingd\AppData\Local\Temp\McpServer-FedPh0-Task001-HV-20261124T132546\windows-artifacts\bin\_build\debug\_build.dll
+14:17:06 [DBG]   Build.Tests -> C:\Users\kingd\AppData\Local\Temp\McpServer-FedPh0-Task001-HV-20261124T132546\windows-artifacts\bin\Build.Tests\debug\Build.Tests.dll
+14:17:06 [DBG] Test run for C:\Users\kingd\AppData\Local\Temp\McpServer-FedPh0-Task001-HV-20261124T132546\windows-artifacts\bin\Build.Tests\debug\Build.Tests.dll (.NETCoreApp,Version=v10.0)
+14:17:06 [DBG] A total of 1 test files matched the specified pattern.
+14:17:08 [DBG] Results File: F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\TestResults\t001-win-native-20261124T141652\groups\Build.Tests\Build.Tests.trx
+14:17:08 [DBG] 
+14:17:08 [DBG] Passed!  - Failed:     0, Passed:    39, Skipped:     0, Total:    39, Duration: 84 ms - Build.Tests.dll (net10.0)
+14:17:08 [INF] > "C:\Program Files\dotnet\dotnet.exe" test F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\tests\NukeBuild.IntegrationTests\NukeBuild.IntegrationTests.csproj --configuration Debug --filter Platform!=Linux&(FullyQualifiedName~.DoltTestInstanceNativeBindingTests.) --verbosity minimal --results-directory F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\TestResults\t001-win-native-20261124T141652\groups\NukeBuild.IntegrationTests --logger trx;LogFileName=NukeBuild.IntegrationTests.trx
+14:17:09 [DBG]   Determining projects to restore...
+14:17:09 [DBG]   All projects are up-to-date for restore.
+14:17:10 [DBG]   _build -> C:\Users\kingd\AppData\Local\Temp\McpServer-FedPh0-Task001-HV-20261124T132546\windows-artifacts\bin\_build\debug\_build.dll
+14:17:10 [DBG]   NukeBuild.IntegrationTests -> C:\Users\kingd\AppData\Local\Temp\McpServer-FedPh0-Task001-HV-20261124T132546\windows-artifacts\bin\NukeBuild.IntegrationTests\debug\NukeBuild.IntegrationTests.dll
+14:17:10 [DBG] Test run for C:\Users\kingd\AppData\Local\Temp\McpServer-FedPh0-Task001-HV-20261124T132546\windows-artifacts\bin\NukeBuild.IntegrationTests\debug\NukeBuild.IntegrationTests.dll (.NETCoreApp,Version=v10.0)
+14:17:10 [DBG] A total of 1 test files matched the specified pattern.
+14:18:17 [DBG] Results File: F:\GitHub\McpServer\.worktrees\fedph0-task001-hv-win-20261124T141353\TestResults\t001-win-native-20261124T141652\groups\NukeBuild.IntegrationTests\NukeBuild.IntegrationTests.trx
+14:18:17 [DBG] 
+14:18:17 [DBG] Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 1 m 4 s - NukeBuild.IntegrationTests.dll (net10.0)
+​
+═══════════════════════════════════════
+Target             Status      Duration
+───────────────────────────────────────
+TestGroups         Succeeded       1:13
+───────────────────────────────────────
+Total                              1:13
+═══════════════════════════════════════
+​
+Build succeeded on 11/24/2026 2:18:17 PM. ＼（＾ᴗ＾）／

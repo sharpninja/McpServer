@@ -1,0 +1,156 @@
+{
+  "taskId": "TASK-FEDPH0-004",
+  "mode": "B4 disposable restored allocator",
+  "receiptLocal": "2026-11-24T10:33:39",
+  "sourceCommit": "e4581a16e8027e60cd0e9b191d4a63926cfc89b2",
+  "sessionId": "Codex-20261124T153140Z-plugin-session",
+  "requestId": "req-20261124T162236Z-resolve-fedph0-004-allocator",
+  "sourceSplitCommit": "fe219ae6c454c9d3c294cbd0af34c1a2b66774ed",
+  "assertionLinkCommit": "74e64bb3aab9bb48a1f1ad486e74078f3b7aa83c",
+  "assertions": {
+    "sharedContract": "Phase0AllocatorSafetyContract",
+    "caseNamesMatchAcrossHosts": true,
+    "nativeDoltVersion": "2.7.4",
+    "sqliteManagedVersion": "Microsoft.Data.Sqlite 10.0.0",
+    "scopes": "independent project Dolt and unversioned file SQLite",
+    "scenarioNames": [
+      "Concurrent",
+      "LostContent",
+      "Restore",
+      "Exhausted"
+    ]
+  },
+  "mock": {
+    "host": "PAYTON-LEGION2",
+    "run": "20261124T102437-task004-allocator-split-mock",
+    "nukeExit": 0,
+    "passed": 375,
+    "failed": 0,
+    "skipped": 0,
+    "correctScenarioCases": 4,
+    "expectedNegativeControls": 371,
+    "unchangedCaseRoster": true,
+    "trxSha256": "EDC9D4992796AEED4A4449D429056F7F79CB624998404E695860A2988412167C",
+    "logSha256": "246EA4F6265B696C351A56EB118B2165FC0BCFEC3862F8A63277F1112D989213"
+  },
+  "windows": {
+    "host": "PAYTON-LEGION2",
+    "run": "20261124T102937-task004-allocator-windows",
+    "nukeExit": 0,
+    "passed": 4,
+    "failed": 0,
+    "skipped": 0,
+    "command": "./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeAllocatorTests' --test-run-id 20261124T102937-task004-allocator-windows",
+    "cases": [
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"LostContent\")",
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQLite control / Dolt project\r\nTask004 native project constraint rejection: True\r\nTask004 native SQLite control restore: False\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-pyzaw4lt.xvl"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Restore\")",
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQLite control / Dolt project\r\nTask004 native project constraint rejection: False\r\nTask004 native SQLite control restore: True\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-i1wdyibm.t2f"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Concurrent\")",
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQLite control / Dolt project\r\nTask004 native project constraint rejection: False\r\nTask004 native SQLite control restore: False\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-vafh4hgg.hhz"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Exhausted\")",
+        "outcome": "Passed",
+        "stdout": "Task004 allocator provider pair: SQLite control / Dolt project\r\nTask004 native project constraint rejection: False\r\nTask004 native SQLite control restore: False\r\nTask004 independent allocator reopen: 1\r\nTask004 retained allocator control root: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-qdlxosyg.wn5"
+      }
+    ],
+    "trxSha256": "9C22F6533F057347DD1179169749B2912E4E10B0B60451A1D4ACC911E5F68DE2",
+    "logSha256": "3057A8D86B772EE9006E18D032CDAA10790D8C4A02A801D97861011823B04E7D",
+    "ownershipPath": "F:/GitHub/McpServer/.worktrees/fedph0-task001-impl-20261119/TestResults/dolt-test-instances/5da311fa16954820933cb33c1b07b2e5/ownership.json",
+    "native": {
+      "port": 51894,
+      "processId": 33040,
+      "startExit": 0,
+      "stopExit": 0,
+      "state": "Stopped",
+      "readyOwnershipSha256": "D00E656B44325069E0C22EC9F5368C58105E2DE43166080B69689E1004DBAAA3",
+      "stoppedOwnershipSha256": "B578C3232DC731E6E2C43D3213B7BF4829C792015CE4BF27E86196A6A5F981AD",
+      "processAbsent": true,
+      "listenerAbsentVerifiedByOwner": true
+    }
+  },
+  "linux": {
+    "host": "LAB-OMARCHY",
+    "timestampLocal": "2026-11-24T10:31:23",
+    "head": "e4581a16e8027e60cd0e9b191d4a63926cfc89b2",
+    "worktree": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124",
+    "runId": "20261124T103044-task004-allocator-linux",
+    "native": {
+      "port": 33177,
+      "processId": 2266533,
+      "ownershipPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/dolt-test-instances/5b89aaae707745dab90ca6f6d2f659a4/ownership.json",
+      "readyOwnershipSha256": "435B4267FB5DFFCBD734A80BF9B609FAE9C8CF80B17B73F49D635F13E618452D",
+      "startExit": 0,
+      "stopExit": 0,
+      "stoppedLocal": "2026-11-24T10:32:46",
+      "stoppedOwnershipSha256": "25ADE1A6876714972A0EDF0D3CA5AC237BA130E7037E7E2925695AD994BA388A",
+      "state": "Stopped",
+      "processAbsent": true,
+      "listenerRemovedByNuke": true
+    },
+    "nukeExit": 0,
+    "cases": {
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "actualResultRows": 4,
+      "controlProvider": "SQLite",
+      "projectProvider": "Dolt"
+    },
+    "completedLocal": "2026-11-24T10:32:40",
+    "name": [
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Concurrent\")",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"LostContent\")",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Exhausted\")",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeAllocatorTests.NativeAllocatorSurvivesBoundaryFailures(scenario: \"Restore\")"
+    ],
+    "stdout": [
+      "Task004 allocator provider pair: SQLite control / Dolt project\nTask004 native project constraint rejection: False\nTask004 native SQLite control restore: False\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-L0pB7x",
+      "Task004 allocator provider pair: SQLite control / Dolt project\nTask004 native project constraint rejection: True\nTask004 native SQLite control restore: False\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-Bwlyui",
+      "Task004 allocator provider pair: SQLite control / Dolt project\nTask004 native project constraint rejection: False\nTask004 native SQLite control restore: False\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-GzRpCH",
+      "Task004 allocator provider pair: SQLite control / Dolt project\nTask004 native project constraint rejection: False\nTask004 native SQLite control restore: True\nTask004 independent allocator reopen: 1\nTask004 retained allocator control root: /tmp/qbrain-task004-sL9uZS"
+    ],
+    "trxPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124/TestResults/20261124T103044-task004-allocator-linux/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+    "trxSha256": "237CB99B56BE26E88F4503779A6CC89F06E813CEF8F2B3443E6D0BBB2F8DEABD",
+    "nukeLogPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124/.nuke/temp/build.2026-11-24_10-31-44.log",
+    "nukeLogSha256": "955F3BEB34FCAE77F0A990B05824307D397DB49B513B9C4C1931568F8123AE69",
+    "sshExit": 0,
+    "command": "pwsh -NoLogo -NoProfile -NonInteractive -File ./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeAllocatorTests' --test-run-id 20261124T103044-task004-allocator-linux",
+    "helperChecks": {
+      "parserErrors": 0,
+      "analyzerWarningErrorCount": 0,
+      "whatIfExit": 0,
+      "helperSha256": "FE40E5F9AD677E6F7DCC9BB26EBC0FCFC8B77552B449A25219F04A9FF0A5FF7D",
+      "bundleSha256": "606B560A01C79EC9DFA282409F949EC687F12D197DA61420B18987B015B75B20"
+    }
+  },
+  "preservedCopy": {
+    "file": "sqlite-dolt-allocator-dual-host.zip",
+    "entries": {
+      "linux/run.trx": "237CB99B56BE26E88F4503779A6CC89F06E813CEF8F2B3443E6D0BBB2F8DEABD",
+      "linux/nuke.log": "955F3BEB34FCAE77F0A990B05824307D397DB49B513B9C4C1931568F8123AE69",
+      "linux/stopped-ownership.json": "25ADE1A6876714972A0EDF0D3CA5AC237BA130E7037E7E2925695AD994BA388A",
+      "linux/ssh.stdout.log": "CCD48A2D28232B6501E43F58AE63B34104EF651A802410C8AB13290384842088",
+      "linux/ssh.stderr.log": "4158A120D63178AB6BC57C125CAA057C514981B9A5AAF00B7FE6E36FEF5BE8C6",
+      "linux/Invoke-Task004AllocatorLinux.ps1": "FE40E5F9AD677E6F7DCC9BB26EBC0FCFC8B77552B449A25219F04A9FF0A5FF7D",
+      "windows/nuke.log": "3057A8D86B772EE9006E18D032CDAA10790D8C4A02A801D97861011823B04E7D",
+      "windows/run.trx": "9C22F6533F057347DD1179169749B2912E4E10B0B60451A1D4ACC911E5F68DE2",
+      "windows/stopped-ownership.json": "B578C3232DC731E6E2C43D3213B7BF4829C792015CE4BF27E86196A6A5F981AD",
+      "mock/nuke.log": "246EA4F6265B696C351A56EB118B2165FC0BCFEC3862F8A63277F1112D989213",
+      "mock/run.trx": "EDC9D4992796AEED4A4449D429056F7F79CB624998404E695860A2988412167C"
+    },
+    "sha256": "4410719F693650E45BF4DF1B67476FEADC6877C700D4707F46CB4D5D8337A18C",
+    "readbackMatchesOriginal": true,
+    "originalsRetained": true
+  },
+  "scope": "SQLite control with independent native Dolt project, both hosts. Proves the four selected transactional allocator safety cases, including actual SQLite backup restore and Dolt unique-constraint transaction rollback. PostgreSQL, SQL Server, and Dolt control coverage is additional. No product route, provider migration, or task acceptance claim."
+}

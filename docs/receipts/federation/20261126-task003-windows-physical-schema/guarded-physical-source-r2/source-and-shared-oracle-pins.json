@@ -1,0 +1,144 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "windows": true,
+  "sourceHead": "017ec923934fb84f315553783c2c20a0a811b320",
+  "canonical": "64fabe4071f32c9659a8d0a7bdf2b2626abe9c52",
+  "ownerSession": "Codex-20261126T144553Z-task003-windows-20261126t120951z",
+  "ownerRequest": "req-20261126T144552Z-task003-mixed-schema-native-prestart",
+  "source": [
+    {
+      "name": "Program.cs",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r2\\Program.cs.txt",
+      "sha256": "F1CA0A836C76FE9D66985BBF9194D7FE015BD5DF9C1B0A75567F6A6FC214E6E0"
+    },
+    {
+      "name": "PhysicalCompatibility.cs",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r2\\PhysicalCompatibility.cs.txt",
+      "sha256": "7A96E19F66B680968F70C21CDCD8390D03D71F5C6A1DF53B1B368836E9CC6A48"
+    },
+    {
+      "name": "PublicationObserver.cs",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r2\\PublicationObserver.cs.txt",
+      "sha256": "D111BFB99DFCAAB35FA2C7DD2E6D30D046BE7D037D8D0A784580FD981CD8D083"
+    },
+    {
+      "name": "PublicationFixture.csproj",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r2\\PublicationFixture.csproj.txt",
+      "sha256": "AB0AA9322BB648A1A8C5FC5865580EDE0CAE75F20300C954BE3F194DB758269F"
+    },
+    {
+      "name": "Invoke-PhysicalGuardedPublication.ps1",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r2\\Invoke-PhysicalGuardedPublication.ps1.txt",
+      "sha256": "13E53FE5464D5D8C8BA663A3813436BAB7B3CAFD0FDD5F5BA07C25C293D38BD7"
+    },
+    {
+      "name": "build.stdout",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r2\\build.stdout.txt",
+      "sha256": "ADC2963D07BC19FF44E750873D2C472877FB4C4CBF9131EDCCCACCB86E6243B8"
+    },
+    {
+      "name": "build.stderr",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r2\\build.stderr.txt",
+      "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+    }
+  ],
+  "sharedFixture": [
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0MixedVersionPublicationContract.cs",
+      "blob": "1c73f8cd5bb2a641c5ca8382a3699a5300e4e3b9",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r2\\Phase0MixedVersionPublicationContract.cs.txt",
+      "sha256": "8833C2FF6BEC7CDDB51C29FADA33BD3281C65A902B567B1431AA5E2DBDF8459F"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0RemotePublicationContract.cs",
+      "blob": "0c47fa5f92416f7bd3600816003d99e3b819696b",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r2\\Phase0RemotePublicationContract.cs.txt",
+      "sha256": "ED07B5E7DBB13D2E6B888D72493010A9507DD94877645131C3847B7DED3E8C14"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0QueryTransactionContract.cs",
+      "blob": "b0c3dbec7c454092287ee7b7ffb178d6083add2a",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r2\\Phase0QueryTransactionContract.cs.txt",
+      "sha256": "6B43F6C07A9358955C6D2AA4A80EDD6C125408E4E669D598C6975F04372EBF22"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.csproj",
+      "blob": "aa71482daed95e6ae2ad311ca6c0fb18ac248d24",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r2\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.csproj.txt",
+      "sha256": "ECA6D0D9984637AB05FD1E5192B1ED4D077E065011599DDE276CED74011EF543"
+    },
+    {
+      "path": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task003PhysicalPublicationTests.cs",
+      "blob": "6594a380ef7025d9560553a220b0562b79022b6f",
+      "retained": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\guarded-physical-source-r2\\Phase0Task003PhysicalPublicationTests.cs.txt",
+      "sha256": "BC174176D79A34C86F3C06DD625F380B92ED2CB0B9077DD9B68631F888633925"
+    }
+  ],
+  "host": {
+    "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-runtime-r2\\bin\\Release\\net10.0\\PublicationFixture.dll",
+    "exit": 0,
+    "sha256": "BC612F0DD6BC1FD797497B8ECA7126D83FC7137371DA61A1216A2C9417AEC1F3"
+  },
+  "nativeR2": {
+    "sha256": "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820",
+    "file": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\dolt-task003-windows-amd64-r2.exe"
+  },
+  "nativeEvidence": [
+    {
+      "case": "StoredFieldLoss",
+      "path": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\windows-native-oracle-input-StoredFieldLoss-r2.json",
+      "sha256": "EB4E7B1DC86438D075FA4141654A9B5209DED2E98F4996BF6B0E93937F2AE4A8",
+      "exit": 0,
+      "actualStatuses": [
+        409,
+        409
+      ],
+      "publishedHead": "06uabgnr29fit4f7sgm810gbanat0njg",
+      "publisherPids": [
+        21556,
+        42376
+      ],
+      "ownedChildrenExited": true
+    },
+    {
+      "case": "Reconciled",
+      "path": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\windows-native-oracle-input-Reconciled-r2.json",
+      "sha256": "7B69EB5777CE22E20254261DA6A12264F9146CDA3FA2FCB5E3BCAB0E187DF659",
+      "exit": 0,
+      "actualStatuses": [
+        200,
+        200
+      ],
+      "publishedHead": "s5vnfca3fcgjuq8lbk3dhg3av09cb65e",
+      "publisherPids": [
+        41672,
+        24284
+      ],
+      "ownedChildrenExited": true
+    }
+  ],
+  "mockFirstSha256": "3355268489EF7B97CBB900C78B6260F0A8353BB41B4A99057AE780F81A7F8CEE",
+  "nuke": {
+    "passed": 2,
+    "trxSha256": "59DB6B1A2A703952D71D2950EDED10A340808273B76905019ED9F6F7FB7EFA6E",
+    "skipped": 0,
+    "runId": "20261126T091735-fedph0-task003-physical-oracle-r2",
+    "exactClass": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task003PhysicalPublicationTests",
+    "stdoutSha256": "4042DC704B434D02BAD784E8AE03A3ACF0A5C750F8575A0787F105DBC01F17EC",
+    "stderrSha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
+    "trx": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task003-compat-20261126T084807\\docs\\receipts\\federation\\20261126-task003-windows-physical-schema\\windows-native-shared-publication-oracle-r2.trx",
+    "rows": [
+      {
+        "testName": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativePublicationSatisfiesFrozenSharedContract(reconciled: True)",
+        "outcome": "Passed"
+      },
+      {
+        "testName": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.NativePublicationSatisfiesFrozenSharedContract(reconciled: False)",
+        "outcome": "Passed"
+      }
+    ],
+    "failed": 0,
+    "exit": 0
+  },
+  "boundScope": "Sender-reconciled old-to-new typed physical storage and nonrepresentable stored field refusal. Actual HTTP/2 and publisher replay. Local file staging. No stale-head claim."
+}

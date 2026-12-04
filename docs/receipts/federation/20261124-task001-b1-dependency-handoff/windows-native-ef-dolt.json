@@ -1,0 +1,33 @@
+{
+  "task": "TASK-FEDPH0-001",
+  "host": "PAYTON-LEGION2",
+  "time": "2026-11-24T09:43:39",
+  "sourceHead": "9d445974e8260199ce29d2072dc616fa1e06c7e6",
+  "runnerSha256": "D9723562C5EBFC47D14409F05AD72E7134BD097797D730A57B7ACD0952481986",
+  "probeSha256": "AFB884394E4A3EE8A7FDA762A35F6370D104DB51A4EDC0BE813DD8993F6017E4",
+  "efCoreAssembly": "Microsoft.EntityFrameworkCore, Version=10.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60",
+  "efRelationalAssembly": "Microsoft.EntityFrameworkCore.Relational, Version=10.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60",
+  "providerAssembly": "Pomelo.EntityFrameworkCore.MySql, Version=10.0.0.0, Culture=neutral, PublicKeyToken=2cc498582444921b",
+  "providerNupkgSha256": "759151CE984842B3ACBB25E328F24B695A559164A011A2738383774DC029C7C5",
+  "providerName": "Pomelo.EntityFrameworkCore.MySql",
+  "connectorAssembly": "MySqlConnector, Version=2.0.0.0, Culture=neutral, PublicKeyToken=d33d3e53aa5f8c92",
+  "connectorNupkgSha256": "3D8758D29D2B19A5EFA9F78CFAC9CAE824A870AAF88E2E3ADC40BCE3CDDAC748",
+  "connectionType": "MySqlConnector.MySqlConnection",
+  "selectedSqlVersion": "8.0.33-mysql",
+  "readiness": 1,
+  "serverSqlVersion": "8.0.31",
+  "startExit": 0,
+  "start": {
+    "port": 58934,
+    "processId": 33012
+  },
+  "stopExit": 0,
+  "stop": {
+    "port": 58934,
+    "processId": 33012
+  },
+  "pidAbsent": true,
+  "listenerAbsent": true,
+  "volumeFreeBefore": 115650560,
+  "volumeFreeAfter": 99815424
+}

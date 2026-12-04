@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "state": "Stopped",
+  "published": true,
+  "runId": "66f8479d784946cea8f4c47d95999a60",
+  "root": "/tmp/fedph0-task001-controlled-lab-20261124T163340/repo/TestResults/dolt-test-instances/66f8479d784946cea8f4c47d95999a60",
+  "processId": 2285020,
+  "port": 40713,
+  "binary": "/tmp/fedph0-task001-controlled-lab-20261124T163340/repo/TestResults/dolt-test-instances/runtime/62121b09198645f8b3d6022280633272/dolt-linux-amd64/bin/dolt",
+  "binarySha256": "EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4",
+  "birth": 6479310
+}

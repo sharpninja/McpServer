@@ -1,0 +1,116 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "host": "PAYTON-LEGION2",
+  "baselineCommit": "418c34d964b3ada4fc9e706728c9ccf68b0c2629",
+  "scope": "Windows native missing compatibility before the fence and missing current compatibility after a real same-head schema revision, using an unavailable-observation control in the disposable fixture.",
+  "requirements": [
+    "FR-MCP-181",
+    "ac-IncompatibleSchemaDoesNotApply",
+    "TR-MCP-FEDERATION-008",
+    "TEST-MCP-229"
+  ],
+  "source": {
+    "bindingSha256": "38F8B60A4E74FE3FA9DCEA18521469DEB7606B73E519B8DCFCC5500F27910404",
+    "unchangedFixtureFiles": [
+      "Program.cs",
+      "PublicationObserver.cs"
+    ],
+    "bindingPath": "tests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/Federation/Phase0/Phase0Task003PhysicalPublicationTests.cs",
+    "priorArchive": "docs/receipts/federation/20261126-task003-windows-physical-schema/guarded-physical-precision-denial-r8"
+  },
+  "compile": {
+    "newBranchAnalyzerWarnings": 0,
+    "fixtureSha256": "4B4E7F5BEB8A037F6D9AC0C1187C4394822C78AC8E9FA53AAE26B6E361EA5510",
+    "target": "Nuke Compile",
+    "errors": 0,
+    "nugetWarnings": 0,
+    "logSha256": "EC3B9D71E4D229F776452C201945F8EF56D37C3823D1C071B0B25AE5D187917B",
+    "archivedAnalyzerWarnings": 137
+  },
+  "mock": {
+    "failed": 0,
+    "testGroups": "QBrainAi.Support.Mcp.Tests:Phase0RemotePublicationMockGateTests",
+    "run": "20261204T044816-task003-compatibility-recheck-mock",
+    "skipped": 0,
+    "passed": 384
+  },
+  "native": {
+    "run": "20261204T050059-task003-windows-missing-replay",
+    "msbuildOptIn": "McpPhase0DisposableTests=true",
+    "newTests": [
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.MissingNativeCompatibilityRequiresCanonicalRefusal(scenario: \"Missing\")",
+      "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task003PhysicalPublicationTests.MissingNativeCompatibilityRequiresCanonicalRefusal(scenario: \"StaleSchemaMissing\")"
+    ],
+    "freshNativeCases": [
+      {
+        "case": "Missing",
+        "wire": "HTTP/2 409 incompatible_schema twice",
+        "targetHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "verify": [
+          "missing"
+        ],
+        "ownedChildrenExited": true,
+        "publisherPids": [
+          2648,
+          3228
+        ]
+      },
+      {
+        "case": "StaleSchemaMissing",
+        "wire": "HTTP/2 409 incompatible_schema twice",
+        "targetHead": "c8ekdrnko1ddrjifjkqakv9b8h2ckg6a",
+        "verify": [
+          "equivalent",
+          "missing"
+        ],
+        "ownedChildrenExited": true,
+        "publisherPids": [
+          47608,
+          46216
+        ]
+      }
+    ],
+    "passed": 13,
+    "skipped": 0,
+    "testGroups": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task003PhysicalPublicationTests",
+    "failed": 0
+  },
+  "artifacts": [
+    {
+      "file": "windows-native-physical-schema-Missing-r10.json",
+      "sha256": "E1886F6604E1CD1A8E32900775471446CF56CE5ACE83BA9EAC29624A13AF3A1E"
+    },
+    {
+      "file": "windows-native-physical-schema-StaleSchemaMissing-r10.json",
+      "sha256": "C0D6415BA40AFEF04441F89740A33076821B608879DEC105E58BDD5895BA197B"
+    },
+    {
+      "file": "windows-mixed-version-publication-mock.trx",
+      "sha256": "B3E523A0FA5989E1C72AA3FA0E5295896206F2EE5CAEE54A790CE899F5C95977"
+    },
+    {
+      "file": "windows-missing-compatibility-native-oracle.trx",
+      "sha256": "3EED4E6C3BD6D902AA4A9E7F319D18BC4BDC1012FD3A115A01DE10FC2A27DF34"
+    },
+    {
+      "file": "Invoke-MissingCompatibility.ps1.txt",
+      "sha256": "33B8A52E241D77117EF6638B473EC6F627214CDDAD659BE29A88E75B0E729671"
+    },
+    {
+      "file": "PhysicalCompatibility.cs.txt",
+      "sha256": "CA278141F804CDCC5C098C2085B39FBD37BCAFB655BD6D1F69A04A886D6B0B26"
+    },
+    {
+      "file": "PublicationFixture.csproj.txt",
+      "sha256": "FB74B5AF3E5AA348C48047EF996DE495C1514E7173189681192E34C12972DE0B"
+    },
+    {
+      "file": "PublicationFixture.slnx.txt",
+      "sha256": "292E5C2BCDB8F0C607A0F13A6D916BB9ECC1DDCD3858F91A7D4FF9AB803191E9"
+    },
+    {
+      "file": "editorconfig.txt",
+      "sha256": "6C3E3C2DC871443D928B1C8626E1647652C421B2AA5E63E1F864F247868CB914"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+  Determining projects to restore...
+  Restored E:\Temp\McpServer-task003-windows-20261126T120951Z\mixed-native-geometry-20261126T0852\guarded-physical-runtime-r4-stale\PublicationFixture.csproj (in 88 ms).
+  PublicationFixture -> E:\Temp\McpServer-task003-windows-20261126T120951Z\mixed-native-geometry-20261126T0852\guarded-physical-runtime-r4-stale\bin\Release\net10.0\PublicationFixture.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:04.84

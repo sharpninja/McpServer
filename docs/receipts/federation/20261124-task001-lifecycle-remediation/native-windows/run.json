@@ -1,0 +1,36 @@
+{
+  "host": "PAYTON-LEGION2",
+  "localTime": "2026-11-24T14:18:16",
+  "runId": "t001-win-native-20261124T141652",
+  "sourceHead": "05272fb9a050b07b10ab1103e2109a2c89f7124e",
+  "fixtureWorktrees": [
+    "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141354",
+    "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141355"
+  ],
+  "rawObservationDirectory": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-hv-win-20261124T141353\\TestResults\\dolt-native-binding-c1d4eb6695a14e1baa4d8d537cb0881c",
+  "exactCommand": "./build.ps1 TestGroups --test-groups Build.Tests:DoltTestInstanceContractTests NukeBuild.IntegrationTests:DoltTestInstanceNativeBindingTests --test-run-id t001-win-native-20261124T141652",
+  "counts": {
+    "failed": 0,
+    "nativePassed": 1,
+    "skipped": 0,
+    "focusedContractPassed": 39
+  },
+  "sessionId": "Codex-20261124T192626Z-plugin-session",
+  "requestId": "req-20261124T192627Z-task001-lifecycle-remediation",
+  "receipts": {
+    "windows-testgroups.log": "64A0EE496F27F65AD6EC6DF6F5666D4825FAF3A596E3DE563EA94B011DD435F1",
+    "windows-build-contract.trx": "52CAEFF7B1782D554DD8E89AB7EE99366E472DA5CFDEEB4EC5D1ACC78703C06E",
+    "windows-native-binding.trx": "73C05D9B7F70D5C4F287D86B7BA2A9BCD1E56057C045DEF8FEE94C4FEB3A6B27",
+    "previous-windows-setup-testgroups.log": "0EE952CDA6E9ADA2C8443EA3405903AB20EE93414919E52C9B0D3EEEF41BA722",
+    "previous-windows-setup-native-binding.trx": "F3BF05D4F5A1EEEDB94FFBF70478765F12E42E523BEBEF2712830C06AC21FB3F",
+    "native-observations.json": "B9964BE8B2F59AB5B0EDB4E8D9A370F5798E878D9C23DC02711309883720F984",
+    "start-a.stdout.log": "3A33F27C55706665BB8C602DC90A82CC4F4A73977ABE3A86C5620728F179BCD0",
+    "start-b.stdout.log": "A9C23E819819195C6BEFD3186EE19DC36525CE8AE7CB20F93283BDFF6A3F5A93",
+    "stop-a-port.stdout.log": "B18BB10B78F9B977715C99129D31187C16600C0EF87F91903C5390269B78B2EB",
+    "stop-b-pid.stdout.log": "F25862E8F5339732C56014CE7362F886A71A505BB9EDA0A706003E4960B9B6F9",
+    "reject-foreign.stdout.log": "BCA6EEB6D4FF67CE04995D2995046A79B0F7597E3CF6C095589C2CF3A3C276CA",
+    "reject-reused-port.stdout.log": "376C64EE368A6FB01BA2FFA7B52BCA92572736A590D2350CC21409D971700795",
+    "failure-result-write.stderr.log": "88B491850D4BA2F6B781D6DB1C832BA74CAC6C330C2F120468F89CED07FF91D1"
+  },
+  "windowsNativeScope": "Two public starts, both public stop selectors, live stale-port and foreign-PID refusal, and a genuine result-write failure. The three individually controlled Linux-only startup failure cases were not executed by this Windows lane."
+}

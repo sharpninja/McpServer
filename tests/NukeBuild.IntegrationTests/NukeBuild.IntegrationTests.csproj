@@ -34,6 +34,11 @@
   <ItemGroup>
     <Compile Include="..\Build.Tests\GlobalUsings.cs" Link="Shared\GlobalUsings.cs" />
     <Compile Include="..\Build.Tests\BoundedProcess.cs" Link="Shared\BoundedProcess.cs" />
+    <Compile Include="..\Build.Tests\DoltTestInstanceContract.cs" Link="Shared\DoltTestInstanceContract.cs" />
+    <!-- 2026-11-28, TR-MCP-FEDERATION-013 and TEST-MCP-234: bind the validated recovery assertions. -->
+    <Compile Include="../Build.Tests/DoltTestInstanceRecoveryContract.cs" Link="Shared/DoltTestInstanceRecoveryContract.cs" />
+    <!-- 2026-11-26, FR-MCP-BUILD-001 and TR-MCP-NUKE-019 AC-7: link only the fixture preparation assertions. -->
+    <Compile Include="../Build.Tests/DoltFixturePreparationContract.cs" Link="Shared/DoltFixturePreparationContract.cs" />
     <Compile Include="..\Build.Tests\OfficialPluginCoreSyncTestSupport.cs" Link="Shared\OfficialPluginCoreSyncTestSupport.cs" />
     <Compile Include="..\Build.Tests\IntegrationLaneProjectsContract.cs" Link="Shared\IntegrationLaneProjectsContract.cs" />
     <Compile Include="..\Build.Tests\GeneratedObsoletePragmaText.cs" Link="Shared\GeneratedObsoletePragmaText.cs" />

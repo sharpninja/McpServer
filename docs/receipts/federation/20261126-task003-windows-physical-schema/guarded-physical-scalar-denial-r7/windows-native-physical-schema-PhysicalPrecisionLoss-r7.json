@@ -1,0 +1,202 @@
+{
+  "task": "TASK-FEDPH0-003",
+  "kind": "Windows physical-schema guarded publication",
+  "case": "PhysicalPrecisionLoss",
+  "passed": false,
+  "stage": "sender-native-projection",
+  "failure": "Fixture command failed. Exit=1; text=",
+  "run": "E:\\Temp\\McpServer-task003-windows-20261126T120951Z\\mixed-native-geometry-20261126T0852\\guarded-physical-scalar-denial-r7\\run-PhysicalPrecisionLoss-7bbd6ef8e7f9",
+  "expected": {
+    "raw": "ngj452vj3r85p2h89uf4g8oaomeinm3a",
+    "target": "qpqnhlrt2ocntn2vf7tlr6okp7ug5v5a",
+    "staged": null,
+    "originalTitle": "original",
+    "publishedTitle": "original",
+    "row2": "2,1,original,1.25,7",
+    "originalRow1": "1,,parent,9.25,7",
+    "originalRow2": "2,1,original,1.25,7",
+    "result": "loss",
+    "sourceRow": "2,1,original,2.257,7",
+    "projectedRow": "2,1,original,2.26,7",
+    "parents": [
+      "ngj452vj3r85p2h89uf4g8oaomeinm3a",
+      "qpqnhlrt2ocntn2vf7tlr6okp7ug5v5a"
+    ]
+  },
+  "fixtureIdentity": {
+    "nodeId": "a129208d-3fb4-43ee-987b-a09bc673643a",
+    "projectId": "e16f1602-07df-4438-9e20-3495a8262ef1",
+    "hubEpoch": "6aaa06b7-1862-4858-8f38-92d8a8a71deb",
+    "incomingHead": "ngj452vj3r85p2h89uf4g8oaomeinm3a",
+    "receiptId": "35c913bc-4e24-4692-8837-284630272305"
+  },
+  "publisherProcesses": [],
+  "ownedChildrenExited": true,
+  "doltSha256": "A14186182672279AAA5DF8E88ADFCCB56922A74B7BF1FFD40CB411D306E59820",
+  "hostSha256": "A8CB6C3CD72C56343743798188C737B29C7DCD84054CF865D7A42D21D92057BC",
+  "captureSha256": "ED7608572F24440E7C029C06AA4E8AEAF4406C0B539F701BB704EE96ED498ED0",
+  "checks": [],
+  "events": [
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 30960,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 42880,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'ngj452vj3r85p2h89uf4g8oaomeinm3a' ORDER BY id"
+      ],
+      "pid": 3536,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 39476,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "source",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 42540,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT DOLT_HASHOF('HEAD') AS head"
+      ],
+      "pid": 28148,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "schema",
+      "arguments": [
+        "schema",
+        "show",
+        "fixture"
+      ],
+      "pid": 21168,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture AS OF 'qpqnhlrt2ocntn2vf7tlr6okp7ug5v5a' ORDER BY id"
+      ],
+      "pid": 12272,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT * FROM fixture ORDER BY id"
+      ],
+      "pid": 23016,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "sql",
+      "arguments": [
+        "sql",
+        "-r",
+        "csv",
+        "-q",
+        "SELECT commit_hash,parent_hash FROM dolt_commit_ancestors ORDER BY commit_hash,parent_hash"
+      ],
+      "pid": 15456,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "remote",
+      "arguments": [
+        "remote",
+        "add",
+        "owned-incoming",
+        "file:///E:/Temp/McpServer-task003-windows-20261126T120951Z/mixed-native-geometry-20261126T0852/guarded-physical-scalar-denial-r7/run-PhysicalPrecisionLoss-7bbd6ef8e7f9/source/.dolt/noms"
+      ],
+      "pid": 30992,
+      "exit": 0
+    },
+    {
+      "kind": "dolt",
+      "repository": "stageOrigin",
+      "command": "fetch",
+      "arguments": [
+        "fetch",
+        "owned-incoming",
+        "main"
+      ],
+      "pid": 25964,
+      "exit": 0
+    }
+  ]
+}

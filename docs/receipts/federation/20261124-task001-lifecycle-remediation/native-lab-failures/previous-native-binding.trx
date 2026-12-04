@@ -1,0 +1,75 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="6957cf41-f9ae-4d62-addb-15690ad1e151" name="@LAB-OMARCHY 2026-11-24 13:59:59" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-24T13:59:59.8291943-06:00" queuing="2026-11-24T13:59:59.8291944-06:00" start="2026-11-24T13:59:14.1784955-06:00" finish="2026-11-24T14:01:43.4843236-06:00" />
+  <TestSettings name="default" id="0884d217-88c7-4bf7-a5ee-8fa1309f8e2c">
+    <Deployment runDeploymentRoot="_LAB-OMARCHY_2026-11-24_13_59_59" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="bf5c5c4b-f3fb-45c5-94ca-0fe91e2fb9ae" testId="44941101-5fb1-9c44-00ef-2ffac985f817" testName="NukeBuild.IntegrationTests.DoltTestInstanceNativeBindingTests.PublicTargetCleansUpNativeFailedStartUsingSharedAssertion(reason: &quot;process-exited&quot;, operation: &quot;SIGKILL&quot;)" computerName="LAB-OMARCHY" duration="00:00:24.0989102" startTime="2026-11-24T14:00:22.6529530-06:00" endTime="2026-11-24T14:00:46.7733922-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="bf5c5c4b-f3fb-45c5-94ca-0fe91e2fb9ae">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.True() Failure
+Expected: True
+Actual:   False</Message>
+          <StackTrace>   at NukeBuild.Tests.DoltTestInstanceContract.AssertFailedStart(FailedStartObservation actual, String reason) in /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/Build.Tests/DoltTestInstanceContract.cs:line 94
+   at NukeBuild.IntegrationTests.DoltTestInstanceNativeBindingTests.PublicTargetCleansUpNativeFailedStartUsingSharedAssertion(String reason, String operation) in /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/NukeBuild.IntegrationTests/DoltTestInstanceNativeBindingTests.cs:line 73
+--- End of stack trace from previous location ---</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="976a83db-3107-4557-9c67-d7e6b7d50f0f" testId="632feb8e-c9f3-bfc3-5fcc-2af44a988963" testName="NukeBuild.IntegrationTests.DoltTestInstanceNativeBindingTests.PublicTargetCleansUpNativeFailedStartUsingSharedAssertion(reason: &quot;port-lost&quot;, operation: &quot;bind&quot;)" computerName="LAB-OMARCHY" duration="00:00:22.8658245" startTime="2026-11-24T13:59:59.7860726-06:00" endTime="2026-11-24T14:00:22.6520850-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="976a83db-3107-4557-9c67-d7e6b7d50f0f" />
+    <UnitTestResult executionId="93030f24-2832-49c3-aed5-80f545941b4c" testId="35eb155d-ad26-fe3d-c462-8ac2757dc9c7" testName="NukeBuild.IntegrationTests.DoltTestInstanceNativeBindingTests.PublicTargetCleansUpNativeFailedStartUsingSharedAssertion(reason: &quot;sql-timeout&quot;, operation: &quot;SIGSTOP&quot;)" computerName="LAB-OMARCHY" duration="00:00:44.3110430" startTime="2026-11-24T13:59:15.4579839-06:00" endTime="2026-11-24T13:59:59.7790229-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="93030f24-2832-49c3-aed5-80f545941b4c" />
+    <UnitTestResult executionId="4dec555b-59ea-454e-b347-9f940eba02b7" testId="84c229ca-65ff-03e7-bf69-87c8981aa0d4" testName="NukeBuild.IntegrationTests.DoltTestInstanceNativeBindingTests.PublicTargetsAndFailedHandoffUseSharedAssertions" computerName="LAB-OMARCHY" duration="00:00:56.5910579" startTime="2026-11-24T14:00:46.7781248-06:00" endTime="2026-11-24T14:01:43.3692507-06:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="4dec555b-59ea-454e-b347-9f940eba02b7" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="NukeBuild.IntegrationTests.DoltTestInstanceNativeBindingTests.PublicTargetCleansUpNativeFailedStartUsingSharedAssertion(reason: &quot;process-exited&quot;, operation: &quot;SIGKILL&quot;)" storage="/home/sharpninja/github/mcpserver/.worktrees/fedph0-task001-hv-lab-20261124t132546/tests/nukebuild.integrationtests/bin/debug/net10.0/nukebuild.integrationtests.dll" id="44941101-5fb1-9c44-00ef-2ffac985f817">
+      <Execution id="bf5c5c4b-f3fb-45c5-94ca-0fe91e2fb9ae" />
+      <TestMethod codeBase="/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/NukeBuild.IntegrationTests/bin/Debug/net10.0/NukeBuild.IntegrationTests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="NukeBuild.IntegrationTests.DoltTestInstanceNativeBindingTests" name="PublicTargetCleansUpNativeFailedStartUsingSharedAssertion" />
+    </UnitTest>
+    <UnitTest name="NukeBuild.IntegrationTests.DoltTestInstanceNativeBindingTests.PublicTargetCleansUpNativeFailedStartUsingSharedAssertion(reason: &quot;port-lost&quot;, operation: &quot;bind&quot;)" storage="/home/sharpninja/github/mcpserver/.worktrees/fedph0-task001-hv-lab-20261124t132546/tests/nukebuild.integrationtests/bin/debug/net10.0/nukebuild.integrationtests.dll" id="632feb8e-c9f3-bfc3-5fcc-2af44a988963">
+      <Execution id="976a83db-3107-4557-9c67-d7e6b7d50f0f" />
+      <TestMethod codeBase="/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/NukeBuild.IntegrationTests/bin/Debug/net10.0/NukeBuild.IntegrationTests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="NukeBuild.IntegrationTests.DoltTestInstanceNativeBindingTests" name="PublicTargetCleansUpNativeFailedStartUsingSharedAssertion" />
+    </UnitTest>
+    <UnitTest name="NukeBuild.IntegrationTests.DoltTestInstanceNativeBindingTests.PublicTargetsAndFailedHandoffUseSharedAssertions" storage="/home/sharpninja/github/mcpserver/.worktrees/fedph0-task001-hv-lab-20261124t132546/tests/nukebuild.integrationtests/bin/debug/net10.0/nukebuild.integrationtests.dll" id="84c229ca-65ff-03e7-bf69-87c8981aa0d4">
+      <Execution id="4dec555b-59ea-454e-b347-9f940eba02b7" />
+      <TestMethod codeBase="/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/NukeBuild.IntegrationTests/bin/Debug/net10.0/NukeBuild.IntegrationTests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="NukeBuild.IntegrationTests.DoltTestInstanceNativeBindingTests" name="PublicTargetsAndFailedHandoffUseSharedAssertions" />
+    </UnitTest>
+    <UnitTest name="NukeBuild.IntegrationTests.DoltTestInstanceNativeBindingTests.PublicTargetCleansUpNativeFailedStartUsingSharedAssertion(reason: &quot;sql-timeout&quot;, operation: &quot;SIGSTOP&quot;)" storage="/home/sharpninja/github/mcpserver/.worktrees/fedph0-task001-hv-lab-20261124t132546/tests/nukebuild.integrationtests/bin/debug/net10.0/nukebuild.integrationtests.dll" id="35eb155d-ad26-fe3d-c462-8ac2757dc9c7">
+      <Execution id="93030f24-2832-49c3-aed5-80f545941b4c" />
+      <TestMethod codeBase="/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/NukeBuild.IntegrationTests/bin/Debug/net10.0/NukeBuild.IntegrationTests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="NukeBuild.IntegrationTests.DoltTestInstanceNativeBindingTests" name="PublicTargetCleansUpNativeFailedStartUsingSharedAssertion" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="44941101-5fb1-9c44-00ef-2ffac985f817" executionId="bf5c5c4b-f3fb-45c5-94ca-0fe91e2fb9ae" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="632feb8e-c9f3-bfc3-5fcc-2af44a988963" executionId="976a83db-3107-4557-9c67-d7e6b7d50f0f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="35eb155d-ad26-fe3d-c462-8ac2757dc9c7" executionId="93030f24-2832-49c3-aed5-80f545941b4c" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="84c229ca-65ff-03e7-bf69-87c8981aa0d4" executionId="4dec555b-59ea-454e-b347-9f940eba02b7" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="4" executed="4" passed="3" failed="1" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.5+1b188a7b0a (64-bit .NET 10.0.14)
+[xUnit.net 00:00:00.20]   Discovering: NukeBuild.IntegrationTests
+[xUnit.net 00:00:00.52]   Discovered:  NukeBuild.IntegrationTests
+[xUnit.net 00:00:00.73]   Starting:    NukeBuild.IntegrationTests
+[xUnit.net 00:01:32.13]       Assert.True() Failure
+[xUnit.net 00:01:32.13]       Expected: True
+[xUnit.net 00:01:32.13]       Actual:   False
+[xUnit.net 00:01:32.13]       Stack Trace:
+[xUnit.net 00:01:32.13]         /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/Build.Tests/DoltTestInstanceContract.cs(94,0): at NukeBuild.Tests.DoltTestInstanceContract.AssertFailedStart(FailedStartObservation actual, String reason)
+[xUnit.net 00:01:32.13]         /home/sharpninja/github/McpServer/.worktrees/fedph0-task001-hv-lab-20261124T132546/tests/NukeBuild.IntegrationTests/DoltTestInstanceNativeBindingTests.cs(73,0): at NukeBuild.IntegrationTests.DoltTestInstanceNativeBindingTests.PublicTargetCleansUpNativeFailedStartUsingSharedAssertion(String reason, String operation)
+[xUnit.net 00:01:32.13]         --- End of stack trace from previous location ---
+[xUnit.net 00:02:28.74]   Finished:    NukeBuild.IntegrationTests (ID = '685dad0d3c2ca6a316dd4f941f1fd9bb2ad60217eb41ee31cd88b0b8b9bdc824')
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="LAB-OMARCHY" outcome="Error" timestamp="2026-11-24T14:00:46.7826822-06:00">
+        <Text>[xUnit.net 00:01:32.13]     NukeBuild.IntegrationTests.DoltTestInstanceNativeBindingTests.PublicTargetCleansUpNativeFailedStartUsingSharedAssertion(reason: "process-exited", operation: "SIGKILL") [FAIL]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

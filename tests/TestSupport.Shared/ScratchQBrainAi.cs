@@ -82,13 +82,9 @@ internal sealed class ScratchQBrainAi : IAsyncDisposable
     public static async Task<ScratchQBrainAi> StartAsync()
     {
         var repoRoot = TestRepositoryRoot.Resolve();
-        var outputDirectory = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(
-            Path.DirectorySeparatorChar,
-            Path.AltDirectorySeparatorChar));
-        var targetFramework = outputDirectory.Name;
-        var configuration = outputDirectory.Parent?.Name ?? "Debug";
-        var supportAssembly = ResolveAssemblyPath(repoRoot, configuration, targetFramework, "QBrainAi.Support.Mcp");
-        var replAssembly = ResolveAssemblyPath(repoRoot, configuration, targetFramework, "QBrainAi.Repl.Host");
+        var testProject = typeof(ScratchQBrainAi).Assembly.GetName().Name!;
+        var supportAssembly = ResolveAssemblyPath(repoRoot, testProject, "QBrainAi.Support.Mcp");
+        var replAssembly = ResolveAssemblyPath(repoRoot, testProject, "QBrainAi.Repl.Host");
 
         for (var starts = 1; ; starts++)
         {
@@ -563,31 +559,17 @@ internal sealed class ScratchQBrainAi : IAsyncDisposable
         }
     }
 
-    private static string ResolveAssemblyPath(string repoRoot, string configuration, string targetFramework, string projectName)
-    {
-        var candidate = Path.Combine(
-            repoRoot,
-            "src",
-            projectName,
-            "bin",
-            configuration,
-            targetFramework,
-            $"{projectName}.dll");
-        if (File.Exists(candidate))
-        {
-            return candidate;
-        }
-
-        var copiedCandidate = Path.Combine(AppContext.BaseDirectory, $"{projectName}.dll");
-        if (File.Exists(copiedCandidate))
-        {
-            return copiedCandidate;
-        }
-
-        throw new FileNotFoundException(
-            $"Could not find built {projectName} assembly. Build the test project before running REPL integration tests. Checked '{copiedCandidate}' and '{candidate}'.",
-            candidate);
-    }
+    /// <summary>Resolves a framework-dependent child before allocating any scratch state.</summary>
+    /// <param name="repoRoot">The owning test checkout.</param>
+    /// <param name="testProject">The test project whose output defines the build pivot.</param>
+    /// <param name="projectName">The executable project to locate.</param>
+    /// <returns>The matching standalone assembly path.</returns>
+    /// <exception cref="FileNotFoundException">The build has no complete, matching standalone output.</exception>
+    /// <remarks>2026-11-26, FR-MCP-TESTRESOURCE-001 ac-fr-mcp-testresource-001-outputs; checked-in TR-MCP-NUKE-019 AC-6 (historical): resolve at the current build pivot before starting the same owned scratch fixture.</remarks>
+    private static string ResolveAssemblyPath(string repoRoot, string testProject, string projectName)
+        => ScratchChildAssembly.Resolve(repoRoot, AppContext.BaseDirectory, testProject, projectName)
+            ?? throw new FileNotFoundException(
+                $"Could not find a complete standalone build of {projectName} for the test output '{AppContext.BaseDirectory}'. Build the test project before running REPL integration tests.");
 
     private static string NormalizePath(string path)
         => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));

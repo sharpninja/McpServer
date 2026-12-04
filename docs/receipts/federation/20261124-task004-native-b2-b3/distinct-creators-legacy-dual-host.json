@@ -1,0 +1,207 @@
+{
+  "taskId": "TASK-FEDPH0-004",
+  "mode": "B4 disposable distinct creators and permanent legacy identity preservation",
+  "receiptLocal": "2026-11-24T11:09:08",
+  "sourceCommit": "5eb97b53f0f6579c0d5506ef89b64c7a77a9977c",
+  "sessionId": "Codex-20261124T153140Z-plugin-session",
+  "requestId": "req-20261124T165918Z-resolve-fedph0-004-identity",
+  "parentSessionId": "Codex-20261123T205700Z-plugin-session",
+  "parentRequestId": "req-20261124T152941Z-resolve-fedph0",
+  "traceability": [
+    "FR-MCP-182 ac-TwoNodesCreateDistinctIds",
+    "FR-MCP-182 ac-LegacyIdsRemainValid",
+    "TR-MCP-FEDERATION-009",
+    "TEST-MCP-230"
+  ],
+  "sharedAssertions": [
+    "Phase0IdentityIsolationContract.AssertDistinctCreators",
+    "Phase0IdentityIsolationContract.AssertLegacyPreservation"
+  ],
+  "assertionSourceSha256": "0F6F47012921F5AC46CD1DDF990B337BEF0650C1BBE942A4E37F57E87A921118",
+  "mock": {
+    "host": "PAYTON-LEGION2",
+    "runId": "20261124T105932-task004-identity-isolation-mock",
+    "command": "./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.Tests:Phase0IdentityIsolationMockGateTests' --test-run-id 20261124T105932-task004-identity-isolation-mock",
+    "exitCode": 0,
+    "passed": 270,
+    "failed": 0,
+    "skipped": 0,
+    "trxSha256": "938EDC8F79280B59C78762B77B6926EAC94C82604FB2F8200805DDFD9CB9C484",
+    "logSha256": "E6855DFACF474A1D32EA592B48B4A1CFAEB79AA63410F690C0248B52DE29E5DA",
+    "baselineArchive": "docs/receipts/federation/20261119-task004-parent-readiness/paired-trx-and-logs.zip:windows.trx",
+    "exactCaseNameRoster": true
+  },
+  "windows": {
+    "host": "PAYTON-LEGION2",
+    "runId": "20261124T110507-task004-native-identity-windows",
+    "command": "./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeIdentityTests' --test-run-id 20261124T110507-task004-native-identity-windows",
+    "exitCode": 0,
+    "passed": 2,
+    "failed": 0,
+    "skipped": 0,
+    "trxSha256": "8706D59F9C6E26C6E178BFCA599AC2ADD5876671230E8178C77F837AF24FBB6E",
+    "cases": [
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistory",
+        "outcome": "Passed",
+        "stdout": "Task004 reopened 2 typed Dolt aliases and 6 original SQLite history records.\r\nTask004 scoped history locators validated across stores: 12\r\nTask004 retained history bytes: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-1d5bnsfd.cpp"
+      },
+      {
+        "name": "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRows",
+        "outcome": "Passed",
+        "stdout": "Task004 independent sequence-one TODOs: EXEC-TODO-LA-001, EXEC-TODO-LG-001\r\nTask004 source commits remain clean after both observed rows were ingested into a third native Dolt database.\r\nTask004 retained SQLite control files: C:\\Users\\kingd\\AppData\\Local\\Temp\\qbrain-task004-fbuxqg1t.35u"
+      }
+    ],
+    "nativeDolt": {
+      "pid": 35480,
+      "port": 59225,
+      "ownershipPath": "F:/GitHub/McpServer/.worktrees/fedph0-task001-impl-20261119/TestResults/dolt-test-instances/13cc48da11304686a1fa243def79e213/ownership.json",
+      "startExit": 0,
+      "stopExit": 0,
+      "state": "Stopped",
+      "processAbsentObservedByCoordinator": true,
+      "listenerAbsentObservedByCoordinator": true,
+      "readyOwnershipSha256": "5A37550CD154A99CE50B3B997623E2C0C3BCC3DF4AA1C5998FC5E6EF2FFF206E",
+      "stoppedOwnershipSha256": "1580E981D42CD65C14B91B0B7237026D8DEE3DB1E996C5A68336B8CB4F2F1C72"
+    }
+  },
+  "linux": {
+    "sshExit": 0,
+    "report": {
+      "host": "LAB-OMARCHY",
+      "timestampLocal": "2026-11-24T11:06:34",
+      "head": "5eb97b53f0f6579c0d5506ef89b64c7a77a9977c",
+      "worktree": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124",
+      "runId": "20261124T110600-task004-native-identity-linux",
+      "native": {
+        "port": 43371,
+        "processId": 2382821,
+        "ownershipPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task001-linux-nuke-20261124T080424/TestResults/dolt-test-instances/926d9a98e08e4098ad5424bd673c7151/ownership.json",
+        "readyOwnershipSha256": "0C084E58F0E9A932A70997A567E9140CB43C12C05BE1B71218D62F582E8BBCBF",
+        "startExit": 0,
+        "stopExit": 0,
+        "stoppedLocal": "2026-11-24T11:07:44",
+        "stoppedOwnershipSha256": "54D1E666FC55C8C08144FBB34270A6BFCE59589C9FF6FA8C929A78AC5A317A32"
+      },
+      "nukeExit": 0,
+      "command": "pwsh -NoLogo -NoProfile -NonInteractive -File ./build.ps1 TestGroups --test-groups 'QBrainAi.Support.Mcp.EnvironmentIntegrationTests:Phase0Task004NativeIdentityTests' --test-run-id 20261124T110600-task004-native-identity-linux",
+      "cases": {
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "actualResultRows": 2,
+        "controlProvider": "SQLite",
+        "projectProvider": "Dolt"
+      },
+      "completedLocal": "2026-11-24T11:07:38",
+      "name": [
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.LegacyAliasesPreserveOriginalHistory",
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0.Phase0Task004NativeIdentityTests.DistinctCreatorsPreserveBothRows"
+      ],
+      "stdout": [
+        "Task004 reopened 2 typed Dolt aliases and 6 original SQLite history records.\nTask004 scoped history locators validated across stores: 12\nTask004 retained history bytes: /tmp/qbrain-task004-UCkPqZ",
+        "Task004 independent sequence-one TODOs: EXEC-TODO-LA-001, EXEC-TODO-LG-001\nTask004 source commits remain clean after both observed rows were ingested into a third native Dolt database.\nTask004 retained SQLite control files: /tmp/qbrain-task004-CHF19K"
+      ],
+      "trxPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124/TestResults/20261124T110600-task004-native-identity-linux/groups/QBrainAi.Support.Mcp.EnvironmentIntegrationTests/QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx",
+      "trxSha256": "1D4ABF6918F3B7E0F21E8136C9E46F3887A82CA25AA560D31EB2F0AA91935916",
+      "nukeLogPath": "/home/sharpninja/github/McpServer/.worktrees/fedph0-task004-b2-b3-20261124/.nuke/temp/build.2026-11-24_11-06-48.log",
+      "nukeLogSha256": "FAFC8AE8EE568EA024A62E7CF70DD4A904E4221CC07061E6E5B37CE50A7AC4E5"
+    },
+    "processAbsentObservedByRunner": true,
+    "runnerQualified": {
+      "parserErrors": 0,
+      "analyzerWarningsErrors": 0,
+      "sshWhatIfExit": 0,
+      "sha256": "A1D33E5EE573E5CA6858950D6F5591A29F72EA944D6C3F6A89539A17406019F2"
+    },
+    "bundleSha256": "22016AF7930E7CB9E69994CD1E117DC4611A45AC2B5E0865F7535C648502A007"
+  },
+  "exactCaseNamesMatchAcrossHosts": true,
+  "observed": {
+    "sourceProjectStores": 2,
+    "independentControlFiles": 2,
+    "sourceHeadsAndWorkingSetsRemainedClean": true,
+    "separateDoltDestinationStores": 1,
+    "reopenedTodoIdentities": [
+      "EXEC-TODO-LA-001",
+      "EXEC-TODO-LG-001"
+    ],
+    "reopenedLegacyAliases": [
+      "Atlas/LA/Todo/IMPL-UNITGREEN-001",
+      "Atlas/LG/Todo/TODO-7"
+    ],
+    "reopenedHistoryKinds": [
+      "commit",
+      "pr",
+      "session",
+      "memory",
+      "document",
+      "todo-reference"
+    ],
+    "exactTypedAliasScope": true,
+    "crossStoreHistoryLocators": 12
+  },
+  "boundary": "Both tests exercise disposable Phase 0 feasibility on physical Dolt project and SQLite control/history. Their application fixture copies observed source rows into a separate committed destination, preserving both original project histories. Native branch and remote merge remain Task006 proof. Four-provider coverage of this specific distinct/legacy pair remains open beyond SQLite. No product import, publication routes, deployment or B-output acceptance.",
+  "archive": {
+    "path": "distinct-creators-legacy-dual-host.zip",
+    "sha256": "279F4869BC841AD0545375255810299D2F8749FCAEF3DC837ECE29C0645519C6",
+    "originalBytesRetained": true,
+    "entries": {
+      "mock/windows.trx": {
+        "bytes": 431804,
+        "sha256": "938EDC8F79280B59C78762B77B6926EAC94C82604FB2F8200805DDFD9CB9C484",
+        "retainedCopy": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-impl-20261119\\TestResults\\20261124T105932-task004-identity-isolation-mock\\groups\\QBrainAi.Support.Mcp.Tests\\QBrainAi.Support.Mcp.Tests.trx"
+      },
+      "mock/windows.nuke.log": {
+        "bytes": 6221,
+        "sha256": "E6855DFACF474A1D32EA592B48B4A1CFAEB79AA63410F690C0248B52DE29E5DA",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T105932-task004-identity-isolation-mock.nuke.log"
+      },
+      "windows/native.trx": {
+        "bytes": 5840,
+        "sha256": "8706D59F9C6E26C6E178BFCA599AC2ADD5876671230E8178C77F837AF24FBB6E",
+        "retainedCopy": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task004-impl-20261119\\TestResults\\20261124T110507-task004-native-identity-windows\\groups\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests\\QBrainAi.Support.Mcp.EnvironmentIntegrationTests.trx"
+      },
+      "windows/native.nuke.log": {
+        "bytes": 6499,
+        "sha256": "91371B82FE64DD15A6BDCD30DDAFA54BD4B12D5CB991AB8886F6A29E1B18B1DD",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\20261124T110507-task004-native-identity-windows.nuke.log"
+      },
+      "windows/final-dolt-ownership.json": {
+        "bytes": 576,
+        "sha256": "1580E981D42CD65C14B91B0B7237026D8DEE3DB1E996C5A68336B8CB4F2F1C72",
+        "retainedCopy": "F:\\GitHub\\McpServer\\.worktrees\\fedph0-task001-impl-20261119\\TestResults\\dolt-test-instances\\13cc48da11304686a1fa243def79e213\\ownership.json"
+      },
+      "linux/native.trx": {
+        "bytes": 5696,
+        "sha256": "1D4ABF6918F3B7E0F21E8136C9E46F3887A82CA25AA560D31EB2F0AA91935916",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\20261124T110600-task004-native-identity-linux-copied.trx"
+      },
+      "linux/native.nuke.log": {
+        "bytes": 7231,
+        "sha256": "FAFC8AE8EE568EA024A62E7CF70DD4A904E4221CC07061E6E5B37CE50A7AC4E5",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\20261124T110600-task004-native-identity-linux-copied.nuke.log"
+      },
+      "linux/final-dolt-ownership.json": {
+        "bytes": 620,
+        "sha256": "54D1E666FC55C8C08144FBB34270A6BFCE59589C9FF6FA8C929A78AC5A317A32",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\20261124T110600-task004-native-identity-linux-copied.ownership.json"
+      },
+      "linux/native.stdout.log": {
+        "bytes": 13650,
+        "sha256": "B36B42D92EAF55B6C8B3728E865209490558A607F899AD17B52A6E138013B7F8",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\20261124T110600-task004-native-identity-linux.stdout.log"
+      },
+      "linux/native.stderr.log": {
+        "bytes": 66,
+        "sha256": "27C12E4369FEEB37C7597B90692614B6234921B87EE78E99198FB86D4B824201",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\20261124T110600-task004-native-identity-linux.stderr.log"
+      },
+      "linux/runner.ps1": {
+        "bytes": 7088,
+        "sha256": "A1D33E5EE573E5CA6858950D6F5591A29F72EA944D6C3F6A89539A17406019F2",
+        "retainedCopy": "C:\\Users\\kingd\\AppData\\Local\\Temp\\mcp-fedph0-task004-linux-20261124T0956\\Invoke-Task004NativeIdentityLinux.ps1"
+      }
+    }
+  }
+}

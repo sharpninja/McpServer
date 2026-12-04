@@ -555,20 +555,31 @@ public sealed class HandoffDurabilityTests : IDisposable
     }
 
     /// <summary>P1-4: GetById timeout during compensation is a stable failure, not a Created memory report.</summary>
-    /// <remarks>2026-11-03, TR-MCP-USECASE-018 AC-006 (as appended 2026-11-03 16:37:35: a hang guard is at least 100 times the longest real or scripted delay of the awaited step): the fake TODO read's delay rises from 3 s to 5 s. It is a hang guard: it ends on its own only when the service's 50 ms compensation timeout (CompensationTimeout, armed as a CancellationTokenSource on the token the read receives) fails to cancel it, and 3 s was 60 times that timeout; the second holistic read before hostile validation round 12 found it (finding C1). On a passing run the compensation timeout cancels the read at 50 ms.</remarks>
+    /// <remarks>
+    /// <para>2026-11-03, TR-MCP-USECASE-018 AC-006 (as appended 2026-11-03 16:37:35: a hang guard is at least 100 times the longest real or scripted delay of the awaited step): the fake TODO read's delay rises from 3 s to 5 s. It is a hang guard: it ends on its own only when the service's 50 ms compensation timeout (CompensationTimeout, armed as a CancellationTokenSource on the token the read receives) fails to cancel it, and 3 s was 60 times that timeout; the second holistic read before hostile validation round 12 found it (finding C1). On a passing run the compensation timeout cancels the read at 50 ms.</para>
+    /// <para>2026-12-04, TR-MCP-USECASE-018 AC-006: arm the 50 ms deadline after TODO creation.
+    /// The SQLite intent write uses the normal budget. The test verifies cancellation in the recovery read
+    /// and keeps its hang guard at 100 times the recovery timeout.</para>
+    /// </remarks>
     [Fact]
     public async Task SaveRunAfterTodo_CompensationTimeout_DoesNotReportCreatedFromMemory()
     {
         var todo = TrackingTodo();
-        todo.GetDelay = TimeSpan.FromSeconds(5);
+        var recoveryTimeout = TimeSpan.FromMilliseconds(50);
+        var lease = new HandoffLeaseOptions
+        {
+            Duration = TimeSpan.FromSeconds(30),
+            HeartbeatInterval = TimeSpan.FromHours(1),
+        };
+        todo.OnCreated = () => lease.CompensationTimeout = recoveryTimeout;
+        todo.GetDelay = recoveryTimeout * 100;
         todo.HideFromGet = true;
-        var sut = CreateService(
-            SuccessfulExtractor(ValidDraft("MCP-HANDOFFDEMO-207", 0.9)),
-            todo,
-            new HandoffLeaseOptions { Duration = TimeSpan.FromSeconds(30), HeartbeatInterval = TimeSpan.FromHours(1), CompensationTimeout = TimeSpan.FromMilliseconds(50) });
+        var sut = CreateService(SuccessfulExtractor(ValidDraft("MCP-HANDOFFDEMO-207", 0.9)), todo, lease);
         _failNextSave.FailOnce = true;
         var result = await sut.IngestAsync(ContentRequest("compensate-timeout", HandoffIngestionMode.CreateWhenConfident), TestContext.Current.CancellationToken);
 
+        Assert.Equal(1, todo.CreatedCount);
+        Assert.True(todo.GetDelayWasCanceled);
         Assert.False(result.Created);
         Assert.Equal(HandoffErrorCodes.CompensationFailed, result.ErrorCode);
     }
@@ -1012,6 +1023,10 @@ public sealed class HandoffDurabilityTests : IDisposable
         public TaskCompletionSource? CreateGate { get; set; }
         public TimeSpan? GetDelay { get; set; }
 
+        /// <summary>Whether the post-create lookup delay observed cancellation.</summary>
+        /// <remarks>2026-12-04, TR-MCP-USECASE-018 AC-006: records the exercised timeout path for the durability assertion.</remarks>
+        public bool GetDelayWasCanceled { get; private set; }
+
         public void SeedExisting(string id, string? idempotencyKey)
         {
             _items[id] = new TodoFlatItem
@@ -1038,7 +1053,17 @@ public sealed class HandoffDurabilityTests : IDisposable
         public async Task<TodoFlatItem?> GetByIdAsync(string id, CancellationToken cancellationToken = default)
         {
             if (CreatedCount > 0 && GetDelay is { } delay)
-                await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+            {
+                try
+                {
+                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    GetDelayWasCanceled = true;
+                    throw;
+                }
+            }
             if (CreatedCount > 0 && HideFromGet)
                 return null;
             return _items.TryGetValue(id, out var item) ? item : null;
