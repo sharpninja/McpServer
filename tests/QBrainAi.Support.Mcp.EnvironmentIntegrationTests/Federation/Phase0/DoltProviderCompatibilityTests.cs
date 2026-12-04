@@ -10,9 +10,8 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Binds Task002's migration, typed CRUD and query assertions to a real Dolt process.</summary>
 /// <remarks>2026-11-26: FR-MCP-186 ac-DoltBaselineAndUpgrade, TR-MCP-FEDERATION-013, TEST-MCP-234.
-/// The native Windows receipt is independent of the prior mock execution.</remarks>
+/// The native Windows receipt is independent of the prior mock execution. 2026-12-04: Enroll the same disposable-fixture assertions on Windows and Linux under the existing criteria.</remarks>
 [Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
 public sealed partial class DoltProviderCompatibilityTests(ITestOutputHelper output)
 {
     private readonly ITestOutputHelper NativeOutput = output;

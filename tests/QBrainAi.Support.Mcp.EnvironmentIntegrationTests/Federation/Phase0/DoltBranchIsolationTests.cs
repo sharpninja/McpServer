@@ -7,9 +7,8 @@ using Xunit;
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Exercises the exact alternating branch assertions over one native SQL connection pool.</summary>
-/// <remarks>2026-11-26: FR-MCP-177 ac-PooledConnectionDoesNotLeakBranch, TR-MCP-FEDERATION-004, TEST-MCP-225.</remarks>
+/// <remarks>2026-11-26: FR-MCP-177 ac-PooledConnectionDoesNotLeakBranch, TR-MCP-FEDERATION-004, TEST-MCP-225. 2026-12-04: Enroll the same disposable-fixture assertions on Windows and Linux under the existing criteria.</remarks>
 [Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
 public sealed class DoltBranchIsolationTests(ITestOutputHelper output)
 {
     /// <summary>Verifies the branch and its T1 value on each of 100 reads with actual pooled reuse.</summary>

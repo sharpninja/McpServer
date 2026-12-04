@@ -8,9 +8,8 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
 /// <summary>Runs the exact SQL rollback, SQL commit and Dolt history-boundary cases on native Windows.</summary>
 /// <remarks>2026-11-26: FR-MCP-175 ac-SaveDoesNotPublish and FR-MCP-186 ac-DoltBaselineAndUpgrade,
-/// TR-MCP-FEDERATION-002/013, TEST-MCP-223/234.</remarks>
+/// TR-MCP-FEDERATION-002/013, TEST-MCP-223/234. 2026-12-04: Enroll the same disposable-fixture assertions on Windows and Linux under the existing criteria.</remarks>
 [Trait("Category", "Integration")]
-[Trait("Platform", "Windows")]
 public sealed class DoltCommitBoundaryTests(ITestOutputHelper output)
 {
     /// <summary>Checks that ordinary EF SaveChanges preserves both history heads and the publication-intent store.</summary>
