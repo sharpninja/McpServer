@@ -191,22 +191,22 @@ internal sealed class FederationProviderFixtures : IDisposable
     private void StartContainer(ImagePin pin, string imageId)
     {
         var name = $"qbrain-fed-{pin.Provider}-{_owner}";
-        var wslHostNetwork = !string.IsNullOrWhiteSpace(_wslDistribution);
-        var hostPort = wslHostNetwork ? GetAvailablePort() : 0;
-        var sqlPort = wslHostNetwork ? hostPort : pin.Port;
+        var hostNetwork = UsesHostNetwork(pin.Provider, OperatingSystem.IsLinux(), !string.IsNullOrWhiteSpace(_wslDistribution));
+        var hostPort = hostNetwork ? GetAvailablePort() : 0;
+        var sqlPort = hostNetwork ? hostPort : pin.Port;
         var sqlPortText = sqlPort.ToString(CultureInfo.InvariantCulture);
         var options = new List<string>
         {
             "run", "--detach", "--pull", "never", "--name", name, "--label", $"{RunLabel}={_owner}",
         };
-        options.AddRange(wslHostNetwork ? ["--network", "host"] : ["--publish", "127.0.0.1::" + sqlPortText]);
+        options.AddRange(hostNetwork ? ["--network", "host"] : ["--publish", "127.0.0.1::" + sqlPortText]);
 
         if (pin.Provider == "postgresql")
             options.AddRange(["--env", "POSTGRES_PASSWORD"]);
         if (pin.Provider == "sqlserver")
         {
             options.AddRange(["--env", "ACCEPT_EULA=Y", "--env", "MSSQL_PID=Developer", "--env", "MSSQL_SA_PASSWORD"]);
-            if (wslHostNetwork)
+            if (hostNetwork)
                 options.AddRange(["--env", "MSSQL_IP_ADDRESS=127.0.0.1", "--env", "MSSQL_TCP_PORT=" + sqlPortText]);
         }
 
@@ -214,17 +214,17 @@ internal sealed class FederationProviderFixtures : IDisposable
             options.AddRange(["--entrypoint", "/usr/local/bin/dolt", "--workdir", "/var/lib/dolt"]);
 
         options.Add(pin.Reference);
-        if (wslHostNetwork && pin.Provider == "postgresql")
+        if (hostNetwork && pin.Provider == "postgresql")
             options.AddRange(["postgres", "-c", "port=" + sqlPortText, "-c", "listen_addresses=127.0.0.1"]);
         if (pin.Provider == "dolt")
-            options.AddRange(["sql-server", "--host", wslHostNetwork ? "127.0.0.1" : "0.0.0.0", "--port", sqlPortText]);
+            options.AddRange(["sql-server", "--host", hostNetwork ? "127.0.0.1" : "0.0.0.0", "--port", sqlPortText]);
         _ownedNames.Add(name);
         var id = Docker(options.ToArray()).Trim();
         var actual = Docker("inspect", "--format", "{{.Image}}", id).Trim();
         if (actual != imageId)
             throw new InvalidOperationException($"Running {pin.Provider} fixture has image {actual}, expected {imageId}.");
 
-        var port = wslHostNetwork ? hostPort : GetPublishedPort(pin.Provider, id, sqlPortText);
+        var port = hostNetwork ? hostPort : GetPublishedPort(pin.Provider, id, sqlPortText);
         var readiness = WaitForSql(pin.Provider, id, port, sqlPortText);
         Evidence.Add(new FixtureEvidence(pin.Provider, pin.Version, pin.Reference, imageId, readiness, port));
 
@@ -244,7 +244,14 @@ internal sealed class FederationProviderFixtures : IDisposable
         }
     }
 
-    /// <summary>Chooses a free Windows relay port for a WSL container that binds its own loopback SQL socket.</summary>
+    /// <summary>Chooses network mode for one test fixture without changing its authentication boundary.</summary>
+    /// <remarks>2026-12-04: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// A bridge-mapped native Linux connection reaches Dolt from the Docker gateway and cannot use root@localhost.
+    /// The host-network lane binds Dolt directly to loopback, as the Windows WSL lane already does.</remarks>
+    internal static bool UsesHostNetwork(string provider, bool isNativeLinux, bool isWsl) =>
+        isWsl || (isNativeLinux && provider == "dolt");
+
+    /// <summary>Chooses a free port for a fixture that binds directly to the host loopback.</summary>
     private static int GetAvailablePort()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
