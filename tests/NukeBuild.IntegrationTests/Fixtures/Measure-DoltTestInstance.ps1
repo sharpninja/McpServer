@@ -554,15 +554,49 @@ function Invoke-NativeDoltCallerInterruption {
     } finally { $handle.Dispose() }
 }
 
+# 2026-12-05, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+# Selects the same invocation across live and terminal journal reads, preserving earlier failed attempts.
+function Find-NativeDoltInterruptionRun {
+    param([object[]]$Records, [string[]]$States, [object]$Expected)
+
+    if ($Records.Count -gt 3) { return }
+    $eligible = @(foreach ($record in $Records) {
+        if ($record.state -cin $States -and -not $record.published -and
+            (-not $Expected -or ($record.runId -ceq $Expected.runId -and
+                $record.invocation -ceq $Expected.invocation -and $record.attempt -eq $Expected.attempt -and
+                $record.callerId -eq $Expected.callerId -and $record.callerBirth -eq $Expected.callerBirth -and
+                $record.owner -ceq $Expected.owner))) {
+            $record
+        }
+    })
+    if ($eligible.Count -ne 1) { return }
+
+    $selected = $eligible[0]
+    if ($selected.attempt -lt 1 -or $selected.attempt -gt 3) { return }
+    $seen = @($selected.attempt)
+    foreach ($record in $Records) {
+        if ([object]::ReferenceEquals($record, $selected)) { continue }
+        if ($record.state -cne 'Failed' -or $record.published -or
+            $record.invocation -cne $selected.invocation -or $record.owner -cne $selected.owner -or
+            $record.callerId -ne $selected.callerId -or $record.callerBirth -ne $selected.callerBirth -or
+            $record.runId -ceq $selected.runId -or $record.attempt -lt 1 -or
+            $record.attempt -ge $selected.attempt -or $record.attempt -in $seen) { return }
+        $seen += $record.attempt
+    }
+    $selected
+}
+
 # 2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
 # Exercises one public interruption followed by ordinary Stop, retaining both successful and missed observations.
+# 2026-12-05, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+# Samples through bounded retries and records the primary failure alongside teardown evidence.
 function Invoke-NativeDoltInterruptedStartBinding {
     [CmdletBinding(SupportsShouldProcess)]
     param([string[]]$FixtureRoots)
     if (-not $PSCmdlet.ShouldProcess($FixtureRoots[0],'measure public caller interruption in the disposable LAB fixture')) { return }
     Initialize-DoltContainment
     $root,$siblingRoot = $FixtureRoots
-    $sibling = $launch = $launcher = $sample = $start = $null
+    $sibling = $launch = $launcher = $sample = $start = $bindingError = $null
     try {
         $siblingStart = Invoke-NativeDoltNuke -Root $siblingRoot -Label 'interrupt-sibling-start' -Arguments 'StartDoltTestInstance'
         $siblingRecords = @(Get-NativeDoltRecord -Root $siblingRoot)
@@ -572,10 +606,10 @@ function Invoke-NativeDoltInterruptedStartBinding {
         $launch = Start-NativeDoltCommand -Root $root -Label 'interrupt-start' -Script (Join-Path $root 'build.ps1') -Arguments 'StartDoltTestInstance'
         $launcher = Get-NativeDoltCallerIdentity -Identifier $launch.process.Id
         while ($launcher -and -not $sample -and -not $launch.process.HasExited -and $launch.watch.Elapsed.TotalSeconds -lt 120) {
-            $candidates = @(Get-NativeDoltRecord -Root $root)
-            if ($candidates.Count -gt 1) { break }
-            if ($candidates.Count -eq 1) {
-                $sample = Invoke-NativeDoltCallerInterruption -Root $root -Run $candidates[0] -Launcher $launcher
+            $records = @(Get-NativeDoltRecord -Root $root)
+            $candidate = Find-NativeDoltInterruptionRun -Records $records -States 'Starting'
+            if ($candidate) {
+                $sample = Invoke-NativeDoltCallerInterruption -Root $root -Run $candidate -Launcher $launcher
             }
             if (-not $sample) { Start-Sleep -Milliseconds 5 }
         }
@@ -586,18 +620,18 @@ function Invoke-NativeDoltInterruptedStartBinding {
         $gone = if ($sample) { Get-DoltLinuxStat -Identifier $sample.caller.processId }
         $boundary = [ordered]@{launcher=$launcher;sample=$sample;start=$start;afterCaller=$afterCaller;callerStatAfter=$gone}
         [IO.File]::WriteAllText((Join-Path $EvidenceRoot 'native-interruption-boundary.json'),($boundary | ConvertTo-Json -Depth 12))
-        if (-not $sample -or $afterCaller.Count -ne 1) { throw 'No uniquely witnessed pre-confirm public caller interruption.' }
+        if (-not $sample) { throw 'No uniquely witnessed pre-confirm public caller interruption.' }
         $run = $sample.journal
+        $interrupted = Find-NativeDoltInterruptionRun -Records $afterCaller -States 'Starting','Prepared' -Expected $run
         if (($gone -and $gone.birth -eq $sample.caller.birth -and $gone.state -notin @('Z','X')) -or
-            $afterCaller[0].state -cnotin @('Starting','Prepared') -or $afterCaller[0].published -or
-            $afterCaller[0].runId -cne $run.runId -or $afterCaller[0].invocation -cne $run.invocation -or
-            $start.exit -eq 0 -or $start.count -ne 0) {
+            -not $interrupted -or $start.exit -eq 0 -or $start.count -ne 0) {
             throw 'Caller exit, exact unpublished boundary or public output could not be established.'
         }
 
         $stop = Invoke-NativeDoltNuke -Root $root -Label 'interrupt-recovery-stop' -Arguments @('StopDoltTestInstance','--dolt-test-process-id',"$($run.processId)")
         $terminal = @(Get-NativeDoltRecord -Root $root)
-        if ($terminal.Count -ne 1 -or $terminal[0].state -cne 'Failed') { throw 'Public Stop did not reconcile the exact interrupted run.' }
+        $recovered = Find-NativeDoltInterruptionRun -Records $terminal -States 'Failed' -Expected $run
+        if (-not $recovered) { throw 'Public Stop did not reconcile the exact interrupted run.' }
         $active = @(foreach ($identifier in $sample.owned) {
             $stat = Get-DoltLinuxStat -Identifier $identifier
             if ($stat -and $stat.state -notin @('Z','X')) { $identifier }
@@ -614,11 +648,14 @@ function Invoke-NativeDoltInterruptedStartBinding {
             live=[ordered]@{caller=$sample.caller;callerAncestors=$sample.ancestry;callerAlive=$true;runRoot=$sample.observedRoot
                 doltProcessId=$sample.ownedListener;doltBirth=$sample.dolt.birth;supervisorProcessId=$sample.authority.id
                 port=$run.port;listenerOwners=@($sample.ownedListener)}
-            recovery=[ordered]@{target='StopDoltTestInstance';fixtureRoot=$stop.root;runId=$terminal[0].runId;invocationId=$terminal[0].invocation
-                selectedProcessId=$run.processId;exitCode=$stop.exit;resultCount=$stop.count;state=$terminal[0].state;reason=$terminal[0].failure
-                published=$terminal[0].published;checkedOwnedProcessIds=$sample.owned;checkedListenerPort=$run.port;remainingListeners=$listeners.Count}
+            recovery=[ordered]@{target='StopDoltTestInstance';fixtureRoot=$stop.root;runId=$recovered.runId;invocationId=$recovered.invocation
+                selectedProcessId=$run.processId;exitCode=$stop.exit;resultCount=$stop.count;state=$recovered.state;reason=$recovered.failure
+                published=$recovered.published;checkedOwnedProcessIds=$sample.owned;checkedListenerPort=$run.port;remainingListeners=$listeners.Count}
         }
         [IO.File]::WriteAllText((Join-Path $EvidenceRoot 'native-interruption.json'),($summary | ConvertTo-Json -Depth 12))
+    } catch {
+        $bindingError = $_
+        throw
     } finally {
         $cleanupProblems = [Collections.Generic.List[string]]::new()
         if ($launch) {
@@ -652,9 +689,15 @@ function Invoke-NativeDoltInterruptedStartBinding {
                     port=$ended.port;listeners=@(Get-NativeDoltListener -Port $ended.port)}
             }
         })
-        [IO.File]::WriteAllText((Join-Path $EvidenceRoot 'native-interruption-teardown.json'),([ordered]@{commands=$cleanup;runs=$teardown;problems=$cleanupProblems.ToArray()} | ConvertTo-Json -Depth 12))
+        $teardownReceipt = [ordered]@{
+            commands=$cleanup;runs=$teardown;problems=$cleanupProblems.ToArray()
+            bindingError=if ($bindingError) { $bindingError.ToString() }
+        }
+        [IO.File]::WriteAllText((Join-Path $EvidenceRoot 'native-interruption-teardown.json'),($teardownReceipt | ConvertTo-Json -Depth 12))
         if ($cleanupProblems.Count -or @($teardown | Where-Object { $_.remaining.Count -or $_.listeners.Count -or $_.state -cnotin @('Failed','Stopped') }).Count) {
-            throw 'The exact disposable interruption fixtures did not settle cleanly.'
+            $message = 'The exact disposable interruption fixtures did not settle cleanly.'
+            if ($bindingError) { throw [InvalidOperationException]::new("$message $($bindingError.Exception.Message)", $bindingError.Exception) }
+            throw $message
         }
     }
 }
