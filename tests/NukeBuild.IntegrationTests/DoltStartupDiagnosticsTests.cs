@@ -4,7 +4,10 @@ using NukeBuild.Tests;
 namespace NukeBuild.IntegrationTests;
 
 /// <summary>Checks startup diagnostic assertions against independently scripted outcomes before binding.</summary>
-/// <remarks>2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+/// <remarks>
+/// 2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+/// 2026-12-05, same criterion. Prove startup re-observation of a Linux socket whose owner is temporarily unavailable.
+/// </remarks>
 [Trait("Category", "Integration")]
 public sealed class DoltStartupDiagnosticsMockTests
 {
@@ -22,11 +25,21 @@ public sealed class DoltStartupDiagnosticsMockTests
         execution = await DoltStartupDiagnosticsFixture.RunAsync("-MockOnly", "-SkipListenerWait");
         Assert.NotEqual(0, execution.ExitCode);
         Assert.Contains("Listener wait assertion failed for delayed-listener.", execution.Stderr);
+
+        if (OperatingSystem.IsLinux())
+        {
+            execution = await DoltStartupDiagnosticsFixture.RunAsync("-MockOnly", "-MisclassifyUnattributedListener");
+            Assert.NotEqual(0, execution.ExitCode);
+            Assert.Contains("Linux listener assertion failed for unattributed then owned.", execution.Stderr);
+        }
     }
 }
 
 /// <summary>Binds the same startup diagnostic assertions to the actual controller functions.</summary>
-/// <remarks>2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.</remarks>
+/// <remarks>
+/// 2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+/// 2026-12-05, same criterion. Prove startup re-observation of a Linux socket whose owner is temporarily unavailable.
+/// </remarks>
 [Trait("Category", "Integration")]
 public sealed class DoltStartupDiagnosticsBindingTests
 {
@@ -44,8 +57,8 @@ internal static class DoltStartupDiagnosticsFixture
     {
         var execution = await RunAsync(arguments);
         Assert.True(execution.ExitCode == 0, $"{execution.Stdout}{execution.Stderr}");
-        Assert.Equal(OperatingSystem.IsWindows() ? 11 : 8,
-            execution.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+        var expectedCases = OperatingSystem.IsWindows() ? 11 : OperatingSystem.IsLinux() ? 14 : 8;
+        Assert.Equal(expectedCases, execution.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
     }
 
     /// <summary>Captures the exit status and output of the diagnostic fixture.</summary>

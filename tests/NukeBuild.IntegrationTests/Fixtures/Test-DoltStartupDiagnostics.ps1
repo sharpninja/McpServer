@@ -5,29 +5,31 @@ Verifies the exact startup check and checkpoint retained in failure diagnostics.
 .NOTES
 2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
 Exercise independent scripted and real diagnostic paths with the same cases.
+2026-12-05, same criterion. Prove bounded re-observation of Linux listeners with an unattributed owner.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$RepositoryRoot,
     [switch]$MockOnly,
     [switch]$CollapseDiagnostic,
-    [switch]$SkipListenerWait
+    [switch]$SkipListenerWait,
+    [switch]$MisclassifyUnattributedListener
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (($CollapseDiagnostic -or $SkipListenerWait) -and -not $MockOnly) { throw 'The negative control requires the mock provider.' }
+if (($CollapseDiagnostic -or $SkipListenerWait -or $MisclassifyUnattributedListener) -and -not $MockOnly) { throw 'The negative control requires the mock provider.' }
 
 if ($MockOnly) {
     function Wait-DoltStartupListener {
         param($Record, $Instance, [TimeSpan]$Timeout)
 
         if ($Instance.HasExited) { throw 'Dolt child exited before its listener became ready.' }
-        if (Test-DoltListener -LocalPort $Record.port -Identifier $Instance.Id) { return }
+        if (Test-DoltListener -LocalPort $Record.port -Identifier $Instance.Id -AllowUnattributed) { return }
         if ($SkipListenerWait -or $Timeout -eq [TimeSpan]::Zero) {
             throw "Dolt did not open owned loopback listener 127.0.0.1:$($Record.port) for PID $($Instance.Id) before the startup deadline."
         }
-        if (-not (Test-DoltListener -LocalPort $Record.port -Identifier $Instance.Id)) {
+        if (-not (Test-DoltListener -LocalPort $Record.port -Identifier $Instance.Id -AllowUnattributed)) {
             throw 'The scripted delayed listener never became ready.'
         }
     }
@@ -83,7 +85,10 @@ if ($MockOnly) {
 }
 
 function Test-DoltListener {
-    param([int]$LocalPort, [int]$Identifier)
+    param([int]$LocalPort, [int]$Identifier, [switch]$AllowUnattributed)
+    if ($AllowUnattributed -and $script:outcome -cnotin @('delayed-listener','missing-listener','foreign-listener')) {
+        throw 'Only the listener wait cases allow unattributed samples.'
+    }
     if ($LocalPort -ne $script:run.port -or $Identifier -ne $script:process.Id) {
         throw 'The listener check received the wrong endpoint or PID.'
     }
@@ -195,5 +200,69 @@ try {
             throw "The provider failure was mistaken for an empty result. Observed $failure."
         }
         'socket provider rejection passed'
+    }
+    if ($IsLinux) {
+        & {
+            if ($MockOnly) {
+                function Test-DoltListener {
+                    param([int]$LocalPort, [int]$Identifier, [switch]$AllowUnattributed)
+                    $rows = @(Get-DoltListener -LocalPort $LocalPort)
+                    if ($rows.Count -eq 0) { return $false }
+                    $listener = $rows[0]
+                    if ($rows.Count -eq 1 -and $listener.address -ceq '127.0.0.1') {
+                        if ($listener.processId -eq $Identifier) { return $true }
+                        if ($listener.processId -eq 0 -and $AllowUnattributed -and -not $MisclassifyUnattributedListener) { return $false }
+                    }
+                    throw "Port $LocalPort is not exclusively owned by the expected Dolt loopback process."
+                }
+            } else {
+                $definition = $ast.Find({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Test-DoltListener'
+                }, $false)
+                if (-not $definition) { throw 'Missing controller listener check.' }
+                . ([scriptblock]::Create($definition.Extent.Text))
+            }
+
+            function Get-DoltListener {
+                param([int]$LocalPort)
+                if ($LocalPort -ne $script:run.port) { throw 'The Linux listener query used the wrong port.' }
+                $script:checks.Add('socket')
+                if ($script:listenerSamples.Count -eq 0) { throw 'Unexpected extra Linux listener observation.' }
+                return $script:listenerSamples.Dequeue().rows
+            }
+
+            $pending = @{address='127.0.0.1';processId=0}
+            $owned = @{address='127.0.0.1';processId=$id}
+            $foreign = @{address='127.0.0.1';processId=$id + 1}
+            $public = @{address='0.0.0.0';processId=0}
+            $incorrectOwner = 'Port 52761 is not exclusively owned by the expected Dolt loopback process.'
+            $cases = @(
+                @{name='unattributed then owned'; timeout=[TimeSpan]::FromSeconds(2); samples=@(@{rows=@($pending)},@{rows=@($owned)})}
+                @{name='persistent unattributed'; timeout=[TimeSpan]::Zero; samples=@(@{rows=@($pending)})
+                    error="Dolt did not open owned loopback listener 127.0.0.1:52761 for PID $id before the startup deadline."}
+                @{name='confirmed foreign'; timeout=[TimeSpan]::FromSeconds(2); samples=@(@{rows=@($foreign)}); error=$incorrectOwner}
+                @{name='non-loopback unattributed'; timeout=[TimeSpan]::FromSeconds(2); samples=@(@{rows=@($public)}); error=$incorrectOwner}
+                @{name='multiple listeners'; timeout=[TimeSpan]::FromSeconds(2); samples=@(@{rows=@($pending,$owned)}); error=$incorrectOwner}
+                @{name='strict check still rejects unattributed'; timeout=$null; samples=@(@{rows=@($pending)}); error=$incorrectOwner}
+            )
+            foreach ($case in $cases) {
+                $script:checks.Clear()
+                $script:listenerSamples = [Collections.Generic.Queue[object]]::new()
+                foreach ($sample in $case.samples) { $script:listenerSamples.Enqueue($sample) }
+                $failure = $null
+                try {
+                    if ($null -eq $case.timeout) {
+                        $null = Test-DoltListener -LocalPort $script:run.port -Identifier $id
+                    } else {
+                        Wait-DoltStartupListener -Record $script:run -Instance $script:process -Timeout $case.timeout
+                    }
+                } catch { $failure = $_.Exception.Message }
+                if ($failure -cne $case['error'] -or $script:checks.Count -ne $case.samples.Count) {
+                    throw "Linux listener assertion failed for $($case.name). Observed $failure."
+                }
+                "Linux listener $($case.name) passed"
+            }
+        }
     }
 } finally { $script:process.Dispose() }

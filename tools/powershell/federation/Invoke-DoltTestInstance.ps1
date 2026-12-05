@@ -161,8 +161,25 @@ function Get-DoltListener {
 }
 
 function Test-DoltListener {
-    param([int]$LocalPort, [int]$Identifier)
+    <#
+    .SYNOPSIS
+    Confirms exclusive ownership of the allocated loopback listener.
+    .PARAMETER LocalPort
+    The port to inspect.
+    .PARAMETER Identifier
+    The expected owner's process ID.
+    .PARAMETER AllowUnattributed
+    Re-observes one Linux loopback listener when its process ID is unavailable during discovery.
+    .NOTES
+    2026-12-05, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
+    Linux ss can observe a new socket before it has a process attribution for that socket.
+    #>
+    param([int]$LocalPort, [int]$Identifier, [switch]$AllowUnattributed)
     $listeners = @(Get-DoltListener -LocalPort $LocalPort)
+    if ($IsLinux -and $AllowUnattributed -and $listeners.Count -eq 1 -and
+            $listeners[0].address -ceq '127.0.0.1' -and $listeners[0].processId -eq 0) {
+        return $false
+    }
     if ($listeners.Count -gt 1 -or
             ($listeners.Count -eq 1 -and ($listeners[0].address -cne '127.0.0.1' -or $listeners[0].processId -ne $Identifier))) {
         throw "Port $LocalPort is not exclusively owned by the expected Dolt loopback process."
@@ -193,7 +210,7 @@ function Wait-DoltStartupListener {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
         if ($Instance.HasExited) { throw 'Dolt child exited before its listener became ready.' }
-        if (Test-DoltListener -LocalPort $Record.port -Identifier $Instance.Id) { return }
+        if (Test-DoltListener -LocalPort $Record.port -Identifier $Instance.Id -AllowUnattributed) { return }
         if ($clock.Elapsed -ge $Timeout) {
             throw [TimeoutException]::new(
                 "Dolt did not open owned loopback listener 127.0.0.1:$($Record.port) for PID $($Instance.Id) before the startup deadline.")
