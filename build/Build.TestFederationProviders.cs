@@ -50,6 +50,10 @@ partial class Build
                 [(project.Name, SessionLifeUnitGateReports.RelativePath(RootDirectory, project.Path))]);
             File.WriteAllText(Path.Combine(directory, "cases.json"), JsonSerializer.Serialize(cases, serializer));
 
+            var environment = fixtures.CreateTestProcessEnvironment();
+            // 2026-12-05: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+            // Keep fresh live publication witnesses alongside this run's canonical TRX.
+            environment["QBRAIN_FEDERATION_PUBLICATION_RESULTS"] = Path.Combine(directory, "publication");
             var trxName = project.Name + ".trx";
             Log.Information("Federation provider lane running {Count} cases in {Project}, filter {Filter}, fixture evidence {Report}",
                 cases.Length, project.Name, filter, report);
@@ -62,7 +66,7 @@ partial class Build
                 .SetVerbosity(DotNetVerbosity.minimal)
                 .SetResultsDirectory(directory)
                 .SetLoggers($"trx;LogFileName={trxName}")
-                .SetProcessEnvironmentVariables(fixtures.CreateTestProcessEnvironment()));
+                .SetProcessEnvironmentVariables(environment));
             SessionLifeUnitGateReports.EnsureCanonicalTrx(directory, trxName);
             FederationProviderLaneSelection.CheckResults(cases, File.ReadAllText(Path.Combine(directory, trxName)));
         });

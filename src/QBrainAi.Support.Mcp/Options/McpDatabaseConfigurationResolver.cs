@@ -20,7 +20,10 @@ internal static class McpDatabaseConfigurationResolver
     /// <param name="configuration">Application configuration.</param>
     /// <param name="instanceName">Optional MCP instance name.</param>
     /// <param name="isTestEnvironment">Whether the current host environment is <c>Test</c>.</param>
-    public static void AddConfiguredMcpDbContext(
+    /// <returns>The effective persistent store settings, or <see langword="null"/> for the in-memory test store.</returns>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-VersionedProjectNotMigratedAtStartup;
+    /// TR-MCP-FEDERATION-013; TEST-MCP-234. Reuse the resolved ownership for HTTP startup registration.</remarks>
+    public static McpDatabaseRuntimeOptions? AddConfiguredMcpDbContext(
         this IServiceCollection services,
         IConfiguration configuration,
         string? instanceName,
@@ -36,7 +39,7 @@ internal static class McpDatabaseConfigurationResolver
                 options.UseInMemoryDatabase(InMemoryDatabaseName);
                 options.EnableSensitiveDataLogging();
             }, ServiceLifetime.Scoped, ServiceLifetime.Scoped);
-            return;
+            return null;
         }
 
         var runtimeOptions = ResolveRuntimeOptions(configuration, instanceName);
@@ -47,6 +50,7 @@ internal static class McpDatabaseConfigurationResolver
         {
             McpDatabaseProviderFactory.Configure(options, providerOptions);
         }, ServiceLifetime.Scoped, ServiceLifetime.Scoped);
+        return runtimeOptions;
     }
 
     /// <summary>

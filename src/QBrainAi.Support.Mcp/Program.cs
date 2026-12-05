@@ -197,7 +197,11 @@ else
 }
 
 builder.AddServiceDefaults();
-builder.Services.AddConfiguredMcpDbContext(builder.Configuration, instanceName, builder.Environment.IsEnvironment("Test"));
+var databaseRuntime = builder.Services.AddConfiguredMcpDbContext(
+    builder.Configuration, instanceName, builder.Environment.IsEnvironment("Test"));
+// 2026-12-05: FR-MCP-186 ac-VersionedProjectNotMigratedAtStartup, TR-MCP-FEDERATION-013, TEST-MCP-234.
+// The same role gates the migration coordinator and all composition-owned writers.
+var startupOwnsStorage = databaseRuntime?.StartupOwnsSchema != false;
 
 if (McpInstanceResolver.CanonicalAndLegacySectionsBothPresent(builder.Configuration))
 {
@@ -713,30 +717,33 @@ builder.Services.AddSingleton<TunnelRegistry>();
 
 if (!builder.Environment.IsEnvironment("Test"))
 {
-    builder.Services.AddHostedService<SessionLogFileWatcher>();
+    if (startupOwnsStorage)
+        builder.Services.AddHostedService<SessionLogFileWatcher>();
     builder.Services.AddHostedService<VectorIndexStartupService>();
     builder.Services.AddHostedService(sp => (WorkspaceProcessManager)sp.GetRequiredService<IWorkspaceProcessManager>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<TunnelRegistry>());
-    builder.Services.AddHostedService<AgentPoolSeedService>();
-    builder.Services.AddHostedService<FederationLocalProxyEnrollmentService>();
-    builder.Services.AddHostedService<FederationQueuedOperationReplayService>();
-    builder.Services.AddHostedService<FederationFanoutSyncService>();
-    builder.Services.AddHostedService<TransactionPubSubReplayWorker>();
-    builder.Services.AddHostedService<TriageQueueWorker>();
-    // TR-MCP-TODO-007: one-shot import from legacy mcp.db into the configured authoritative DB.
-    builder.Services.AddHostedService<LegacyTodoSqliteMigrator>();
+    if (startupOwnsStorage)
+    {
+        builder.Services.AddHostedService<AgentPoolSeedService>();
+        builder.Services.AddHostedService<FederationLocalProxyEnrollmentService>();
+        builder.Services.AddHostedService<FederationQueuedOperationReplayService>();
+        builder.Services.AddHostedService<FederationFanoutSyncService>();
+        builder.Services.AddHostedService<TransactionPubSubReplayWorker>();
+        builder.Services.AddHostedService<TriageQueueWorker>();
+        // TR-MCP-TODO-007: one-shot import from legacy mcp.db into the configured authoritative DB.
+        builder.Services.AddHostedService<LegacyTodoSqliteMigrator>();
+    }
 }
 
-// TR-MCP-TODO-008 Phase 4: per-workspace YAML bootstrap into the authoritative DB.
-// Runs in every environment (incl. Test) so integration fixtures that seed a YAML
-// file get materialized into the DB before the first request.
-builder.Services.AddHostedService<TodoBootstrapImporter>();
+if (startupOwnsStorage)
+{
+    // TR-MCP-TODO-008 Phase 4: run YAML bootstrap for the default Test store as well as persistent stores owned by startup.
+    builder.Services.AddHostedService<TodoBootstrapImporter>();
 
-// FR-MCP-QBSEED-001: provision the Quad-Brain from Mcp:BrainSlots:Slots at startup (gated, idempotent).
-// Registered after TodoBootstrapImporter so the database and workspace registrations are ready; the seeder
-// is a no-op unless execution is enabled and slots are configured, and never aborts startup on failure.
-builder.Services.AddHostedService<BrainSlotStartupSeeder>();
-builder.Services.AddHostedService<GraphRagGlobalCorpusStartupSeeder>();
+    // FR-MCP-QBSEED-001: seed after TODO bootstrap so database and workspace registrations are ready.
+    builder.Services.AddHostedService<BrainSlotStartupSeeder>();
+    builder.Services.AddHostedService<GraphRagGlobalCorpusStartupSeeder>();
+}
 
 var mvcBuilder = builder.Services.AddControllers().AddJsonOptions(options =>
 {

@@ -1,4 +1,7 @@
 using System.Data.Common;
+using System.Globalization;
+using Microsoft.EntityFrameworkCore.Metadata;
+using static QBrainAi.Support.Mcp.Storage.Database.DoltSchemaWriteGuard;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -8,7 +11,9 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 
 /// <summary>Verifies the installed Dolt migration prefix and physical schema before standalone or control startup.</summary>
 /// <remarks>2026-12-04: FR-MCP-186 ac-DoltBaselineAndUpgrade, ac-UnsupportedSchemaRejected,
-/// TR-MCP-FEDERATION-013, TEST-MCP-234. A conflicting catalog fails before any migration writes.</remarks>
+/// TR-MCP-FEDERATION-013, TEST-MCP-234. A conflicting catalog fails before any migration writes.
+/// 2026-12-05: Verify persisted defaults, generated behavior and CHECK clauses before startup
+/// (FR-MCP-186 ac-DoltBaselineAndUpgrade, ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234).</remarks>
 internal static class DoltMigrationSchema
 {
     private const string HistoryTable = "__EFMigrationsHistory";
@@ -45,7 +50,9 @@ internal static class DoltMigrationSchema
                 return owned;
             }
 
-            VerifyMappedTables(context, physical);
+            var mapped = context.GetService<IDesignTimeModel>().Model.GetRelationalModel().Tables.ToArray();
+            VerifyMappedTables(mapped, physical);
+            await VerifyChecksAsync(connection, null, mapped, cancellationToken).ConfigureAwait(false);
             await VerifySessionHistoryIndexAsync(connection, applied, cancellationToken).ConfigureAwait(false);
             return owned[applied.Length..];
         }
@@ -56,29 +63,35 @@ internal static class DoltMigrationSchema
     }
 
     /// <summary>Reads real column types and nullability in the selected database.</summary>
-    private static async Task<Dictionary<string, Dictionary<string, ColumnShape>>> ReadColumnsAsync(
+    private static async Task<Dictionary<string, Dictionary<string, ObservedColumn>>> ReadColumnsAsync(
         DbConnection connection, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT c.TABLE_NAME, c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE
+            SELECT c.TABLE_NAME, c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE,
+                c.COLUMN_DEFAULT, c.GENERATION_EXPRESSION, c.EXTRA
             FROM information_schema.columns AS c
             INNER JOIN information_schema.tables AS t
                 ON c.TABLE_SCHEMA = t.TABLE_SCHEMA AND c.TABLE_NAME = t.TABLE_NAME
             WHERE c.TABLE_SCHEMA = DATABASE() AND t.TABLE_TYPE = 'BASE TABLE'
             """;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        var tables = new Dictionary<string, Dictionary<string, ColumnShape>>(StringComparer.Ordinal);
+        var tables = new Dictionary<string, Dictionary<string, ObservedColumn>>(StringComparer.Ordinal);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             var name = reader.GetString(0);
             if (!tables.TryGetValue(name, out var columns))
             {
-                columns = new Dictionary<string, ColumnShape>(StringComparer.Ordinal);
+                columns = new Dictionary<string, ObservedColumn>(StringComparer.Ordinal);
                 tables.Add(name, columns);
             }
 
-            columns.Add(reader.GetString(1), new ColumnShape(reader.GetString(2), reader.GetString(3) == "YES"));
+            var generated = reader.IsDBNull(5) ? null : reader.GetString(5);
+            columns.Add(reader.GetString(1), new ObservedColumn(
+                reader.GetString(2), reader.GetString(3) == "YES",
+                reader.IsDBNull(4) ? null : Convert.ToString(reader.GetValue(4), CultureInfo.InvariantCulture),
+                string.IsNullOrEmpty(generated) ? null : generated,
+                !reader.IsDBNull(6) && reader.GetString(6).Contains("STORED GENERATED", StringComparison.OrdinalIgnoreCase)));
         }
 
         return tables;
@@ -86,19 +99,28 @@ internal static class DoltMigrationSchema
 
     /// <summary>Checks every application table at the two supported Dolt stages, which share the same columns.</summary>
     private static void VerifyMappedTables(
-        McpDbContext context, IReadOnlyDictionary<string, Dictionary<string, ColumnShape>> actual)
+        IReadOnlyList<ITable> mapped, IReadOnlyDictionary<string, Dictionary<string, ObservedColumn>> actual)
     {
-        foreach (var table in context.Model.GetRelationalModel().Tables)
+        foreach (var table in mapped)
         {
             if (!actual.TryGetValue(table.Name, out var columns) || columns.Count != table.Columns.Count())
                 throw new DoltIncompatibleSchemaException($"The column inventory for Dolt table {table.Name} differs from the installed schema.");
 
             foreach (var column in table.Columns)
             {
+                var defaultValue = column.TryGetDefaultValue(out var value) ? value : null;
                 if (!columns.TryGetValue(column.Name, out var shape) || shape.Nullable != column.IsNullable
                     || !string.Equals(shape.Type, column.StoreType, StringComparison.OrdinalIgnoreCase))
                 {
                     throw new DoltIncompatibleSchemaException($"Dolt column {table.Name}.{column.Name} differs from the installed schema.");
+                }
+
+                if (!DefaultAgrees(column.DefaultValueSql, defaultValue, column.StoreTypeMapping, shape))
+                    throw new DoltIncompatibleSchemaException($"Default for Dolt column {table.Name}.{column.Name} differs from the installed schema.");
+
+                if (!GenerationAgrees(column.ComputedColumnSql, column.IsStored == true, shape))
+                {
+                    throw new DoltIncompatibleSchemaException($"Generation for Dolt column {table.Name}.{column.Name} differs from the installed schema.");
                 }
             }
         }
@@ -134,6 +156,5 @@ internal static class DoltMigrationSchema
             throw new DoltIncompatibleSchemaException($"Dolt index {SessionHistoryIndex} differs from its owned definition.");
     }
 
-    /// <summary>Records the SQL type and nullability of a physical column.</summary>
-    private sealed record ColumnShape(string Type, bool Nullable);
+
 }

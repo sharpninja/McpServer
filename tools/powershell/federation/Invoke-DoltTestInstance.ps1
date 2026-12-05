@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [Parameter(Mandatory)][ValidateSet('Start','Stop','Confirm','Abandon','Restart')][string]$Operation,
+    [Parameter(Mandatory)][ValidateSet('Start','Stop','Confirm','Abandon','Restart','ResolveBinary')][string]$Operation,
     [Parameter(Mandatory)][string]$RepositoryRoot,
     [int]$Port,
     [int]$ProcessId,
@@ -27,6 +27,8 @@ Server data and logs are retained in the owned registry. The script never invoke
 2026-11-26, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StartIsolatedDoltTestInstance and ac-StopOwnedDoltTestInstance.
 The private B6 Windows restart binds a new run, job, child and endpoint to the same physical data directory.
 The old receipt remains unchanged and the new epoch keeps separate logs and journal.
+2026-12-05, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+ResolveBinary makes the same checksum-pinned CLI available to a disposable publication fixture.
 #>
 
 Set-StrictMode -Version Latest
@@ -1174,12 +1176,17 @@ foreach ($location in @($results,$registry)) {
 }
 if (-not (Test-Path -LiteralPath $registry -PathType Container)) {
     if ($Operation -eq 'Abandon') { return }
-    if ($Operation -ne 'Start') { throw 'This worktree has no Dolt test instance registry.' }
+    if ($Operation -notin @('Start','ResolveBinary')) { throw 'This worktree has no Dolt test instance registry.' }
     [void][IO.Directory]::CreateDirectory($registry)
 }
-Initialize-DoltContainment
+if ($Operation -ne 'ResolveBinary') { Initialize-DoltContainment }
 $lock = Enter-DoltRegistry -Path (Join-Path $registry 'registry.lock')
 try {
+    if ($Operation -eq 'ResolveBinary') {
+        Get-DoltBinary -Registry $registry | ConvertTo-Json -Compress
+        return
+    }
+
     $history = @(Read-DoltReceipt -Registry $registry)
     if ($Operation -ceq 'Start') { Invoke-DoltReconciliation -History $history -CurrentInvocation $InvocationId }
     switch ($Operation) {

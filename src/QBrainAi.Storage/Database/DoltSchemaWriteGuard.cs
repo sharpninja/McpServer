@@ -31,6 +31,8 @@ public sealed class DoltIncompatibleSchemaException : InvalidOperationException
 /// columns. Inserts also verify the behavior of columns the operation can leave to database defaults.
 /// 2026-12-04: Verify generated storage and applicable check constraints before issuing insert or update
 /// statements (FR-MCP-186 ac-UnsupportedSchemaRejected, TR-MCP-FEDERATION-013, TEST-MCP-234).
+/// 2026-12-05: Verify applicable unique keys and foreign-key effects in the same write transaction
+/// (FR-MCP-186 ac-UnsupportedSchemaRejected, TR-MCP-FEDERATION-013, TEST-MCP-234).
 /// </remarks>
 internal static class DoltSchemaWriteGuard
 {
@@ -67,12 +69,30 @@ internal static class DoltSchemaWriteGuard
             foreach (var entry in table)
                 VerifyColumns(entry, table.Key, actual);
 
-            if (table.FirstOrDefault(entry => entry.State is EntityState.Added or EntityState.Modified) is { } writer)
+            var writer = table.First();
+            var schema = writer.Metadata.GetSchema();
+            var model = context.GetService<IDesignTimeModel>().Model.GetRelationalModel();
+            var mapping = model.FindTable(table.Key, schema)
+                ?? throw new DoltIncompatibleSchemaException($"No relational mapping for {table.Key}.");
+            var identifier = StoreObjectIdentifier.Table(table.Key, schema);
+            var changes = table.SelectMany(entry => entry.Properties)
+                .Where(property => property.IsModified)
+                .Select(property => property.Metadata.GetColumnName(identifier))
+                .OfType<string>()
+                .ToHashSet(StringComparer.Ordinal);
+            var inserts = table.Any(entry => entry.State == EntityState.Added);
+            var deletes = table.Any(entry => entry.State == EntityState.Deleted);
+            await DoltSchemaKeys.VerifyUniqueAsync(connection, transaction, mapping, changes, inserts, cancellationToken)
+                .ConfigureAwait(false);
+            if (inserts || deletes || changes.Count != 0)
             {
-                var model = context.GetService<IDesignTimeModel>().Model.GetRelationalModel();
-                var mapping = model.FindTable(table.Key, writer.Metadata.GetSchema())
-                    ?? throw new DoltIncompatibleSchemaException($"No check constraint mapping for {table.Key}.");
-                await VerifyChecksAsync(connection, transaction, mapping, cancellationToken).ConfigureAwait(false);
+                await DoltSchemaKeys.VerifyReferencesAsync(connection, transaction, mapping, changes, inserts, deletes, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            if (table.Any(entry => entry.State is EntityState.Added or EntityState.Modified))
+            {
+                await VerifyChecksAsync(connection, transaction, [mapping], cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -128,9 +148,7 @@ internal static class DoltSchemaWriteGuard
                 throw new DoltIncompatibleSchemaException($"Column {table}.{column} does not match the write mapping.");
             }
 
-            if (generated && (string.IsNullOrWhiteSpace(computed)
-                || !string.Equals(computed.Trim(), stored.Generated?.Trim(), StringComparison.Ordinal)
-                || (metadata.GetIsStored(store) == true) != stored.StoredGenerated))
+            if (generated && !GenerationAgrees(computed, metadata.GetIsStored(store) == true, stored))
             {
                 throw new DoltIncompatibleSchemaException($"Generation for {table}.{column} does not match the write mapping.");
             }
@@ -150,10 +168,20 @@ internal static class DoltSchemaWriteGuard
     /// <summary>Checks declared EF defaults without interpreting a value as executable SQL.</summary>
     private static bool DefaultAgrees(IProperty property, StoreObjectIdentifier store, ObservedColumn actual)
     {
-        var expectedSql = property.GetDefaultValueSql(store);
+        var hasDefault = property.TryGetDefaultValue(store, out var value);
+        return DefaultAgrees(property.GetDefaultValueSql(store), hasDefault ? value : null,
+            property.GetRelationalTypeMapping(), actual);
+    }
+
+    /// <summary>Checks default semantics against both the migration model and tracked-write mappings.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-DoltBaselineAndUpgrade and ac-UnsupportedSchemaRejected;
+    /// TR-MCP-FEDERATION-013; TEST-MCP-234.</remarks>
+    internal static bool DefaultAgrees(string? expectedSql, object? expectedValue,
+        RelationalTypeMapping mapping, ObservedColumn actual)
+    {
         if (expectedSql is not null)
             return string.Equals(NormalizeLiteral(expectedSql), NormalizeLiteral(actual.Default), StringComparison.Ordinal);
-        if (!property.TryGetDefaultValue(store, out var expectedValue) || expectedValue is null)
+        if (expectedValue is null)
             return actual.Default is null || (actual.Nullable && actual.Default == "NULL");
 
         // 2026-12-04: FR-MCP-186 ac-UnsupportedSchemaRejected, TR-MCP-FEDERATION-013, TEST-MCP-234.
@@ -165,8 +193,31 @@ internal static class DoltSchemaWriteGuard
                 || string.Equals(observed, boolean ? "true" : "false", StringComparison.OrdinalIgnoreCase);
         }
 
-        var expected = property.GetRelationalTypeMapping().GenerateSqlLiteral(expectedValue);
+        var expected = mapping.GenerateSqlLiteral(expectedValue);
         return string.Equals(NormalizeLiteral(expected), NormalizeLiteral(actual.Default), StringComparison.Ordinal);
+    }
+
+    /// <summary>Compares generation mode and recognizes Dolt's catalog rendering of the two owned CASE expressions.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-DoltBaselineAndUpgrade and ac-UnsupportedSchemaRejected;
+    /// TR-MCP-FEDERATION-013; TEST-MCP-234. Other expressions require exact textual agreement.</remarks>
+    internal static bool GenerationAgrees(string? expectedSql, bool expectedStored, ObservedColumn actual)
+    {
+        if (expectedStored != actual.StoredGenerated)
+            return false;
+
+        var expected = expectedSql?.Trim();
+        var observed = actual.Generated?.Trim();
+        if (string.Equals(expected, observed, StringComparison.Ordinal))
+            return true;
+
+        return expected switch
+        {
+            DoltMcpModelCustomizer.EnabledRoleExpression =>
+                string.Equals(observed, "CASE  WHEN ((`Enabled` = 1) AND (`IsDeleted` = 0)) THEN `Role` ELSE NULL END", StringComparison.Ordinal),
+            DoltMcpModelCustomizer.ActiveProductKeyExpression =>
+                string.Equals(observed, "CASE  WHEN (`IsDeleted` = 0) THEN `Key` ELSE NULL END", StringComparison.Ordinal),
+            _ => false,
+        };
     }
 
     /// <summary>Normalizes SQL quoting on a scalar default reported by Dolt.</summary>
@@ -175,40 +226,56 @@ internal static class DoltSchemaWriteGuard
             ? value[1..^1].Replace("''", "'", StringComparison.Ordinal)
             : value;
 
-    /// <summary>Requires the physical and modeled check constraints on an insert or update to agree.</summary>
+    /// <summary>Requires physical and modeled CHECK constraints to agree in the selected tables.</summary>
     /// <remarks>2026-12-04: FR-MCP-186 ac-UnsupportedSchemaRejected, TR-MCP-FEDERATION-013, TEST-MCP-234.
-    /// Unknown, unenforced, missing, and changed clauses prevent verification.</remarks>
-    private static async Task VerifyChecksAsync(
-        DbConnection connection, DbTransaction transaction, ITable table, CancellationToken cancellationToken)
+    /// Unknown, unenforced, missing, and changed clauses prevent verification.
+    /// 2026-12-05: Compare the complete mapped catalog for migration preflight in one metadata query.
+    /// FR-MCP-186 ac-DoltBaselineAndUpgrade; TR-MCP-FEDERATION-013; TEST-MCP-234.</remarks>
+    internal static async Task VerifyChecksAsync(DbConnection connection, DbTransaction? transaction,
+        IReadOnlyList<ITable> tables, CancellationToken cancellationToken)
     {
         await using var query = connection.CreateCommand();
         query.Transaction = transaction;
         query.CommandText = """
-            SELECT tc.CONSTRAINT_NAME, tc.ENFORCED, cc.CHECK_CLAUSE
+            SELECT tc.TABLE_NAME, tc.CONSTRAINT_NAME, tc.ENFORCED, cc.CHECK_CLAUSE
             FROM information_schema.TABLE_CONSTRAINTS tc
             LEFT JOIN information_schema.CHECK_CONSTRAINTS cc
               ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
-            WHERE tc.CONSTRAINT_SCHEMA = DATABASE() AND tc.TABLE_NAME = @table AND tc.CONSTRAINT_TYPE = 'CHECK'
+            WHERE tc.CONSTRAINT_SCHEMA = DATABASE() AND tc.CONSTRAINT_TYPE = 'CHECK'
             """;
-        AddTableParameter(query, table.Name);
+        if (tables.Count == 1)
+        {
+            query.CommandText += " AND tc.TABLE_NAME = @table";
+            AddTableParameter(query, tables[0].Name);
+        }
 
-        var expected = table.CheckConstraints.ToDictionary(
-            check => check.Name ?? throw new DoltIncompatibleSchemaException($"A check constraint has no name in {table.Name}."),
-            check => check.Sql,
-            StringComparer.Ordinal);
+        var mappedTables = tables.Select(table => table.Name).ToHashSet(StringComparer.Ordinal);
+        var expected = tables.SelectMany(table => table.CheckConstraints.Select(check => (
+                Table: table.Name,
+                Name: check.Name ?? throw new DoltIncompatibleSchemaException($"A check constraint has no name in {table.Name}."),
+                check.Sql)))
+            .ToDictionary(check => (check.Table, check.Name), check => check.Sql);
         await using var rows = await query.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            var name = rows.GetString(0);
-            if (!expected.Remove(name, out var sql) || rows.IsDBNull(1) || rows.GetString(1) != "YES" || rows.IsDBNull(2)
-                || !string.Equals(NormalizeCheck(sql), NormalizeCheck(rows.GetString(2)), StringComparison.Ordinal))
+            var table = rows.GetString(0);
+            if (!mappedTables.Contains(table))
+                continue;
+
+            var name = rows.GetString(1);
+            if (!expected.Remove((table, name), out var sql) || rows.IsDBNull(2) || rows.GetString(2) != "YES" || rows.IsDBNull(3)
+                || !string.Equals(NormalizeCheck(sql), NormalizeCheck(rows.GetString(3)), StringComparison.Ordinal))
             {
-                throw new DoltIncompatibleSchemaException($"Check constraint {table.Name}.{name} does not match the write mapping.");
+                throw new DoltIncompatibleSchemaException($"Check constraint {table}.{name} does not match the write mapping.");
             }
         }
 
         if (expected.Count != 0)
-            throw new DoltIncompatibleSchemaException($"A mapped check constraint is missing from {table.Name}.");
+        {
+            var missing = expected.Keys.OrderBy(key => key.Table, StringComparer.Ordinal)
+                .ThenBy(key => key.Name, StringComparer.Ordinal).First();
+            throw new DoltIncompatibleSchemaException($"Mapped check constraint {missing.Table}.{missing.Name} is missing.");
+        }
     }
 
     /// <summary>Canonicalizes Dolt's quoting and outer parentheses on simple identifier-to-integer checks.</summary>
@@ -282,5 +349,5 @@ internal static class DoltSchemaWriteGuard
 
     /// <summary>Physical column characteristics read from the current catalog.</summary>
     /// <remarks>2026-12-04: FR-MCP-186 ac-UnsupportedSchemaRejected, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
-    private sealed record ObservedColumn(string Type, bool Nullable, string? Default, string? Generated, bool StoredGenerated);
+    internal sealed record ObservedColumn(string Type, bool Nullable, string? Default, string? Generated, bool StoredGenerated);
 }

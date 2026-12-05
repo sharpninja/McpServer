@@ -4,6 +4,7 @@ using QBrainAi.Client;
 using QBrainAi.Support.Mcp.Models;
 using QBrainAi.Support.Mcp.Options;
 using QBrainAi.Support.Mcp.Storage;
+using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Storage.Entities;
 using QBrainAi.Support.Mcp.Notifications;
 using Microsoft.EntityFrameworkCore;
@@ -33,6 +34,7 @@ public sealed class WorkspaceService : IWorkspaceService
     private readonly IWikiDumpService? _wikiDumpService;
     private readonly ILogger<WorkspaceService> _logger;
     private readonly IWorkspacePathNormalizer _pathNormalizer;
+    private readonly bool _canBootstrapWorkspaceRegistry = true;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="WorkspaceService"/> class. TR-MCP-FED-PATH-001:
@@ -51,6 +53,8 @@ public sealed class WorkspaceService : IWorkspaceService
     }
 
     /// <summary>Initializes a new database-authoritative instance of the <see cref="WorkspaceService"/> class.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-VersionedProjectNotMigratedAtStartup;
+    /// TR-MCP-FEDERATION-013; TEST-MCP-234. Registry reads cannot seed an enrolled database.</remarks>
     public WorkspaceService(
         IConfiguration configuration,
         IHostEnvironment env,
@@ -60,11 +64,13 @@ public sealed class WorkspaceService : IWorkspaceService
         ILogger<WorkspaceService> logger,
         IChangeEventBus? eventBus = null,
         IWikiDumpService? wikiDumpService = null,
-        IWorkspacePathNormalizer? pathNormalizer = null)
+        IWorkspacePathNormalizer? pathNormalizer = null,
+        McpDatabaseRuntimeOptions? databaseRuntime = null)
         : this(configuration, env, processRunner, logger, eventBus, wikiDumpService, pathNormalizer)
     {
         _db = db;
         _projectionWriter = projectionWriter;
+        _canBootstrapWorkspaceRegistry = databaseRuntime?.StartupOwnsSchema != false;
     }
 
     /// <inheritdoc />
@@ -455,9 +461,12 @@ public sealed class WorkspaceService : IWorkspaceService
         }
     }
 
+    /// <summary>Materializes configuration fallback entries only in a registry that the host owns.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-VersionedProjectNotMigratedAtStartup;
+    /// TR-MCP-FEDERATION-013; TEST-MCP-234. Startup and hosted workspace reads share this boundary.</remarks>
     private async Task EnsureBootstrappedAsync(CancellationToken ct)
     {
-        if (_db is null)
+        if (_db is null || !_canBootstrapWorkspaceRegistry)
             return;
 
         if (!await _db.Workspaces.IgnoreQueryFilters().AnyAsync(w => w.WorkspaceId == string.Empty, ct).ConfigureAwait(false))

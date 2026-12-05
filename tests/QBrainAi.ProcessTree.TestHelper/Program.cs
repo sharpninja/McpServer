@@ -18,6 +18,9 @@ internal static class Program
     /// and TEST-MCP-237. Accepts the disposable worker wait and fresh owner read modes.</remarks>
     private static int Main(string[] arguments)
     {
+        if (arguments.Length > 1 && string.Equals(arguments[0], "--federation-publication", StringComparison.Ordinal))
+            return FederationPublicationProcess.RunAsync(arguments[1..]).GetAwaiter().GetResult();
+
         if (arguments.Length == 4 && arguments[0] == "--federation-owner" &&
             arguments[3] is "edit" or "observe" or "commit-before-history" or "commit-after-history" or "commit-after-receipt" or "commit-retry" or "guard" or "guard-reopen" or "worker" or "worker-reopen")
         {

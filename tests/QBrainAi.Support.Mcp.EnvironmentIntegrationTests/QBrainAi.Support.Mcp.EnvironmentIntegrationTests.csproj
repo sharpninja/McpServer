@@ -59,6 +59,8 @@
     <PackageReference Include="Duende.IdentityServer.AspNetIdentity" />
     <PackageReference Include="Duende.IdentityServer.EntityFramework" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
+    <!-- 2026-12-05: FR-MCP-186 ac-VersionedProjectNotMigratedAtStartup; TR-MCP-FEDERATION-013; TEST-MCP-234. -->
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
@@ -111,6 +113,8 @@
     <!-- 2026-12-04: FR-MCP-186 ac-DoltBaselineAndUpgrade, ac-VersionedProjectNotMigratedAtStartup,
          ac-OriginalProviderMigrationsUnchanged; TR-MCP-FEDERATION-013; TEST-MCP-234. -->
     <Compile Include="..\QBrainAi.Support.Mcp.Tests\Federation\Phase1\DoltMigrationContract.cs" Link="Shared\Federation\Phase1\DoltMigrationContract.cs" />
+    <!-- 2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected, ac-DoltBaselineAndUpgrade, ac-VersionedProjectNotMigratedAtStartup; TR-MCP-FEDERATION-013; TEST-MCP-234. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase1/DoltPhase1CorrectionContract.cs" Link="Shared/Federation/Phase1/DoltPhase1CorrectionContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase1/DoltProviderResolutionContract.cs" Link="Shared/Federation/Phase1/DoltProviderResolutionContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase1/ConfiguredProviderResolutionProbe.cs" Link="Shared/Federation/Phase1/ConfiguredProviderResolutionProbe.cs" />
     <!-- The desired schema pin supplies the independent expectation for the live Phase 1 fixture. -->

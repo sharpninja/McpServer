@@ -22,7 +22,7 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
 /// <summary>Reads the real EF catalog, Dolt state, and tracked application rows through fresh connections.</summary>
 /// <remarks>2026-12-04: FR-MCP-186 ac-DoltBaselineAndUpgrade, ac-VersionedProjectNotMigratedAtStartup,
 /// ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.</remarks>
-internal sealed class DoltNativeMigrationProbe : IDoltMigrationProbe, IDisposable
+internal sealed partial class DoltNativeMigrationProbe : IDoltMigrationProbe, IDisposable
 {
     /// <summary>The canonical workspace of the committed startup witness.</summary>
     /// <remarks>2026-12-04: FR-MCP-186 ac-VersionedProjectNotMigratedAtStartup, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
@@ -34,11 +34,13 @@ internal sealed class DoltNativeMigrationProbe : IDoltMigrationProbe, IDisposabl
     private readonly McpDatabaseProviderOptions _provider;
     private readonly string _database = "migration_binding_" + Guid.NewGuid().ToString("N");
     private readonly MigrationObserver _observer = new();
+    private readonly ITestOutputHelper? _output;
     private int _sourceOrdinal;
 
     /// <summary>Creates an owned catalog on the pinned native Dolt server started by the test lane.</summary>
-    internal DoltNativeMigrationProbe()
+    internal DoltNativeMigrationProbe(ITestOutputHelper? output = null)
     {
+        _output = output;
         var value = Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_DOLT_PORT");
         Assert.True(uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var port)
             && port is >= 1024 and <= 65535, "The test lane must provision the pinned loopback Dolt fixture.");
@@ -55,6 +57,10 @@ internal sealed class DoltNativeMigrationProbe : IDoltMigrationProbe, IDisposabl
     /// <summary>Gets the owned catalog’s connection string for the disposable host proof.</summary>
     /// <remarks>2026-12-04: FR-MCP-186 ac-VersionedProjectNotMigratedAtStartup, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
     internal string ConnectionString => _provider.ConnectionString;
+
+    /// <summary>Gets the diagnostic from the most recent intercepted incompatibility.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.</remarks>
+    internal string? LastDriftReason { get; private set; }
 
     /// <inheritdoc/>
     public (string Assembly, string SnapshotAssembly, string[] Definitions) ReadCatalog()
@@ -117,8 +123,10 @@ internal sealed class DoltNativeMigrationProbe : IDoltMigrationProbe, IDisposabl
 
             return DoltMigrationOutcome.Succeeded;
         }
-        catch (DoltIncompatibleSchemaException)
+        catch (DoltIncompatibleSchemaException exception)
         {
+            _output?.WriteLine(exception.Message);
+            LastDriftReason = exception.Message;
             return DoltMigrationOutcome.DriftRefused;
         }
     }
@@ -229,8 +237,10 @@ internal sealed class DoltNativeMigrationProbe : IDoltMigrationProbe, IDisposabl
         {
             return (DoltMigrationOutcome.Interrupted, _observer.Invocations - before);
         }
-        catch (DoltIncompatibleSchemaException)
+        catch (DoltIncompatibleSchemaException exception)
         {
+            _output?.WriteLine(exception.Message);
+            LastDriftReason = exception.Message;
             return (DoltMigrationOutcome.DriftRefused, _observer.Invocations - before);
         }
         catch (InvalidOperationException exception) when (exception.Message.StartsWith(
@@ -338,7 +348,7 @@ internal sealed class DoltNativeMigrationProbe : IDoltMigrationProbe, IDisposabl
     }
 
     /// <summary>Counts actual EF migrator entries and preserves runtime SQL for the interruption and no-op witnesses.</summary>
-    private void ConfigureObserver(DbContextOptionsBuilder options)
+    internal void ConfigureObserver(DbContextOptionsBuilder options)
     {
         options.LogTo(_ => _observer.Invocations++, [RelationalEventId.MigrateUsingConnection]);
         options.AddInterceptors(_observer);
@@ -387,14 +397,36 @@ internal sealed class DoltNativeMigrationProbe : IDoltMigrationProbe, IDisposabl
         /// <summary>Gets or sets whether the next schema2 history write is interrupted.</summary>
         internal bool Interrupt { get; set; }
 
+        /// <summary>Interrupts the baseline after its DDL and before the first migration history record.</summary>
+        /// <remarks>2026-12-05: FR-MCP-186 ac-DoltBaselineAndUpgrade; TR-MCP-FEDERATION-013; TEST-MCP-234.</remarks>
+        internal bool InterruptBaseline { get; set; }
+
+        /// <inheritdoc />
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            var sql = command.CommandText.TrimStart();
+            if (sql.StartsWith("INSERT ", StringComparison.OrdinalIgnoreCase)
+                || sql.StartsWith("UPDATE ", StringComparison.OrdinalIgnoreCase)
+                || sql.StartsWith("DELETE ", StringComparison.OrdinalIgnoreCase))
+            {
+                Writes++;
+            }
+
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
         /// <inheritdoc/>
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
             DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
-            if (Interrupt && command.CommandText.Contains("INSERT INTO `__EFMigrationsHistory`", StringComparison.Ordinal)
-                && command.CommandText.Contains("_Schema2", StringComparison.Ordinal))
+            if (command.CommandText.Contains("INSERT INTO `__EFMigrationsHistory`", StringComparison.Ordinal)
+                && ((Interrupt && command.CommandText.Contains("_Schema2", StringComparison.Ordinal))
+                    || (InterruptBaseline && command.CommandText.Contains("_Schema1", StringComparison.Ordinal))))
             {
                 Interrupt = false;
+                InterruptBaseline = false;
                 throw new InjectedMigrationInterruption();
             }
 

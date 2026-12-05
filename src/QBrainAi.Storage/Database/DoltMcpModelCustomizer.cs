@@ -14,6 +14,14 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 /// Preserve canonical values and the B1 index and temporal representations. Source: de7e5ab9 DoltFullModelBinding.</remarks>
 internal sealed class DoltMcpModelCustomizer(ModelCustomizerDependencies dependencies) : RelationalModelCustomizer(dependencies)
 {
+    /// <summary>Stores the slot role only when it participates in the active uniqueness constraint.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.</remarks>
+    internal const string EnabledRoleExpression = "CASE WHEN Enabled = 1 AND IsDeleted = 0 THEN Role ELSE NULL END";
+
+    /// <summary>Stores the product key only when it participates in the active uniqueness constraint.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.</remarks>
+    internal const string ActiveProductKeyExpression = "CASE WHEN IsDeleted = 0 THEN `Key` ELSE NULL END";
+
     /// <inheritdoc/>
     public override void Customize(ModelBuilder modelBuilder, DbContext context)
     {
@@ -57,7 +65,7 @@ internal sealed class DoltMcpModelCustomizer(ModelCustomizerDependencies depende
         var slotKey = slots.HasIndex(nameof(BrainSlotDefinitionEntity.WorkspaceId), nameof(BrainSlotDefinitionEntity.Role));
         slots.Metadata.RemoveIndex(slotKey.Metadata.Properties);
         slots.Property<string>("__Phase0EnabledRole").HasMaxLength(64)
-            .HasComputedColumnSql("CASE WHEN Enabled = 1 AND IsDeleted = 0 THEN Role ELSE NULL END", stored: true);
+            .HasComputedColumnSql(EnabledRoleExpression, stored: true);
         slots.HasIndex(nameof(BrainSlotDefinitionEntity.WorkspaceId), "__Phase0EnabledRole")
             .IsUnique().HasDatabaseName("IX_BrainSlotDefinitions_WorkspaceId_Role");
 
@@ -65,7 +73,7 @@ internal sealed class DoltMcpModelCustomizer(ModelCustomizerDependencies depende
         var productKey = products.HasIndex(nameof(ProductEntity.Key));
         products.Metadata.RemoveIndex(productKey.Metadata.Properties);
         products.Property<string>("__Phase0ActiveKey").HasMaxLength(128)
-            .HasComputedColumnSql("CASE WHEN IsDeleted = 0 THEN `Key` ELSE NULL END", stored: true);
+            .HasComputedColumnSql(ActiveProductKeyExpression, stored: true);
         products.HasIndex("__Phase0ActiveKey").IsUnique().HasDatabaseName("IX_Products_Key");
 
         // A Dolt unique index already ignores the SQL NULL values excluded by the original filter.

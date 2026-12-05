@@ -8,13 +8,13 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
 [Trait("Category", "Integration")]
 [Trait("Category", "FederationMigrations")]
 [Collection(SqlServerLocalDbCollection.Name)]
-public sealed class DoltMigrationBindingTests
+public sealed class DoltMigrationBindingTests(ITestOutputHelper output)
 {
     /// <summary>Reads the Dolt-owned EF catalog and snapshot independently of the migration runner.</summary>
     [Fact]
     public void DoltHasSeparateMigrationCatalog()
     {
-        using var probe = new DoltNativeMigrationProbe();
+        using var probe = new DoltNativeMigrationProbe(output);
         DoltMigrationContract.AssertCatalog(probe);
     }
 
@@ -22,7 +22,7 @@ public sealed class DoltMigrationBindingTests
     [Fact]
     public void DoltBaselineAndUpgrade()
     {
-        using var probe = new DoltNativeMigrationProbe();
+        using var probe = new DoltNativeMigrationProbe(output);
         DoltMigrationContract.AssertBaselineAndUpgrade(probe);
     }
 
@@ -34,7 +34,7 @@ public sealed class DoltMigrationBindingTests
     [InlineData(2)]
     public void DoltMigrationPreservesTodoSingleton(int schema)
     {
-        using var probe = new DoltNativeMigrationProbe();
+        using var probe = new DoltNativeMigrationProbe(output);
         DoltMigrationContract.AssertTodoSingleton(probe, schema);
     }
 
@@ -42,7 +42,7 @@ public sealed class DoltMigrationBindingTests
     [Fact]
     public void InterruptedStartupRetries()
     {
-        using var probe = new DoltNativeMigrationProbe();
+        using var probe = new DoltNativeMigrationProbe(output);
         DoltMigrationContract.AssertInterruptedStartupRetry(probe);
     }
 
@@ -50,7 +50,7 @@ public sealed class DoltMigrationBindingTests
     [Fact]
     public void SchemaDriftIsRefused()
     {
-        using var probe = new DoltNativeMigrationProbe();
+        using var probe = new DoltNativeMigrationProbe(output);
         DoltMigrationContract.AssertDriftRefused(probe);
     }
 
@@ -70,7 +70,7 @@ public sealed class DoltMigrationBindingTests
     [InlineData("stdio", "control", false)]
     public void VersionedProjectNotMigratedAtStartup(string host, string context, bool autoMigrate)
     {
-        using var probe = new DoltNativeMigrationProbe();
+        using var probe = new DoltNativeMigrationProbe(output);
         DoltMigrationContract.AssertStartup(probe, host, context, autoMigrate);
     }
 
@@ -81,7 +81,7 @@ public sealed class DoltMigrationBindingTests
     [InlineData("sqlserver", "cae132d2dded7098ea5a1dce8c4ee44c9cee3f3f")]
     public void OriginalProviderMigrationsUnchanged(string provider, string tree)
     {
-        using var probe = new DoltNativeMigrationProbe();
+        using var probe = new DoltNativeMigrationProbe(output);
         DoltMigrationContract.AssertOriginalProvider(provider, tree, probe);
     }
 }

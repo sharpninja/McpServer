@@ -1,6 +1,7 @@
 using System.Data.Common;
 using QBrainAi.Support.Mcp.Requirements;
 using QBrainAi.Support.Mcp.Storage;
+using QBrainAi.Support.Mcp.Storage.Database;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
@@ -53,6 +54,18 @@ public static class McpErrorClassifier
                 Retryable: true,
                 Details: ReasonDetails("backend_unavailable"),
                 StatusCode: 503);
+        }
+
+        // 2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected, TR-MCP-FEDERATION-013, TEST-MCP-234.
+        // Schema incompatibility needs a different deployment or catalog, so the same request cannot be retried.
+        if (exception is DoltIncompatibleSchemaException incompatible)
+        {
+            return new McpErrorClassification(
+                DoltIncompatibleSchemaException.ErrorCode,
+                incompatible.Message,
+                Retryable: false,
+                Details: ReasonDetails(DoltIncompatibleSchemaException.ErrorCode),
+                StatusCode: 409);
         }
 
         if (exception is SessionLogSchemaPendingMigrationException)

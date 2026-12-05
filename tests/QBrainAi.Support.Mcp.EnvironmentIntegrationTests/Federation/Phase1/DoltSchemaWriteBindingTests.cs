@@ -17,6 +17,7 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
 /// The observations come from newly opened SQL sessions independent of the EF write.</remarks>
 [Trait("Category", "Integration")]
 [Trait("Category", "FederationMigrations")]
+[Collection(DoltNativeCatalogCollection.Name)]
 public sealed class DoltSchemaWriteBindingTests
 {
     /// <summary>Requires exact retained data and no changes for rejected operations.</summary>
