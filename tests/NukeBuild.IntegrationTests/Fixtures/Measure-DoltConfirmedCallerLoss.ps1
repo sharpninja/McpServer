@@ -5,6 +5,8 @@ Measures the confirmed registered caller, owned Windows job, and ordinary public
 2026-11-26, FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance.
 Reuses the real fixture launcher and complete job observation. This support is dot-sourced only
 for the scoped native case. It never signals the caller or supplies an external runtime switch.
+2026-12-05, FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance.
+Attribute observed live members only to their own run while checking all retained jobs and listeners.
 #>
 
 function Get-NativeDoltConfirmedJournal {
@@ -165,7 +167,10 @@ function Invoke-NativeDoltConfirmedCallerLoss {
                         }
                     }
                     $liveScope=if ($scope -ieq $selectedRoot) { if($afterLive){$afterLive}else{$beforeLive} } else { $siblingBefore }
-                    $alive=@(if ($liveScope) { Get-NativeDoltConfirmedRemaining -Members $liveScope.members })
+                    # A registry can retain failed starts alongside the exact active run observed earlier.
+                    $alive=@(if ($liveScope -and $liveScope.runRoot -ieq $ended.root) {
+                        Get-NativeDoltConfirmedRemaining -Members $liveScope.members
+                    })
                     [ordered]@{root=$scope;runId=$ended.runId;state=$ended.state;port=$ended.port;processId=$ended.processId
                         jobGone=$jobGone;listeners=$listeners;remainingMembers=$alive;cleanupCommand=$cleanupCommand}
                 }
