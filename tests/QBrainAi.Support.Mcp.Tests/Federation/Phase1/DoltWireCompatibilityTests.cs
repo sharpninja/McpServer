@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using MySqlConnector;
 
 namespace QBrainAi.Support.Mcp.Tests.Federation.Phase1;
@@ -38,7 +39,8 @@ public sealed class DoltWireCompatibilityMockTests
 
 /// <summary>Binds the proved connector option assertions to QBrain's real context configuration.</summary>
 /// <remarks>2026-12-05: FR-MCP-186 ac-FourProvidersResolve and ac-DoltBaselineAndUpgrade;
-/// TR-MCP-FEDERATION-013; TEST-MCP-234. Verify the wire compatibility override on both factory paths.</remarks>
+/// TR-MCP-FEDERATION-013; TEST-MCP-234. Verify the wire compatibility override on both factory paths.
+/// Observe the strategy options before the provider adds its mandatory settings, and then inspect the connector.</remarks>
 public sealed class DoltWireCompatibilityBindingTests
 {
     /// <summary>Disables pipelining while preserving the caller's other Dolt options.</summary>
@@ -55,13 +57,26 @@ public sealed class DoltWireCompatibilityBindingTests
     {
         var input = DoltWireCompatibilityContract.Input + pipeliningOption;
         string? configured = null;
+        MySqlConnectionStringBuilder? effective = null;
         var probe = new ConfiguredProviderResolutionProbe(
             new Dictionary<string, string> { ["dolt"] = input },
-            (context, _) => configured = context.Database.GetConnectionString());
+            (context, _) =>
+            {
+                var options = Assert.Single(context.GetService<IDbContextOptions>()
+                    .Extensions.OfType<RelationalOptionsExtension>());
+                configured = options.ConnectionString;
+                var connection = Assert.IsType<MySqlConnection>(context.Database.GetDbConnection());
+                effective = new MySqlConnectionStringBuilder(connection.ConnectionString);
+            });
 
         Assert.NotNull(probe.Resolve("dolt", path));
         Assert.NotNull(configured);
         DoltWireCompatibilityContract.AssertOptions(input, configured);
+        Assert.NotNull(effective);
+        Assert.False(effective.Pipelining);
+        // The pinned EF provider independently enforces these two options on its connection.
+        Assert.True(effective.AllowUserVariables);
+        Assert.False(effective.UseAffectedRows);
     }
 }
 
