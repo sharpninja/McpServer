@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using MySqlConnector;
 
@@ -14,6 +15,9 @@ internal sealed class FederationProviderFixtures : IDisposable
 {
     private const string RunLabel = "qbrain.federation-provider-run";
     private const string SqliteVersion = "3.53.3";
+    // 2026-12-05, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    private const string NativeWindowsDoltIdentity =
+        "dolt-windows-amd64@sha256:6738042061e4802f2afcbe35a79b0591fb94891fb1b3e22bff25b8c58abe016a";
     private readonly string _owner = Guid.NewGuid().ToString("N");
     private readonly string _password = "Qb9!" + Convert.ToHexString(RandomNumberGenerator.GetBytes(18));
     private readonly string? _wslDistribution = OperatingSystem.IsWindows()
@@ -44,19 +48,29 @@ internal sealed class FederationProviderFixtures : IDisposable
         var environment = new ProcessStartInfo().Environment
             .Where(variable => variable.Value is not null)
             .ToDictionary(variable => variable.Key, variable => variable.Value!, StringComparer.Ordinal);
+        environment.Remove("QBRAIN_FEDERATION_NATIVE_FIXTURE_PASSWORD");
         foreach (var variable in EnvironmentVariables)
             environment[variable.Key] = variable.Value;
         return environment;
     }
 
-    /// <summary>Verifies the SQLite runtime and all pinned Docker images before starting and probing owned fixtures.</summary>
-    /// <returns>An owned lease that cleans up these containers.</returns>
+    /// <summary>Verifies the SQLite runtime and provisions or binds the pinned provider fixtures.</summary>
+    /// <returns>The fixture evidence and connection environment, including any owned containers.</returns>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// A supplied native Windows lease uses verified loopback endpoints through the same test target.</remarks>
     internal static FederationProviderFixtures Start()
     {
         var fixtures = new FederationProviderFixtures();
         try
         {
             fixtures.ProbeSqlite();
+            var nativeReceipt = Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_NATIVE_FIXTURE_RECEIPT");
+            if (nativeReceipt is not null)
+            {
+                fixtures.BindNativeWindowsFixtures(nativeReceipt);
+                return fixtures;
+            }
+
             fixtures.HoldWslSession();
             var imageIds = s_images.Select(pin => fixtures.VerifyImage(pin)).ToArray();
             for (var index = 0; index < s_images.Length; index++)
@@ -77,6 +91,81 @@ internal sealed class FederationProviderFixtures : IDisposable
             throw;
         }
     }
+
+    /// <summary>Reads an externally owned Windows test lease and binds each verified loopback address.</summary>
+    /// <param name="receiptPath">The local non-secret fixture receipt produced by the lease launcher.</param>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// Support the canonical Windows target with a native Dolt process and pinned standalone fixtures forwarded over loopback.</remarks>
+    private void BindNativeWindowsFixtures(string receiptPath)
+    {
+        if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(receiptPath))
+            throw new InvalidOperationException("Native fixture evidence requires a fully qualified Windows path.");
+
+        var receipt = JsonSerializer.Deserialize<NativeWindowsFixtureReceipt>(File.ReadAllText(receiptPath))
+            ?? throw new InvalidOperationException("The native provider receipt did not contain a lease.");
+        ValidateNativeWindowsFixtureEvidence(receipt.Fixtures);
+        var password = Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_NATIVE_FIXTURE_PASSWORD");
+        if (password is null || !Regex.IsMatch(password, @"\AQb9![A-F0-9]{36}\z", RegexOptions.CultureInvariant))
+            throw new InvalidOperationException("The native standalone fixture lease lacks its disposable authentication.");
+
+        using var dolt = Process.GetProcessById(receipt.DoltProcessId);
+        using var executable = File.OpenRead(dolt.MainModule?.FileName
+            ?? throw new InvalidOperationException("The native Dolt process has no executable."));
+        var identity = "dolt-windows-amd64@sha256:" + Convert.ToHexStringLower(SHA256.HashData(executable));
+        if (identity != NativeWindowsDoltIdentity || dolt.HasExited)
+            throw new InvalidOperationException("The running native Dolt executable did not match its pin.");
+
+        foreach (var fixture in receipt.Fixtures)
+        {
+            var port = fixture.LoopbackPort.GetValueOrDefault();
+            using var client = new TcpClient();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            client.ConnectAsync(IPAddress.Loopback, port, timeout.Token).AsTask().GetAwaiter().GetResult();
+            if (fixture.Provider == "dolt" && ProbeDolt(port) != fixture.SqlReadiness)
+                throw new InvalidOperationException("The native Dolt fixture did not report the pinned engine and readiness.");
+            RecordTestAddress(fixture.Provider, port, password);
+        }
+
+        Evidence.AddRange(receipt.Fixtures);
+    }
+
+    /// <summary>Requires one distinct loopback lease endpoint for each pinned non-SQLite fixture.</summary>
+    /// <param name="fixtures">Evidence produced independently of the Windows test process.</param>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// Fail closed on missing, duplicate, unpinned or unhealthy evidence before discovering provider cases.</remarks>
+    internal static void ValidateNativeWindowsFixtureEvidence(IReadOnlyList<FixtureEvidence> fixtures)
+    {
+        if (fixtures is null || fixtures.Count != 3 || fixtures.Any(fixture => fixture is null) ||
+            fixtures.Any(fixture => fixture.LoopbackPort is null or < 1024 or > 65535) ||
+            fixtures.Select(fixture => fixture.LoopbackPort).Distinct().Count() != fixtures.Count)
+            throw new InvalidOperationException("The native provider receipt needs three distinct loopback ports.");
+
+        foreach (var pin in s_images)
+        {
+            var fixture = fixtures.SingleOrDefault(item => item.Provider == pin.Provider);
+            var isDolt = pin.Provider == "dolt";
+            if (fixture is null || fixture.Version != (isDolt ? "dolt:2.7.4" : pin.Version) ||
+                fixture.Identity != (isDolt ? NativeWindowsDoltIdentity : pin.Reference) ||
+                fixture.SqlReadiness != RequiredSqlResult(pin.Provider) ||
+                (isDolt ? fixture.ImageId is not null :
+                    fixture.ImageId is null || !Regex.IsMatch(fixture.ImageId, @"\Asha256:[a-f0-9]{64}\z", RegexOptions.CultureInvariant)))
+                throw new InvalidOperationException($"The native provider receipt does not match the {pin.Provider} fixture pin.");
+        }
+    }
+
+    /// <summary>Captures native fixture identity while authentication remains in the current process environment.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
+    private sealed record NativeWindowsFixtureReceipt(FixtureEvidence[] Fixtures, int DoltProcessId);
+
+    /// <summary>Gets the required authenticated version and scalar result for the pinned SQL fixture.</summary>
+    /// <param name="provider">Canonical non-SQLite provider key.</param>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-FourProvidersResolve. The Linux and native Windows fixtures use the same SQL observations.</remarks>
+    private static string RequiredSqlResult(string provider) => provider switch
+    {
+        "postgresql" => "180001|1",
+        "sqlserver" => "17.0.5065.9|1",
+        _ => "2.7.4|1",
+    };
 
     /// <summary>Closes only containers that still have this lease's exact ownership label.</summary>
     public void Dispose()
@@ -228,15 +317,26 @@ internal sealed class FederationProviderFixtures : IDisposable
         var readiness = WaitForSql(pin.Provider, id, port, sqlPortText);
         Evidence.Add(new FixtureEvidence(pin.Provider, pin.Version, pin.Reference, imageId, readiness, port));
 
-        switch (pin.Provider)
+        RecordTestAddress(pin.Provider, port, _password);
+    }
+
+    /// <summary>Publishes the fixture's private address to the selected test process only.</summary>
+    /// <param name="provider">The canonical SQL provider key.</param>
+    /// <param name="port">The verified host loopback port.</param>
+    /// <param name="password">The disposable standalone fixture authentication.</param>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// Both fixture routes publish the same connection environment.</remarks>
+    private void RecordTestAddress(string provider, int port, string password)
+    {
+        switch (provider)
         {
             case "postgresql":
                 EnvironmentVariables["MCP_TEST_POSTGRES_CONNECTION"] =
-                    FormattableString.Invariant($"Host=127.0.0.1;Port={port};Username=postgres;Password={_password};Database=postgres;Pooling=false");
+                    FormattableString.Invariant($"Host=127.0.0.1;Port={port};Username=postgres;Password={password};Database=postgres;Pooling=false");
                 break;
             case "sqlserver":
                 EnvironmentVariables["MCP_TEST_SQLSERVER_CONNECTION"] =
-                    FormattableString.Invariant($"Server=127.0.0.1,{port};User ID=sa;Password={_password};TrustServerCertificate=True;Pooling=False");
+                    FormattableString.Invariant($"Server=127.0.0.1,{port};User ID=sa;Password={password};TrustServerCertificate=True;Pooling=False");
                 break;
             case "dolt":
                 EnvironmentVariables["QBRAIN_FEDERATION_DOLT_PORT"] = port.ToString(CultureInfo.InvariantCulture);
@@ -293,13 +393,7 @@ internal sealed class FederationProviderFixtures : IDisposable
                         "SET NOCOUNT ON; SELECT CONVERT(varchar(32), SERVERPROPERTY('ProductVersion')) + '|1';").Trim(),
                     _ => ProbeDolt(port),
                 };
-                var expected = provider switch
-                {
-                    "postgresql" => output == "180001|1",
-                    "sqlserver" => output == "17.0.5065.9|1",
-                    _ => output == "2.7.4|1",
-                };
-                if (!expected)
+                if (output != RequiredSqlResult(provider))
                     throw new InvalidOperationException($"Unexpected {provider} SQL readiness response: '{output}'.");
 
                 using var tcp = new TcpClient();
