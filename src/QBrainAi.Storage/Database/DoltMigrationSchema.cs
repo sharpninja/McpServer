@@ -53,6 +53,9 @@ internal static class DoltMigrationSchema
             var mapped = context.GetService<IDesignTimeModel>().Model.GetRelationalModel().Tables.ToArray();
             VerifyMappedTables(mapped, physical);
             await VerifyChecksAsync(connection, null, mapped, cancellationToken).ConfigureAwait(false);
+            // 2026-12-05: FR-MCP-186 ac-DoltBaselineAndUpgrade; TR-MCP-FEDERATION-013; TEST-MCP-234.
+            // Verify the installed constraints independently of the specific additive schema2 index.
+            await DoltSchemaKeys.VerifyInstalledAsync(connection, mapped, cancellationToken).ConfigureAwait(false);
             await VerifySessionHistoryIndexAsync(connection, applied, cancellationToken).ConfigureAwait(false);
             return owned[applied.Length..];
         }

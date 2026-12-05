@@ -103,8 +103,9 @@ public sealed class DoltSchemaWriteBindingTests
                 _ => "",
             };
             Execute(seed, $"""
-                CREATE TABLE ProofRows (Id varchar(40) NOT NULL PRIMARY KEY, Amount decimal(8,2) NOT NULL,
-                    ParentId varchar(40) NOT NULL, PrecisionValue {precision} NULL{extra}{check})
+                CREATE TABLE ProofRows (
+                    Id varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL PRIMARY KEY,
+                    Amount decimal(8,2) NOT NULL, ParentId varchar(40) NOT NULL, PrecisionValue {precision} NULL{extra}{check})
                 """);
             Execute(seed, "INSERT INTO ProofRows (Id, Amount, ParentId) VALUES ('seed', 11.25, 'parent-existing')");
             if (_hasExtra && operation != DoltSchemaWriteCase.UnmappedGeneratedValue)
@@ -234,7 +235,9 @@ public sealed class DoltSchemaWriteBindingTests
             var row = builder.Entity<ProofRow>();
             row.ToTable(table);
             row.HasKey(entity => entity.Id);
-            row.Property(entity => entity.Id).HasColumnType("varchar(40)");
+            // 2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.
+            // Independently specify the key equality contract for the older and newer representations.
+            row.Property(entity => entity.Id).HasColumnType("varchar(40)").UseCollation("utf8mb4_0900_bin");
             row.Property(entity => entity.Amount).HasColumnType("decimal(8,2)");
             row.Property(entity => entity.ParentId).HasColumnType("varchar(40)");
             row.Property(entity => entity.PrecisionValue).HasColumnType("decimal(10,4)");

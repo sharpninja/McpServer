@@ -1,40 +1,62 @@
 using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace QBrainAi.Support.Mcp.Storage.Database;
 
-/// <summary>Compares relational key definitions that can affect writes with the current Dolt catalog.</summary>
+/// <summary>Compares relational key definitions with the current Dolt catalog before relevant persistence operations.</summary>
 /// <remarks>2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.
 /// A pending insert or key change needs evidence for each applicable key. An unrelated column update
 /// remains compatible when its other stored effects agree.</remarks>
 internal static class DoltSchemaKeys
 {
+    /// <summary>Checks all installed primary, unique and foreign keys before applying any pending migration.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-DoltBaselineAndUpgrade and ac-UnsupportedSchemaRejected;
+    /// TR-MCP-FEDERATION-013; TEST-MCP-234. Both supported stages share the same enforced key shapes.</remarks>
+    internal static async Task VerifyInstalledAsync(
+        DbConnection connection, IReadOnlyList<ITable> tables, CancellationToken cancellationToken)
+    {
+        var noChanges = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var table in tables)
+        {
+            await VerifyUniqueAsync(connection, null, table, noChanges, allKeys: true, cancellationToken)
+                .ConfigureAwait(false);
+            await VerifyReferencesAsync(connection, null, table, noChanges, allOutgoing: true, allIncoming: true,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
     /// <summary>Verifies enforced primary and unique column sequences, including unmapped unique indexes.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.
+    /// Include observed collation in the comparison of every applicable key column.</remarks>
     internal static async Task VerifyUniqueAsync(
-        DbConnection connection, DbTransaction transaction, ITable table, ISet<string> changes,
-        bool inserts, CancellationToken cancellationToken)
+        DbConnection connection, DbTransaction? transaction, ITable table, ISet<string> changes,
+        bool allKeys, CancellationToken cancellationToken)
     {
         await using var query = TableQuery(connection, transaction, table.Name, """
-            SELECT INDEX_NAME, COLUMN_NAME, SUB_PART
-            FROM information_schema.STATISTICS
-            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = @table AND NON_UNIQUE = 0
-            ORDER BY INDEX_NAME, SEQ_IN_INDEX
+            SELECT i.INDEX_NAME, i.COLUMN_NAME, i.SUB_PART, c.COLLATION_NAME
+            FROM information_schema.STATISTICS i
+            LEFT JOIN information_schema.COLUMNS c ON c.TABLE_SCHEMA = i.TABLE_SCHEMA AND c.TABLE_NAME = i.TABLE_NAME
+                AND c.COLUMN_NAME = i.COLUMN_NAME
+            WHERE i.TABLE_SCHEMA = DATABASE() AND i.TABLE_NAME = @table AND i.NON_UNIQUE = 0
+            ORDER BY i.INDEX_NAME, i.SEQ_IN_INDEX
             """);
 
         var expected = table.UniqueConstraints.Select(key => (
                 Name: ReferenceEquals(key, table.PrimaryKey) ? "PRIMARY" : key.Name,
-                Columns: key.Columns.Select(column => column.Name).ToArray()))
-            .Concat(table.Indexes.Where(index => index.IsUnique)
-                .Select(index => (index.Name, Columns: index.Columns.Select(column => column.Name).ToArray())))
-            .Where(key => Includes(key.Name, key.Columns))
+                Columns: key.Columns))
+            .Concat(table.Indexes.Where(index => index.IsUnique).Select(index => (index.Name, index.Columns)))
+            .Where(key => Includes(key.Name, key.Columns.Select(column => column.Name)))
             .ToDictionary(key => key.Name, key => key.Columns, StringComparer.Ordinal);
 
-        var physical = new List<(string Name, string? Column, bool Prefix)>();
+        var physical = new List<(string Name, string? Column, bool Prefix, string? Collation)>();
         await using var rows = await query.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            physical.Add((rows.GetString(0), rows.IsDBNull(1) ? null : rows.GetString(1), !rows.IsDBNull(2)));
+            physical.Add((rows.GetString(0), rows.IsDBNull(1) ? null : rows.GetString(1),
+                !rows.IsDBNull(2), rows.IsDBNull(3) ? null : rows.GetString(3)));
         }
 
         foreach (var key in physical.GroupBy(row => row.Name, StringComparer.Ordinal))
@@ -44,9 +66,15 @@ internal static class DoltSchemaKeys
                 continue;
 
             if (!expected.Remove(key.Key, out var mapping) || key.Any(row => row.Prefix)
-                || !mapping.SequenceEqual(columns, StringComparer.Ordinal))
+                || !mapping.Select(column => column.Name).SequenceEqual(columns, StringComparer.Ordinal))
             {
                 throw new DoltIncompatibleSchemaException($"Unique key {table.Name}.{key.Key} does not match the write mapping.");
+            }
+
+            foreach (var (column, observed) in mapping.Zip(key))
+            {
+                if (!string.Equals(ExpectedCollation(column), observed.Collation, StringComparison.OrdinalIgnoreCase))
+                    throw new DoltIncompatibleSchemaException($"Collation for Dolt key column {table.Name}.{column.Name} does not match the write mapping.");
             }
         }
 
@@ -54,15 +82,24 @@ internal static class DoltSchemaKeys
             throw new DoltIncompatibleSchemaException($"A mapped unique key is missing from {table.Name}.");
 
         bool Includes(string name, IEnumerable<string?> columns)
-            => name == "PRIMARY" || inserts || columns.Any(column => column is null || changes.Contains(column));
+            => name == "PRIMARY" || allKeys || columns.Any(column => column is null || changes.Contains(column));
     }
+
+    /// <summary>Resolves the collation of the character storage used by the Dolt relational model.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.
+    /// Text stored by temporal converters inherits the same model collation as other varchar columns.</remarks>
+    private static string? ExpectedCollation(IColumn column)
+        => column.Collation ?? (column.StoreType.StartsWith("varchar(", StringComparison.OrdinalIgnoreCase)
+            || column.StoreType.Equals("longtext", StringComparison.OrdinalIgnoreCase)
+                ? column.Table.Model.Model.GetCollation()
+                : null);
 
     /// <summary>Verifies ordered reference bindings and their actions on applicable outgoing and incoming keys.</summary>
     /// <remarks>2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.
     /// Compare the reference effects independently of names assigned during historical catalog creation.</remarks>
     internal static async Task VerifyReferencesAsync(
-        DbConnection connection, DbTransaction transaction, ITable table, ISet<string> changes,
-        bool inserts, bool deletes, CancellationToken cancellationToken)
+        DbConnection connection, DbTransaction? transaction, ITable table, ISet<string> changes,
+        bool allOutgoing, bool allIncoming, CancellationToken cancellationToken)
     {
         await using var query = TableQuery(connection, transaction, table.Name, """
             SELECT k.TABLE_SCHEMA, k.TABLE_NAME, k.CONSTRAINT_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_NAME,
@@ -118,8 +155,8 @@ internal static class DoltSchemaKeys
             throw new DoltIncompatibleSchemaException($"A mapped foreign key is missing for {table.Name}.");
 
         bool Applies(string dependent, IEnumerable<string> dependentColumns, string principal, IEnumerable<string> principalColumns)
-            => (table.Name == dependent && (inserts || dependentColumns.Any(changes.Contains)))
-                || (table.Name == principal && (deletes || principalColumns.Any(changes.Contains)));
+            => (table.Name == dependent && (allOutgoing || dependentColumns.Any(changes.Contains)))
+                || (table.Name == principal && (allIncoming || principalColumns.Any(changes.Contains)));
     }
 
     /// <summary>Translates the EF model's referential action using Dolt's immediate-enforcement semantics.</summary>
@@ -135,8 +172,10 @@ internal static class DoltSchemaKeys
     /// <summary>Normalizes the two equivalent immediate refusal spellings.</summary>
     private static string? NormalizeAction(string? action) => action is "NO ACTION" ? "RESTRICT" : action;
 
-    /// <summary>Creates a parameterized metadata read on the same connection and transaction as the write.</summary>
-    private static DbCommand TableQuery(DbConnection connection, DbTransaction transaction, string table, string sql)
+    /// <summary>Creates a parameterized key metadata query for the selected connection and optional transaction.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-DoltBaselineAndUpgrade and ac-UnsupportedSchemaRejected;
+    /// TR-MCP-FEDERATION-013; TEST-MCP-234. Standalone startup and transaction-bound writes use the same reads.</remarks>
+    private static DbCommand TableQuery(DbConnection connection, DbTransaction? transaction, string table, string sql)
     {
         var query = connection.CreateCommand();
         query.Transaction = transaction;

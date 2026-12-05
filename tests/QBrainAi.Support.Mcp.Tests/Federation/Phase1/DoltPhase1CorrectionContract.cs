@@ -107,6 +107,56 @@ internal static class DoltPhase1CorrectionContract
         Assert.Equal(before.Append(expectedImport).Order(StringComparer.Ordinal), after);
     }
 
+    /// <summary>Verifies that the actual key collation governs admission of a case-distinct product key.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.
+    /// Requires the same case-distinct input and physical witness for scripted and native writes.</remarks>
+    public static void AssertProductKeyCollation(
+        DoltCorrectionState before, DoltCorrectionState after, string? errorCode,
+        string observedCollation, bool caseInsensitive, bool changesKey)
+    {
+        Assert.Equal(caseInsensitive ? "utf8mb4_0900_ai_ci" : "utf8mb4_0900_bin", observedCollation);
+        Assert.Equal(new[] { "schema1" }, before.History);
+        Assert.Equal(new[] { "product|original|Original name", "product|Collision|Existing name" }, before.Rows);
+        if (caseInsensitive && changesKey)
+        {
+            AssertDomainWriteRefused(before, after, errorCode);
+            return;
+        }
+
+        var updated = changesKey ? "product|collision|Original name" : "product|original|Updated name";
+        AssertCompatibleDomainWrite(before, after, errorCode, [updated, "product|Collision|Existing name"]);
+    }
+
+    /// <summary>Requires unsupported baseline key metadata to be refused before sending a migration change.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-DoltBaselineAndUpgrade; TR-MCP-FEDERATION-013; TEST-MCP-234.
+    /// Compare independent SQL definitions as well as rows, history and both Dolt hashes.</remarks>
+    public static void AssertBaselineKeyRefusal(
+        DoltCorrectionState before, DoltCorrectionState after, DoltMigrationOutcome outcome,
+        string diagnostic, string expectedDiagnostic, string[] schemaBefore, string[] schemaAfter, int attemptedWrites)
+    {
+        AssertConstraintDriftRefused(before, after, outcome);
+        Assert.Contains(expectedDiagnostic, diagnostic, StringComparison.Ordinal);
+        Assert.Equal(0, attemptedWrites);
+        Assert.NotEmpty(schemaBefore);
+        Assert.Equal(schemaBefore, schemaAfter);
+    }
+
+    /// <summary>Requires schema2 to advance without replacing existing data when the baseline key effects agree.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-DoltBaselineAndUpgrade; TR-MCP-FEDERATION-013; TEST-MCP-234.
+    /// The previous catalog's keys can have equivalent foreign-key names.</remarks>
+    public static void AssertBaselineKeyUpgrade(
+        DoltCorrectionState before, DoltCorrectionState after, DoltMigrationOutcome outcome)
+    {
+        Assert.Equal(DoltMigrationOutcome.Succeeded, outcome);
+        Assert.Equal(new[] { "schema1" }, before.History);
+        Assert.Equal(new[] { "schema1", "schema2" }, after.History);
+        Assert.NotEmpty(before.Rows);
+        Assert.Equal(before.Rows, after.Rows);
+        Assert.Equal(before.CommittedHead, after.CommittedHead);
+        Assert.NotEqual(before.WorkingSet, after.WorkingSet);
+        Assert.True(after.WriteCommands > before.WriteCommands);
+    }
+
     /// <summary>Checks the unchanged observations including issued DDL and DML, stable rows and both Dolt hashes.</summary>
     private static void AssertUnchanged(DoltCorrectionState before, DoltCorrectionState after)
     {

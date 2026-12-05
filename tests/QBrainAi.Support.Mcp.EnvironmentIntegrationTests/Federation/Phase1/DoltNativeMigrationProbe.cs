@@ -394,6 +394,11 @@ internal sealed partial class DoltNativeMigrationProbe : IDoltMigrationProbe, ID
         /// <summary>Gets the cumulative count of successfully executed migration write commands.</summary>
         internal int Writes { get; private set; }
 
+        /// <summary>Gets the number of DDL or DML commands observed before submission to Dolt.</summary>
+        /// <remarks>2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected and ac-DoltBaselineAndUpgrade;
+        /// TR-MCP-FEDERATION-013; TEST-MCP-234. Counts attempts that would otherwise be hidden by a failed write.</remarks>
+        internal int AttemptedWrites { get; private set; }
+
         /// <summary>Gets or sets whether the next schema2 history write is interrupted.</summary>
         internal bool Interrupt { get; set; }
 
@@ -411,6 +416,7 @@ internal sealed partial class DoltNativeMigrationProbe : IDoltMigrationProbe, ID
                 || sql.StartsWith("UPDATE ", StringComparison.OrdinalIgnoreCase)
                 || sql.StartsWith("DELETE ", StringComparison.OrdinalIgnoreCase))
             {
+                AttemptedWrites++;
                 Writes++;
             }
 
@@ -421,6 +427,17 @@ internal sealed partial class DoltNativeMigrationProbe : IDoltMigrationProbe, ID
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
             DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
+            var sql = command.CommandText.TrimStart();
+            if (sql.StartsWith("CREATE ", StringComparison.OrdinalIgnoreCase)
+                || sql.StartsWith("ALTER ", StringComparison.OrdinalIgnoreCase)
+                || sql.StartsWith("INSERT ", StringComparison.OrdinalIgnoreCase)
+                || sql.StartsWith("UPDATE ", StringComparison.OrdinalIgnoreCase)
+                || sql.StartsWith("DELETE ", StringComparison.OrdinalIgnoreCase)
+                || sql.StartsWith("DROP ", StringComparison.OrdinalIgnoreCase))
+            {
+                AttemptedWrites++;
+            }
+
             if (command.CommandText.Contains("INSERT INTO `__EFMigrationsHistory`", StringComparison.Ordinal)
                 && ((Interrupt && command.CommandText.Contains("_Schema2", StringComparison.Ordinal))
                     || (InterruptBaseline && command.CommandText.Contains("_Schema1", StringComparison.Ordinal))))
