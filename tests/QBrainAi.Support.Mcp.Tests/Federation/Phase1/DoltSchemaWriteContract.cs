@@ -9,12 +9,18 @@ public enum DoltSchemaWriteCase
     OlderApplicationSharedField,
     /// <summary>A newer application updates a shared field without requiring the newer field.</summary>
     NewerApplicationSharedField,
+    /// <summary>The application and physical table agree on an applicable check constraint.</summary>
+    SharedFieldWithVerifiedConstraint,
     /// <summary>The write requires a field that the installed schema cannot represent.</summary>
     MissingStoredField,
     /// <summary>The current column cannot represent the requested numeric precision.</summary>
     LostPrecision,
     /// <summary>An omitted field has a different durable default on the current schema.</summary>
     ChangedDefault,
+    /// <summary>An older writer cannot verify an unmapped stored generated value affected by its update.</summary>
+    UnmappedGeneratedValue,
+    /// <summary>The physical table adds an unmodeled check that changes the outcome of the write.</summary>
+    ChangedApplicableConstraint,
     /// <summary>The compatibility check did not produce usable evidence.</summary>
     MissingEvidence,
     /// <summary>The observed schema or head changed after the compatibility check.</summary>
@@ -59,6 +65,10 @@ internal static class DoltSchemaWriteContract
         if (operation == DoltSchemaWriteCase.OlderApplicationSharedField)
         {
             Assert.Equal("existing new field", before.UnrelatedValue);
+        }
+        if (operation == DoltSchemaWriteCase.UnmappedGeneratedValue)
+        {
+            Assert.Equal("1125", before.UnrelatedValue);
         }
 
         var error = probe.Apply(operation);

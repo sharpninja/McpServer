@@ -32,6 +32,12 @@ internal interface IDoltMigrationProbe
     (DoltMigrationRow? Created, DoltMigrationRow? Updated, DoltMigrationRow? Deleted) ExerciseCrud(
         DoltMigrationRow row, string title);
 
+    /// <summary>Exercises the migrated TODO singleton constraint through a valid domain write and an invalid SQL insert.</summary>
+    /// <remarks>2026-12-04: FR-MCP-186 ac-DoltBaselineAndUpgrade, ac-UnsupportedSchemaRejected;
+    /// TR-MCP-FEDERATION-013; TEST-MCP-234.</remarks>
+    /// <returns>Whether the domain save succeeded, whether the invalid key was refused, and independently read keys.</returns>
+    (bool Saved, bool InvalidRefused, int[] StoredKeys) ExerciseTodoSingleton();
+
     /// <summary>Inserts known physical schema drift without changing recorded migration history.</summary>
     void IntroduceDrift();
 
@@ -143,6 +149,19 @@ internal static class DoltMigrationContract
         var beforeReapply = probe.Inspect();
         Assert.Equal(DoltMigrationOutcome.Succeeded, probe.Apply(2));
         AssertUnchanged(beforeReapply, probe.Inspect());
+    }
+
+    /// <summary>Requires the migrated schema to store the valid singleton and enforce its existing key constraint.</summary>
+    /// <remarks>2026-12-04: FR-MCP-186 ac-DoltBaselineAndUpgrade, ac-UnsupportedSchemaRejected;
+    /// TR-MCP-FEDERATION-013; TEST-MCP-234. Verify both shipped Dolt schema versions.</remarks>
+    internal static void AssertTodoSingleton(IDoltMigrationProbe probe, int schema)
+    {
+        Assert.Equal(DoltMigrationOutcome.Succeeded, probe.Apply(schema));
+        probe.Seed(Seed);
+        var observed = probe.ExerciseTodoSingleton();
+        Assert.True(observed.Saved);
+        Assert.True(observed.InvalidRefused);
+        Assert.Equal([1], observed.StoredKeys);
     }
 
     /// <summary>Requires an interrupted startup to retain the row and permit a clean next startup.</summary>

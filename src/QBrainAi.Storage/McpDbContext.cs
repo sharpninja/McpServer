@@ -642,9 +642,11 @@ public sealed class McpDbContext : DbContext
             // SingletonId = 1 explicitly, so this is required for cross-provider correctness.
             e.HasKey(x => new { x.WorkspaceId, x.SingletonId });
             e.Property(x => x.SingletonId).ValueGeneratedNever();
+            // 2026-12-04: FR-MCP-186 ac-DoltBaselineAndUpgrade, ac-UnsupportedSchemaRejected;
+            // TR-MCP-FEDERATION-013, TEST-MCP-234. Dolt's default SQL mode treats double quotes as strings.
             e.ToTable(t => t.HasCheckConstraint(
                 "CK_TodoDocumentMetadata_Singleton",
-                "\"SingletonId\" = 1"));
+                Database.IsMySql() ? "SingletonId = 1" : "\"SingletonId\" = 1"));
         });
 
         modelBuilder.Entity<TodoDocumentNoteEntity>(e =>

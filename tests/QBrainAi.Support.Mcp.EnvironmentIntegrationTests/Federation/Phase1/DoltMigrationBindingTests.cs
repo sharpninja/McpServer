@@ -26,6 +26,18 @@ public sealed class DoltMigrationBindingTests
         DoltMigrationContract.AssertBaselineAndUpgrade(probe);
     }
 
+    /// <summary>Verifies the physical TODO singleton constraint and domain write at both Dolt schema versions.</summary>
+    /// <remarks>2026-12-04: FR-MCP-186 ac-DoltBaselineAndUpgrade, ac-UnsupportedSchemaRejected;
+    /// TR-MCP-FEDERATION-013; TEST-MCP-234.</remarks>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void DoltMigrationPreservesTodoSingleton(int schema)
+    {
+        using var probe = new DoltNativeMigrationProbe();
+        DoltMigrationContract.AssertTodoSingleton(probe, schema);
+    }
+
     /// <summary>Interrupts a real migration after the additive DDL and before the history write, then starts a new host.</summary>
     [Fact]
     public void InterruptedStartupRetries()

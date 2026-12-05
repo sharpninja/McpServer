@@ -172,6 +172,28 @@ internal sealed class DoltNativeMigrationProbe : IDoltMigrationProbe, IDisposabl
     }
 
     /// <inheritdoc/>
+    public (bool Saved, bool InvalidRefused, int[] StoredKeys) ExerciseTodoSingleton()
+    {
+        using var context = OpenContext();
+        context.TodoDocumentMetadata.Add(new TodoDocumentMetadataEntity { WorkspaceId = Workspace });
+        // SaveChanges includes the audit entry. Verify the exact domain row on a fresh reader below.
+        var saved = context.SaveChanges() > 0;
+
+        using (var connection = Open(_provider.ConnectionString))
+        {
+            var exception = Record.Exception(() => Execute(connection,
+                "INSERT INTO TodoDocumentMetadata (WorkspaceId, SingletonId) VALUES ('/phase1-migration-fixture', 2)"));
+            var invalidRefused = exception is MySqlException sql
+                && sql.Message.Contains("CK_TodoDocumentMetadata_Singleton", StringComparison.Ordinal);
+
+            using var reader = OpenContext();
+            var keys = reader.TodoDocumentMetadata.AsNoTracking().OrderBy(row => row.SingletonId)
+                .Select(row => row.SingletonId).ToArray();
+            return (saved, invalidRefused, keys);
+        }
+    }
+
+    /// <inheritdoc/>
     public void IntroduceDrift()
     {
         using var connection = Open(_provider.ConnectionString);

@@ -19,6 +19,24 @@ public sealed class DoltMigrationTests
     public void DoltBaselineAndUpgrade()
         => DoltMigrationContract.AssertBaselineAndUpgrade(new MigrationFixture());
 
+    /// <summary>Verifies that both Dolt schema versions retain the existing TODO singleton constraint.</summary>
+    /// <remarks>2026-12-04: FR-MCP-186 ac-DoltBaselineAndUpgrade, ac-UnsupportedSchemaRejected;
+    /// TR-MCP-FEDERATION-013; TEST-MCP-234.</remarks>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void DoltMigrationPreservesTodoSingleton(int schema)
+        => DoltMigrationContract.AssertTodoSingleton(new MigrationFixture(), schema);
+
+    /// <summary>Rejects lost writes, unenforced constraints and wrong persisted singleton keys.</summary>
+    [Theory]
+    [InlineData("valid-singleton-refused")]
+    [InlineData("invalid-singleton-accepted")]
+    [InlineData("wrong-singleton-key")]
+    public void InvalidTodoSingletonObservationIsRejected(string fault)
+        => Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            DoltMigrationContract.AssertTodoSingleton(new MigrationFixture(fault), schema: 1));
+
     /// <summary>Retains durable data and completes a retried startup after the first startup is interrupted.</summary>
     [Fact]
     public void InterruptedStartupRetries()
@@ -209,6 +227,11 @@ public sealed class DoltMigrationTests
 
             return (created, updated, _rows.GetValueOrDefault(row.Id));
         }
+
+        /// <inheritdoc/>
+        public (bool Saved, bool InvalidRefused, int[] StoredKeys) ExerciseTodoSingleton()
+            => (fault != "valid-singleton-refused", fault != "invalid-singleton-accepted",
+                fault == "wrong-singleton-key" ? [2] : [1]);
 
         /// <inheritdoc/>
         public void IntroduceDrift() => _drifted = true;

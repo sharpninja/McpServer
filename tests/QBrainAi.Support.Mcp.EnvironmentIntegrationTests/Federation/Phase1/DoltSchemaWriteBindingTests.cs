@@ -22,10 +22,13 @@ public sealed class DoltSchemaWriteBindingTests
     /// <summary>Requires exact retained data and no changes for rejected operations.</summary>
     [Theory]
     [InlineData(DoltSchemaWriteCase.OlderApplicationSharedField, true)]
+    [InlineData(DoltSchemaWriteCase.SharedFieldWithVerifiedConstraint, true)]
     [InlineData(DoltSchemaWriteCase.NewerApplicationSharedField, true)]
     [InlineData(DoltSchemaWriteCase.MissingStoredField, false)]
     [InlineData(DoltSchemaWriteCase.LostPrecision, false)]
     [InlineData(DoltSchemaWriteCase.ChangedDefault, false)]
+    [InlineData(DoltSchemaWriteCase.UnmappedGeneratedValue, false)]
+    [InlineData(DoltSchemaWriteCase.ChangedApplicableConstraint, false)]
     [InlineData(DoltSchemaWriteCase.MissingEvidence, false)]
     [InlineData(DoltSchemaWriteCase.StaleEvidence, false)]
     public void WritesRequireVerifiedSchema(DoltSchemaWriteCase operation, bool compatible)
@@ -82,17 +85,25 @@ public sealed class DoltSchemaWriteBindingTests
             _connectionString = configuration.ConnectionString;
             using var seed = Open(_connectionString);
             var precision = operation == DoltSchemaWriteCase.LostPrecision ? "decimal(8,2)" : "decimal(10,4)";
-            var extra = _hasExtra
-                ? operation == DoltSchemaWriteCase.ChangedDefault
-                    ? ", ExtraValue varchar(80) NULL DEFAULT 'different'"
-                    : ", ExtraValue varchar(80) NULL DEFAULT 'approved'"
-                : "";
+            var extra = operation switch
+            {
+                DoltSchemaWriteCase.UnmappedGeneratedValue => ", ExtraValue int AS (CAST(Amount * 100 AS SIGNED)) STORED",
+                DoltSchemaWriteCase.ChangedDefault => ", ExtraValue varchar(80) NULL DEFAULT 'different'",
+                _ when _hasExtra => ", ExtraValue varchar(80) NULL DEFAULT 'approved'",
+                _ => "",
+            };
+            var check = operation switch
+            {
+                DoltSchemaWriteCase.ChangedApplicableConstraint => ", CONSTRAINT CK_ProofRows_Amount CHECK (Amount < 15)",
+                DoltSchemaWriteCase.SharedFieldWithVerifiedConstraint => ", CONSTRAINT CK_ProofRows_Amount CHECK (Amount < 30)",
+                _ => "",
+            };
             Execute(seed, $"""
                 CREATE TABLE ProofRows (Id varchar(40) NOT NULL PRIMARY KEY, Amount decimal(8,2) NOT NULL,
-                    ParentId varchar(40) NOT NULL, PrecisionValue {precision} NULL{extra})
+                    ParentId varchar(40) NOT NULL, PrecisionValue {precision} NULL{extra}{check})
                 """);
             Execute(seed, "INSERT INTO ProofRows (Id, Amount, ParentId) VALUES ('seed', 11.25, 'parent-existing')");
-            if (_hasExtra)
+            if (_hasExtra && operation != DoltSchemaWriteCase.UnmappedGeneratedValue)
             {
                 Execute(seed, operation == DoltSchemaWriteCase.OlderApplicationSharedField
                     ? "UPDATE ProofRows SET ExtraValue = 'existing new field'"
@@ -113,7 +124,7 @@ public sealed class DoltSchemaWriteBindingTests
             var head = Assert.IsType<string>(Scalar(observer, "SELECT DOLT_HASHOF('HEAD')"));
             using var query = observer.CreateCommand();
             query.CommandText = _hasExtra
-                ? "SELECT Amount, ExtraValue, ParentId FROM ProofRows WHERE Id = 'seed'"
+                ? "SELECT Amount, CAST(ExtraValue AS CHAR), ParentId FROM ProofRows WHERE Id = 'seed'"
                 : "SELECT Amount, NULL, ParentId FROM ProofRows WHERE Id = 'seed'";
             using var rows = query.ExecuteReader();
             Assert.True(rows.Read());
@@ -168,8 +179,10 @@ public sealed class DoltSchemaWriteBindingTests
         /// <summary>Chooses independently modeled older, newer, or unavailable table shapes.</summary>
         private static DbContext MakeWriter(DbContextOptions options, DoltSchemaWriteCase operation) => operation switch
         {
-            DoltSchemaWriteCase.OlderApplicationSharedField => new OlderSchemaContext(options),
+            DoltSchemaWriteCase.OlderApplicationSharedField or DoltSchemaWriteCase.UnmappedGeneratedValue
+                => new OlderSchemaContext(options),
             DoltSchemaWriteCase.MissingEvidence => new UnverifiedTableContext(options),
+            DoltSchemaWriteCase.SharedFieldWithVerifiedConstraint => new VerifiedCheckContext(options),
             _ => new NewerSchemaContext(options),
         };
 
@@ -233,6 +246,18 @@ public sealed class DoltSchemaWriteBindingTests
 
     /// <summary>Models an application that knows the extra column.</summary>
     private sealed class NewerSchemaContext(DbContextOptions options) : SchemaContext(options, "ProofRows", extra: true);
+
+    /// <summary>Uses the modeled check matching the expected native table.</summary>
+    private sealed class VerifiedCheckContext(DbContextOptions options) : SchemaContext(options, "ProofRows", extra: true)
+    {
+        /// <inheritdoc />
+        protected override void OnModelCreating(ModelBuilder builder)
+        {
+            base.OnModelCreating(builder);
+            builder.Entity<ProofRow>().ToTable("ProofRows", table =>
+                table.HasCheckConstraint("CK_ProofRows_Amount", "Amount < 30"));
+        }
+    }
 
     /// <summary>Requests a table for which there is no physical evidence.</summary>
     private sealed class UnverifiedTableContext(DbContextOptions options) : SchemaContext(options, "UnverifiedRows", extra: true);

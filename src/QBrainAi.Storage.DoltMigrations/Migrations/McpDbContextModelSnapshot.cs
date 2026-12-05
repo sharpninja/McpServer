@@ -3514,7 +3514,9 @@ namespace QBrainAi.Support.Mcp.Storage.DoltMigrations.Migrations
 
                     b.ToTable("TodoDocumentMetadata", t =>
                         {
-                            t.HasCheckConstraint("CK_TodoDocumentMetadata_Singleton", "\"SingletonId\" = 1");
+                            // 2026-12-04: FR-MCP-186 ac-DoltBaselineAndUpgrade, ac-UnsupportedSchemaRejected,
+                            // TR-MCP-FEDERATION-013, TEST-MCP-234. Preserve the singleton identifier in Dolt SQL mode.
+                            t.HasCheckConstraint("CK_TodoDocumentMetadata_Singleton", "SingletonId = 1");
                         });
                 });
 

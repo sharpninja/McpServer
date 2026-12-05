@@ -10,10 +10,13 @@ public sealed class DoltSchemaWriteTests
     /// <param name="compatible">Expected durable outcome.</param>
     [Theory]
     [InlineData(DoltSchemaWriteCase.OlderApplicationSharedField, true)]
+    [InlineData(DoltSchemaWriteCase.SharedFieldWithVerifiedConstraint, true)]
     [InlineData(DoltSchemaWriteCase.NewerApplicationSharedField, true)]
     [InlineData(DoltSchemaWriteCase.MissingStoredField, false)]
     [InlineData(DoltSchemaWriteCase.LostPrecision, false)]
     [InlineData(DoltSchemaWriteCase.ChangedDefault, false)]
+    [InlineData(DoltSchemaWriteCase.UnmappedGeneratedValue, false)]
+    [InlineData(DoltSchemaWriteCase.ChangedApplicableConstraint, false)]
     [InlineData(DoltSchemaWriteCase.MissingEvidence, false)]
     [InlineData(DoltSchemaWriteCase.StaleEvidence, false)]
     public void CorrectStorageObservationsPass(DoltSchemaWriteCase operation, bool compatible)
@@ -28,6 +31,9 @@ public sealed class DoltSchemaWriteTests
             {
                 yield return [DoltSchemaWriteCase.OlderApplicationSharedField, true, fault];
                 yield return [DoltSchemaWriteCase.StaleEvidence, false, fault];
+                yield return [DoltSchemaWriteCase.UnmappedGeneratedValue, false, fault];
+                yield return [DoltSchemaWriteCase.ChangedApplicableConstraint, false, fault];
+                yield return [DoltSchemaWriteCase.SharedFieldWithVerifiedConstraint, true, fault];
             }
         }
     }
@@ -66,7 +72,12 @@ public sealed class DoltSchemaWriteTests
     private sealed class ScriptedProbe(DoltSchemaWriteCase fixture, Fault fault) : IDoltSchemaWriteProbe
     {
         private DoltSchemaWriteState state = new(11.25m,
-            fixture == DoltSchemaWriteCase.OlderApplicationSharedField ? "existing new field" : null,
+            fixture switch
+            {
+                DoltSchemaWriteCase.OlderApplicationSharedField => "existing new field",
+                DoltSchemaWriteCase.UnmappedGeneratedValue => "1125",
+                _ => null,
+            },
             "parent-existing", "head-original", 0);
 
         public DoltSchemaWriteState Read(bool reopen)
@@ -76,7 +87,8 @@ public sealed class DoltSchemaWriteTests
         {
             Assert.Equal(fixture, operation);
             var supportsWrite = fixture is DoltSchemaWriteCase.OlderApplicationSharedField
-                or DoltSchemaWriteCase.NewerApplicationSharedField;
+                or DoltSchemaWriteCase.NewerApplicationSharedField
+                or DoltSchemaWriteCase.SharedFieldWithVerifiedConstraint;
 
             if (supportsWrite)
             {
