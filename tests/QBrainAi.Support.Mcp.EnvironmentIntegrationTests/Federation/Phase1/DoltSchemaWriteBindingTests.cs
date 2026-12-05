@@ -64,6 +64,8 @@ public sealed class DoltSchemaWriteBindingTests
         private int _writeCount;
 
         /// <summary>Creates a uniquely named database in the isolated loopback fixture.</summary>
+        /// <remarks>2026-12-05: FR-MCP-186 ac-DoltBaselineAndUpgrade; TR-MCP-FEDERATION-013; TEST-MCP-234.
+        /// Send each transaction-start command separately to the Dolt SQL fixture.</remarks>
         internal NativeProbe(DoltSchemaWriteCase operation)
         {
             _operation = operation;
@@ -77,6 +79,7 @@ public sealed class DoltSchemaWriteBindingTests
                 Port = port,
                 UserID = "root",
                 Pooling = false,
+                Pipelining = false,
             };
             using var admin = Open(configuration.ConnectionString);
             Assert.Equal("2.7.4", Scalar(admin, "SELECT DOLT_VERSION()"));

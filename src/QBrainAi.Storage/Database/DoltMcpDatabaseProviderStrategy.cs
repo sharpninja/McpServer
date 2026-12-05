@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using MySqlConnector;
 
 namespace QBrainAi.Support.Mcp.Storage.Database;
 
@@ -8,6 +9,9 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 /// 2026-12-04: FR-MCP-186 ac-FourProvidersResolve, ac-DoltBaselineAndUpgrade;
 /// TR-MCP-FEDERATION-013; TEST-MCP-234. Use the B1 server compatibility level without contacting
 /// the database during selection so the same configuration works for EF design-time tooling.
+/// 2026-12-05: FR-MCP-186 ac-FourProvidersResolve, ac-DoltBaselineAndUpgrade; TR-MCP-FEDERATION-013;
+/// TEST-MCP-234. Dolt 2.7.4 can cancel the first transaction command when it receives the second
+/// before replying. MySqlConnector 2.6.2 sends these commands separately with pipelining disabled.
 /// </remarks>
 public sealed class DoltMcpDatabaseProviderStrategy : IMcpDatabaseProviderStrategy
 {
@@ -31,8 +35,9 @@ public sealed class DoltMcpDatabaseProviderStrategy : IMcpDatabaseProviderStrate
         ArgumentNullException.ThrowIfNull(optionsBuilder);
         ArgumentNullException.ThrowIfNull(providerOptions);
 
+        var connection = new MySqlConnectionStringBuilder(providerOptions.ConnectionString) { Pipelining = false };
         optionsBuilder.UseMySql(
-            providerOptions.ConnectionString,
+            connection.ConnectionString,
             s_serverVersion,
             mysql => mysql.MigrationsAssembly(providerOptions.MigrationsAssembly));
         optionsBuilder.ReplaceService<IModelCustomizer, DoltMcpModelCustomizer>();

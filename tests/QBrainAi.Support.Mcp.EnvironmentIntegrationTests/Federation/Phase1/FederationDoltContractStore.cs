@@ -7,7 +7,9 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
 
 /// <summary>Owns isolated catalogs and control connections for the maintained Phase 0 assertions.</summary>
 /// <remarks>2026-12-04: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
-/// Catalogs and backup files are scoped to a disposable container. SQLite control data is scoped to this object.</remarks>
+/// Catalogs and backup files are scoped to a disposable container. SQLite control data is scoped to this object.
+/// 2026-12-05: FR-MCP-186 ac-FourProvidersResolve and ac-DoltBaselineAndUpgrade; TR-MCP-FEDERATION-013;
+/// TEST-MCP-234. Send each transaction-start command separately to the Dolt SQL fixture.</remarks>
 internal sealed class FederationDoltContractStore
 {
     private readonly string _prefix = "fed_" + Guid.NewGuid().ToString("N")[..24] + "_";
@@ -17,6 +19,7 @@ internal sealed class FederationDoltContractStore
         Port = ReadPort(),
         UserID = "root",
         Pooling = false,
+        Pipelining = false,
     };
 
     /// <summary>Creates a fresh untracked repository inside the dedicated SQL fixture.</summary>
