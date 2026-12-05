@@ -12,6 +12,20 @@ internal sealed record DoltCorrectionState(
 /// ac-VersionedProjectNotMigratedAtStartup; TR-MCP-FEDERATION-013; TEST-MCP-234.</remarks>
 internal static class DoltPhase1CorrectionContract
 {
+    /// <summary>Returns the independently specified post-write rows when the operation has equivalent storage effects.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.
+    /// The compatible outcomes preserve the unrelated session, relationship, and product values.</remarks>
+    public static string[]? ExpectedDomainRows(string condition) => condition switch
+    {
+        "compatible" => ["seed|updated", "untouched|linked", "turn|seed"],
+        "renamed-equivalent-foreign-key" => ["seed|original", "untouched|linked", "turn|untouched"],
+        "generated-unique-key-compatible" =>
+            ["seed|original", "untouched|linked", "turn|seed", "product|updated-key|Original name"],
+        "generated-unique-key-unrelated-update" =>
+            ["seed|original", "untouched|linked", "turn|seed", "product|original-key|Updated name"],
+        _ => null,
+    };
+
     /// <summary>Requires an incompatible domain change to be refused before EF issues data writes.</summary>
     public static void AssertDomainWriteRefused(
         DoltCorrectionState before, DoltCorrectionState after, string? errorCode)

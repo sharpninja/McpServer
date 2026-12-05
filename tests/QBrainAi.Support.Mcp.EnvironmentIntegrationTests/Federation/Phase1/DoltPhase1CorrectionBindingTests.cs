@@ -20,11 +20,17 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
 public sealed class DoltPhase1CorrectionBindingTests
 {
     /// <summary>Uses normal tracked saves and the application error classifier on the production EF model.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.
+    /// Tests semantic foreign-key equivalence and the generated key of a real Products update.</remarks>
     [Theory]
     [InlineData("compatible")]
     [InlineData("changed-foreign-key-action")]
     [InlineData("extra-unique-index")]
     [InlineData("missing-mapped-unique-index")]
+    [InlineData("renamed-equivalent-foreign-key")]
+    [InlineData("generated-unique-key-missing")]
+    [InlineData("generated-unique-key-compatible")]
+    [InlineData("generated-unique-key-unrelated-update")]
     public async Task DomainWritesRequireFaithfulConstraintEffects(string condition)
     {
         using var probe = new DoltNativeMigrationProbe();
@@ -33,11 +39,8 @@ public sealed class DoltPhase1CorrectionBindingTests
         var errorCode = await probe.WriteCorrectionDomainAsync(condition);
         var after = probe.ReadCorrectionState();
 
-        if (condition == "compatible")
-        {
-            DoltPhase1CorrectionContract.AssertCompatibleDomainWrite(before, after, errorCode,
-                ["seed|updated", "untouched|linked", "turn|seed"]);
-        }
+        if (DoltPhase1CorrectionContract.ExpectedDomainRows(condition) is { } expected)
+            DoltPhase1CorrectionContract.AssertCompatibleDomainWrite(before, after, errorCode, expected);
         else
         {
             DoltPhase1CorrectionContract.AssertDomainWriteRefused(before, after, errorCode);
@@ -110,9 +113,25 @@ internal sealed partial class DoltNativeMigrationProbe
             { WorkspaceId = Workspace, SessionLogId = session.Id, RequestId = "turn" });
         seed.SaveChanges();
 
+        if (condition.StartsWith("generated-unique-key-", StringComparison.Ordinal))
+        {
+            seed.Products.Add(new ProductEntity { Key = "original-key", Name = "Original name", OwnerWorkspaceId = Workspace });
+            seed.SaveChanges();
+        }
+
         using var connection = Open(ConnectionString);
         switch (condition)
         {
+            case "renamed-equivalent-foreign-key":
+                Execute(connection, "ALTER TABLE SessionLogTurns DROP FOREIGN KEY FK_SessionLogTurns_SessionLogs_SessionLogId");
+                Execute(connection, """
+                    ALTER TABLE SessionLogTurns ADD FOREIGN KEY (SessionLogId) REFERENCES SessionLogs(Id) ON DELETE RESTRICT
+                    """);
+                break;
+            case "generated-unique-key-missing":
+            case "generated-unique-key-unrelated-update":
+                Execute(connection, "DROP INDEX IX_Products_Key ON Products");
+                break;
             case "changed-foreign-key-action":
                 Execute(connection, "ALTER TABLE SessionLogTurns DROP FOREIGN KEY FK_SessionLogTurns_SessionLogs_SessionLogId");
                 Execute(connection, """
@@ -136,11 +155,19 @@ internal sealed partial class DoltNativeMigrationProbe
     {
         await using var context = OpenContext(observe: true);
         var token = TestContext.Current.CancellationToken;
-        if (condition == "changed-foreign-key-action")
+        if (condition is "changed-foreign-key-action" or "renamed-equivalent-foreign-key")
         {
             var target = await context.SessionLogs.SingleAsync(row => row.SessionId == "untouched", token);
             var turn = await context.Set<SessionLogTurnEntity>().SingleAsync(row => row.RequestId == "turn", token);
             turn.SessionLogId = target.Id;
+        }
+        else if (condition.StartsWith("generated-unique-key-", StringComparison.Ordinal))
+        {
+            var product = await context.Products.SingleAsync(token);
+            if (condition == "generated-unique-key-unrelated-update")
+                product.Name = "Updated name";
+            else
+                product.Key = "updated-key";
         }
         else
         {
@@ -181,6 +208,9 @@ internal sealed partial class DoltNativeMigrationProbe
 
         if (tables.Contains("TodoItems", StringComparer.Ordinal))
             rows.AddRange(ReadStrings(connection, "SELECT CONCAT(Id, '|', Title) FROM TodoItems ORDER BY Id"));
+
+        if (tables.Contains("Products", StringComparer.Ordinal))
+            rows.AddRange(ReadStrings(connection, "SELECT CONCAT('product|', `Key`, '|', Name) FROM Products ORDER BY ProductId"));
 
         return new DoltCorrectionState(head, working, tables, history, [.. rows], _observer.Writes);
     }

@@ -11,11 +11,17 @@ public sealed class DoltPhase1CorrectionMockTests
         new("c1", "w1", ["SessionLogs", "__EFMigrationsHistory"], ["schema1"], ["seed|original", "untouched|linked"], 0);
 
     /// <summary>Allows the compatible observation and refuses each changed persistence contract.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.
+    /// Adds independent outcomes for equivalent references and generated-key updates.</remarks>
     [Theory]
     [InlineData("compatible")]
     [InlineData("changed-foreign-key-action")]
     [InlineData("extra-unique-index")]
     [InlineData("missing-mapped-unique-index")]
+    [InlineData("renamed-equivalent-foreign-key")]
+    [InlineData("generated-unique-key-missing")]
+    [InlineData("generated-unique-key-compatible")]
+    [InlineData("generated-unique-key-unrelated-update")]
     public void DomainWritesRequireFaithfulConstraintEffects(string condition)
         => AssertDomainWrite(condition);
 
@@ -27,6 +33,11 @@ public sealed class DoltPhase1CorrectionMockTests
     [InlineData("missing-mapped-unique-index", "lost-unrelated-row")]
     [InlineData("compatible", "lost-unrelated-row")]
     [InlineData("compatible", "changed-head")]
+    [InlineData("renamed-equivalent-foreign-key", "lost-unrelated-row")]
+    [InlineData("generated-unique-key-missing", "issued-write")]
+    [InlineData("generated-unique-key-missing", "wrong-code")]
+    [InlineData("generated-unique-key-compatible", "lost-unrelated-row")]
+    [InlineData("generated-unique-key-unrelated-update", "changed-head")]
     public void BadDomainWriteObservationsAreRejected(string condition, string fault)
         => Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertDomainWrite(condition, fault));
 
@@ -82,10 +93,12 @@ public sealed class DoltPhase1CorrectionMockTests
     /// <summary>Returns scripted domain results and exercises the shared native assertions.</summary>
     private static void AssertDomainWrite(string condition, string? fault = null)
     {
-        var before = Baseline;
-        if (condition == "compatible")
+        var domainRows = Baseline.Rows.Append("turn|seed");
+        if (condition.StartsWith("generated-unique-key-", StringComparison.Ordinal))
+            domainRows = domainRows.Append("product|original-key|Original name");
+        var before = Baseline with { Rows = [.. domainRows] };
+        if (DoltPhase1CorrectionContract.ExpectedDomainRows(condition) is { } expected)
         {
-            var expected = new[] { "seed|updated", "untouched|linked" };
             var after = Inject(before with { WorkingSet = "w2", Rows = expected, WriteCommands = 1 }, fault);
             DoltPhase1CorrectionContract.AssertCompatibleDomainWrite(before, after, null, expected);
             return;

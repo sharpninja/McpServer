@@ -80,6 +80,7 @@ internal static class DoltSchemaWriteGuard
                 .Select(property => property.Metadata.GetColumnName(identifier))
                 .OfType<string>()
                 .ToHashSet(StringComparer.Ordinal);
+            IncludeAffectedGeneratedColumns(mapping, changes);
             var inserts = table.Any(entry => entry.State == EntityState.Added);
             var deletes = table.Any(entry => entry.State == EntityState.Deleted);
             await DoltSchemaKeys.VerifyUniqueAsync(connection, transaction, mapping, changes, inserts, cancellationToken)
@@ -112,6 +113,28 @@ internal static class DoltSchemaWriteGuard
         }
 
         return result;
+    }
+
+    /// <summary>Includes stored generated values when the pending changes can affect them.</summary>
+    /// <remarks>2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.
+    /// Dolt enforces indexes on the generated role and product keys even when EF writes only their inputs.</remarks>
+    private static void IncludeAffectedGeneratedColumns(ITable table, HashSet<string> changes)
+    {
+        if (changes.Count == 0)
+            return;
+
+        foreach (var column in table.Columns)
+        {
+            var affected = column.ComputedColumnSql switch
+            {
+                null => false,
+                DoltMcpModelCustomizer.EnabledRoleExpression => changes.Overlaps(["Enabled", "IsDeleted", "Role"]),
+                DoltMcpModelCustomizer.ActiveProductKeyExpression => changes.Overlaps(["IsDeleted", "Key"]),
+                _ => true,
+            };
+            if (affected)
+                changes.Add(column.Name);
+        }
     }
 
     /// <summary>Resolves the one physical table owned by an entity write.</summary>
