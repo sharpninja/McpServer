@@ -148,13 +148,22 @@ function Get-NativeDoltSql {
 
 function Get-NativeDoltTree {
     param([object]$Run)
-    $worker=(Read-DoltRunState -Path (Join-Path $Run.root 'worker.json')).id
+    $authority=Read-DoltRunState -Path (Join-Path $Run.root 'worker.json')
+    $worker=[int]$authority.id
     $ids=[Collections.Generic.HashSet[int]]::new()
     [void]$ids.Add($worker)
     [void]$ids.Add($Run.processId)
     if ($IsWindows) {
+        # 2026-12-04, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-StopOwnedDoltTestInstance.
+        # CIM retains a parent's numeric PID after it exits. A child must belong to the current generation.
+        $parentBirth = @{ $worker = [long]$authority.birth; ([int]$Run.processId) = [long]$Run.birth }
         foreach ($child in @(Get-CimInstance -ClassName Win32_Process -Filter "ParentProcessId=$worker OR ParentProcessId=$($Run.processId)")) {
-            [void]$ids.Add([int]$child.ProcessId)
+            $birth = $child.CreationDate.ToUniversalTime().Ticks
+            $parent = $parentBirth[[int]$child.ParentProcessId]
+            # CIM reports microseconds. Permit equality at that precision.
+            if ($birth -ge ($parent - ($parent % 10))) {
+                [void]$ids.Add([int]$child.ProcessId)
+            }
         }
     } else {
         foreach ($candidate in [IO.Directory]::EnumerateDirectories('/proc')) {
