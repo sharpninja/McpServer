@@ -9,6 +9,8 @@ The publisher alone advances the public ref. SQLite readback uses an independent
 TEST-MCP-226/229/233. All identities, repos, and endpoints are disposable.
 2026-12-05, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
 Run the unchanged publication oracle against a fresh native Dolt seed and current build.
+2026-12-05, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+Resolve the local upload repository as an absolute file URI on both supported platforms.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -181,7 +183,12 @@ try {
     if ($baseline -cnotmatch '^[0-9a-v]{32}$' -or $before.publicValue -cne 'base' -or $before.sourceHead -ne $baseline) {
         throw 'Unexpected native publication baseline.'
     }
-    $remote=([uri](Join-Path $repos.upload '.dolt/noms')).AbsoluteUri
+    $uploadPath=[IO.Path]::GetFullPath((Join-Path $repos.upload '.dolt/noms'))
+    $uploadUri=[Uri]::new($uploadPath,[UriKind]::Absolute)
+    if (!$uploadUri.IsFile -or $uploadUri.Host -ne '' -or $uploadUri.LocalPath -cne $uploadPath) {
+        throw 'The publication fixture upload path must resolve to the owned local repository.'
+    }
+    $remote=$uploadUri.AbsoluteUri
     $null=Invoke-LocalDolt 'source' @('config','--local','--add','user.name','Task003 Fixture')
     $null=Invoke-LocalDolt 'source' @('config','--local','--add','user.email','task003@example.invalid')
     $null=Invoke-LocalDolt 'public' @('config','--local','--add','user.name','Task003 Publisher Fixture')
