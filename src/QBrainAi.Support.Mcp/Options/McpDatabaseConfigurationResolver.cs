@@ -45,9 +45,9 @@ internal static class McpDatabaseConfigurationResolver
         // 2026-12-06: FR-MCP-182 ac-TwoNodesCreateDistinctIds/ac-BranchRevertDoesNotReuseSequence; TEST-MCP-230.
         services.AddSingleton<FederationIdentityStore>();
         // 2026-12-06: FR-MCP-189 ac-ExpiredLeaseFenced; TR-MCP-FEDERATION-016; TEST-MCP-237.
+        // Resolve host-local lock files through the same instance data directory as other host state.
         services.TryAddSingleton(TimeProvider.System);
-        var localData = configuration["Mcp:DataDirectory"] ?? configuration["DataFolder"] ?? Path.Combine(AppContext.BaseDirectory, "data");
-        var branchGates = Path.GetFullPath(Path.Combine(localData, "federation-branch-gates"));
+        var branchGates = McpInstanceResolver.ResolveDataPath(configuration, instanceName, "federation-branch-gates");
         services.AddSingleton(provider => new FederationBranchEditLeaseStore(
             provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<TimeProvider>(), branchGates));
         services.AddSingleton<FederationProjectWriteJournal>();
