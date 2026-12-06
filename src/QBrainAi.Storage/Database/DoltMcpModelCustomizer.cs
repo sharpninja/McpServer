@@ -12,7 +12,7 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 /// <summary>Applies Dolt-only model mappings proven by the native Phase 0 provider compatibility gate.</summary>
 /// <remarks>2026-12-04: FR-MCP-186 ac-DoltBaselineAndUpgrade; TR-MCP-FEDERATION-013; TEST-MCP-234.
 /// Preserve canonical values and the B1 index and temporal representations. Source: de7e5ab9 DoltFullModelBinding.</remarks>
-internal sealed class DoltMcpModelCustomizer(ModelCustomizerDependencies dependencies) : RelationalModelCustomizer(dependencies)
+internal class DoltMcpModelCustomizer(ModelCustomizerDependencies dependencies) : RelationalModelCustomizer(dependencies)
 {
     /// <summary>Stores the slot role only when it participates in the active uniqueness constraint.</summary>
     /// <remarks>2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.</remarks>
@@ -28,10 +28,15 @@ internal sealed class DoltMcpModelCustomizer(ModelCustomizerDependencies depende
         modelBuilder.Model.SetMaxIdentifierLength(128);
         base.Customize(modelBuilder, context);
         modelBuilder.HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_bin");
-        ApplyConditionalUniqueness(modelBuilder);
-        // 2026-12-04: FR-MCP-186 ac-DoltBaselineAndUpgrade, TR-MCP-FEDERATION-013, TEST-MCP-234.
-        // Schema2 adds the session-history lookup index without rewriting any stored row.
-        modelBuilder.Entity<SessionLogEntity>().HasIndex(row => new { row.WorkspaceId, row.LastUpdated });
+        // 2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets; TR-MCP-FEDERATION-011; TEST-MCP-232.
+        SelectEntities(modelBuilder);
+        if (modelBuilder.Model.FindEntityType(typeof(SessionLogEntity)) is not null)
+        {
+            ApplyConditionalUniqueness(modelBuilder);
+            // 2026-12-04: FR-MCP-186 ac-DoltBaselineAndUpgrade, TR-MCP-FEDERATION-013, TEST-MCP-234.
+            // Schema2 adds the session-history lookup index without rewriting any stored row.
+            modelBuilder.Entity<SessionLogEntity>().HasIndex(row => new { row.WorkspaceId, row.LastUpdated });
+        }
         RenameLongIndexes(modelBuilder.Model);
         foreach (var property in modelBuilder.Model.GetEntityTypes().SelectMany(entity => entity.GetProperties()))
         {
@@ -55,6 +60,10 @@ internal sealed class DoltMcpModelCustomizer(ModelCustomizerDependencies depende
                 property.SetValueConverter(new DoltDateTimeOffsetConverter());
         }
     }
+
+    /// <summary>Selects the entities belonging to this storage model before applying physical mappings.</summary>
+    /// <remarks>2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets; TR-MCP-FEDERATION-011; TEST-MCP-232.</remarks>
+    protected virtual void SelectEntities(ModelBuilder modelBuilder) { }
 
     /// <summary>Preserves the B1 filtered uniqueness behavior with Dolt's stored generated columns.</summary>
     /// <remarks>2026-12-04: FR-MCP-186 ac-DoltBaselineAndUpgrade, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>

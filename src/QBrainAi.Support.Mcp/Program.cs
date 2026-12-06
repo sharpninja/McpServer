@@ -934,6 +934,8 @@ app.UseAuthentication();
 app.UseMiddleware<WorkspaceResolutionMiddleware>();
 app.UseMiddleware<FederationMiddleware>();
 app.UseMiddleware<WorkspaceAuthMiddleware>();
+// 2026-12-06: FR-MCP-189 ac-ExpiredLeaseFenced; TR-MCP-FEDERATION-016.
+app.UseMiddleware<FederationBranchEditMiddleware>();
 app.UseAuthorization();
 
 app.MapDefaultEndpoints();

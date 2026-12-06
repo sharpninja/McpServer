@@ -1,6 +1,9 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using System.Security.Claims;
+using QBrainAi.Support.Mcp.Services;
+using QBrainAi.Support.Mcp.Tests.Federation.Phase2;
 using System.Text;
 using Dolt.Services.Remotesapi.V1Alpha1;
 using Google.Protobuf;
@@ -15,6 +18,11 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
 /// <remarks>2026-11-26 TASK-FEDPH0-003, FR-MCP-185, TR-MCP-FEDERATION-012, TEST-MCP-233. 2026-12-04: retain the fixture under TEST-MCP-234.</remarks>
 internal sealed class FixtureState(HttpClient http, string key, string reference)
 {
+    internal const string ForeignObjectPath = "/single_symmetric_key_sealed_request/fixture-denied";
+
+    private static readonly ClaimsPrincipal s_atlasPeer = new(new ClaimsIdentity(
+        [new Claim("scope", $"fed.project.{FederationLocalExecutionContract.Atlas:D}.read")], "ValidatedFixtureReference"));
+
     private readonly ConcurrentDictionary<string, Uri> locations = new(StringComparer.Ordinal);
     private int introspections;
     private int rpcFrames;
@@ -68,11 +76,24 @@ internal sealed class FixtureState(HttpClient http, string key, string reference
         var id = descriptor.FindFieldByName("repo_id")?.Accessor.GetValue(request) as RepoId;
         var path = descriptor.FindFieldByName("repo_path")?.Accessor.GetValue(request) as string;
         var token = descriptor.FindFieldByName("repo_token")?.Accessor.GetValue(request) as string;
-        if (id is not null && (id.Org != "atlas" || id.RepoName != "public") ||
-            !string.IsNullOrEmpty(path) && path != "atlas/public" ||
-            !string.IsNullOrEmpty(token) && token != "rt-atlas-public" ||
+        // 2026-12-06: FR-MCP-185 ac-ForeignProjectCloneDenied. Every supplied selector must be authorized.
+        if (id is not null && !CanReadRepository($"{id.Org}/{id.RepoName}") ||
+            !string.IsNullOrEmpty(path) && !CanReadRepository(path) ||
+            !string.IsNullOrEmpty(token) && (token != "rt-atlas-public" || !CanReadRepository("atlas/public")) ||
             id is null && string.IsNullOrEmpty(path) && string.IsNullOrEmpty(token))
             throw Deny(StatusCode.PermissionDenied, "unauthorized_project");
+    }
+
+    /// <summary>Maps a wire repository selector to the production scoped read policy.</summary>
+    private static bool CanReadRepository(string repository)
+    {
+        var project = repository switch
+        {
+            "atlas/public" => FederationLocalExecutionContract.Atlas,
+            "secret/public" => FederationLocalExecutionContract.SecretProject,
+            _ => Guid.Empty,
+        };
+        return FederationProjectAuthorization.HasReadScope(project, s_atlasPeer);
     }
 
     public void ObserveForward() => Interlocked.Increment(ref rpcFrames);
@@ -116,7 +137,8 @@ internal sealed class FixtureState(HttpClient http, string key, string reference
             return;
         }
         var target = context.Features.Get<IHttpRequestFeature>()?.RawTarget;
-        if (target is null || !locations.TryGetValue(target, out var location))
+        var repository = target == ForeignObjectPath ? "secret/public" : "atlas/public";
+        if (!CanReadRepository(repository) || target is null || !locations.TryGetValue(target, out var location))
         {
             context.Response.StatusCode = 403;
             await context.Response.WriteAsJsonAsync(new { code = "unauthorized_project" }, context.RequestAborted);

@@ -7,6 +7,32 @@ namespace QBrainAi.Support.Mcp.Services;
 /// </summary>
 public sealed class WorkspaceContext
 {
+    /// <summary>Identifies the authenticated subject or system writer responsible for project mutations.</summary>
+    /// <remarks>2026-12-06: FR-MCP-184 ac-AuditReachesHub; TR-MCP-AUDIT-004.</remarks>
+    public string? ProjectActor { get; set; }
+
+    /// <summary>The editing session and issued fence supplied for a project write.</summary>
+    /// <remarks>2026-12-06: FR-MCP-189 ac-ExpiredLeaseFenced; TR-MCP-FEDERATION-016.</remarks>
+    public Storage.Database.FederationBranchEditToken? ProjectEditToken { get; set; }
+
+    /// <summary>The local project selected for this domain scope, if enrolled.</summary>
+    /// <remarks>2026-12-06: FR-MCP-174 ac-NodeWorksWithHubUnavailable; TR-MCP-FEDERATION-001.
+    /// HTTP workspace discovery and authentication use scopes without a project binding.
+    /// </remarks>
+    public Storage.Database.FederationProjectRoute? ProjectRoute { get; private set; }
+
+    /// <summary>Records one immutable project route before the scope creates its database context.</summary>
+    /// <param name="route">The local project and branch selected by the workspace catalog.</param>
+    public void BindProject(Storage.Database.FederationProjectRoute route)
+    {
+        ArgumentNullException.ThrowIfNull(route);
+        if (ProjectRoute is not null && !ReferenceEquals(ProjectRoute, route))
+            throw new InvalidOperationException("A project route cannot change within a domain scope.");
+
+        ProjectRoute = route;
+        WorkspacePath = route.LocalPath;
+    }
+
     /// <summary>Normalized absolute path to the workspace root folder.</summary>
     public string? WorkspacePath { get; set; }
 
@@ -24,6 +50,10 @@ public sealed class WorkspaceContext
 
     /// <summary>Path to the external docs directory within the workspace.</summary>
     public string? ExternalDocsPath { get; set; }
+
+    /// <summary>Whether local authentication validated the full key for the resolved workspace.</summary>
+    /// <remarks>2026-12-06: FR-MCP-185 ac-OfflineLocalAuthorizationStillApplies; TR-MCP-FEDERATION-012.</remarks>
+    public bool HasFullWorkspaceKey { get; set; }
 
     /// <summary>Whether the API key used was a default (anonymous) token rather than full-access.</summary>
     public bool IsDefaultKey { get; set; }

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using QBrainAi.Support.Mcp.Ingestion;
+using QBrainAi.Support.Mcp.Storage.Database;
 using Microsoft.Extensions.Options;
 
 namespace QBrainAi.Support.Mcp.Services;
@@ -12,11 +13,13 @@ namespace QBrainAi.Support.Mcp.Services;
 public sealed class TodoServiceResolver : IDisposable
 {
     private readonly ConcurrentDictionary<string, ITodoService> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<(FederationBranchScope Scope, string Path), ITodoService> _projectServices = new();
     private readonly ITodoService _primaryService;
     private readonly ITodoServiceFactory _todoServiceFactory;
     private readonly string _primaryWorkspacePath;
 
     private readonly QBrainAi.Client.IWorkspacePathNormalizer _pathNormalizer;
+    private readonly FederationProjectCatalog? _projects;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TodoServiceResolver"/> class. TR-MCP-FED-PATH-001:
@@ -26,7 +29,8 @@ public sealed class TodoServiceResolver : IDisposable
         ITodoService primaryService,
         IOptions<IngestionOptions> ingestionOptions,
         ITodoServiceFactory todoServiceFactory,
-        QBrainAi.Client.IWorkspacePathNormalizer? pathNormalizer = null)
+        QBrainAi.Client.IWorkspacePathNormalizer? pathNormalizer = null,
+        FederationProjectCatalog? projects = null)
     {
         _pathNormalizer = pathNormalizer ?? QBrainAi.Client.WorkspacePathNormalizer.Process;
         _primaryService = primaryService ?? throw new ArgumentNullException(nameof(primaryService));
@@ -34,16 +38,25 @@ public sealed class TodoServiceResolver : IDisposable
         _todoServiceFactory = todoServiceFactory ?? throw new ArgumentNullException(nameof(todoServiceFactory));
 
         _primaryWorkspacePath = _pathNormalizer.Normalize(ingestionOptions.Value.RepoRoot ?? ".");
+        _projects = projects;
     }
 
     /// <summary>
     /// Resolves the <see cref="ITodoService"/> for the given workspace context.
-    /// Returns the primary singleton when the context is unresolved or matches the primary workspace.
+    /// Enrolled projects use their bound local service, including when the checkout is the primary workspace.
     /// </summary>
+    /// <remarks>2026-12-06: FR-MCP-174 ac-NodeWorksWithHubUnavailable, ac-HubUsesSameLocalExecution;
+    /// TR-MCP-FEDERATION-001. Select the project before taking the legacy primary-service shortcut.
+    /// </remarks>
     public ITodoService Resolve(WorkspaceContext workspaceContext)
     {
         if (!workspaceContext.IsResolved)
             return _primaryService;
+
+        // 2026-12-06: FR-MCP-177 ac-PooledConnectionDoesNotLeakBranch; TR-MCP-FEDERATION-004.
+        var project = workspaceContext.ProjectRoute ?? _projects?.Find(workspaceContext.WorkspacePath);
+        if (project is not null)
+            return _projectServices.GetOrAdd((project.Scope, project.LocalPath), _ => CreateForWorkspace(project.LocalPath, workspaceContext));
 
         var normalized = _pathNormalizer.Normalize(workspaceContext.WorkspacePath!);
         if (string.Equals(normalized, _primaryWorkspacePath, StringComparison.OrdinalIgnoreCase))
@@ -55,13 +68,14 @@ public sealed class TodoServiceResolver : IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
-        foreach (var svc in _cache.Values)
+        foreach (var svc in _cache.Values.Concat(_projectServices.Values))
         {
             if (svc is IDisposable d)
                 d.Dispose();
         }
 
         _cache.Clear();
+        _projectServices.Clear();
     }
 
     private ITodoService CreateForWorkspace(string workspacePath, WorkspaceContext ctx)

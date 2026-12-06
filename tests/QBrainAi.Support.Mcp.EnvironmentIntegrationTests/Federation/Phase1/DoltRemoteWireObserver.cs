@@ -161,7 +161,7 @@ internal static class WireObserver
         async Task<HttpObservation> HttpDenial(string name, string bearer, int status, string code)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(endpoint,
-                "/single_symmetric_key_sealed_request/fixture-denied"))
+                FixtureState.ForeignObjectPath))
             {
                 Version = HttpVersion.Version20,
                 VersionPolicy = HttpVersionPolicy.RequestVersionExact

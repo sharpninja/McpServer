@@ -60,6 +60,10 @@ public sealed class FederationOptions
     /// <summary>Named federation targets (remote MCP server base URLs).</summary>
     public List<FederationTargetOptions> Targets { get; set; } = [];
 
+    /// <summary>Operator-provisioned local enrollment records for Dolt-backed workspaces.</summary>
+    /// <remarks>2026-12-06: FR-MCP-176 ac-DifferentHostPathsSameProject; TR-MCP-FEDERATION-003.</remarks>
+    public List<LocalFederationProjectOptions> Projects { get; set; } = [];
+
     /// <summary>Per-workspace routing overrides.</summary>
     public List<WorkspaceRouteOptions> WorkspaceRoutes { get; set; } = [];
 

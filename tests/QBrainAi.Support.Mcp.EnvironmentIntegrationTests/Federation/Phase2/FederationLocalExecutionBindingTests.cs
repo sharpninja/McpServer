@@ -1,0 +1,932 @@
+using System.Net;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Net.Http.Headers;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+using System.Net.Http.Json;
+using System.Text.Json;
+using QBrainAi.TransactionSecurity.Services;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using QBrainAi.Client;
+using QBrainAi.Support.Mcp.Options;
+using QBrainAi.Support.Mcp.Services;
+using QBrainAi.Support.Mcp.Storage;
+using QBrainAi.Support.Mcp.Storage.Entities;
+using QBrainAi.Support.Mcp.Storage.Database;
+using QBrainAi.Support.Mcp.Tests.Federation.Phase2;
+
+namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase2;
+
+/// <summary>Runs the mock-proven Phase 2 routing assertions through the ordinary HTTP host and native Dolt.</summary>
+/// <remarks>2026-12-06: FR-MCP-174 ac-NodeWorksWithHubUnavailable, ac-HubUsesSameLocalExecution,
+/// ac-OfflineLocalReadAfterWrite; FR-MCP-176 ac-DifferentHostPathsSameProject; TEST-MCP-222/224.
+/// </remarks>
+[Trait("Category", "Integration")]
+[Collection(SqlServerLocalDbCollection.Name)]
+public sealed partial class FederationLocalExecutionBindingTests
+{
+    /// <summary>Proves the enrolled owner can edit with a locally validated bearer token while another subject is denied.</summary>
+    /// <remarks>2026-12-06: FR-MCP-185 ac-OfflineLocalAuthorizationStillApplies; TR-MCP-FEDERATION-012; TEST-MCP-233.</remarks>
+    [Fact]
+    public async Task OfflineProjectAuthorizationStillApplies()
+    {
+        var issuer = new LocalTokenIssuer();
+        await using var node = new NativeLocalExecutionProbe("LG", "LocalProxy", issuer: issuer);
+        await node.PrepareAsync();
+        await FederationLocalExecutionContract.AssertOfflineAuthorizationAsync(node);
+        Assert.Single(await node.AuditLedger.ReadAsync(
+            FederationLocalExecutionContract.Atlas, "LG", TestContext.Current.CancellationToken));
+    }
+
+    /// <summary>Exercises the same local working-copy contract from the node and hub roles.</summary>
+    [Theory]
+    [InlineData("LG", "LocalProxy", false)]
+    [InlineData("HUB", "Hub", false)]
+    [InlineData("LG", "LocalProxy", true)]
+    public async Task EditRunsOnLocalDolt(string node, string role, bool restart)
+    {
+        await using var probe = new NativeLocalExecutionProbe(node, role);
+        await probe.PrepareAsync();
+        await FederationLocalExecutionContract.AssertLocalEditAsync(probe, node, restart);
+    }
+
+    /// <summary>Checks one shared identity with separate Windows and Linux path bindings and no fallback.</summary>
+    [Fact]
+    public async Task ResolvesEnrollmentByHostPath()
+    {
+        await using var probe = new NativeLocalExecutionProbe("LG", "LocalProxy");
+        await FederationLocalExecutionContract.AssertEnrollmentAsync(probe);
+    }
+
+    /// <summary>Preserves legacy DirectProxy routing when explicitly configured on its own workspace.</summary>
+    [Fact]
+    public async Task ExplicitDirectProxyStillForwards()
+    {
+        await using var probe = new NativeLocalExecutionProbe("LEGACY", "DirectProxy");
+        await probe.PrepareAsync();
+        await FederationLocalExecutionContract.AssertExplicitDirectProxyAsync(probe);
+    }
+
+    /// <summary>Proves independent creator counters and durable allocation across Dolt branch changes and app restarts.</summary>
+    [Fact]
+    public async Task NodeTaggedIdsSurviveRevertAndRestart()
+    {
+        await using var la = new NativeLocalExecutionProbe("LA", "LocalProxy");
+        await using var lg = new NativeLocalExecutionProbe("LG", "LocalProxy");
+        await la.PrepareAsync();
+        await lg.PrepareAsync();
+
+        Assert.Equal("EXEC-TODO-LA-001", await la.CreateProvisionalTodoAsync("first-la", "Los Angeles first"));
+        Assert.Equal("EXEC-TODO-LG-001", await lg.CreateProvisionalTodoAsync("first-lg", "Legion first"));
+        Assert.Equal("EXEC-TODO-LA-001", await la.CreateProvisionalTodoAsync("first-la", "Los Angeles first"));
+        await la.RevertAndSelectIdentityBranchAsync();
+        Assert.Equal("EXEC-TODO-LA-002", await la.CreateProvisionalTodoAsync("second-la", "Los Angeles second"));
+        await la.RestartAsync("LA");
+        Assert.Equal("EXEC-TODO-LA-002", await la.CreateProvisionalTodoAsync("second-la", "Los Angeles second"));
+        Assert.Equal("EXEC-TODO-LA-003", await la.CreateProvisionalTodoAsync("third-la", "Los Angeles third"));
+    }
+
+    /// <summary>Resolves a retained legacy ID through the normal TODO read after an app and database restart.</summary>
+    [Fact]
+    public async Task LegacyTodoAliasSurvivesRestart()
+    {
+        await using var node = new NativeLocalExecutionProbe("LG", "LocalProxy");
+        await node.PrepareAsync();
+        const string legacyId = "IMPL-UNITGREEN-001";
+        const string title = "Earlier TODO reference";
+        var canonicalId = await node.CreateProvisionalTodoAsync("import-existing", title);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var store = node.IdentityStore;
+        await store.AddAliasAsync(FederationLocalExecutionContract.Atlas, "legacy-origin", "EXEC-TODO",
+            legacyId, canonicalId, cancellationToken);
+
+        await node.RestartAsync("LG");
+        Assert.Equal(title, await node.ReadTitleAsync(new LocalEdit("LG", FederationLocalExecutionContract.Atlas, "main", FederationLocalExecutionContract.AuthorizedOwner, legacyId, title)));
+        Assert.Equal(title, await node.ReadTitleAsync(new LocalEdit("LG", FederationLocalExecutionContract.Atlas, "main", FederationLocalExecutionContract.AuthorizedOwner, canonicalId, title)));
+    }
+
+    /// <summary>Proves operational canaries remain in control while a full backup/restore of the project omits them.</summary>
+    /// <remarks>2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets; TR-MCP-FEDERATION-011; TEST-MCP-232.</remarks>
+    [Fact]
+    public async Task CloneOmitsSecretsAndOperationalState()
+    {
+        await using var node = new NativeLocalExecutionProbe("LG", "LocalProxy");
+        await node.PrepareAsync();
+        var (control, current, committed, tables) = await node.ObserveCloneAsync();
+        Assert.Contains("fixture-control-only", control);
+        Assert.Contains("F:/Fixture/Atlas", control);
+        Assert.Contains(FederationLocalExecutionContract.TodoId, current);
+        Assert.Contains(FederationLocalExecutionContract.TodoId, committed);
+        Assert.Contains("C0", committed);
+        Assert.Equal(24, tables.Length);
+        var classified = await node.ReadProjectTableClassificationAsync();
+        Assert.Equal(classified.Order(StringComparer.Ordinal), tables.Order(StringComparer.Ordinal));
+        foreach (var canary in control)
+        {
+            Assert.All(current, value => Assert.DoesNotContain(canary, value, StringComparison.Ordinal));
+            Assert.All(committed, value => Assert.DoesNotContain(canary, value, StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>Runs the mock-proven ownership scenarios with the real branch journal and durable control lease.</summary>
+    /// <remarks>2026-12-06: FR-MCP-189 ac-CommitCannotCaptureOtherAgentDraft, ac-ExpiredLeaseFenced,
+    /// ac-LeaseLostDuringWriteRejected; TR-MCP-FEDERATION-016; TEST-MCP-237.</remarks>
+    [Theory]
+    [InlineData("other-owner-commit")]
+    [InlineData("stale-fence")]
+    [InlineData("admitted-before-expiry")]
+    public async Task NativeBranchAdmissionMatchesContract(string scenario)
+    {
+        var clock = new LeaseClock();
+        await using var node = new NativeLocalExecutionProbe("LG", "LocalProxy", clock, editingSession: null);
+        await node.PrepareAsync();
+        node.SeedBranchDraft();
+        var probe = new NativeBranchLeaseProbe(node, clock);
+        await probe.PrepareAsync();
+        try
+        {
+            await BranchEditLeaseContract.AssertScenarioAsync(scenario, probe);
+        }
+        finally
+        {
+            await probe.ReleasePendingWorkAsync();
+        }
+    }
+
+    /// <summary>Verifies ordinary heartbeat, automatic audit, and session writes do not dirty the project.</summary>
+    /// <remarks>2026-12-06: FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch;
+    /// TR-MCP-FEDERATION-011; TEST-MCP-232.</remarks>
+    [Fact]
+    public async Task BackgroundWritersDoNotDirtyVersionedBranch()
+    {
+        await using var node = new NativeLocalExecutionProbe("LG", "LocalProxy");
+        await node.PrepareAsync();
+        var root = node.WorkingRoot;
+        var lease = Assert.IsType<FederationBranchEditLease>(await node.Leases.ReadAsync(node.Route.Scope, TestContext.Current.CancellationToken));
+        await node.RunBackgroundWritersAsync();
+        await node.RestartAsync("LG");
+        await node.VerifyBackgroundWritersAsync();
+        Assert.Equal(lease, await node.Leases.ReadAsync(node.Route.Scope, TestContext.Current.CancellationToken));
+        Assert.Equal(root, node.WorkingRoot);
+        var heads = await node.ObserveAsync("LG");
+        Assert.Equal("C0", heads.LocalHead);
+        Assert.Equal("C0", heads.RemoteHead);
+    }
+
+    /// <summary>Captures one ordinary offline TODO edit and delivers that immutable event to a separate hub ledger.</summary>
+    /// <remarks>2026-12-06: FR-MCP-184 ac-AuditReachesHub, TR-MCP-AUDIT-004,
+    /// TR-MCP-FEDERATION-011, TEST-MCP-232. The authenticated network endpoint is Phase 5.</remarks>
+    [Fact]
+    public async Task OfflineTodoAuditReachesRealHubLedger()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var hubDirectory = Directory.CreateTempSubdirectory("phase2-hub-ledger-");
+        await using var node = new NativeLocalExecutionProbe("LG", "LocalProxy");
+        try
+        {
+            await node.PrepareAsync();
+            await using var hubProvider = await OpenHubLedgerAsync(hubDirectory.FullName, cancellationToken);
+            var hub = hubProvider.GetRequiredService<FederationAuditLedger>();
+            var probe = new RealLedgerAuditProbe(node, hub);
+            await FederationDataBoundaryContract.AssertGeneratedAuditAsync(probe);
+            Assert.Equal(0, await probe.TryDeliverAsync());
+            Assert.Equal(1, probe.Requests);
+            await using var reopened = await OpenHubLedgerAsync(hubDirectory.FullName, cancellationToken);
+            var fullRecord = Assert.Single(await node.AuditLedger.ReadAsync(FederationLocalExecutionContract.Atlas, "LG", cancellationToken));
+            Assert.Equal(fullRecord, Assert.Single(await reopened.GetRequiredService<FederationAuditLedger>()
+                .ReadAsync(FederationLocalExecutionContract.Atlas, "LG", cancellationToken)));
+        }
+        finally
+        {
+            hubDirectory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>Provisions the same append-only storage schema in a separate disposable hub control database.</summary>
+    private static async Task<ServiceProvider> OpenHubLedgerAsync(string directory, CancellationToken cancellationToken)
+    {
+        var connection = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(directory, "hub-control.db"),
+            Pooling = false,
+        };
+        var provider = new ServiceCollection()
+            .AddDbContext<McpDbContext>(options => options.UseSqlite(connection.ConnectionString))
+            .AddSingleton<FederationAuditLedger>()
+            .BuildServiceProvider();
+        try
+        {
+            await using var scope = provider.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<McpDbContext>();
+            await db.Database.EnsureCreatedAsync(cancellationToken);
+            return provider;
+        }
+        catch
+        {
+            await provider.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>Runs the shared audit contract through the real application and two permanent test ledgers.</summary>
+    private sealed class RealLedgerAuditProbe(NativeLocalExecutionProbe origin, FederationAuditLedger hub) : IFederationAuditProbe
+    {
+        private readonly ControlledAuditLink _transport = new(hub);
+        private static Guid Project => FederationLocalExecutionContract.Atlas;
+        private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+
+        /// <summary>Gets the count of delivery attempts made over the controlled link.</summary>
+        internal int Requests => _transport.Requests;
+
+        /// <inheritdoc />
+        public void SetConnectivity(bool isOnline) => _transport.IsAvailable = isOnline;
+
+        /// <inheritdoc />
+        public async Task RecordOfflineEditAsync(string todo, string title)
+        {
+            Assert.False(_transport.IsAvailable);
+            var edit = new LocalEdit("LG", Project, "main", FederationLocalExecutionContract.AuthorizedOwner, todo, title);
+            Assert.Equal(200, await origin.EditAsync(edit));
+            Assert.Equal(title, await origin.ReadTitleAsync(edit));
+        }
+
+        /// <inheritdoc />
+        public Task ReopenOriginAsync() => origin.RestartAsync("LG");
+
+        /// <inheritdoc />
+        public Task<int> TryDeliverAsync() => origin.AuditDispatcher.DispatchAsync(origin.Route, _transport, Cancellation);
+
+        /// <inheritdoc />
+        public async Task<AuditReadback> ReadAuditAsync()
+        {
+            var originRecords = await origin.AuditLedger.ReadAsync(Project, "LG", Cancellation);
+            var hubRecords = await hub.ReadAsync(Project, "LG", Cancellation);
+            var refs = await origin.ObserveAsync("LG");
+            return new AuditReadback(originRecords.Select(Observe).ToArray(), hubRecords.Select(Observe).ToArray(),
+                refs.LocalHead, refs.RemoteHead);
+        }
+
+        /// <summary>Checks the full ledger fields that are outside the common fixture's payload projection.</summary>
+        private static AuditEntry Observe(FederationAuditRecord entry)
+        {
+            Assert.Equal(Project, entry.ProjectId);
+            Assert.Equal(nameof(TodoItemEntity), entry.EntityKind);
+            Assert.Equal(1L, entry.OriginSequence);
+            Assert.Equal("update", entry.Action);
+            Assert.Equal(1, entry.PayloadVersion);
+            Assert.Equal(FederationAuditRecord.HashPayload("TODO title changed"), entry.PayloadHash);
+            return new AuditEntry(entry.OriginNodeId, entry.RecordId, "Atlas", entry.EntityId, entry.Payload);
+        }
+    }
+
+    /// <summary>Controls connectivity while delegating receipt generation to the actual hub ledger.</summary>
+    private sealed class ControlledAuditLink(FederationAuditLedger hub) : IFederationAuditTransport
+    {
+        /// <inheritdoc />
+        public bool IsAvailable { get; set; }
+
+        /// <summary>Counts real delivery attempts made through the link.</summary>
+        public int Requests { get; private set; }
+
+        /// <inheritdoc />
+        public Task<FederationAuditReceipt> DeliverAsync(FederationAuditRecord record, CancellationToken cancellationToken)
+        {
+            Assert.True(IsAvailable);
+            Requests++;
+            return hub.ReceiveAsync(record, cancellationToken);
+        }
+    }
+
+    /// <summary>Backs the same case interface with a real app, control catalog, and separately observed Dolt state.</summary>
+    private sealed class NativeLocalExecutionProbe(string node, string role, LeaseClock? clock = null, string? editingSession = "fixture-author", LocalTokenIssuer? issuer = null, ObservedEffectDependencies? effects = null) : ILocalExecutionProbe, IAsyncDisposable
+    {
+        private readonly string _workspace = Directory.CreateTempSubdirectory("phase2-local-").FullName;
+        private readonly bool _directProxy = string.Equals(role, "DirectProxy", StringComparison.Ordinal);
+        private readonly UpstreamObservation _upstream = new(string.Equals(role, "DirectProxy", StringComparison.Ordinal));
+        private LocalProjectDoltFixture? _dolt;
+        private WebApplicationFactory<McpApiEntryPoint>? _host;
+        private HttpClient? _client;
+        private string _branch = "main";
+        private FederationBranchEditToken? _editToken;
+
+        /// <summary>Starts the disposable project database and the real, normally configured HTTP application.</summary>
+        internal async Task PrepareAsync()
+        {
+            if (!_directProxy)
+            {
+                _dolt = new LocalProjectDoltFixture(_workspace);
+                await _dolt.PrepareAsync(TestContext.Current.CancellationToken);
+            }
+
+            await OpenApplicationAsync();
+        }
+
+        /// <inheritdoc />
+        public Task<ProjectEnrollment?> FindEnrollmentAsync(string requestedNode, string path)
+        {
+            var enrolled = new LocalFederationProjectOptions
+            {
+                ProjectId = FederationLocalExecutionContract.Atlas,
+                NodeId = requestedNode,
+                OwnerSubjectId = FederationLocalExecutionContract.AuthorizedOwner,
+                LocalPath = string.Equals(requestedNode, "LG", StringComparison.Ordinal)
+                    ? FederationLocalExecutionContract.WindowsPath
+                    : FederationLocalExecutionContract.LinuxPath,
+                SchemaVersion = "phase1",
+                ConnectionName = "ProjectDolt",
+            };
+            var settings = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:ProjectDolt"] = "Server=127.0.0.1;Database=fixture;User ID=root",
+            }).Build();
+            var catalog = new FederationProjectCatalog(new FederationOptions { Projects = [enrolled] },
+                settings, WorkspacePathNormalizer.Process);
+
+            var found = catalog.Find(path);
+            return Task.FromResult(found is null ? null :
+                new ProjectEnrollment(found.ProjectId, found.NodeId, found.LocalPath, "dolt"));
+        }
+
+        /// <inheritdoc />
+        public async Task<int> EditAsync(LocalEdit request)
+        {
+            using var message = CreateRequest(HttpMethod.Put, request.Id, subject: request.Actor);
+            message.Content = JsonContent.Create(new { title = request.Title });
+            using var response = await Client.SendAsync(message, TestContext.Current.CancellationToken);
+            return (int)response.StatusCode;
+        }
+
+        /// <summary>Submits a caller's explicit lease to the actual HTTP TODO endpoint.</summary>
+        internal async Task<LeaseReply> EditWithLeaseAsync(string actor, long fence, string title)
+        {
+            using var message = CreateRequest(HttpMethod.Put, FederationLocalExecutionContract.TodoId,
+                new FederationBranchEditToken(actor, fence));
+            message.Content = JsonContent.Create(new { title });
+            using var response = await Client.SendAsync(message, TestContext.Current.CancellationToken);
+            if (response.IsSuccessStatusCode)
+                return new LeaseReply((int)response.StatusCode, null);
+
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            return new LeaseReply((int)response.StatusCode, body.RootElement.GetProperty("error").GetString());
+        }
+
+        /// <inheritdoc />
+        public async Task<string> ReadTitleAsync(LocalEdit request)
+        {
+            using var message = CreateRequest(HttpMethod.Get, request.Id, subject: request.Actor);
+            using var response = await Client.SendAsync(message, TestContext.Current.CancellationToken);
+            response.EnsureSuccessStatusCode();
+            var payload = await response.Content.ReadFromJsonAsync<TodoTitle>(TestContext.Current.CancellationToken);
+            return Assert.IsType<TodoTitle>(payload).Title;
+        }
+
+        /// <inheritdoc />
+        public async Task RestartAsync(string requestedNode)
+        {
+            Assert.Equal(node, requestedNode);
+            await CloseApplicationAsync();
+            await Assert.IsType<LocalProjectDoltFixture>(_dolt).RestartAsync(TestContext.Current.CancellationToken);
+            await OpenApplicationAsync();
+        }
+
+        /// <inheritdoc />
+        public async Task<LocalExecutionObservation> ObserveAsync(string requestedNode)
+        {
+            Assert.Equal(node, requestedNode);
+            await using var scope = Host.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<McpDbContext>();
+            Assert.Empty(await db.TodoItems.IgnoreQueryFilters().ToArrayAsync(TestContext.Current.CancellationToken));
+            var publications = await db.FederationOutbox.CountAsync(TestContext.Current.CancellationToken);
+            var heads = _dolt?.ReadHeads() ?? (FederationLocalExecutionContract.InitialHead, FederationLocalExecutionContract.InitialHead);
+            return new LocalExecutionObservation(heads.Item1, heads.Item2, _upstream.Count, publications);
+        }
+
+        /// <inheritdoc />
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await CloseApplicationAsync();
+            }
+            finally
+            {
+                _dolt?.Dispose();
+                Directory.Delete(_workspace, recursive: true);
+            }
+        }
+
+        /// <summary>Opens the production allocation and alias store on the disposable host control database.</summary>
+        internal FederationIdentityStore IdentityStore => Host.Services.GetRequiredService<FederationIdentityStore>();
+
+        /// <summary>Creates an enrolled TODO through the ordinary HTTP route with a blank ID.</summary>
+        internal async Task<string> CreateProvisionalTodoAsync(string requestId, string title)
+        {
+            using var message = CreateRequest(HttpMethod.Post, string.Empty);
+            message.RequestUri = new Uri("/qbrainai/todo", UriKind.Relative);
+            message.Content = JsonContent.Create(new { id = string.Empty, title, section = "Implementation", priority = "Medium", idempotencyKey = requestId });
+            using var response = await Client.SendAsync(message, TestContext.Current.CancellationToken);
+            var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            Assert.True(response.StatusCode == HttpStatusCode.Created,
+                $"Expected a successful TODO create, received {response.StatusCode}: {body}");
+            using var document = JsonDocument.Parse(body);
+            return Assert.IsType<string>(document.RootElement.GetProperty("item").GetProperty("id").GetString());
+        }
+
+        /// <summary>Resets the owned Dolt working set, then reopens the app on a new project branch.</summary>
+        internal async Task RevertAndSelectIdentityBranchAsync()
+        {
+            await CloseApplicationAsync();
+            Assert.IsType<LocalProjectDoltFixture>(_dolt).RevertAndCreateIdentityBranch();
+            _branch = "feature/identity";
+            await OpenApplicationAsync();
+        }
+
+        /// <summary>Gets the real independent project working-set fingerprint.</summary>
+        internal string WorkingRoot => Assert.IsType<LocalProjectDoltFixture>(_dolt).ReadWorkingRoot();
+
+        /// <summary>Invokes production operational services in the enrolled host.</summary>
+        internal async Task RunBackgroundWritersAsync()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var topology = Host.Services.GetRequiredService<IFederationTopologyService>();
+            await topology.HeartbeatAsync("fixture-peer", new QBrainAi.Support.Mcp.Services.FederationHeartbeatRequest
+            {
+                Status = "online",
+            }, cancellationToken);
+
+            await using var scope = Host.Services.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<WorkspaceContext>().WorkspacePath = _workspace;
+            var sessions = scope.ServiceProvider.GetRequiredService<ISessionLogService>();
+            Assert.True(await sessions.OpenSessionAsync("Codex", "Codex-20261206T210000Z-phase2-capture", cancellationToken: cancellationToken));
+            await sessions.UpsertTurnAsync("Codex", "Codex-20261206T210000Z-phase2-capture", new QBrainAi.Support.Mcp.Models.UnifiedRequestEntryDto
+            {
+                RequestId = "req-20261206T210000Z-phase2-automatic-capture",
+                Timestamp = DateTimeOffset.UtcNow.ToString("O"),
+                QueryText = "Automatic capture during a project checkout",
+                Status = "in_progress",
+                PlanFile = SessionLogTurnContextValidator.NoneSentinel,
+                TodoId = SessionLogTurnContextValidator.NoneSentinel,
+            }, cancellationToken);
+        }
+
+        /// <summary>Reads the background writes from the relaunched host's permanent control store.</summary>
+        internal async Task VerifyBackgroundWritersAsync()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            await using var scope = Host.Services.CreateAsyncScope();
+            var context = scope.ServiceProvider.GetRequiredService<McpDbContext>();
+            Assert.Null(context.ProjectRoute);
+            Assert.True(await context.FederationProxies.AsNoTracking().AnyAsync(
+                proxy => proxy.ProxyId == "fixture-peer" && proxy.LastHeartbeatUtc != null, cancellationToken));
+            Assert.True(await context.SessionLogs.IgnoreQueryFilters().AsNoTracking().AnyAsync(
+                session => session.SessionId == "Codex-20261206T210000Z-phase2-capture", cancellationToken));
+            Assert.True(await context.DataAuditLogs.IgnoreQueryFilters().AsNoTracking().AnyAsync(
+                entry => entry.EntityKind == nameof(SessionLogEntity), cancellationToken));
+        }
+
+        /// <summary>Reads both schema and contents from the independently reopened cloned Dolt catalog.</summary>
+        internal async Task<(string[] Control, string[] Current, string[] Committed, string[] Tables)> ObserveCloneAsync()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            await using var scope = Host.Services.CreateAsyncScope();
+            var context = scope.ServiceProvider.GetRequiredService<McpDbContext>();
+            context.Workspaces.Add(new WorkspaceEntity
+            {
+                WorkspaceId = "F:/Fixture/Atlas",
+                WorkspacePath = "F:/Fixture/Atlas",
+                Name = "fixture-control-only",
+            });
+            await context.SaveChangesAsync(cancellationToken);
+            var saved = await context.Workspaces.AsNoTracking().IgnoreQueryFilters()
+                .SingleAsync(row => row.WorkspaceId == "F:/Fixture/Atlas", cancellationToken);
+            var tokens = Host.Services.GetRequiredService<WorkspaceTokenService>();
+            var fixtureToken = tokens.GenerateToken("F:/Fixture/Atlas");
+            var (current, committed, tables) = Assert.IsType<LocalProjectDoltFixture>(_dolt).ReadClone();
+            return ([saved.Name, saved.WorkspacePath, fixtureToken], current, committed, tables);
+        }
+
+        /// <summary>Resolves expected table names from the independently accepted table classification.</summary>
+        internal async Task<string[]> ReadProjectTableClassificationAsync()
+        {
+            await using var scope = Host.Services.CreateAsyncScope();
+            var control = scope.ServiceProvider.GetRequiredService<McpDbContext>();
+            await using var resource = typeof(FederationLocalExecutionBindingTests).Assembly
+                .GetManifestResourceStream("Federation.Phase0.proposed-storage-classification.json");
+            using var classification = await JsonDocument.ParseAsync(Assert.IsAssignableFrom<Stream>(resource),
+                cancellationToken: TestContext.Current.CancellationToken);
+            var names = classification.RootElement.GetProperty("entities").EnumerateArray()
+                .Where(entry => entry.GetProperty("destination").GetString() == "ProjectVersioned")
+                .Select(entry => entry.GetProperty("name").GetString()).ToHashSet(StringComparer.Ordinal);
+            return control.Model.GetEntityTypes().Where(entity => names.Contains(entity.ClrType.Name))
+                .Select(entity => Assert.IsType<string>(entity.GetTableName())).ToArray();
+        }
+
+        /// <summary>Gets the lease store bound to the native host's unversioned database.</summary>
+        internal FederationBranchEditLeaseStore Leases => Host.Services.GetRequiredService<FederationBranchEditLeaseStore>();
+
+        /// <summary>Seeds an uncommitted draft whose ownership will be tested independently of the journal.</summary>
+        internal void SeedBranchDraft() => Assert.IsType<LocalProjectDoltFixture>(_dolt).SeedBranchDraft();
+
+        /// <summary>Requests an editing lease with the production service and native branch.</summary>
+        internal async Task<FederationBranchEditLease> RequestLeaseAsync(string session, string? reviewedRoot = null)
+        {
+            await using var scope = OpenProjectScope();
+            return await Leases.RequestAsync(scope.ServiceProvider.GetRequiredService<McpDbContext>(),
+                session, TimeSpan.FromMinutes(1), reviewedRoot, TestContext.Current.CancellationToken);
+        }
+
+        /// <summary>Saves a tracked Dolt edit through the production journal, with an optional transaction observation point.</summary>
+        internal async Task WriteTrackedAsync(FederationBranchEditToken token, string title, Action? admitted = null)
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            await using var scope = OpenProjectScope(token);
+            var db = scope.ServiceProvider.GetRequiredService<McpDbContext>();
+            var row = await db.TodoItems.SingleAsync(item => item.Id == FederationLocalExecutionContract.TodoId, cancellationToken);
+            row.Title = title;
+            if (admitted is not null)
+                db.SavingChanges += (_, _) => admitted();
+
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        /// <summary>Creates a detached domain scope for an exact native branch and edit token.</summary>
+        private AsyncServiceScope OpenProjectScope(FederationBranchEditToken? token = null)
+        {
+            var scope = Host.Services.CreateAsyncScope();
+            var workspace = scope.ServiceProvider.GetRequiredService<WorkspaceContext>();
+            workspace.BindProject(Route);
+            workspace.ProjectEditToken = token;
+            workspace.ProjectActor = token?.SessionId;
+            return scope;
+        }
+
+        /// <summary>Gets the exact route enrolled in the production application.</summary>
+        internal FederationProjectRoute Route => Assert.IsType<FederationProjectRoute>(
+            Host.Services.GetRequiredService<FederationProjectCatalog>().Find(_workspace));
+
+        /// <summary>Resolves the host's real QuadBrain transaction coordinator.</summary>
+        internal ITurnTransactionCoordinator Coordinator => Host.Services.GetRequiredService<ITurnTransactionCoordinator>();
+
+        /// <summary>Creates a path for an independent hub ledger owned by the fixture.</summary>
+        internal string CreateHubLedgerPath() => Directory.CreateDirectory(Path.Combine(_workspace, "independent-hub")).FullName;
+
+        /// <summary>Uses the ordinary authenticated federation control route and verifies durable heartbeat state.</summary>
+        internal async Task<HttpStatusCode> SendControlHeartbeatAsync()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            using var request = CreateRequest(HttpMethod.Post, string.Empty);
+            request.RequestUri = new Uri("/qbrainai/federation/proxies/phase2-effect-probe/heartbeat", UriKind.Relative);
+            request.Content = JsonContent.Create(new { status = "online" });
+            using var response = await Client.SendAsync(request, cancellationToken);
+            if (response.IsSuccessStatusCode)
+            {
+                await using var scope = Host.Services.CreateAsyncScope();
+                var control = scope.ServiceProvider.GetRequiredService<McpDbContext>();
+                Assert.True(await control.FederationProxies.AsNoTracking().AnyAsync(
+                    peer => peer.ProxyId == "phase2-effect-probe" && peer.LastHeartbeatUtc != null,
+                    cancellationToken));
+            }
+
+            return response.StatusCode;
+        }
+
+        /// <summary>Gets the production ledger from the currently running origin application.</summary>
+        internal FederationAuditLedger AuditLedger => Host.Services.GetRequiredService<FederationAuditLedger>();
+
+        /// <summary>Gets the production dispatcher backed by the permanent local ledger.</summary>
+        internal FederationAuditDispatcher AuditDispatcher => Host.Services.GetRequiredService<FederationAuditDispatcher>();
+
+        /// <summary>Returns the currently running fixture application.</summary>
+        private WebApplicationFactory<McpApiEntryPoint> Host =>
+            _host ?? throw new InvalidOperationException("Start the fixture before using it.");
+
+        /// <summary>Returns the request client bound to this app instance.</summary>
+        private HttpClient Client => _client ?? throw new InvalidOperationException("Start the fixture before using it.");
+
+        /// <summary>Uses the local host's generated full workspace key over the ordinary API route.</summary>
+        private HttpRequestMessage CreateRequest(HttpMethod method, string id, FederationBranchEditToken? edit = null, string? subject = null)
+        {
+            var message = new HttpRequestMessage(method, $"/qbrainai/todo/{Uri.EscapeDataString(id)}");
+            message.Headers.Add("X-Workspace-Path", WorkspacePathNormalizer.Process.Normalize(_workspace));
+            var tokens = Host.Services.GetRequiredService<WorkspaceTokenService>();
+            var localKey = tokens.GetToken(_workspace) ?? tokens.GenerateToken(_workspace);
+            message.Headers.Add("X-Api-Key", localKey);
+            if (issuer is not null && subject is not null)
+                message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", issuer.Issue(subject));
+            var token = edit ?? _editToken;
+            if (token is not null)
+            {
+                message.Headers.Add(FederationBranchEditToken.SessionHeader, token.SessionId);
+                message.Headers.Add(FederationBranchEditToken.FenceHeader, token.Fence.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            return message;
+        }
+
+        /// <summary>Starts the ordinary host with a distinct durable SQLite control store and named Dolt connection.</summary>
+        private async Task OpenApplicationAsync()
+        {
+            _host = new LocalProjectHost(_workspace, node, role, _branch, _dolt?.ProjectConnection, _upstream, clock, issuer, effects);
+            _client = _host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+            await using var scope = _host.Services.CreateAsyncScope();
+            var database = scope.ServiceProvider.GetRequiredService<McpDbContext>();
+            var cancellation = TestContext.Current.CancellationToken;
+            await database.Database.EnsureCreatedAsync(cancellation);
+            var path = WorkspacePathNormalizer.Process.Normalize(_workspace);
+            if (await database.Workspaces.FindAsync([path], cancellation) is null)
+            {
+                database.Workspaces.Add(new WorkspaceEntity
+                {
+                    WorkspaceId = path,
+                    WorkspacePath = path,
+                    IsPrimary = true,
+                    Name = "Phase 2 test project",
+                });
+                await database.SaveChangesAsync(cancellation);
+            }
+
+            if (editingSession is not null && _dolt is not null)
+            {
+                var lease = await RequestLeaseAsync(editingSession);
+                _editToken = new FederationBranchEditToken(lease.OwnerSessionId, lease.Fence);
+            }
+        }
+
+        /// <summary>Disposes the application and HTTP client before reopening native stores.</summary>
+        private async Task CloseApplicationAsync()
+        {
+            _client?.Dispose();
+            _client = null;
+            if (_host is not null)
+            {
+                await _host.DisposeAsync();
+                _host = null;
+            }
+        }
+    }
+
+    /// <summary>Uses production service registration, workspace auth, middleware, and TODO handlers.</summary>
+    private sealed class LocalProjectHost(
+        string workspace, string node, string role, string branch, string? dolt, UpstreamObservation upstream, LeaseClock? clock, LocalTokenIssuer? issuer, ObservedEffectDependencies? effects)
+        : WebApplicationFactory<McpApiEntryPoint>
+    {
+        /// <inheritdoc />
+        protected override IHost CreateHost(IHostBuilder builder)
+        {
+            var control = new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(workspace, "control.db"),
+                Pooling = false,
+            };
+            var settings = new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                [HostDefaults.EnvironmentKey] = "Test",
+                [HostDefaults.ContentRootKey] = workspace,
+                ["DataFolder"] = workspace,
+                ["Mcp:RepoRoot"] = workspace,
+                ["Mcp:DataDirectory"] = workspace,
+                ["Mcp:UseInMemoryDatabaseForTests"] = "false",
+                ["Mcp:Database:Provider"] = "sqlite",
+                ["Mcp:Database:Role"] = "control",
+                ["Mcp:Database:Sqlite:ConnectionString"] = control.ConnectionString,
+                ["Mcp:GraphRag:Enabled"] = "false",
+                ["Mcp:Federation:Enabled"] = "true",
+                ["Mcp:Federation:Role"] = role,
+                ["Mcp:Federation:HubBaseUrl"] = "http://unavailable.invalid",
+                ["Mcp:Port"] = "0",
+            };
+
+            if (effects is not null)
+                settings["Mcp:TurnTransactions:Enabled"] = "true";
+
+            if (issuer is not null)
+            {
+                settings["Mcp:Auth:Authority"] = LocalTokenIssuer.Authority;
+                settings["Mcp:Auth:Audience"] = LocalTokenIssuer.Audience;
+            }
+
+            if (dolt is not null)
+            {
+                settings["ConnectionStrings:ProjectDolt"] = dolt;
+                settings["Mcp:Federation:Projects:0:ProjectId"] = FederationLocalExecutionContract.Atlas.ToString("D");
+                settings["Mcp:Federation:Projects:0:NodeId"] = node;
+                settings["Mcp:Federation:Projects:0:OwnerSubjectId"] = FederationLocalExecutionContract.AuthorizedOwner;
+                settings["Mcp:Federation:Projects:0:SchemaVersion"] = "phase2";
+                settings["Mcp:Federation:Projects:0:Branch"] = branch;
+                settings["Mcp:Federation:Projects:0:LocalPath"] = workspace;
+                settings["Mcp:Federation:Projects:0:ConnectionName"] = "ProjectDolt";
+            }
+            else
+            {
+                settings["Mcp:Federation:DefaultTarget"] = "legacy";
+                settings["Mcp:Federation:Targets:0:Name"] = "legacy";
+                settings["Mcp:Federation:Targets:0:BaseUrl"] = "http://legacy.invalid";
+            }
+
+            builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(settings));
+            return base.CreateHost(builder);
+        }
+
+        /// <inheritdoc />
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddHttpClient(FederationProxyService.HttpClientName)
+                    .ConfigurePrimaryHttpMessageHandler(() => new UpstreamHandler(upstream));
+                if (clock is not null)
+                    services.AddSingleton<TimeProvider>(clock);
+                if (issuer is not null)
+                    services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, issuer.Configure);
+                if (effects is not null)
+                {
+                    services.AddSingleton<IKeyServerManifestService>(effects);
+                    services.AddSingleton<IFederationOperationApplyService>(effects);
+                }
+            });
+        }
+    }
+
+    /// <summary>Issues signed local tokens for the actual bearer handler without a network identity dependency.</summary>
+    private sealed class LocalTokenIssuer
+    {
+        internal const string Authority = "https://disconnected-identity.invalid";
+        internal const string Audience = "mcp-server-api";
+
+        private readonly SymmetricSecurityKey _key = new(RandomNumberGenerator.GetBytes(32));
+
+        /// <summary>Configures locally retained discovery data for the actual JWT validator.</summary>
+        internal void Configure(JwtBearerOptions options)
+        {
+            var configuration = new OpenIdConnectConfiguration { Issuer = Authority };
+            configuration.SigningKeys.Add(_key);
+            options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration);
+        }
+
+        /// <summary>Signs an expiring claim set for the supplied fixture user.</summary>
+        internal string Issue(string subject) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = Authority,
+            Audience = Audience,
+            Subject = new ClaimsIdentity([new Claim("sub", subject)]),
+            Expires = DateTime.UtcNow.AddMinutes(10),
+            SigningCredentials = new SigningCredentials(_key, SecurityAlgorithms.HmacSha256),
+        });
+    }
+
+    /// <summary>Provides a deterministic expiry clock without replacing the native database or service.</summary>
+    private sealed class LeaseClock : TimeProvider
+    {
+        private long _ticks = new DateTime(2026, 12, 6, 12, 0, 0, DateTimeKind.Utc).Ticks;
+
+        /// <inheritdoc />
+        public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref _ticks), TimeSpan.Zero);
+
+        /// <summary>Moves beyond the fixture's one-minute lease duration.</summary>
+        internal void Advance() => Interlocked.Add(ref _ticks, TimeSpan.FromMinutes(2).Ticks);
+    }
+
+    /// <summary>Binds the shared contract to real SQLite receipts, Dolt mutations and independently observed branch state.</summary>
+    private sealed class NativeBranchLeaseProbe(NativeLocalExecutionProbe node, LeaseClock clock) : IBranchEditLeaseProbe
+    {
+        private readonly TaskCompletionSource _admitted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private Task? _write;
+        private Task<FederationBranchEditLease>? _takeover;
+
+        private static CancellationToken CancellationToken => TestContext.Current.CancellationToken;
+
+        /// <summary>Issues fences one through four through the production service.</summary>
+        internal async Task PrepareAsync()
+        {
+            for (var expected = 1; expected <= 4; expected++)
+            {
+                var lease = await node.RequestLeaseAsync("agent1");
+                Assert.Equal(expected, lease.Fence);
+                if (expected < 4)
+                    clock.Advance();
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<BranchReadback> ReadAsync()
+        {
+            var route = node.Route;
+            var lease = Assert.IsType<FederationBranchEditLease>(await node.Leases.ReadAsync(route.Scope, CancellationToken));
+            var title = await node.ReadTitleAsync(new LocalEdit("LG", route.ProjectId, route.Branch, lease.OwnerSessionId,
+                FederationLocalExecutionContract.TodoId, ""));
+            var heads = await node.ObserveAsync("LG");
+            var writes = await node.AuditLedger.ReadAsync(route.ProjectId, "LG", CancellationToken);
+            return new BranchReadback(lease.OwnerSessionId, lease.Fence, heads.LocalHead, title, writes.Count);
+        }
+
+        /// <inheritdoc />
+        public async Task<LeaseReply> CommitAsync(string actor, long fence, string expectedHead)
+        {
+            Assert.Equal(expectedHead, (await node.ObserveAsync("LG")).LocalHead);
+            try
+            {
+                await using var gate = await node.Leases.AdmitAsync(node.Route.Scope,
+                    new FederationBranchEditToken(actor, fence), CancellationToken);
+                return new LeaseReply(200, null);
+            }
+            catch (FederationBranchEditException exception)
+            {
+                return new LeaseReply(409, exception.Code);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task AdmitHeldWriteAsync(string actor, long fence, string value)
+        {
+            var cancellationToken = CancellationToken;
+            _write = Task.Run(() => node.WriteTrackedAsync(new FederationBranchEditToken(actor, fence), value, () =>
+            {
+                _admitted.TrySetResult();
+                _resume.Task.WaitAsync(cancellationToken).GetAwaiter().GetResult();
+            }), cancellationToken);
+            await await Task.WhenAny(_admitted.Task, _write).WaitAsync(cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public void AdvancePastExpiry() => clock.Advance();
+
+        /// <inheritdoc />
+        public async Task<bool> RequestAuthorizedTakeoverAsync(string actor)
+        {
+            var expectedRoot = node.WorkingRoot;
+            _takeover = node.RequestLeaseAsync(actor, expectedRoot);
+            if (_write is null)
+            {
+                Assert.Equal(actor, (await _takeover).OwnerSessionId);
+                return true;
+            }
+
+            // The async call reaches the file-gate contention before returning its incomplete task.
+            return _takeover.IsCompleted;
+        }
+
+        /// <inheritdoc />
+        public async Task ReleaseAndObserveTakeoverAsync()
+        {
+            _resume.TrySetResult();
+            await Assert.IsAssignableFrom<Task>(_write).WaitAsync(CancellationToken);
+            var takeover = Assert.IsAssignableFrom<Task<FederationBranchEditLease>>(_takeover);
+            var refusal = await Assert.ThrowsAsync<FederationBranchEditException>(() => takeover);
+            Assert.Equal("working_set_changed", refusal.Code);
+            var reviewed = await node.RequestLeaseAsync("agent2", node.WorkingRoot);
+            Assert.Equal(5L, reviewed.Fence);
+        }
+
+        /// <inheritdoc />
+        public async Task<LeaseReply> EditAsync(string actor, long fence, string value)
+        {
+            return await node.EditWithLeaseAsync(actor, fence, value);
+        }
+
+        /// <summary>Releases the test pause even when a contract assertion fails.</summary>
+        internal async Task ReleasePendingWorkAsync()
+        {
+            _resume.TrySetResult();
+            if (_write is not null)
+                await _write.WaitAsync(CancellationToken);
+        }
+    }
+
+    /// <summary>Counts requests at the transport boundary, including failed attempts to the disconnected hub.</summary>
+    private sealed class UpstreamObservation(bool responds)
+    {
+        private int _attempts;
+
+        internal int Count => Volatile.Read(ref _attempts);
+
+        internal HttpResponseMessage Send()
+        {
+            Interlocked.Increment(ref _attempts);
+            if (!responds)
+                throw new HttpRequestException("The test hub is disconnected.");
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
+
+    /// <summary>Observes only the upstream client while the rest of the request runs against the real host.</summary>
+    private sealed class UpstreamHandler(UpstreamObservation observation) : HttpMessageHandler
+    {
+        /// <inheritdoc />
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(observation.Send());
+    }
+
+    /// <summary>Title returned by the ordinary TODO GET.</summary>
+    private sealed record TodoTitle(string Title);
+}

@@ -154,6 +154,8 @@ public sealed class WorkspaceAuthMiddleware
             // Full-access token — unrestricted.
             if (tokenService.ValidateToken(workspacePath, provided))
             {
+                // 2026-12-06: FR-MCP-185 ac-OfflineLocalAuthorizationStillApplies. Proven by this workspace's own key.
+                workspaceContext.HasFullWorkspaceKey = true;
                 await _next(context).ConfigureAwait(false);
                 return;
             }

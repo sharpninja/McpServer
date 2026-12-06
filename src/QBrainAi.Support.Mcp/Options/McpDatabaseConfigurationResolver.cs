@@ -1,8 +1,11 @@
+using QBrainAi.Client;
+using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Storage.Database;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace QBrainAi.Support.Mcp.Options;
 
@@ -32,10 +35,34 @@ internal static class McpDatabaseConfigurationResolver
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
+        var federation = configuration.GetSection(FederationOptions.SectionName).Get<FederationOptions>()
+            ?? new FederationOptions();
+        var projects = new FederationProjectCatalog(federation, configuration, WorkspacePathNormalizer.Process);
+        services.AddSingleton(projects);
+        // 2026-12-06: FR-MCP-184 ac-AuditReachesHub; TR-MCP-AUDIT-004; TEST-MCP-232.
+        services.AddSingleton<FederationAuditLedger>();
+        services.AddSingleton<FederationAuditDispatcher>();
+        // 2026-12-06: FR-MCP-182 ac-TwoNodesCreateDistinctIds/ac-BranchRevertDoesNotReuseSequence; TEST-MCP-230.
+        services.AddSingleton<FederationIdentityStore>();
+        // 2026-12-06: FR-MCP-189 ac-ExpiredLeaseFenced; TR-MCP-FEDERATION-016; TEST-MCP-237.
+        services.TryAddSingleton(TimeProvider.System);
+        var localData = configuration["Mcp:DataDirectory"] ?? configuration["DataFolder"] ?? Path.Combine(AppContext.BaseDirectory, "data");
+        var branchGates = Path.GetFullPath(Path.Combine(localData, "federation-branch-gates"));
+        services.AddSingleton(provider => new FederationBranchEditLeaseStore(
+            provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<TimeProvider>(), branchGates));
+        services.AddSingleton<FederationProjectWriteJournal>();
+
         if (isTestEnvironment && ShouldUseInMemoryDatabase(configuration, instanceName))
         {
-            services.AddDbContext<McpDbContext>(options =>
+            services.AddDbContext<McpDbContext>((provider, options) =>
             {
+                var project = provider.GetService<WorkspaceContext>()?.ProjectRoute;
+                if (project is not null)
+                {
+                    project.ConfigureDatabase(options);
+                    return;
+                }
+
                 options.UseInMemoryDatabase(InMemoryDatabaseName);
                 options.EnableSensitiveDataLogging();
             }, ServiceLifetime.Scoped, ServiceLifetime.Scoped);
@@ -46,9 +73,13 @@ internal static class McpDatabaseConfigurationResolver
         var providerOptions = runtimeOptions.ProviderOptions;
         services.AddSingleton(runtimeOptions);
         services.AddSingleton(providerOptions);
-        services.AddDbContext<McpDbContext>(options =>
+        services.AddDbContext<McpDbContext>((provider, options) =>
         {
-            McpDatabaseProviderFactory.Configure(options, providerOptions);
+            var project = provider.GetService<WorkspaceContext>()?.ProjectRoute;
+            if (project is null)
+                McpDatabaseProviderFactory.Configure(options, providerOptions);
+            else
+                project.ConfigureDatabase(options);
         }, ServiceLifetime.Scoped, ServiceLifetime.Scoped);
         return runtimeOptions;
     }

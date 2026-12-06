@@ -1,6 +1,7 @@
 using QBrainAi.Support.Mcp.Ingestion;
 using QBrainAi.Support.Mcp.Options;
 using QBrainAi.Support.Mcp.Notifications;
+using QBrainAi.Support.Mcp.Storage.Database;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -25,6 +26,7 @@ internal sealed class TodoServiceFactory : ITodoServiceFactory
     private readonly ILoggerFactory _loggerFactory;
     private readonly IChangeEventBus? _eventBus;
     private readonly IHttpContextAccessor? _httpContextAccessor;
+    private readonly FederationProjectCatalog? _projects;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TodoServiceFactory"/> class.
@@ -36,7 +38,8 @@ internal sealed class TodoServiceFactory : ITodoServiceFactory
         IWriteAuditLog auditLog,
         ILoggerFactory loggerFactory,
         IChangeEventBus? eventBus = null,
-        IHttpContextAccessor? httpContextAccessor = null)
+        IHttpContextAccessor? httpContextAccessor = null,
+        FederationProjectCatalog? projects = null)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _ingestionOptions = ingestionOptions ?? throw new ArgumentNullException(nameof(ingestionOptions));
@@ -45,6 +48,7 @@ internal sealed class TodoServiceFactory : ITodoServiceFactory
         _loggerFactory = loggerFactory ?? throw new ArgumentNullException(nameof(loggerFactory));
         _eventBus = eventBus;
         _httpContextAccessor = httpContextAccessor;
+        _projects = projects;
     }
 
     /// <summary>TR-MCP-FED-PATH-001: canonical workspace root (default "." for the primary store).</summary>
@@ -66,12 +70,14 @@ internal sealed class TodoServiceFactory : ITodoServiceFactory
 
         EnsureDatabaseProvider();
 
-        // The database provider is process-wide (selected by Mcp:Database:Provider, TR-MCP-CFG-007);
-        // workspaceContext is preserved for projection hooks but no longer selects a per-workspace store.
-        return BuildEfTodoService(NormalizeWorkspaceRoot(workspacePath, QBrainAi.Client.WorkspacePathNormalizer.Process));
+        var normalized = NormalizeWorkspaceRoot(workspacePath, QBrainAi.Client.WorkspacePathNormalizer.Process);
+        // 2026-12-06: FR-MCP-177 ac-PooledConnectionDoesNotLeakBranch; TR-MCP-FEDERATION-004.
+        return BuildEfTodoService(normalized, workspaceContext.ProjectRoute ?? _projects?.Find(normalized));
     }
 
-    private EfTodoService BuildEfTodoService(string workspacePath) => new(
+    /// <summary>Creates the existing TODO domain service with the selected storage scope.</summary>
+    /// <remarks>2026-12-06: FR-MCP-174 ac-NodeWorksWithHubUnavailable; TR-MCP-FEDERATION-001.</remarks>
+    private EfTodoService BuildEfTodoService(string workspacePath, FederationProjectRoute? project = null) => new(
         _scopeFactory,
         _ingestionOptions,
         _storageOptions,
@@ -79,7 +85,8 @@ internal sealed class TodoServiceFactory : ITodoServiceFactory
         _loggerFactory.CreateLogger<EfTodoService>(),
         _eventBus,
         _httpContextAccessor,
-        workspacePath);
+        workspacePath,
+        project);
 
     private void EnsureDatabaseProvider()
     {

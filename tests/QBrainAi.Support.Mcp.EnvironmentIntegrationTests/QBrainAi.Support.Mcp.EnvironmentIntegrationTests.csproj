@@ -116,6 +116,10 @@
     <!-- 2026-12-05: FR-MCP-186 ac-UnsupportedSchemaRejected, ac-DoltBaselineAndUpgrade, ac-VersionedProjectNotMigratedAtStartup; TR-MCP-FEDERATION-013; TEST-MCP-234. -->
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase1/DoltPhase1CorrectionContract.cs" Link="Shared/Federation/Phase1/DoltPhase1CorrectionContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase1/DoltProviderResolutionContract.cs" Link="Shared/Federation/Phase1/DoltProviderResolutionContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase2/FederationLocalExecutionContract.cs" Link="Shared/Federation/Phase2/FederationLocalExecutionContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase2/ProjectBranchContextContract.cs" Link="Shared/Federation/Phase2/ProjectBranchContextContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase2/FederationDataBoundaryContract.cs" Link="Shared/Federation/Phase2/FederationDataBoundaryContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase2/BranchEditLeaseContract.cs" Link="Shared/Federation/Phase2/BranchEditLeaseContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase1/ConfiguredProviderResolutionProbe.cs" Link="Shared/Federation/Phase1/ConfiguredProviderResolutionProbe.cs" />
     <!-- The desired schema pin supplies the independent expectation for the live Phase 1 fixture. -->
     <EmbeddedResource Include="Federation/Phase1/Fixtures/desired-dolt-standalone-schema.json" LogicalName="Federation.Phase0.desired-dolt-standalone-schema.json" />

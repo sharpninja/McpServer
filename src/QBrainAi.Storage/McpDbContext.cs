@@ -18,14 +18,24 @@ namespace QBrainAi.Support.Mcp.Storage;
 /// </summary>
 public sealed class McpDbContext : DbContext
 {
+    private readonly FederationProjectWriteJournal? _projectJournal;
+    private readonly string _projectActor;
+    private readonly FederationBranchEditToken? _projectEditToken;
     private string _workspaceId;
 
     /// <summary>TR-PLANNED-CORE-013: Constructor for DI with workspace context.</summary>
     [RequiresUnreferencedCode("EF Core DbContext construction is not trim-safe upstream; trimmed hosts must preserve the storage model or avoid EF-backed storage.")]
-    public McpDbContext(DbContextOptions<McpDbContext> options, WorkspaceContext? workspaceContext = null)
+    public McpDbContext(
+        DbContextOptions<McpDbContext> options, WorkspaceContext? workspaceContext = null,
+        FederationProjectWriteJournal? projectJournal = null)
         : base(options)
     {
-        _workspaceId = WorkspaceIdentity.CanonicalizeWorkspaceId(workspaceContext?.WorkspacePath);
+        ProjectRoute = workspaceContext?.ProjectRoute;
+        _projectJournal = projectJournal;
+        _projectActor = workspaceContext?.ProjectActor ?? nameof(McpDbContext);
+        _projectEditToken = workspaceContext?.ProjectEditToken;
+        _workspaceId = ProjectRoute?.ProjectId.ToString("D")
+            ?? WorkspaceIdentity.CanonicalizeWorkspaceId(workspaceContext?.WorkspacePath);
         RegisterSqliteSessionLogHeaderDdl();
     }
 
@@ -40,11 +50,21 @@ public sealed class McpDbContext : DbContext
         SqliteSessionLogHeaderDdl.Register(sqlite);
     }
 
+    /// <summary>The project and branch bound when the domain context was created.</summary>
+    /// <remarks>2026-12-06: FR-MCP-174 ac-NodeWorksWithHubUnavailable; TR-MCP-FEDERATION-001.</remarks>
+    public FederationProjectRoute? ProjectRoute { get; }
+
     /// <summary>TR-MCP-MT-003: Gets the current workspace discriminator applied to this context instance.</summary>
     public string CurrentWorkspaceId => _workspaceId;
 
     /// <summary>TR-MCP-MT-001: Overrides the workspace ID for this context instance (e.g. from an MCP tool parameter).</summary>
-    public void OverrideWorkspaceId(string workspaceId) => _workspaceId = WorkspaceIdentity.CanonicalizeWorkspaceId(workspaceId);
+    public void OverrideWorkspaceId(string workspaceId)
+    {
+        var canonicalId = WorkspaceIdentity.CanonicalizeWorkspaceId(workspaceId);
+        if (ProjectRoute is not null && !string.Equals(canonicalId, _workspaceId, StringComparison.Ordinal))
+            throw new InvalidOperationException("A project context cannot change its workspace discriminator.");
+        _workspaceId = canonicalId;
+    }
 
     /// <summary>
     /// TR-HANDOFF-SURFACE-001: Pushes a workspace id and restores the previous value when disposed.
@@ -54,7 +74,7 @@ public sealed class McpDbContext : DbContext
     public IDisposable PushWorkspaceId(string workspaceId)
     {
         var previous = _workspaceId;
-        _workspaceId = WorkspaceIdentity.CanonicalizeWorkspaceId(workspaceId);
+        OverrideWorkspaceId(workspaceId);
         return new WorkspaceIdScope(this, previous);
     }
 
@@ -1241,6 +1261,15 @@ public sealed class McpDbContext : DbContext
         CancellationToken cancellationToken = default)
     {
         await PrepareDbFkChangesAsync(cancellationToken).ConfigureAwait(false);
+        if (ProjectRoute is { } project)
+        {
+            // 2026-12-06: FR-MCP-184 ac-AuditReachesHub; TR-MCP-AUDIT-004.
+            var journal = _projectJournal ?? throw new InvalidOperationException(
+                "A project write requires an unversioned audit journal.");
+            return await journal.SaveAsync(this, project, _projectActor, _projectEditToken, base.SaveChangesAsync,
+                acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
+        }
+
         if (Database.IsMySql())
         {
             return await QBrainAi.Support.Mcp.Storage.Database.DoltSchemaWriteGuard.SaveAsync(
@@ -1371,10 +1400,30 @@ public sealed class McpDbContext : DbContext
         ApplySoftDeletes();
         BlockPhysicalDeletes();
         BlockAuditRowUpdates();
-        EnsureWorkspaceRows();
-        AppendAuditRows();
-        EnsureWorkspaceRows();
+        // 2026-12-06: FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch, TR-MCP-FEDERATION-011.
+        // Only the standalone/control model owns these tables.
+        if (ProjectRoute is null)
+        {
+            EnsureWorkspaceRows();
+            AppendAuditRows();
+            EnsureWorkspaceRows();
+        }
+        else
+        {
+            VerifyProjectDiscriminator();
+        }
         SanitizeStrings();
+    }
+
+    /// <summary>Rejects every write whose stable workspace key differs from the bound project ID.</summary>
+    /// <remarks>2026-12-06: FR-MCP-176 ac-DifferentHostPathsSameProject; TR-MCP-FEDERATION-003.</remarks>
+    private void VerifyProjectDiscriminator()
+    {
+        foreach (var entry in ChangeTracker.Entries().Where(entry => entry.State is EntityState.Added or EntityState.Modified))
+        {
+            if (!string.Equals(TryGetWorkspaceId(entry), _workspaceId, StringComparison.Ordinal))
+                throw new InvalidOperationException("A project write requires the bound immutable project ID.");
+        }
     }
 
     private void ApplySoftDeletes()

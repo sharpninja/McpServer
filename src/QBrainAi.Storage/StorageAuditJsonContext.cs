@@ -20,4 +20,6 @@ namespace QBrainAi.Support.Mcp.Storage;
 [JsonSerializable(typeof(DateTime))]
 [JsonSerializable(typeof(DateTimeOffset))]
 [JsonSerializable(typeof(Guid))]
+[JsonSerializable(typeof(Database.FederationAuditRecord))]
+[JsonSerializable(typeof(Database.FederationAuditIntent))]
 internal sealed partial class StorageAuditJsonContext : JsonSerializerContext;

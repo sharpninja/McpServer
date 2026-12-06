@@ -1,0 +1,40 @@
+using System.Security.Claims;
+using QBrainAi.Support.Mcp.Storage.Database;
+
+namespace QBrainAi.Support.Mcp.Services;
+
+/// <summary>Checks the exact owner and scoped read capability of an enrolled project.</summary>
+/// <remarks>2026-12-06: FR-MCP-185 ac-OfflineLocalAuthorizationStillApplies, ac-ForeignProjectCloneDenied;
+/// TR-MCP-FEDERATION-012; TEST-MCP-233. Transport authentication precedes this policy.</remarks>
+public static class FederationProjectAuthorization
+{
+    /// <summary>Allows the enrolled local subject or that workspace's fully validated local credential.</summary>
+    public static bool CanAccessLocal(FederationProjectRoute route, ClaimsPrincipal user, bool fullWorkspaceKey)
+    {
+        ArgumentNullException.ThrowIfNull(route);
+        ArgumentNullException.ThrowIfNull(user);
+        var authenticated = user.Identities.Where(identity => identity.IsAuthenticated).ToArray();
+        if (authenticated.Length == 0)
+            return fullWorkspaceKey;
+
+        var subjects = authenticated.SelectMany(identity => identity.Claims)
+            .Where(claim => claim.Type is "sub" or ClaimTypes.NameIdentifier)
+            .Select(claim => claim.Value).Distinct(StringComparer.Ordinal).ToArray();
+        return subjects.Length == 1 && string.Equals(subjects[0], route.OwnerSubjectId, StringComparison.Ordinal);
+    }
+
+    /// <summary>Checks an authenticated peer's exact project read scope before resolving remote objects.</summary>
+    /// <remarks>Callers validate token identity, audience, and its current durable membership first.</remarks>
+    public static bool HasReadScope(Guid projectId, ClaimsPrincipal peer)
+    {
+        ArgumentNullException.ThrowIfNull(peer);
+        if (projectId == Guid.Empty)
+            return false;
+
+        var scope = $"fed.project.{projectId:D}.read";
+        return peer.Identities.Where(identity => identity.IsAuthenticated)
+            .SelectMany(identity => identity.FindAll("scope"))
+            .SelectMany(claim => claim.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            .Contains(scope, StringComparer.Ordinal);
+    }
+}

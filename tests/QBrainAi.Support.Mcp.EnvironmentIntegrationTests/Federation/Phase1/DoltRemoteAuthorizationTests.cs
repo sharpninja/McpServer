@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using QBrainAi.Support.Mcp.Tests.Federation.Phase2;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
 
@@ -70,6 +71,15 @@ public sealed class DoltRemoteAuthorizationTests(ITestOutputHelper output)
         using var wire = JsonDocument.Parse(wireReceipt);
 
         var observed = gateway.Observe();
+        var foreign = Assert.Single(wire.RootElement.GetProperty("grpc").EnumerateArray(),
+            row => row.GetProperty("Name").GetString() == "ForeignFetch");
+        var foreignObject = Assert.Single(wire.RootElement.GetProperty("http").EnumerateArray(),
+            row => row.GetProperty("Name").GetString() == "UnauthorizedObject");
+        FederationLocalExecutionContract.AssertForeignCloneDenied(new CloneObservation(
+            Assert.IsType<string>(foreignObject.GetProperty("Code").GetString()),
+            foreignObject.GetProperty("HttpStatus").GetInt32(),
+            Assert.IsType<string>(foreign.GetProperty("TerminalStatus").GetString()),
+            foreign.GetProperty("PayloadsBeforeStatus").GetInt32() + observed.ObjectReads));
         Assert.Equal(16, observed.Introspections);
         Assert.Equal(3, observed.RpcFrames);
         Assert.Equal(0, observed.ObjectReads);

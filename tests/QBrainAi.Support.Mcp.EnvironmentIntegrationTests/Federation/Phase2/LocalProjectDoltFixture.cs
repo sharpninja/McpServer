@@ -1,0 +1,296 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text.Json;
+using QBrainAi.Tests.Shared;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
+using MySqlConnector;
+using QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
+using QBrainAi.Support.Mcp.Services;
+using QBrainAi.Support.Mcp.Storage;
+using QBrainAi.Support.Mcp.Storage.Database;
+using QBrainAi.Support.Mcp.Tests.Federation.Phase2;
+
+namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase2;
+
+/// <summary>Owns a persistent working copy, an independent remote catalog, and one native Dolt listener.</summary>
+/// <remarks>2026-12-06: FR-MCP-174 ac-OfflineLocalReadAfterWrite; TEST-MCP-222.
+/// Restart the real process against its original data directory and observe both refs via fresh SQL connections.
+/// </remarks>
+internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
+{
+    internal const string ProjectDatabase = "project_working";
+    private const string RemoteDatabase = "project_remote";
+
+    private int _port;
+    private string? _binary;
+    private string? _baseline;
+    private Process? _server;
+    private Task<string>? _stdout;
+    private Task<string>? _stderr;
+
+    /// <summary>Gets the host-local connection string for the owned working copy.</summary>
+    internal string ProjectConnection => ConnectionString(ProjectDatabase);
+
+    /// <summary>Seeds a committed TODO and an independent remote with the same head.</summary>
+    internal async Task PrepareAsync(CancellationToken cancellationToken, Guid? projectId = null, string title = "old")
+    {
+        _binary = await ResolveBinaryAsync(cancellationToken);
+        await StartAsync(cancellationToken);
+
+        using (var admin = Open())
+            FederationDoltContractStore.Execute(admin, "CREATE DATABASE project_working");
+
+        var route = new FederationProjectRoute(
+            projectId ?? FederationLocalExecutionContract.Atlas, "LG", FederationLocalExecutionContract.AuthorizedOwner,
+            directory, "phase1", "main", ProjectConnection);
+        var options = new DbContextOptionsBuilder<McpDbContext>();
+        route.ConfigureDatabase(options);
+        var workspace = new WorkspaceContext();
+        workspace.BindProject(route);
+
+        await using (var database = new McpDbContext(options.Options, workspace))
+        {
+            // The fixture already owns this empty catalog. Provision the authored model without a
+            // server-level existence probe or the standalone migration chain.
+            await database.GetService<IRelationalDatabaseCreator>().CreateTablesAsync(cancellationToken);
+            await database.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO TodoItems (WorkspaceId, Id, Title, Section, Priority, Done, ItemKind, SectionOrder, ItemOrder)
+                VALUES ({database.CurrentWorkspaceId}, {FederationLocalExecutionContract.TodoId}, {title}, 'Phase 2', 'Medium', 0, 'standard', 0, 0)
+                """, cancellationToken);
+        }
+
+        using var source = Open(ProjectDatabase);
+        FederationDoltContractStore.Execute(
+            source, "CALL DOLT_COMMIT('-Am', 'Phase 2 working copy', '--author', 'Fixture <fixture@example.invalid>')");
+        _baseline = Head(source);
+
+        var backup = new Uri(Path.Combine(directory, "remote-backup")).AbsoluteUri;
+        FederationDoltContractStore.Execute(source, "CALL DOLT_BACKUP('sync-url', @p0)", backup);
+        FederationDoltContractStore.Execute(source, "CALL DOLT_BACKUP('restore', @p0, @p1)", backup, RemoteDatabase);
+        using var remote = Open(RemoteDatabase);
+        Assert.Equal(_baseline, Head(remote));
+    }
+
+    /// <summary>Discards an authored test draft and starts a new branch from the disposable fixture baseline.</summary>
+    /// <remarks>2026-12-06: FR-MCP-182 ac-BranchRevertDoesNotReuseSequence; TR-MCP-FEDERATION-009.</remarks>
+    internal void RevertAndCreateIdentityBranch()
+    {
+        using var main = Open(ProjectDatabase);
+        FederationDoltContractStore.Execute(main, "CALL DOLT_RESET('--hard', 'HEAD')");
+        FederationDoltContractStore.Execute(main, "CALL DOLT_BRANCH('feature/identity')");
+    }
+
+    /// <summary>Seeds the original agent's draft while leaving the C0 history intact.</summary>
+    internal void SeedBranchDraft()
+    {
+        using var main = Open(ProjectDatabase);
+        FederationDoltContractStore.Execute(main, "UPDATE TodoItems SET Title='agent1 draft' WHERE Id='T1'");
+    }
+
+    /// <summary>Creates a feature checkout without altering the main working set or head.</summary>
+    /// <remarks>2026-12-06: TR-MCP-FEDERATION-004 ac-PooledConnectionDoesNotLeakBranch.</remarks>
+    internal void SeedFeatureBranch()
+    {
+        using (var main = Open(ProjectDatabase))
+            FederationDoltContractStore.Execute(main, "CALL DOLT_BRANCH('feature/search')");
+
+        using var feature = Open(ProjectDatabase + "/feature/search");
+        FederationDoltContractStore.Execute(feature, "UPDATE TodoItems SET Title='feature' WHERE Id='T1'");
+    }
+
+    /// <summary>Reads every cell of the cloned project's current and committed SQL tables.</summary>
+    /// <remarks>2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets; TR-MCP-FEDERATION-011; TEST-MCP-232.</remarks>
+    internal (string[] Current, string[] Committed, string[] Tables) ReadClone()
+    {
+        const string cloneDatabase = "project_clone";
+        var backup = new Uri(Path.Combine(directory, "clone-backup")).AbsoluteUri;
+        using (var source = Open(ProjectDatabase))
+        {
+            FederationDoltContractStore.Execute(source, "CALL DOLT_BACKUP('sync-url', @p0)", backup);
+            FederationDoltContractStore.Execute(source, "CALL DOLT_BACKUP('restore', @p0, @p1)", backup, cloneDatabase);
+        }
+
+        using var clone = Open(cloneDatabase);
+        var tables = ReadCells(clone, "SELECT TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE='BASE TABLE'");
+        var current = new List<string>();
+        var committed = new List<string> { Label(Head(clone)) };
+        foreach (var table in tables)
+        {
+            var identifier = Identifier(table);
+            current.AddRange(ReadCells(clone, "SELECT * FROM " + identifier));
+            committed.AddRange(ReadCells(clone, "SELECT * FROM " + identifier + " AS OF 'HEAD'"));
+        }
+        return (current.ToArray(), committed.ToArray(), tables);
+    }
+
+    /// <summary>Reads all values in a native query without deriving results from EF metadata.</summary>
+    private static string[] ReadCells(MySqlConnection connection, string sql)
+    {
+        using var command = FederationDoltContractStore.Command(connection, sql);
+        using var reader = command.ExecuteReader();
+        var values = new List<string>();
+        while (reader.Read())
+        {
+            for (var index = 0; index < reader.FieldCount; index++)
+            {
+                if (!reader.IsDBNull(index))
+                    values.Add(Convert.ToString(reader.GetValue(index), System.Globalization.CultureInfo.InvariantCulture)!);
+            }
+        }
+        return values.ToArray();
+    }
+
+    /// <summary>Quotes an observed table name for the fixture's read-only scan.</summary>
+    private static string Identifier(string table) => "`" + table.Replace("`", "``", StringComparison.Ordinal) + "`";
+
+    /// <summary>Restarts the owned native process on a new loopback port.</summary>
+    internal async Task RestartAsync(CancellationToken cancellationToken)
+    {
+        Stop();
+        await StartAsync(cancellationToken);
+    }
+
+    /// <summary>Reads the current project working-set fingerprint independently of EF.</summary>
+    internal string ReadWorkingRoot()
+    {
+        using var local = Open(ProjectDatabase);
+        return Assert.IsType<string>(FederationDoltContractStore.Scalar(local, "SELECT DOLT_HASHOF_DB('WORKING')"));
+    }
+
+    /// <summary>Reads the actual independently observed project and remote heads.</summary>
+    internal (string Local, string Remote) ReadHeads()
+    {
+        using var local = Open(ProjectDatabase);
+        using var remote = Open(RemoteDatabase);
+        return (Label(Head(local)), Label(Head(remote)));
+    }
+
+    /// <summary>Stops the owned fixture process before its caller removes the test directory.</summary>
+    public void Dispose() => Stop();
+
+    /// <summary>Uses the repository's pinned binary resolver for the current native OS.</summary>
+    private static async Task<string> ResolveBinaryAsync(CancellationToken cancellationToken)
+    {
+        var root = TestRepositoryRoot.Resolve();
+        var start = new ProcessStartInfo("pwsh") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (var argument in new[]
+        {
+            "-NoProfile", "-NonInteractive", "-File",
+            Path.Combine(root, "tools", "powershell", "federation", "Invoke-DoltTestInstance.ps1"),
+            "-Operation", "ResolveBinary", "-RepositoryRoot", root,
+        })
+            start.ArgumentList.Add(argument);
+
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Unable to launch the Dolt pin resolver.");
+        var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var error = process.StandardError.ReadToEndAsync(cancellationToken);
+        await process.WaitForExitAsync(cancellationToken);
+        Assert.True(process.ExitCode == 0, await error);
+        using var resolved = JsonDocument.Parse(await output);
+        return resolved.RootElement.GetProperty("path").GetString()
+            ?? throw new InvalidOperationException("The Dolt pin resolver did not return a binary.");
+    }
+
+    /// <summary>Starts the pinned database on a loopback-only listener and waits for the SQL version probe.</summary>
+    private async Task StartAsync(CancellationToken cancellationToken)
+    {
+        using (var listener = new TcpListener(IPAddress.Loopback, 0))
+        {
+            listener.Start();
+            _port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        }
+
+        var store = Directory.CreateDirectory(Path.Combine(directory, "dolt")).FullName;
+        var start = new ProcessStartInfo(_binary ?? throw new InvalidOperationException("No pinned Dolt binary."))
+        {
+            WorkingDirectory = store,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        start.Environment["DOLT_DISABLE_EVENT_FLUSH"] = "1";
+        foreach (var argument in new[] { "sql-server", "--host", "127.0.0.1", "--port", _port.ToString(System.Globalization.CultureInfo.InvariantCulture), "--data-dir", store })
+            start.ArgumentList.Add(argument);
+
+        _server = Process.Start(start) ?? throw new InvalidOperationException("Unable to start the disposable Dolt server.");
+        _stdout = _server.StandardOutput.ReadToEndAsync(cancellationToken);
+        _stderr = _server.StandardError.ReadToEndAsync(cancellationToken);
+        var wait = Stopwatch.StartNew();
+        MySqlException? lastConnectionError = null;
+        while (wait.Elapsed < TimeSpan.FromSeconds(25) && !_server.HasExited)
+        {
+            try
+            {
+                using var connection = Open();
+                Assert.Equal("2.7.4", FederationDoltContractStore.Scalar(connection, "SELECT DOLT_VERSION()"));
+                return;
+            }
+            catch (MySqlException error)
+            {
+                lastConnectionError = error;
+                await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken);
+            }
+        }
+
+        Stop();
+        throw new InvalidOperationException(
+            $"The disposable Dolt server failed its SQL readiness probe. {await _stdout} {await _stderr}",
+            lastConnectionError);
+    }
+
+    /// <summary>Stops and joins only the captured process for this test's directory.</summary>
+    private void Stop()
+    {
+        var server = _server;
+        if (server is null)
+            return;
+
+        _server = null;
+        using (server)
+        {
+            if (!server.HasExited)
+                server.Kill(entireProcessTree: true);
+            Assert.True(server.WaitForExit(10_000), "The owned Dolt test process did not stop.");
+        }
+    }
+
+    /// <summary>Opens an independent native observer connection.</summary>
+    private MySqlConnection Open(string database = "")
+    {
+        var connection = new MySqlConnection(ConnectionString(database));
+        try
+        {
+            connection.Open();
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Keeps test credentials and connection lifetime confined to the owned loopback server.</summary>
+    private string ConnectionString(string database) => new MySqlConnectionStringBuilder
+    {
+        Server = "127.0.0.1",
+        Port = checked((uint)_port),
+        UserID = "root",
+        Database = database,
+        Pooling = false,
+        Pipelining = false,
+        ConnectionTimeout = 2,
+    }.ConnectionString;
+
+    /// <summary>Reads main from the Dolt branch catalog.</summary>
+    private static string Head(MySqlConnection connection) =>
+        Assert.IsType<string>(FederationDoltContractStore.Scalar(connection, "SELECT hash FROM dolt_branches WHERE name='main'"));
+
+    /// <summary>Maps only the exact baseline hash to the mock-proven fixture's C0 symbol.</summary>
+    private string Label(string hash) =>
+        string.Equals(hash, _baseline, StringComparison.Ordinal) ? FederationLocalExecutionContract.InitialHead : hash;
+}

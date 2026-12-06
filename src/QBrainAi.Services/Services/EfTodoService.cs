@@ -1,10 +1,12 @@
 using System.Text.Json;
+using System.Security.Claims;
 using QBrainAi.Cqrs.Search;
 using QBrainAi.Support.Mcp.Ingestion;
 using QBrainAi.Support.Mcp.Models;
 using QBrainAi.Support.Mcp.Notifications;
 using QBrainAi.Support.Mcp.Options;
 using QBrainAi.Support.Mcp.Storage;
+using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Storage.Entities;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -47,6 +49,7 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
     private readonly IChangeEventBus? _eventBus;
     private readonly IHttpContextAccessor? _httpContextAccessor;
     private readonly string? _fixedWorkspacePath;
+    private readonly FederationProjectRoute? _project;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
     /// <summary>
@@ -60,7 +63,8 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
         ILogger<EfTodoService> logger,
         IChangeEventBus? eventBus = null,
         IHttpContextAccessor? httpContextAccessor = null,
-        string? fixedWorkspacePath = null)
+        string? fixedWorkspacePath = null,
+        FederationProjectRoute? project = null)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _ingestionOptions = ingestionOptions ?? throw new ArgumentNullException(nameof(ingestionOptions));
@@ -70,6 +74,7 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
         _eventBus = eventBus;
         _httpContextAccessor = httpContextAccessor;
         _fixedWorkspacePath = NormalizeFixedWorkspacePath(fixedWorkspacePath, QBrainAi.Client.WorkspacePathNormalizer.Process);
+        _project = project;
     }
 
     /// <summary>TR-MCP-FED-PATH-001: canonical fixed workspace path, or null when unset.</summary>
@@ -175,6 +180,7 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
         try
         {
             await using var scope = CreateScope();
+            id = await ResolveProjectTodoIdAsync(id, cancellationToken).ConfigureAwait(false);
             var snapshot = await CaptureForRestoreCoreAsync(scope.Context, id, cancellationToken).ConfigureAwait(false);
             var result = await UpdateCoreAsync(scope.Context, id, request, cancellationToken).ConfigureAwait(false);
             return new TodoCompensatedMutationResult
@@ -198,6 +204,7 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
         try
         {
             await using var scope = CreateScope();
+            id = await ResolveProjectTodoIdAsync(id, cancellationToken).ConfigureAwait(false);
             var snapshot = await CaptureForRestoreCoreAsync(scope.Context, id, cancellationToken).ConfigureAwait(false);
             var result = await DeleteCoreAsync(scope.Context, id, cancellationToken).ConfigureAwait(false);
             return new TodoCompensatedMutationResult
@@ -264,9 +271,10 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
     {
         ArgumentNullException.ThrowIfNull(id);
         await using var scope = CreateScope();
+        var canonicalId = await ResolveProjectTodoIdAsync(id, cancellationToken).ConfigureAwait(false);
         var row = await scope.Context.TodoItems
             .AsNoTracking()
-            .FirstOrDefaultAsync(i => i.Id == id, cancellationToken)
+            .FirstOrDefaultAsync(i => i.Id == canonicalId, cancellationToken)
             .ConfigureAwait(false);
         if (row is null)
             return null;
@@ -279,7 +287,23 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var idError = TodoValidator.ValidateTodoId(request.Id);
+        // 2026-12-06: FR-MCP-182 ac-TwoNodesCreateDistinctIds, ac-BranchRevertDoesNotReuseSequence;
+        // TR-MCP-FEDERATION-009. A project create without a human ID reserves a local provisional identity.
+        var allocated = _project is not null && string.IsNullOrWhiteSpace(request.Id);
+        if (allocated)
+        {
+            var project = _project!;
+            var creator = project.CreatorTag ?? throw new InvalidOperationException("The enrolled project has no creator tag.");
+            await using var allocation = _scopeFactory.CreateAsyncScope();
+            var identities = allocation.ServiceProvider.GetRequiredService<FederationIdentityStore>();
+            var requestId = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? Guid.NewGuid().ToString("N") : request.IdempotencyKey;
+            var allocatedId = await identities.AllocateAsync(project.ProjectId, creator, "EXEC-TODO", requestId, cancellationToken)
+                .ConfigureAwait(false);
+            request = request with { Id = allocatedId };
+        }
+
+        var idError = _project is not null && FederationGeneratedIdentity.TryParse(request.Id, out var generated) &&
+            generated.Family is "EXEC-TODO" or "BUG-TRIAGE" or "IMPL-UNITGREEN" ? null : TodoValidator.ValidateTodoId(request.Id);
         if (idError is not null)
             return new TodoMutationResult(false, idError, FailureKind: TodoMutationFailureKind.Validation);
 
@@ -319,9 +343,9 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
                     return new TodoMutationResult(true, Item: ToFlatItem(existingItem));
                 }
 
-                if (!string.IsNullOrWhiteSpace(request.IdempotencyKey)
-                    && string.Equals(existingItem.IdempotencyKey, request.IdempotencyKey, StringComparison.Ordinal)
-                    && TodoPayloadFingerprint.AreEquivalent(request, existingFlat))
+                var retry = allocated || (!string.IsNullOrWhiteSpace(request.IdempotencyKey) &&
+                    string.Equals(existingItem.IdempotencyKey, request.IdempotencyKey, StringComparison.Ordinal));
+                if (retry && TodoPayloadFingerprint.AreEquivalent(request, existingFlat))
                 {
                     return new TodoMutationResult(true, Item: existingFlat);
                 }
@@ -399,7 +423,8 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
         try
         {
             await using var scope = CreateScope();
-            return await UpdateCoreAsync(scope.Context, id, request, cancellationToken).ConfigureAwait(false);
+            var canonicalId = await ResolveProjectTodoIdAsync(id, cancellationToken).ConfigureAwait(false);
+            return await UpdateCoreAsync(scope.Context, canonicalId, request, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -416,7 +441,8 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
         try
         {
             await using var scope = CreateScope();
-            return await DeleteCoreAsync(scope.Context, id, cancellationToken).ConfigureAwait(false);
+            var canonicalId = await ResolveProjectTodoIdAsync(id, cancellationToken).ConfigureAwait(false);
+            return await DeleteCoreAsync(scope.Context, canonicalId, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -431,6 +457,9 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
 
         var effectiveLimit = Math.Clamp(limit <= 0 ? 50 : limit, 1, 500);
         var effectiveOffset = Math.Max(offset, 0);
+
+        if (_project is not null)
+            return await ReadProjectAuditAsync(id, effectiveLimit, effectiveOffset, cancellationToken).ConfigureAwait(false);
 
         await using var scope = CreateScope();
         var ctx = scope.Context;
@@ -722,7 +751,7 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
 
         try
         {
-            await using var scope = CreateScope();
+            await using var scope = CreateProjectionStatusScope();
             var metadata = await GetOrCreateDocumentMetadataAsync(scope.Context, CancellationToken.None).ConfigureAwait(false);
             metadata.LastProjectedToYamlUtc = DateTime.UtcNow.ToString("O");
             metadata.LastProjectionFailureUtc = null;
@@ -937,7 +966,7 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
     {
         try
         {
-            await using var scope = CreateScope();
+            await using var scope = CreateProjectionStatusScope();
             var metadata = await GetOrCreateDocumentMetadataAsync(scope.Context, CancellationToken.None).ConfigureAwait(false);
             metadata.LastProjectionFailureUtc = DateTime.UtcNow.ToString("O");
             metadata.LastProjectionFailureMessage = ex.Message;
@@ -1004,6 +1033,44 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
             .ToList(),
     };
 
+    /// <summary>Resolves a preserved exact legacy TODO key in the current project before using its canonical ID.</summary>
+    /// <remarks>2026-12-06: FR-MCP-182 ac-LegacyIdsRemainValid; TR-MCP-FEDERATION-009; TEST-MCP-230.</remarks>
+    private async Task<string> ResolveProjectTodoIdAsync(string id, CancellationToken cancellationToken)
+    {
+        if (_project is null || FederationGeneratedIdentity.TryParse(id, out _))
+            return id;
+
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var identities = scope.ServiceProvider.GetRequiredService<FederationIdentityStore>();
+        return await identities.ResolveAliasAsync(_project.ProjectId, "EXEC-TODO", id,
+            cancellationToken: cancellationToken).ConfigureAwait(false) ?? id;
+    }
+
+    /// <summary>Reads a project TODO's permanent, unversioned mutation history.</summary>
+    /// <remarks>2026-12-06: FR-MCP-184 ac-AuditReachesHub; TR-MCP-AUDIT-004; TEST-MCP-232.</remarks>
+    private async Task<TodoAuditQueryResult> ReadProjectAuditAsync(
+        string todoId, int limit, int offset, CancellationToken cancellationToken)
+    {
+        var project = _project ?? throw new InvalidOperationException("A project route is required.");
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var ledger = scope.ServiceProvider.GetRequiredService<FederationAuditLedger>();
+        var records = await ledger.ReadAsync(project.ProjectId, project.NodeId, cancellationToken).ConfigureAwait(false);
+        var matching = records.Where(record => record.EntityKind == nameof(TodoItemEntity) && record.EntityId == todoId).ToArray();
+        var entries = matching.Select((record, index) => new TodoAuditEntry
+        {
+            AuditId = record.OriginSequence,
+            TodoId = record.EntityId,
+            Version = index + 1,
+            Action = record.Action,
+            RecordedAtUtc = record.OccurredUtc.ToString("O"),
+            Source = record.Actor,
+        }).Skip(offset).Take(limit).ToArray();
+        return new TodoAuditQueryResult(entries, matching.Length);
+    }
+
+    /// <summary>Stages the legacy workspace history alongside its standalone transaction.</summary>
+    /// <remarks>2026-12-06: FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch; TR-MCP-AUDIT-004.
+    /// Project contexts capture semantic mutations through the unversioned write journal.</remarks>
     private async Task AppendAuditAsync(
         McpDbContext ctx,
         string todoId,
@@ -1013,6 +1080,9 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
         string source,
         CancellationToken cancellationToken)
     {
+        if (ctx.ProjectRoute is not null)
+            return;
+
         var maxVersion = await ctx.TodoAuditHistory
             .Where(h => h.TodoId == todoId)
             .Select(h => (int?)h.Version)
@@ -1426,9 +1496,25 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
         return Path.GetFullPath(Path.IsPathRooted(todoRel) ? todoRel : Path.Combine(repoRoot, todoRel));
     }
 
+    /// <summary>Creates a detached scope for the selected local project or the existing workspace store.</summary>
+    /// <remarks>2026-12-06: FR-MCP-174 ac-NodeWorksWithHubUnavailable, ac-OfflineLocalReadAfterWrite;
+    /// TR-MCP-FEDERATION-001. Bind the local project before the scoped EF options or context resolve.
+    /// </remarks>
     private DbScope CreateScope()
     {
         var scope = _scopeFactory.CreateAsyncScope();
+        if (_project is not null)
+        {
+            var workspace = scope.ServiceProvider.GetRequiredService<WorkspaceContext>();
+            workspace.BindProject(_project);
+            var http = _httpContextAccessor?.HttpContext;
+            var user = http?.User;
+            workspace.ProjectEditToken = http?.RequestServices.GetService<WorkspaceContext>()?.ProjectEditToken;
+            workspace.ProjectActor = user?.FindFirstValue(ClaimTypes.NameIdentifier) ?? user?.FindFirstValue("sub")
+                ?? workspace.ProjectEditToken?.SessionId;
+            return new DbScope(scope);
+        }
+
         // TR-MCP-TODO-008: EfTodoService is a singleton but McpDbContext applies a
         // per-workspace global query filter fed by the scoped WorkspaceContext.
         // The new scope we just created is detached from the HTTP request scope,
@@ -1447,6 +1533,19 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
             return new DbScope(scope, ctx);
         }
         return new DbScope(scope);
+    }
+
+    /// <summary>Keeps the machine-specific YAML projection result in the host control store.</summary>
+    /// <remarks>2026-12-06: FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch; TR-MCP-FEDERATION-011.</remarks>
+    private DbScope CreateProjectionStatusScope()
+    {
+        if (_project is null)
+            return CreateScope();
+
+        var scope = _scopeFactory.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<McpDbContext>();
+        context.OverrideWorkspaceId(_project.LocalPath);
+        return new DbScope(scope, context);
     }
 
     private readonly struct DbScope : IAsyncDisposable

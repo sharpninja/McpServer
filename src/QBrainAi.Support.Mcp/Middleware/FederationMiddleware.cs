@@ -62,8 +62,21 @@ public sealed class FederationMiddleware
     /// <summary>Processes the request, proxying it when federation is active and a target is resolved.</summary>
     /// <param name="context">Current HTTP context.</param>
     /// <param name="workspaceContext">Resolved workspace identity from the preceding middleware.</param>
-    public async Task InvokeAsync(HttpContext context, WorkspaceContext workspaceContext)
+    /// <param name="projects">Configured local project enrollments.</param>
+    /// <remarks>2026-12-06: FR-MCP-174 ac-NodeWorksWithHubUnavailable, ac-HubUsesSameLocalExecution;
+    /// TR-MCP-FEDERATION-001. An enrolled request continues to local authentication and domain routing.
+    /// </remarks>
+    public async Task InvokeAsync(
+        HttpContext context,
+        WorkspaceContext workspaceContext,
+        FederationProjectCatalog? projects = null)
     {
+        if (projects?.Find(workspaceContext.WorkspacePath) is not null)
+        {
+            await _next(context).ConfigureAwait(false);
+            return;
+        }
+
         // Management API and infrastructure endpoints are always served locally
         if (ProductApiPaths.StartsWithProductSuffix(context.Request.Path.Value ?? string.Empty, "federation") ||
             IsLocalOnlyPath(context.Request.Path, _registry.EffectiveRole))
