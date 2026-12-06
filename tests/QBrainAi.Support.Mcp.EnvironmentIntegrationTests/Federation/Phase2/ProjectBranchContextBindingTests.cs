@@ -1,9 +1,11 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using MySqlConnector;
 using QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Storage.Database;
+using QBrainAi.Support.Mcp.Storage.Entities;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase2;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase2;
@@ -16,6 +18,39 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase2;
 [Collection(SqlServerLocalDbCollection.Name)]
 public sealed class ProjectBranchContextBindingTests
 {
+    /// <summary>Verifies actual EF cache ownership and model isolation across Dolt context roles.</summary>
+    /// <remarks>2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets; TR-MCP-FEDERATION-011; TEST-MCP-232.
+    /// Model inspection requires no connection. The pooled read case below still proves native isolation.</remarks>
+    [Fact]
+    public void DistinctModelsShareEfServices()
+    {
+        const string connectionString = "Server=127.0.0.1;Database=project;User ID=fixture";
+        var standaloneOptions = new DbContextOptionsBuilder<McpDbContext>();
+        McpDatabaseProviderFactory.Configure(standaloneOptions, McpDatabaseProviderFactory.CreateOptions("dolt", connectionString));
+        using var standalone = new McpDbContext(standaloneOptions.Options);
+        var atlas = CreateRoute(FederationLocalExecutionContract.Atlas, AppContext.BaseDirectory, connectionString);
+        var orion = CreateRoute(Guid.Parse("311244f7-abc3-4063-be50-a6124728b95a"), AppContext.BaseDirectory, connectionString);
+        using var firstProject = CreateProjectContext(atlas);
+        using var secondProject = CreateProjectContext(orion.ForBranch("feature/search"));
+        ProjectBranchContextContract.AssertModelIsolation(Observe(standalone), Observe(firstProject), Observe(secondProject));
+    }
+
+    /// <summary>Creates a context with the production project options and bound workspace scope.</summary>
+    /// <remarks>2026-12-06: FR-MCP-177 ac-PooledConnectionDoesNotLeakBranch; TR-MCP-FEDERATION-004; TEST-MCP-225.</remarks>
+    private static McpDbContext CreateProjectContext(FederationProjectRoute route)
+    {
+        var options = new DbContextOptionsBuilder<McpDbContext>();
+        route.ConfigureDatabase(options);
+        var workspace = new WorkspaceContext();
+        workspace.BindProject(route);
+        return new McpDbContext(options.Options, workspace);
+    }
+
+    /// <summary>Reads the EF singleton, runtime model, and presence of the session ledger entity.</summary>
+    /// <remarks>2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets; TR-MCP-FEDERATION-011; TEST-MCP-232.</remarks>
+    private static ModelBoundaryObservation Observe(McpDbContext context) =>
+        new(context.GetService<IModelSource>(), context.Model, context.Model.FindEntityType(typeof(SessionLogEntity)) is not null);
+
     /// <summary>Alternates EF reads through warmed, single-connection pools.</summary>
     [Fact]
     public async Task PooledConnectionDoesNotLeakBranch()
@@ -80,11 +115,7 @@ public sealed class ProjectBranchContextBindingTests
                 _ => throw new ArgumentOutOfRangeException(nameof(request)),
             };
 
-            var options = new DbContextOptionsBuilder<McpDbContext>();
-            route.ConfigureDatabase(options);
-            var workspace = new WorkspaceContext();
-            workspace.BindProject(route);
-            await using var context = new McpDbContext(options.Options, workspace);
+            await using var context = CreateProjectContext(route);
             await context.Database.OpenConnectionAsync(cancellationToken);
             var connection = Assert.IsType<MySqlConnection>(context.Database.GetDbConnection());
             var activeBranch = Assert.IsType<string>(FederationDoltContractStore.Scalar(connection, "SELECT ACTIVE_BRANCH()"));

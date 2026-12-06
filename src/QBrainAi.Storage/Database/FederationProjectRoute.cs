@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using MySqlConnector;
 
 namespace QBrainAi.Support.Mcp.Storage.Database;
@@ -108,12 +107,11 @@ public sealed class FederationProjectRoute
 
     /// <summary>Applies the private connection and per-lease verification to a route-bound context.</summary>
     /// <param name="options">Options for the route-bound context.</param>
+    /// <remarks>2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets; TR-MCP-FEDERATION-011; TEST-MCP-232.
+    /// Bind this route to the workspace before constructing the context so its model excludes operational rows.</remarks>
     public void ConfigureDatabase(DbContextOptionsBuilder options)
     {
         McpDatabaseProviderFactory.Configure(options, _provider);
-        // 2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets; TR-MCP-FEDERATION-011; TEST-MCP-232.
-        // The separate customizer also separates EF's service provider and cached model.
-        options.ReplaceService<IModelCustomizer, FederationProjectModelCustomizer>();
         options.AddInterceptors(_connectionGuard);
     }
 }

@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using QBrainAi.Support.Mcp.Storage.Entities;
 
 namespace QBrainAi.Support.Mcp.Storage.Database;
@@ -9,8 +8,7 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 /// 2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets and ac-BackgroundWritersDoNotDirtyVersionedBranch,
 /// TR-MCP-FEDERATION-011, TEST-MCP-232. Applies the Ph0 table, column, and relationship classification.
 /// </remarks>
-internal sealed class FederationProjectModelCustomizer(ModelCustomizerDependencies dependencies)
-    : DoltMcpModelCustomizer(dependencies)
+internal static class FederationProjectModelCustomizer
 {
     /// <summary>The entity types admitted by the Ph0 authored project storage classification.</summary>
     private static readonly HashSet<Type> s_projectTypes =
@@ -41,8 +39,10 @@ internal sealed class FederationProjectModelCustomizer(ModelCustomizerDependenci
         typeof(WorkspaceBannedItemEntity),
     ];
 
-    /// <inheritdoc />
-    protected override void SelectEntities(ModelBuilder modelBuilder)
+    /// <summary>Restricts the authored project model before applying Dolt physical mappings.</summary>
+    /// <param name="modelBuilder">The project context's model builder.</param>
+    /// <remarks>2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets; TR-MCP-FEDERATION-011; TEST-MCP-232.</remarks>
+    internal static void SelectEntities(ModelBuilder modelBuilder)
     {
         var operationalTypes = modelBuilder.Model.GetEntityTypes()
             .Select(entity => entity.ClrType)

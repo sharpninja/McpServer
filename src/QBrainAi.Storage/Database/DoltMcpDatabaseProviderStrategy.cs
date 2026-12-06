@@ -41,5 +41,8 @@ public sealed class DoltMcpDatabaseProviderStrategy : IMcpDatabaseProviderStrate
             s_serverVersion,
             mysql => mysql.MigrationsAssembly(providerOptions.MigrationsAssembly));
         optionsBuilder.ReplaceService<IModelCustomizer, DoltMcpModelCustomizer>();
+        // 2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets; TR-MCP-FEDERATION-011; TEST-MCP-232.
+        // Partition cached models by storage role inside the shared Dolt service provider.
+        optionsBuilder.ReplaceService<IModelCacheKeyFactory, DoltMcpModelCacheKeyFactory>();
     }
 }

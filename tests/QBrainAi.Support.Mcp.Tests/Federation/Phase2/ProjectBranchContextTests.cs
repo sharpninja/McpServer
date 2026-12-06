@@ -28,6 +28,47 @@ public sealed class ProjectBranchContextTests
         Assert.ThrowsAnyAsync<XunitException>(() =>
             ProjectBranchContextContract.AssertIsolationAsync(new ScriptedBranchPool(fault)));
 
+    /// <summary>Validates the service reuse and isolated model assertions with independent mock observations.</summary>
+    /// <remarks>2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets; TR-MCP-FEDERATION-011; TEST-MCP-232.</remarks>
+    [Theory]
+    [InlineData("")]
+    [InlineData("different service provider")]
+    [InlineData("shared standalone model")]
+    [InlineData("separate model per project")]
+    [InlineData("missing standalone entities")]
+    [InlineData("operational entities in project")]
+    public void DistinctModelsShareEfServices(string fault)
+    {
+        var service = new object();
+        var standalone = new ModelBoundaryObservation(service, new object(), true);
+        var project = new ModelBoundaryObservation(service, new object(), false);
+        var otherProject = project;
+
+        switch (fault)
+        {
+            case "different service provider":
+                project = project with { ModelService = new object() };
+                break;
+            case "shared standalone model":
+                standalone = standalone with { Model = project.Model };
+                break;
+            case "separate model per project":
+                otherProject = otherProject with { Model = new object() };
+                break;
+            case "missing standalone entities":
+                standalone = standalone with { ContainsOperationalEntities = false };
+                break;
+            case "operational entities in project":
+                project = project with { ContainsOperationalEntities = true };
+                break;
+        }
+
+        if (fault.Length == 0)
+            ProjectBranchContextContract.AssertModelIsolation(standalone, project, otherProject);
+        else
+            Assert.ThrowsAny<XunitException>(() => ProjectBranchContextContract.AssertModelIsolation(standalone, project, otherProject));
+    }
+
     /// <summary>Represents independently scripted rows, branch selection, and index scope emissions.</summary>
     private sealed class ScriptedBranchPool(string fault = "") : IProjectBranchReadProbe
     {

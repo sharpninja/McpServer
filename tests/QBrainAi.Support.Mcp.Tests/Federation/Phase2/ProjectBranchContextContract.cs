@@ -21,7 +21,26 @@ internal static class ProjectBranchContextContract
         var atlas = new BranchQuery("Atlas", "LG", "main", "T1", "main", new BranchIndexKey("Atlas", "LG", "main", "T1"));
         Assert.Equal(atlas, await probe.ReadAsync(atlas with { Title = "", IndexKey = null }));
     }
+
+    /// <summary>Requires two storage models to share the same EF service configuration.</summary>
+    /// <remarks>2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets; TR-MCP-FEDERATION-011; TEST-MCP-232.
+    /// Keep operational data out of the project model without allocating a separate service provider.</remarks>
+    internal static void AssertModelIsolation(
+        ModelBoundaryObservation standalone, ModelBoundaryObservation project, ModelBoundaryObservation otherProject)
+    {
+        Assert.Same(standalone.ModelService, project.ModelService);
+        Assert.Same(project.ModelService, otherProject.ModelService);
+        Assert.NotSame(standalone.Model, project.Model);
+        Assert.Same(project.Model, otherProject.Model);
+        Assert.True(standalone.ContainsOperationalEntities);
+        Assert.False(project.ContainsOperationalEntities);
+        Assert.False(otherProject.ContainsOperationalEntities);
+    }
 }
+
+/// <summary>EF service and model identities with operational entity membership observed for one context.</summary>
+/// <remarks>2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets; TR-MCP-FEDERATION-011; TEST-MCP-232.</remarks>
+internal sealed record ModelBoundaryObservation(object ModelService, object Model, bool ContainsOperationalEntities);
 
 /// <summary>Reads through the actual request-selected project context, warmed provider pool, and derived index.</summary>
 internal interface IProjectBranchReadProbe
