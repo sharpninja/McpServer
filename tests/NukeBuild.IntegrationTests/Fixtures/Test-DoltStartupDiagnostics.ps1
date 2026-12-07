@@ -6,6 +6,7 @@ Verifies the exact startup check and checkpoint retained in failure diagnostics.
 2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
 Exercise independent scripted and real diagnostic paths with the same cases.
 2026-12-05, same criterion. Prove bounded re-observation of Linux listeners with an unattributed owner.
+2026-12-07, same criterion. Prove observation of a delayed child PID and bound a missing launch receipt.
 #>
 [CmdletBinding()]
 param(
@@ -13,14 +14,34 @@ param(
     [switch]$MockOnly,
     [switch]$CollapseDiagnostic,
     [switch]$SkipListenerWait,
-    [switch]$MisclassifyUnattributedListener
+    [switch]$MisclassifyUnattributedListener,
+    [switch]$ShortChildLaunchWait
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (($CollapseDiagnostic -or $SkipListenerWait -or $MisclassifyUnattributedListener) -and -not $MockOnly) { throw 'The negative control requires the mock provider.' }
+if (($CollapseDiagnostic -or $SkipListenerWait -or $MisclassifyUnattributedListener -or $ShortChildLaunchWait) -and -not $MockOnly) {
+    throw 'The negative control requires the mock provider.'
+}
 
 if ($MockOnly) {
+    function Wait-DoltChildLaunch {
+        param([string]$Root, $Worker, [TimeSpan]$Timeout)
+
+        $budget = if ($PSBoundParameters.ContainsKey('Timeout')) { $Timeout }
+            elseif ($ShortChildLaunchWait -or -not $IsWindows) { [TimeSpan]::FromSeconds(8) }
+            else { [TimeSpan]::FromSeconds(15) }
+        $mockDeadline = $script:launchClock.Elapsed + $budget
+        do {
+            $sample = Get-DoltWorkerRecord -Root $Root
+            if ($sample.processId -gt 0) { return $sample }
+            if ($Worker.HasExited) { throw 'Dolt child exited during launch.' }
+            if ($script:launchClock.Elapsed -ge $mockDeadline) { break }
+            Start-Sleep -Milliseconds 50
+        } while ($script:launchClock.Elapsed -lt $mockDeadline)
+        throw 'Dolt child did not report its launch.'
+    }
+
     function Wait-DoltStartupListener {
         param($Record, $Instance, [TimeSpan]$Timeout)
 
@@ -74,7 +95,7 @@ if ($MockOnly) {
     $tokens = $parseErrors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($controller, [ref]$tokens, [ref]$parseErrors)
     if ($parseErrors.Count) { throw 'The Dolt controller could not be parsed.' }
-    foreach ($name in @('Assert-DoltStartupOwnership', 'Get-DoltListener', 'Wait-DoltStartupListener')) {
+    foreach ($name in @('Assert-DoltStartupOwnership', 'Get-DoltListener', 'Wait-DoltStartupListener', 'Wait-DoltChildLaunch')) {
         $definition = $ast.Find({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
@@ -97,6 +118,16 @@ function Test-DoltListener {
     if ($script:outcome -eq 'delayed-listener') { return $script:checks.Count -ge 2 }
     if ($script:outcome -eq 'foreign-listener') { throw 'The observed listener belongs to a different process.' }
     return $script:outcome -ne 'missing-listener'
+}
+
+function Get-DoltWorkerRecord {
+    param([string]$Root)
+    if ($Root -cne $RepositoryRoot) { throw 'The child launch poll used a different receipt root.' }
+    $script:checks.Add('child-receipt')
+    if ($script:outcome -ceq 'delayed-child' -and $script:launchClock.Elapsed -ge $script:childReceiptDelay) {
+        return $script:launchedChild
+    }
+    return @{processId=0; processBirth=0}
 }
 
 function Test-DoltProcess {
@@ -181,6 +212,31 @@ try {
             exit 1
         }
         "listener wait $($case.name) passed"
+    }
+
+    $script:childReceiptDelay = if ($IsWindows) { [TimeSpan]::FromSeconds(9) } else { [TimeSpan]::FromMilliseconds(150) }
+    $script:launchedChild = @{processId=42631; processBirth=9876543}
+    foreach ($case in @('delayed-child', 'missing-child')) {
+        $script:outcome = $case
+        $script:checks.Clear()
+        $arguments = @{Root=$RepositoryRoot; Worker=$script:process}
+        if ($case -ceq 'missing-child') { $arguments.Timeout = [TimeSpan]::Zero }
+        $script:launchClock = [Diagnostics.Stopwatch]::StartNew()
+        $observed = $failure = $null
+        try { $observed = Wait-DoltChildLaunch @arguments }
+        catch { $failure = $_.Exception.Message }
+
+        $correct = if ($case -ceq 'delayed-child') {
+            -not $failure -and $observed -and $observed.processId -eq $script:launchedChild.processId -and
+                $observed.processBirth -eq $script:launchedChild.processBirth -and $script:checks.Count -gt 1
+        } else {
+            $failure -ceq 'Dolt child did not report its launch.' -and $null -eq $observed -and $script:checks.Count -eq 1
+        }
+        if (-not $correct) {
+            [Console]::Error.WriteLine("Child launch assertion failed for $case. Observed $failure.")
+            exit 1
+        }
+        "child launch $case passed"
     }
 
     if ($IsWindows) {

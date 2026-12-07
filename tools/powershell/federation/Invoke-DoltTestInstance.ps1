@@ -490,6 +490,37 @@ function Wait-DoltSupervisorOwnership {
     } while ($true)
 }
 
+function Wait-DoltChildLaunch {
+    <#
+    .SYNOPSIS
+    Waits for the supervisor to record the PID and birth identity of the launched Dolt child.
+    .PARAMETER Root
+    The run directory containing the supervisor's receipt.
+    .PARAMETER Worker
+    The verified supervisor process handle.
+    .PARAMETER Timeout
+    The bounded observation budget after the controller authorizes the child launch.
+    .NOTES
+    2026-12-07, TR-MCP-FEDERATION-013, TEST-MCP-234,
+    ac-StartIsolatedDoltTestInstance and ac-DoltTestInstanceStartupCleansUp.
+    Allow for Windows process creation and job enrollment before requiring the child receipt.
+    #>
+    param(
+        [string]$Root,
+        [Diagnostics.Process]$Worker,
+        [TimeSpan]$Timeout = [TimeSpan]::FromSeconds($(if ($IsWindows) { 15 } else { 8 }))
+    )
+
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        $observed = Get-DoltWorkerRecord -Root $Root
+        if ($observed -and $observed.processId -gt 0) { return $observed }
+        if ($Worker.HasExited) { throw 'Dolt child exited during launch.' }
+        if ($clock.Elapsed -ge $Timeout) { throw 'Dolt child did not report its launch.' }
+        Start-Sleep -Milliseconds 50
+    }
+}
+
 function Assert-DoltPinnedImage {
     param([System.Collections.IDictionary]$Record,[string]$Registry)
 
@@ -912,14 +943,7 @@ function Start-DoltOwnedProcess {
             $observed = Wait-DoltSupervisorOwnership -Record $record -Worker $worker
             [IO.File]::WriteAllText((Join-Path $root 'launch.request'),'start')
             $phase = 'process-exited'
-            $clock = [Diagnostics.Stopwatch]::StartNew()
-            do {
-                $observed = Get-DoltWorkerRecord -Root $root
-                if ($observed -and $observed.processId -gt 0) { break }
-                if ($worker.HasExited) { throw 'Dolt child exited during launch.' }
-                Start-Sleep -Milliseconds 50
-            } while ($clock.Elapsed.TotalSeconds -lt 8)
-            if (-not $observed -or $observed.processId -le 0) { throw 'Dolt child did not report its launch.' }
+            $observed = Wait-DoltChildLaunch -Root $root -Worker $worker
             $record.processId = $observed.processId
             $record.birth = $observed.processBirth
             Save-DoltReceipt -Root $root -Receipt $record

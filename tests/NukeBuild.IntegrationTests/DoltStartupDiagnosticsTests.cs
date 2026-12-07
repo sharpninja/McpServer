@@ -7,6 +7,7 @@ namespace NukeBuild.IntegrationTests;
 /// <remarks>
 /// 2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
 /// 2026-12-05, same criterion. Prove startup re-observation of a Linux socket whose owner is temporarily unavailable.
+/// 2026-12-07, same criterion. Reject a Windows launch deadline that discards a delayed child receipt.
 /// </remarks>
 [Trait("Category", "Integration")]
 public sealed class DoltStartupDiagnosticsMockTests
@@ -26,6 +27,14 @@ public sealed class DoltStartupDiagnosticsMockTests
         Assert.NotEqual(0, execution.ExitCode);
         Assert.Contains("Listener wait assertion failed for delayed-listener.", execution.Stderr);
 
+        if (OperatingSystem.IsWindows())
+        {
+            execution = await DoltStartupDiagnosticsFixture.RunAsync("-MockOnly", "-ShortChildLaunchWait");
+            Assert.NotEqual(0, execution.ExitCode);
+            Assert.Contains("Child launch assertion failed for delayed-child.", execution.Stderr);
+            Assert.Contains("Dolt child did not report its launch.", execution.Stderr);
+        }
+
         if (OperatingSystem.IsLinux())
         {
             execution = await DoltStartupDiagnosticsFixture.RunAsync("-MockOnly", "-MisclassifyUnattributedListener");
@@ -39,6 +48,7 @@ public sealed class DoltStartupDiagnosticsMockTests
 /// <remarks>
 /// 2026-11-28, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestInstanceStartupCleansUp.
 /// 2026-12-05, same criterion. Prove startup re-observation of a Linux socket whose owner is temporarily unavailable.
+/// 2026-12-07, same criterion. Verify the real bounded launch wait against delayed and missing journal observations.
 /// </remarks>
 [Trait("Category", "Integration")]
 public sealed class DoltStartupDiagnosticsBindingTests
@@ -57,7 +67,7 @@ internal static class DoltStartupDiagnosticsFixture
     {
         var execution = await RunAsync(arguments);
         Assert.True(execution.ExitCode == 0, $"{execution.Stdout}{execution.Stderr}");
-        var expectedCases = OperatingSystem.IsWindows() ? 11 : OperatingSystem.IsLinux() ? 14 : 8;
+        var expectedCases = OperatingSystem.IsWindows() ? 13 : OperatingSystem.IsLinux() ? 16 : 10;
         Assert.Equal(expectedCases, execution.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
     }
 
