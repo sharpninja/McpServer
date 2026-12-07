@@ -121,3 +121,133 @@ public sealed class BrainInteractionSessionLoggerTests
         Assert.DoesNotContain("secretvalue123", BrainInteractionSessionLogger.Redact("api_key: secretvalue123"), StringComparison.Ordinal);
     }
 }
+
+/// <summary>Proves the concurrent dialog assertion accepts both role pairs and rejects a dropped pair.</summary>
+/// <remarks>2026-12-07, FR-MCP-QBEXEC-003 ac-1, TR-MCP-QBEXEC-003, TEST-MCP-QBEXEC-003 ac-1.</remarks>
+public sealed class BrainInteractionSessionLoggerConcurrencyMockTests
+{
+    /// <summary>A single active writer preserves both pairs, while overlapping writes lose one.</summary>
+    [Fact]
+    public async Task ConcurrentRoleAssertionRejectsLostDialog()
+    {
+        var complete = await BrainInteractionDialogConcurrencyFixture.ObserveAsync(
+            store => CreateScriptedWriter(store, serialize: true));
+        BrainInteractionDialogConcurrencyFixture.AssertComplete(complete);
+
+        var incomplete = await BrainInteractionDialogConcurrencyFixture.ObserveAsync(
+            store => CreateScriptedWriter(store, serialize: false));
+        Assert.Equal(2, incomplete.Length);
+        Assert.Throws<Xunit.Sdk.EqualException>(() => BrainInteractionDialogConcurrencyFixture.AssertComplete(incomplete));
+    }
+
+    private static Func<string, CancellationToken, Task> CreateScriptedWriter(ISessionLogService store, bool serialize)
+    {
+        var preceding = Task.CompletedTask;
+        return (role, ct) =>
+        {
+            var write = AppendScriptedRoleAsync(serialize ? preceding : Task.CompletedTask, store, role, ct);
+            preceding = write;
+            return write;
+        };
+    }
+
+    private static async Task AppendScriptedRoleAsync(Task preceding, ISessionLogService store, string role, CancellationToken ct)
+    {
+        await preceding.ConfigureAwait(false);
+        try
+        {
+            await store.AppendProcessingDialogAsync("QBAgent", "S", "T",
+            [
+                new() { Content = $"[{role}] prompt:\n{role} input" },
+                new() { Content = $"[{role}] output:\n{role} answer" },
+            ], ct).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException)
+        {
+            // The scripted writer continues when the shared backend rejects an overlapping append.
+        }
+    }
+}
+
+/// <summary>Binds the concurrent prompt and output assertions to the request-scoped logger.</summary>
+/// <remarks>2026-12-07, FR-MCP-QBEXEC-003 ac-1, TR-MCP-QBEXEC-003, TEST-MCP-QBEXEC-003 ac-1.</remarks>
+public sealed class BrainInteractionSessionLoggerConcurrencyBindingTests
+{
+    /// <summary>Retains both role pairs when two provider calls complete during the same turn.</summary>
+    [Fact]
+    public async Task ConcurrentRolesPersistBothPairs()
+    {
+        var dialog = await BrainInteractionDialogConcurrencyFixture.ObserveAsync(store =>
+        {
+            var logger = new BrainInteractionSessionLogger(store, NullLogger<BrainInteractionSessionLogger>.Instance);
+            return (role, ct) => logger.LogInteractionAsync("QBAgent", "S", "T", role, role + " input", role + " answer", ct);
+        });
+
+        BrainInteractionDialogConcurrencyFixture.AssertComplete(dialog);
+    }
+}
+
+/// <summary>Holds the first append open while a second role attempts to log to the same turn.</summary>
+internal static class BrainInteractionDialogConcurrencyFixture
+{
+    /// <summary>Returns only the full-text items the simulated scoped store accepted.</summary>
+    internal static async Task<string?[]> ObserveAsync(Func<ISessionLogService, Func<string, CancellationToken, Task>> bind)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var store = Substitute.For<ISessionLogService>();
+        var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dialog = new List<string?>();
+        var activeWrites = 0;
+        store.AppendProcessingDialogAsync("QBAgent", "S", "T",
+            Arg.Any<IReadOnlyList<ProcessingDialogItemDto>>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                if (Interlocked.Increment(ref activeWrites) != 1)
+                {
+                    Interlocked.Decrement(ref activeWrites);
+                    throw new InvalidOperationException("The scoped context already has an active append.");
+                }
+
+                try
+                {
+                    if (firstEntered.TrySetResult())
+                        await releaseFirst.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+                    dialog.AddRange(call.ArgAt<IReadOnlyList<ProcessingDialogItemDto>>(3).Select(item => item.Content));
+                    return dialog.Count;
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref activeWrites);
+                }
+            });
+
+        var append = bind(store);
+        var creativity = append(BrainSlotRoles.Creativity, cancellationToken);
+        Task logic;
+        try
+        {
+            await firstEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+            logic = append(BrainSlotRoles.Logic, cancellationToken);
+        }
+        finally
+        {
+            releaseFirst.TrySetResult();
+        }
+
+        await Task.WhenAll(creativity, logic);
+        return [.. dialog];
+    }
+
+    /// <summary>Requires exact prompt and output pairs for both role deliveries.</summary>
+    internal static void AssertComplete(string?[] dialog)
+        => Assert.Equal<string?>(
+            [
+                "[Creativity] prompt:\nCreativity input",
+                "[Creativity] output:\nCreativity answer",
+                "[Logic] prompt:\nLogic input",
+                "[Logic] output:\nLogic answer",
+            ],
+            (IEnumerable<string?>)dialog);
+}

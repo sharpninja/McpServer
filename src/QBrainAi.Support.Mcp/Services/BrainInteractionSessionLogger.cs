@@ -51,10 +51,15 @@ public interface IBrainInteractionSessionLogger
 }
 
 /// <summary>FR-MCP-QBEXEC-003: Default <see cref="IBrainInteractionSessionLogger"/> over <see cref="ISessionLogService"/>.</summary>
+/// <remarks>
+/// 2026-12-07, FR-MCP-QBEXEC-003 ac-1, TR-MCP-QBEXEC-003, TEST-MCP-QBEXEC-003 ac-1.
+/// Serialize appends through the shared request-scoped session service when brain roles finish in parallel.
+/// </remarks>
 public sealed class BrainInteractionSessionLogger : IBrainInteractionSessionLogger
 {
     private readonly ISessionLogService _sessionLog;
     private readonly ILogger<BrainInteractionSessionLogger> _logger;
+    private readonly SemaphoreSlim _appendGate = new(1, 1);
 
     /// <summary>Initializes a new instance of the <see cref="BrainInteractionSessionLogger"/> class.</summary>
     /// <param name="sessionLog">The session-log service the full-text dialog is appended to.</param>
@@ -87,7 +92,7 @@ public sealed class BrainInteractionSessionLogger : IBrainInteractionSessionLogg
 
         try
         {
-            await _sessionLog.AppendProcessingDialogAsync(sourceType, sessionId, turnId, items, cancellationToken).ConfigureAwait(false);
+            await AppendAsync(sourceType, sessionId, turnId, items, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -125,12 +130,31 @@ public sealed class BrainInteractionSessionLogger : IBrainInteractionSessionLogg
 
         try
         {
-            await _sessionLog.AppendProcessingDialogAsync(sourceType, sessionId, turnId, items, cancellationToken).ConfigureAwait(false);
+            await AppendAsync(sourceType, sessionId, turnId, items, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Internal-tool failure session logging failed for {SourceType}/{SessionId}/{TurnId} tool {Tool}.",
                 sourceType, sessionId, turnId, toolName);
+        }
+    }
+
+    /// <summary>Appends a dialog batch while it has exclusive access to the scoped session service.</summary>
+    private async Task AppendAsync(
+        string sourceType,
+        string sessionId,
+        string turnId,
+        IReadOnlyList<ProcessingDialogItemDto> items,
+        CancellationToken cancellationToken)
+    {
+        await _appendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _sessionLog.AppendProcessingDialogAsync(sourceType, sessionId, turnId, items, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _appendGate.Release();
         }
     }
 
