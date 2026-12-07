@@ -46,6 +46,11 @@ public static class McpErrorClassifier
     {
         ArgumentNullException.ThrowIfNull(exception);
 
+        // 2026-12-07: TASK-FEDPH2-011, FR-MCP-189 ac-ExpiredLeaseFenced. Retain the issued fence refusal on MCP.
+        if (exception is FederationBranchEditException branch)
+            return new McpErrorClassification(branch.Code, branch.Message, Retryable: false,
+                Details: ReasonDetails(branch.Code), StatusCode: 409);
+
         if (StorageBackendUnavailability.IsBackendUnavailable(exception))
         {
             return new McpErrorClassification(

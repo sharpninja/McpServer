@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using QBrainAi.Support.Mcp.Storage;
+using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Storage.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace QBrainAi.Support.Mcp.Services;
@@ -16,6 +18,10 @@ public sealed partial class MemoryService : IMemoryService
 
     private readonly McpDbContext _db;
     private readonly ILogger<MemoryService> _logger;
+
+    /// <summary>Opens a project scope independently of the host context used by operational memory services.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-011, FR-MCP-174 ac-OfflineLocalReadAfterWrite.</remarks>
+    private readonly IServiceScopeFactory? _scopeFactory;
 
     /// <summary>FR-MCP-MEMORY-001: the clock that stamps a memory's creation, update and removal times.</summary>
     /// <remarks>2026-11-05, FR-MCP-MEMORY-001; TR-MCP-USECASE-018 AC-006: this entry documents the field, added on 2026-11-03 with the constructor that takes a clock (the sibling sweep of hostile validation round 10 finding R10-F3), because the ninth holistic read before hostile validation round 13 (finding e1; MEMORY-FACT-008) found it without XML documentation.</remarks>
@@ -34,22 +40,26 @@ public sealed partial class MemoryService : IMemoryService
     /// <param name="db">The database context.</param>
     /// <param name="logger">The logger.</param>
     /// <param name="timeProvider">The clock that stamps a memory's creation, update and removal times.</param>
+    /// <param name="scopeFactory">A scope factory for authored requests from the enrolled host.</param>
     /// <remarks>
     /// <list type="table">
     /// <listheader><term>Date</term><description>Requirements; AC; change and reason</description></listheader>
     /// <item><term>2026-11-03</term><description>FR-MCP-MEMORY-001 (criterion "A memory record has ... created/updated timestamps"); FR-MCP-MEMORY-002 (criteria "Add creates a memory and returns ... timestamps" and "Update replaces raw text, increments version"); TR-MCP-USECASE-018 AC-006 (appended "This covers every recorded time a unit test checks, including the creation and update times a service stamps on a record it stores"): added, so a unit test can supply scripted times instead of sleeping to separate two stamps, because the sibling sweep before round 11 of hostile validation round 10 finding R10-F3 found MemoryModelTests.Timestamps_CreateAndUpdate sleeping (operator 2026-11-03: "don't gate on me between rounds").</description></item>
     /// </list>
     /// </remarks>
-    public MemoryService(McpDbContext db, ILogger<MemoryService> logger, TimeProvider timeProvider)
+    public MemoryService(McpDbContext db, ILogger<MemoryService> logger, TimeProvider timeProvider, IServiceScopeFactory? scopeFactory = null)
     {
         ArgumentNullException.ThrowIfNull(timeProvider);
         _db = db;
         _logger = logger;
         _timeProvider = timeProvider;
+        _scopeFactory = scopeFactory;
     }
 
     /// <inheritdoc />
     /// <remarks>2026-11-03, FR-MCP-MEMORY-002 (criterion "Add creates a memory and returns ... timestamps"); TR-MCP-USECASE-018 AC-006 (appended): the creation and update times come from one reading of the service's clock instead of DateTimeOffset.UtcNow (sibling sweep before round 11 of hostile validation round 10 finding R10-F3).</remarks>
+    /// <remarks>2026-12-07: TASK-FEDPH2-011, FR-MCP-174 ac-OfflineLocalReadAfterWrite and TR-MCP-FEDERATION-011.
+    /// Store portable memory with its version under the admitted project lease and log activity to control storage.</remarks>
     public async Task<MemoryMutationResult> AddAsync(MemoryAddRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -82,12 +92,15 @@ public sealed partial class MemoryService : IMemoryService
             return Validation("Type is not an allowed memory type.");
         }
 
-        var workspaceId = ResolveWorkspaceId(request.Scope);
+        await using var projectScope = OpenProjectScope();
+        var projectDb = projectScope?.ServiceProvider.GetRequiredService<McpDbContext>();
+        var db = request.Scope == MemoryScope.Workspace ? projectDb ?? _db : _db;
+        var workspaceId = ResolveWorkspaceId(request.Scope, db);
         if (request.Scope == MemoryScope.Workspace && workspaceId is null)
             return Validation("Workspace memory requires an active workspace.");
 
         var id = string.IsNullOrWhiteSpace(request.Id)
-            ? await GenerateNextIdAsync(category, cancellationToken).ConfigureAwait(false)
+            ? await GenerateNextIdAsync(category, projectDb, cancellationToken).ConfigureAwait(false)
             : NormalizeId(request.Id);
         if (!IsValidMemoryId(id))
             return Validation("Memory id must match MEMORY-{CATEGORY}-{NNN}.");
@@ -96,6 +109,8 @@ public sealed partial class MemoryService : IMemoryService
             .IgnoreQueryFilters()
             .AnyAsync(memory => memory.Id == id, cancellationToken)
             .ConfigureAwait(false);
+        if (!duplicate && projectDb is not null)
+            duplicate = await projectDb.Memories.IgnoreQueryFilters().AnyAsync(memory => memory.Id == id, cancellationToken).ConfigureAwait(false);
         if (duplicate)
             return new MemoryMutationResult(false, $"Memory '{id}' already exists.", FailureKind: MemoryMutationFailureKind.Conflict);
 
@@ -123,9 +138,8 @@ public sealed partial class MemoryService : IMemoryService
             EmbeddingStatus = "pending",
         };
 
-        _db.Memories.Add(entity);
-        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        await new MemoryCompetitiveOperations(_db).AppendVersionAsync(entity, cancellationToken).ConfigureAwait(false);
+        db.Memories.Add(entity);
+        await SaveMemoryAsync(db, entity, recordVersion: true, cancellationToken).ConfigureAwait(false);
         await MemorySessionLogHook.TryAppendAsync(_db, entity.Id, "memory_add", cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Memory created: {MemoryId} ({Scope})", entity.Id, entity.Scope);
         return new MemoryMutationResult(true, Memory: MemoryLayerMapper.ToItem(entity));
@@ -136,24 +150,14 @@ public sealed partial class MemoryService : IMemoryService
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        IQueryable<MemoryEntity> query = _db.Memories.AsNoTracking();
-
-        if (request.Scope is not null)
-        {
-            var scope = ToEntityScope(request.Scope.Value);
-            query = query.Where(memory => memory.Scope == scope);
-        }
-
+        await using var projectScope = OpenProjectScope();
+        var projectDb = projectScope?.ServiceProvider.GetRequiredService<McpDbContext>();
         var category = NormalizeCategory(request.Category);
-        if (category is not null)
-            query = query.Where(memory => memory.Category == category);
+        var rows = projectDb is null
+            ? await QueryMemories(_db, request.Scope, category).ToListAsync(cancellationToken).ConfigureAwait(false)
+            : await ListEnrolledMemoriesAsync(projectDb, request.Scope, category, cancellationToken).ConfigureAwait(false);
 
         var keyword = NormalizeOptional(request.Keyword);
-        var rows = await query
-            .OrderBy(memory => memory.Scope == MemoryEntity.GlobalScope ? 0 : 1)
-            .ThenBy(memory => memory.Id)
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
 
         if (keyword is not null)
         {
@@ -178,10 +182,9 @@ public sealed partial class MemoryService : IMemoryService
         if (!IsValidMemoryId(normalizedId))
             return null;
 
-        var entity = await _db.Memories
-            .AsNoTracking()
-            .FirstOrDefaultAsync(memory => memory.Id == normalizedId, cancellationToken)
-            .ConfigureAwait(false);
+        await using var projectScope = OpenProjectScope();
+        var projectDb = projectScope?.ServiceProvider.GetRequiredService<McpDbContext>();
+        var (_, entity) = await FindVisibleMemoryAsync(projectDb, normalizedId, asTracking: false, cancellationToken).ConfigureAwait(false);
         return entity is null ? null : MemoryLayerMapper.ToItem(entity);
     }
 
@@ -195,11 +198,17 @@ public sealed partial class MemoryService : IMemoryService
         if (!IsValidMemoryId(normalizedId))
             return Validation("Memory id must match MEMORY-{CATEGORY}-{NNN}.");
 
-        var entity = await _db.Memories
-            .FirstOrDefaultAsync(memory => memory.Id == normalizedId, cancellationToken)
-            .ConfigureAwait(false);
+        await using var projectScope = OpenProjectScope();
+        var projectDb = projectScope?.ServiceProvider.GetRequiredService<McpDbContext>();
+        var (db, entity) = await FindVisibleMemoryAsync(projectDb, normalizedId, asTracking: true, cancellationToken).ConfigureAwait(false);
         if (entity is null)
             return new MemoryMutationResult(false, $"Memory '{normalizedId}' not found.", FailureKind: MemoryMutationFailureKind.NotFound);
+
+        if (projectDb is not null && request.Scope is { } requestedScope && Enum.IsDefined(requestedScope) &&
+            entity.Scope != ToEntityScope(requestedScope))
+        {
+            return Validation("Memory scope cannot change across the enrolled project and host stores.");
+        }
 
         if (request.Category is not null)
         {
@@ -214,7 +223,7 @@ public sealed partial class MemoryService : IMemoryService
             if (!Enum.IsDefined(request.Scope.Value))
                 return Validation("Memory scope must be Global or Workspace.");
 
-            var workspaceId = ResolveWorkspaceId(request.Scope.Value);
+            var workspaceId = ResolveWorkspaceId(request.Scope.Value, db);
             if (request.Scope.Value == MemoryScope.Workspace && workspaceId is null)
                 return Validation("Workspace memory requires an active workspace.");
 
@@ -288,9 +297,7 @@ public sealed partial class MemoryService : IMemoryService
         if (contentChanged)
             entity.EmbeddingStatus = "pending";
 
-        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        if (contentChanged)
-            await new MemoryCompetitiveOperations(_db).AppendVersionAsync(entity, cancellationToken).ConfigureAwait(false);
+        await SaveMemoryAsync(db, entity, recordVersion: contentChanged, cancellationToken).ConfigureAwait(false);
         await MemorySessionLogHook.TryAppendAsync(_db, entity.Id, "memory_update", cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Memory updated: {MemoryId}", entity.Id);
         return new MemoryMutationResult(true, Memory: MemoryLayerMapper.ToItem(entity));
@@ -304,31 +311,78 @@ public sealed partial class MemoryService : IMemoryService
         if (!IsValidMemoryId(normalizedId))
             return Validation("Memory id must match MEMORY-{CATEGORY}-{NNN}.");
 
-        var entity = await _db.Memories
-            .FirstOrDefaultAsync(memory => memory.Id == normalizedId, cancellationToken)
-            .ConfigureAwait(false);
+        await using var projectScope = OpenProjectScope();
+        var projectDb = projectScope?.ServiceProvider.GetRequiredService<McpDbContext>();
+        var (db, entity) = await FindVisibleMemoryAsync(projectDb, normalizedId, asTracking: true, cancellationToken).ConfigureAwait(false);
         if (entity is null)
             return new MemoryMutationResult(false, $"Memory '{normalizedId}' not found.", FailureKind: MemoryMutationFailureKind.NotFound);
 
         var item = MemoryLayerMapper.ToItem(entity);
-        var entry = _db.Entry(entity);
+        var entry = db.Entry(entity);
         entry.Property<bool>("IsDeleted").CurrentValue = true;
         entry.Property<DateTimeOffset?>("DeletedAtUtc").CurrentValue = _timeProvider.GetUtcNow();
         entry.Property<string?>("DeletedBy").CurrentValue = "MemoryService";
         entry.Property<string?>("DeleteReason").CurrentValue = "memory_remove";
-        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await MemorySessionLogHook.TryAppendAsync(_db, entity.Id, "memory_remove", cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Memory removed: {MemoryId}", entity.Id);
         return new MemoryMutationResult(true, Memory: item);
     }
 
+    /// <summary>Lists the active project's workspace memories alongside the host's global memories.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-011, TR-MCP-FEDERATION-011.</remarks>
+    private async Task<List<MemoryEntity>> ListEnrolledMemoriesAsync(
+        McpDbContext projectDb, MemoryScope? scope, string? category, CancellationToken cancellationToken)
+    {
+        var rows = new List<MemoryEntity>();
+        if (scope is null or MemoryScope.Global)
+            rows.AddRange(await QueryMemories(_db, MemoryScope.Global, category).ToListAsync(cancellationToken).ConfigureAwait(false));
+        if (scope is null or MemoryScope.Workspace)
+            rows.AddRange(await QueryMemories(projectDb, MemoryScope.Workspace, category).ToListAsync(cancellationToken).ConfigureAwait(false));
+        return rows;
+    }
+
+    /// <summary>Applies the existing category, scope, and ordering to a single memory store.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-011, TR-MCP-FEDERATION-011.</remarks>
+    private static IQueryable<MemoryEntity> QueryMemories(McpDbContext db, MemoryScope? scope, string? category)
+    {
+        var query = db.Memories.AsNoTracking();
+        if (scope is not null)
+        {
+            var value = ToEntityScope(scope.Value);
+            query = query.Where(memory => memory.Scope == value);
+        }
+        if (category is not null)
+            query = query.Where(memory => memory.Category == category);
+        return query.OrderBy(memory => memory.Scope == MemoryEntity.GlobalScope ? 0 : 1).ThenBy(memory => memory.Id);
+    }
+
+    /// <summary>Finds an authored record and its owning database, falling back to globally visible control memory.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-011, TR-MCP-FEDERATION-011.</remarks>
+    private async Task<(McpDbContext Database, MemoryEntity? Memory)> FindVisibleMemoryAsync(
+        McpDbContext? projectDb, string id, bool asTracking, CancellationToken cancellationToken)
+    {
+        IQueryable<MemoryEntity> control = asTracking ? _db.Memories : _db.Memories.AsNoTracking();
+        if (projectDb is not null)
+        {
+            IQueryable<MemoryEntity> project = asTracking ? projectDb.Memories : projectDb.Memories.AsNoTracking();
+            var local = await project.FirstOrDefaultAsync(memory => memory.Id == id &&
+                memory.Scope == MemoryEntity.WorkspaceScope, cancellationToken).ConfigureAwait(false);
+            if (local is not null)
+                return (projectDb, local);
+            control = control.Where(memory => memory.Scope == MemoryEntity.GlobalScope);
+        }
+        return (_db, await control.FirstOrDefaultAsync(memory => memory.Id == id, cancellationToken).ConfigureAwait(false));
+    }
+
     /// <summary>Finds the next globally reserved ID for the category.</summary>
     /// <param name="category">The normalized category token.</param>
+    /// <param name="projectDb">The enrolled project store when both namespaces are visible.</param>
     /// <param name="cancellationToken">The cancellation token for the database lookup.</param>
     /// <returns>The category-prefixed ID with at least three suffix digits.</returns>
     /// <remarks>2026-11-26, TR-MCP-MEMORY-003 (globally unique category IDs) and TEST-MCP-MEMORY-003:
     /// scan the fixed ASCII suffix grammar without a wall-clock deadline while retaining legacy reservations.</remarks>
-    private async Task<string> GenerateNextIdAsync(string category, CancellationToken cancellationToken)
+    private async Task<string> GenerateNextIdAsync(string category, McpDbContext? projectDb, CancellationToken cancellationToken)
     {
         var prefix = $"MEMORY-{category}-";
         var ids = await _db.Memories
@@ -337,6 +391,12 @@ public sealed partial class MemoryService : IMemoryService
             .Select(memory => memory.Id)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
+        if (projectDb is not null)
+        {
+            ids.AddRange(await projectDb.Memories.IgnoreQueryFilters(AllQueryFilters)
+                .Where(memory => memory.Id.StartsWith(prefix)).Select(memory => memory.Id)
+                .ToListAsync(cancellationToken).ConfigureAwait(false));
+        }
 
         var maximum = 0;
         foreach (var id in ids)
@@ -363,11 +423,37 @@ public sealed partial class MemoryService : IMemoryService
     /// FR-MCP-MEMORY-001: Global memories have no workspace owner, including when the active
     /// context is empty or is the configured default workspace. Workspace memories use that context.
     /// </summary>
-    private string? ResolveWorkspaceId(MemoryScope scope)
+    private static string? ResolveWorkspaceId(MemoryScope scope, McpDbContext db)
     {
         return scope == MemoryScope.Global
             ? null
-            : NormalizeOptional(_db.CurrentWorkspaceId);
+            : NormalizeOptional(db.CurrentWorkspaceId);
+    }
+
+    /// <summary>Creates a database scope only for a verified enrolled invocation.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-011, FR-MCP-174 ac-OfflineLocalReadAfterWrite.</remarks>
+    private AsyncServiceScope? OpenProjectScope()
+    {
+        if (FederationProjectRequest.Current is not { } request)
+            return null;
+
+        var scope = (_scopeFactory ?? throw new InvalidOperationException("The enrolled memory service requires a scope factory."))
+            .CreateAsyncScope();
+        request.Bind(scope.ServiceProvider.GetRequiredService<WorkspaceContext>());
+        return scope;
+    }
+
+    /// <summary>Atomically saves project data and its authored history, preserving the standalone save order.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-011, TR-MCP-FEDERATION-011.</remarks>
+    private static async Task SaveMemoryAsync(McpDbContext db, MemoryEntity entity, bool recordVersion, CancellationToken cancellationToken)
+    {
+        if (db.ProjectRoute is not null && recordVersion)
+            await new MemoryCompetitiveOperations(db).TrackVersionAsync(entity, cancellationToken).ConfigureAwait(false);
+
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        if (db.ProjectRoute is null && recordVersion)
+            await new MemoryCompetitiveOperations(db).AppendVersionAsync(entity, cancellationToken).ConfigureAwait(false);
     }
 
     private static MemoryMutationResult Validation(string error)

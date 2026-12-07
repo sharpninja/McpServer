@@ -25,6 +25,7 @@ using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Storage.Entities;
 using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase2;
+using YamlDotNet.RepresentationModel;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase2;
 
@@ -184,6 +185,37 @@ public sealed partial class FederationLocalExecutionBindingTests
         Assert.Equal("C0", heads.RemoteHead);
     }
 
+
+    /// <summary>Appends and reopens an exact second-agent session action while the first agent retains the edit lease.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-009, FR-MCP-184 ac-SecondAgentLoggingNeedsNoLease,
+    /// TR-MCP-FEDERATION-011 and TEST-MCP-232. Reads the distinct action and its own control-store audit.</remarks>
+    [Fact]
+    public async Task SecondAgentActionPersistsWithoutAcquiringBranchLease()
+    {
+        const string sessionId = "Codex-20261207T110000Z-phase2-agent2";
+        const string requestId = "req-20261207T110001Z-phase2-agent2";
+        await using var node = new NativeLocalExecutionProbe("LG", "LocalProxy");
+        await node.PrepareAsync();
+        var before = await node.ReadSessionActionBranchStateAsync();
+        await node.AppendSecondAgentActionAsync(sessionId, requestId);
+        var afterWrite = await node.ReadSessionActionBranchStateAsync();
+        await node.RestartAsync("LG");
+        var (actions, audit) = await node.ReadSecondAgentActionAsync(sessionId, requestId);
+        FederationLocalEvidenceContract.AssertSecondAgentAction(new SessionActionEvidence(
+            sessionId, actions, audit, before, afterWrite, await node.ReadSessionActionBranchStateAsync()));
+    }
+
+    /// <summary>Repairs a failed projection and verifies the local operational diagnostics.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-010, TR-MCP-TODO-006, FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch.
+    /// Uses a real filesystem failure, existing HTTP routes, and independent control and Dolt reads.</remarks>
+    [Fact]
+    public async Task EnrolledProjectionFailureAndRepairReadBackControlMetadata()
+    {
+        await using var node = new NativeLocalExecutionProbe("LG", "LocalProxy");
+        await node.PrepareAsync();
+        await node.VerifyProjectionFailureAndRepairAsync();
+    }
+
     /// <summary>Captures one ordinary offline TODO edit and delivers that immutable event to a separate hub ledger.</summary>
     /// <remarks>2026-12-06: FR-MCP-184 ac-AuditReachesHub, TR-MCP-AUDIT-004,
     /// TR-MCP-FEDERATION-011, TEST-MCP-232. The authenticated network endpoint is Phase 5.</remarks>
@@ -309,7 +341,7 @@ public sealed partial class FederationLocalExecutionBindingTests
     }
 
     /// <summary>Backs the same case interface with a real app, control catalog, and separately observed Dolt state.</summary>
-    private sealed class NativeLocalExecutionProbe(string node, string role, LeaseClock? clock = null, string? editingSession = "fixture-author", LocalTokenIssuer? issuer = null, ObservedEffectDependencies? effects = null) : ILocalExecutionProbe, IAsyncDisposable
+    private sealed partial class NativeLocalExecutionProbe(string node, string role, LeaseClock? clock = null, string? editingSession = "fixture-author", LocalTokenIssuer? issuer = null, ObservedEffectDependencies? effects = null) : ILocalExecutionProbe, IAsyncDisposable
     {
         private readonly string _workspace = Directory.CreateTempSubdirectory("phase2-local-").FullName;
         private readonly bool _directProxy = string.Equals(role, "DirectProxy", StringComparison.Ordinal);
@@ -319,10 +351,15 @@ public sealed partial class FederationLocalExecutionBindingTests
         private HttpClient? _client;
         private string _branch = "main";
         private FederationBranchEditToken? _editToken;
+        /// <summary>Uses the actual SQLite migration chain for a fixture shared with the stdio startup.</summary>
+        /// <remarks>2026-12-07: TASK-FEDPH2-011, FR-MCP-174 ac-OfflineLocalReadAfterWrite.</remarks>
+        private bool _migratedControl;
 
         /// <summary>Starts the disposable project database and the real, normally configured HTTP application.</summary>
-        internal async Task PrepareAsync()
+        /// <remarks>2026-12-07: TASK-FEDPH2-011. The independent stdio process expects an initialized control store.</remarks>
+        internal async Task PrepareAsync(bool migratedControl = false)
         {
+            _migratedControl = migratedControl;
             if (!_directProxy)
             {
                 _dolt = new LocalProjectDoltFixture(_workspace);
@@ -495,6 +532,151 @@ public sealed partial class FederationLocalExecutionBindingTests
                 entry => entry.EntityKind == nameof(SessionLogEntity), cancellationToken));
         }
 
+
+        /// <summary>Reads the exact native working root and permanent edit lease without modifying either.</summary>
+        internal async Task<SessionActionBranchState> ReadSessionActionBranchStateAsync()
+        {
+            var lease = Assert.IsType<FederationBranchEditLease>(
+                await Leases.ReadAsync(Route.Scope, TestContext.Current.CancellationToken));
+            return new SessionActionBranchState(lease.OwnerSessionId, JsonSerializer.Serialize(lease), WorkingRoot);
+        }
+
+        /// <summary>Appends a distinct local action through the production operational session-log service.</summary>
+        internal async Task AppendSecondAgentActionAsync(string sessionId, string requestId)
+        {
+            var ct = TestContext.Current.CancellationToken;
+            await using var scope = Host.Services.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<WorkspaceContext>().WorkspacePath = _workspace;
+            var sessions = scope.ServiceProvider.GetRequiredService<ISessionLogService>();
+            Assert.True(await sessions.OpenSessionAsync("Codex", sessionId, cancellationToken: ct));
+            await sessions.UpsertTurnAsync("Codex", sessionId, new QBrainAi.Support.Mcp.Models.UnifiedRequestEntryDto
+            {
+                RequestId = requestId,
+                Timestamp = DateTimeOffset.UtcNow.ToString("O"),
+                QueryText = "Record a phase-two operational action",
+                Status = "in_progress",
+                PlanFile = SessionLogTurnContextValidator.NoneSentinel,
+                TodoId = SessionLogTurnContextValidator.NoneSentinel,
+            }, ct);
+            await sessions.UpsertTurnAsync("Codex", sessionId, new QBrainAi.Support.Mcp.Models.UnifiedRequestEntryDto
+            {
+                RequestId = requestId,
+                Status = "in_progress",
+                Actions = [new()
+                {
+                    Order = 1,
+                    Type = "design_decision",
+                    Status = "completed",
+                    Description = FederationLocalEvidenceContract.ActionDescription,
+                }],
+            }, ct);
+        }
+
+        /// <summary>Resolves the authored action and its own audit by the independently persisted turn identifier.</summary>
+        internal async Task<(string[] Actions, string[] Audit)> ReadSecondAgentActionAsync(string sessionId, string requestId)
+        {
+            var ct = TestContext.Current.CancellationToken;
+            await using var scope = Host.Services.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<WorkspaceContext>().WorkspacePath = _workspace;
+            var sessions = scope.ServiceProvider.GetRequiredService<ISessionLogService>();
+            var session = Assert.IsType<QBrainAi.Support.Mcp.Models.UnifiedSessionLogDto>(
+                await sessions.GetAsync("Codex", sessionId, ct));
+            var turn = Assert.Single(session.Turns!, item => item.RequestId == requestId);
+            var control = scope.ServiceProvider.GetRequiredService<McpDbContext>();
+            Assert.Null(control.ProjectRoute);
+            var turnId = await control.SessionLogTurns.IgnoreQueryFilters().Where(item =>
+                item.RequestId == requestId && item.SessionLog!.SessionId == sessionId).Select(item => item.Id).SingleAsync(ct);
+            var rows = await control.DataAuditLogs.IgnoreQueryFilters().AsNoTracking()
+                .Where(item => item.EntityKind == nameof(SessionLogActionEntity) && item.Action == "create")
+                .ToArrayAsync(ct);
+            var audit = new List<string>();
+            foreach (var row in rows)
+            {
+                using var payload = JsonDocument.Parse(Assert.IsType<string>(row.CurrentSnapshotJson));
+                if (payload.RootElement.GetProperty(nameof(SessionLogActionEntity.SessionLogTurnId)).GetInt64() == turnId)
+                    audit.Add(Assert.IsType<string>(payload.RootElement.GetProperty(nameof(SessionLogActionEntity.Description)).GetString()));
+            }
+
+            return (turn.Actions!.Select(action => action.Description!).ToArray(), audit.ToArray());
+        }
+
+        /// <summary>Compares the existing status and repair routes against independent control and branch reads.</summary>
+        /// <remarks>2026-12-07: TASK-FEDPH2-010, TR-MCP-TODO-006, FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch.</remarks>
+        internal async Task VerifyProjectionFailureAndRepairAsync()
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var path = Path.Combine(_workspace, "docs", "Project", "TODO.yaml");
+            var edit = new LocalEdit(node, Route.ProjectId, Route.Branch, FederationLocalExecutionContract.AuthorizedOwner,
+                FederationLocalExecutionContract.TodoId, "local");
+            Directory.CreateDirectory(path);
+            Assert.Equal((int)HttpStatusCode.InternalServerError, await EditAsync(edit));
+            var authoritativeTitle = await ReadTitleAsync(edit);
+            using var statusRequest = CreateRequest(HttpMethod.Get, string.Empty);
+            statusRequest.RequestUri = new Uri("/qbrainai/todo/projection/status", UriKind.Relative);
+            using var statusResponse = await Client.SendAsync(statusRequest, ct);
+            statusResponse.EnsureSuccessStatusCode();
+            var failed = Assert.IsType<TodoProjectionStatusResult>(
+                await statusResponse.Content.ReadFromJsonAsync<TodoProjectionStatusResult>(ct));
+            Assert.Equal(path, failed.ProjectionTargetPath);
+            var failedMetadata = await ReadProjectionMetadataAsync(ct);
+            var database = Assert.IsType<LocalProjectDoltFixture>(_dolt);
+            var beforeHeads = database.ReadHeads();
+            var before = new BranchProjectionState(beforeHeads.Local, beforeHeads.Remote, WorkingRoot);
+            var beforeAudit = await AuditLedger.ReadAsync(Route.ProjectId, node, ct);
+            Assert.Single(beforeAudit);
+
+            Directory.Delete(path);
+            using var repairRequest = CreateRequest(HttpMethod.Post, string.Empty);
+            repairRequest.RequestUri = new Uri("/qbrainai/todo/projection/repair", UriKind.Relative);
+            using var repairResponse = await Client.SendAsync(repairRequest, ct);
+            repairResponse.EnsureSuccessStatusCode();
+            var repair = Assert.IsType<TodoProjectionRepairResult>(
+                await repairResponse.Content.ReadFromJsonAsync<TodoProjectionRepairResult>(ct));
+            Assert.True(repair.Success);
+            var completedMetadata = await ReadProjectionMetadataAsync(ct);
+            Assert.Null(completedMetadata.LastProjectionFailureMessage);
+            Assert.Null(completedMetadata.LastProjectionFailureUtc);
+            var afterHeads = database.ReadHeads();
+            var after = new BranchProjectionState(afterHeads.Local, afterHeads.Remote, WorkingRoot);
+            var afterAudit = await AuditLedger.ReadAsync(Route.ProjectId, node, ct);
+            var projectedTitle = ReadProjectedTitle(await File.ReadAllTextAsync(path, ct), edit.Id);
+            FederationLocalEvidenceContract.AssertProjectionRepair(new ProjectionRepairEvidence(
+                ObserveProjection(failed), ObserveProjection(repair.Status), authoritativeTitle, projectedTitle,
+                Assert.IsType<string>(failedMetadata.LastProjectionFailureMessage), failedMetadata.LastProjectionFailureUtc,
+                completedMetadata.LastProjectedToYamlUtc, before, after, beforeAudit.Count, afterAudit.Count));
+        }
+
+        /// <summary>Reads the machine-local metadata through a fresh control context.</summary>
+        /// <remarks>2026-12-07: TASK-FEDPH2-010, TR-MCP-TODO-006.</remarks>
+        private async Task<TodoDocumentMetadataEntity> ReadProjectionMetadataAsync(CancellationToken cancellationToken)
+        {
+            await using var scope = Host.Services.CreateAsyncScope();
+            var control = scope.ServiceProvider.GetRequiredService<McpDbContext>();
+            Assert.Null(control.ProjectRoute);
+            control.OverrideWorkspaceId(Route.LocalPath);
+            return await control.TodoDocumentMetadata.AsNoTracking().SingleAsync(cancellationToken);
+        }
+
+        /// <summary>Reads the exact projected item's title independently of the application.</summary>
+        /// <remarks>2026-12-07: TASK-FEDPH2-010, TR-MCP-TODO-006.</remarks>
+        private static string ReadProjectedTitle(string contents, string id)
+        {
+            using var reader = new StringReader(contents);
+            var yaml = new YamlStream();
+            yaml.Load(reader);
+            var document = Assert.Single(yaml.Documents);
+            var target = Assert.Single(document.RootNode.AllNodes.OfType<YamlMappingNode>(), element =>
+                element.Children.TryGetValue(new YamlScalarNode("id"), out var value) && value is YamlScalarNode scalar &&
+                string.Equals(scalar.Value, id, StringComparison.Ordinal));
+            return Assert.IsType<string>(Assert.IsType<YamlScalarNode>(target.Children[new YamlScalarNode("title")]).Value);
+        }
+
+        /// <summary>Maps the response to the shared mock and native evidence shape.</summary>
+        /// <remarks>2026-12-07: TASK-FEDPH2-010, TR-MCP-TODO-006.</remarks>
+        private static ProjectionEvidence ObserveProjection(TodoProjectionStatusResult status) => new(
+            status.AuthoritativeDataSource, status.RepairRequired, status.ProjectionConsistent,
+            status.LastProjectionFailure, status.LastProjectionFailureUtc, status.LastProjectedToYamlUtc);
+
         /// <summary>Reads both schema and contents from the independently reopened cloned Dolt catalog.</summary>
         internal async Task<(string[] Control, string[] Current, string[] Committed, string[] Tables)> ObserveCloneAsync()
         {
@@ -634,6 +816,7 @@ public sealed partial class FederationLocalExecutionBindingTests
         }
 
         /// <summary>Starts the ordinary host with a distinct durable SQLite control store and named Dolt connection.</summary>
+        /// <remarks>2026-12-07: TASK-FEDPH2-011. Share a migrated control catalog with the native stdio child.</remarks>
         private async Task OpenApplicationAsync()
         {
             _host = new LocalProjectHost(_workspace, node, role, _branch, _dolt?.ProjectConnection, _upstream, clock, issuer, effects);
@@ -641,7 +824,10 @@ public sealed partial class FederationLocalExecutionBindingTests
             await using var scope = _host.Services.CreateAsyncScope();
             var database = scope.ServiceProvider.GetRequiredService<McpDbContext>();
             var cancellation = TestContext.Current.CancellationToken;
-            await database.Database.EnsureCreatedAsync(cancellation);
+            if (_migratedControl)
+                await database.Database.MigrateAsync(cancellation);
+            else
+                await database.Database.EnsureCreatedAsync(cancellation);
             var path = WorkspacePathNormalizer.Process.Normalize(_workspace);
             if (await database.Workspaces.FindAsync([path], cancellation) is null)
             {

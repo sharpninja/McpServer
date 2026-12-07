@@ -793,6 +793,7 @@ builder.Services.AddEndpointsApiExplorer();
 
 builder.Services.AddMcpServer()
     .WithHttpTransport()
+    .WithLocalProjectBinding(localProcess: false)
     .WithToolsFromAssembly(typeof(FwhMcpTools).Assembly);
 builder.Services.AddSwaggerGen(options =>
 {

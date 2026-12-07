@@ -1,4 +1,4 @@
-using System.Globalization;
+using System.Security.Claims;
 using QBrainAi.Support.Mcp;
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage.Database;
@@ -9,7 +9,9 @@ namespace QBrainAi.Support.Mcp.Middleware;
 /// <remarks>2026-12-06: FR-MCP-189 ac-ExpiredLeaseFenced; TR-MCP-FEDERATION-016; TEST-MCP-237.</remarks>
 internal sealed class FederationBranchEditMiddleware(RequestDelegate next)
 {
-    /// <summary>Passes the session and issued fence to the domain scope of an enrolled request.</summary>
+    /// <summary>Passes the verified route and issued fence to enrolled domain services.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-011, FR-MCP-174 ac-OfflineLocalReadAfterWrite and
+    /// FR-MCP-185 ac-OfflineLocalAuthorizationStillApplies. Preserve the request's control context.</remarks>
     public async Task InvokeAsync(HttpContext context, WorkspaceContext workspace, FederationProjectCatalog projects)
     {
         var route = projects.Find(workspace.WorkspacePath);
@@ -28,11 +30,12 @@ internal sealed class FederationBranchEditMiddleware(RequestDelegate next)
 
         var session = context.Request.Headers[FederationBranchEditToken.SessionHeader];
         var fence = context.Request.Headers[FederationBranchEditToken.FenceHeader];
-        if (session.Count == 1 && !string.IsNullOrWhiteSpace(session[0]) &&
-            fence.Count == 1 && long.TryParse(fence[0], NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0)
-        {
-            workspace.ProjectEditToken = new FederationBranchEditToken(session[0]!, number);
-        }
+        var token = session.Count == 1 && fence.Count == 1
+            ? FederationProjectRequest.ParseToken(session[0], fence[0])
+            : null;
+        workspace.ProjectEditToken = token;
+        var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.User.FindFirstValue("sub");
+        using var binding = new FederationProjectRequest(route, token, actor).Enter();
 
         try
         {

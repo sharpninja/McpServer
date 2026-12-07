@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Storage.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace QBrainAi.Support.Mcp.Services;
 
@@ -27,10 +28,13 @@ public sealed class MemoryPromoteOperations
     }
 
     /// <summary>Promotes a source into a new memory with SourceKind/SourceRef provenance.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-011, TR-MCP-FEDERATION-011. Route the resulting portable memory
+    /// through the same writer while reading its source in the existing control context.</remarks>
     public async Task<MemoryPromoteResult> PromoteAsync(
         MemoryPromoteRequest? request,
         bool readOnlyCaller,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IServiceScopeFactory? scopes = null)
     {
         if (readOnlyCaller)
             return new MemoryPromoteResult(403, FailureKind: MemoryMutationFailureKind.Validation, Error: "Read-only caller cannot promote.");
@@ -86,7 +90,8 @@ public sealed class MemoryPromoteOperations
                 return new MemoryPromoteResult(400, FailureKind: MemoryMutationFailureKind.Validation, Error: "Context promote requires Content.");
         }
 
-        var service = new MemoryService(_db, Microsoft.Extensions.Logging.Abstractions.NullLogger<MemoryService>.Instance);
+        var service = new MemoryService(_db, Microsoft.Extensions.Logging.Abstractions.NullLogger<MemoryService>.Instance,
+            TimeProvider.System, scopes);
         var add = await service.AddAsync(new MemoryAddRequest
         {
             Category = "promoted",

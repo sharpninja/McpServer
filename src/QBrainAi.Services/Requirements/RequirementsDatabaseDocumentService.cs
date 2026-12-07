@@ -6,6 +6,7 @@ using QBrainAi.Support.Mcp.Options;
 using QBrainAi.Support.Mcp.Requirements.Models;
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage;
+using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Storage.Entities;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -382,7 +383,9 @@ public sealed class RequirementsDatabaseDocumentService : IRequirementsDocumentS
         await using var scope = CreateScope();
         var ctx = scope.Context;
         await EnsureBootstrappedAsync(ctx, ct).ConfigureAwait(false);
-        var workspace = await EnsureWorkspaceRowAsync(ctx, RequireWorkspaceId(ctx), ct).ConfigureAwait(false);
+        await using DbScope? control = ctx.ProjectRoute is null ? null : CreateScope(controlOnly: true);
+        var controlContext = control?.Context ?? ctx;
+        var workspace = await EnsureWorkspaceRowAsync(controlContext, RequireWorkspaceId(controlContext), ct).ConfigureAwait(false);
         var layer = await FindLayerAsync(ctx, workspace.CurrentRequirementLayerKey, ct).ConfigureAwait(false);
         return MapLayer(layer);
     }
@@ -398,10 +401,12 @@ public sealed class RequirementsDatabaseDocumentService : IRequirementsDocumentS
             await EnsureBootstrappedAsync(ctx, ct).ConfigureAwait(false);
             var normalizedKey = NormalizeLayerKey(layerKey);
             var layer = await FindLayerAsync(ctx, normalizedKey, ct).ConfigureAwait(false);
-            var workspace = await EnsureWorkspaceRowAsync(ctx, RequireWorkspaceId(ctx), ct).ConfigureAwait(false);
+            await using DbScope? control = ctx.ProjectRoute is null ? null : CreateScope(controlOnly: true);
+            var controlContext = control?.Context ?? ctx;
+            var workspace = await EnsureWorkspaceRowAsync(controlContext, RequireWorkspaceId(controlContext), ct).ConfigureAwait(false);
             workspace.CurrentRequirementLayerKey = normalizedKey;
             workspace.DateTimeModified = DateTimeOffset.UtcNow;
-            await ctx.SaveChangesAsync(ct).ConfigureAwait(false);
+            await controlContext.SaveChangesAsync(ct).ConfigureAwait(false);
             return MapLayer(layer);
         }
         finally
@@ -422,7 +427,9 @@ public sealed class RequirementsDatabaseDocumentService : IRequirementsDocumentS
         await using var scope = CreateScope();
         var ctx = scope.Context;
         await EnsureBootstrappedAsync(ctx, ct).ConfigureAwait(false);
-        var workspace = await EnsureWorkspaceRowAsync(ctx, RequireWorkspaceId(ctx), ct).ConfigureAwait(false);
+        await using DbScope? control = ctx.ProjectRoute is null ? null : CreateScope(controlOnly: true);
+        var controlContext = control?.Context ?? ctx;
+        var workspace = await EnsureWorkspaceRowAsync(controlContext, RequireWorkspaceId(controlContext), ct).ConfigureAwait(false);
         var resolvedKey = string.IsNullOrWhiteSpace(layerKey) ? workspace.CurrentRequirementLayerKey : NormalizeLayerKey(layerKey);
         var currentLayer = await FindLayerAsync(ctx, resolvedKey, ct).ConfigureAwait(false);
         var layers = await ctx.RequirementScopeLayers.AsNoTracking().ToListAsync(ct).ConfigureAwait(false);
@@ -811,7 +818,9 @@ public sealed class RequirementsDatabaseDocumentService : IRequirementsDocumentS
             await using var scope = CreateScope();
             var ctx = scope.Context;
             await EnsureBootstrappedAsync(ctx, ct).ConfigureAwait(false);
-            await using var transaction = await ctx.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using var transaction = ctx.ProjectRoute is null
+                ? await ctx.Database.BeginTransactionAsync(ct).ConfigureAwait(false)
+                : null;
 
             var workspaceId = RequireWorkspaceId(ctx);
             var now = Now();
@@ -851,7 +860,8 @@ public sealed class RequirementsDatabaseDocumentService : IRequirementsDocumentS
             }
 
             await ctx.SaveChangesAsync(ct).ConfigureAwait(false);
-            await transaction.CommitAsync(ct).ConfigureAwait(false);
+            if (transaction is not null)
+                await transaction.CommitAsync(ct).ConfigureAwait(false);
 
             var result = NormalizeBatchResult(entries, workspaceId);
             await PublishBatchRequirementsChangeSafeAsync(ChangeEventActions.Created, result, ct).ConfigureAwait(false);
@@ -876,7 +886,9 @@ public sealed class RequirementsDatabaseDocumentService : IRequirementsDocumentS
             await using var scope = CreateScope();
             var ctx = scope.Context;
             await EnsureBootstrappedAsync(ctx, ct).ConfigureAwait(false);
-            await using var transaction = await ctx.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using var transaction = ctx.ProjectRoute is null
+                ? await ctx.Database.BeginTransactionAsync(ct).ConfigureAwait(false)
+                : null;
 
             var updates = new List<(RequirementEntity Row, RequirementBatchValue Value)>();
             foreach (var value in EnumerateBatch(entries))
@@ -903,7 +915,8 @@ public sealed class RequirementsDatabaseDocumentService : IRequirementsDocumentS
             }
 
             await ctx.SaveChangesAsync(ct).ConfigureAwait(false);
-            await transaction.CommitAsync(ct).ConfigureAwait(false);
+            if (transaction is not null)
+                await transaction.CommitAsync(ct).ConfigureAwait(false);
 
             var result = NormalizeBatchResult(entries, RequireWorkspaceId(ctx));
             await PublishBatchRequirementsChangeSafeAsync(ChangeEventActions.Updated, result, ct).ConfigureAwait(false);
@@ -1400,8 +1413,14 @@ public sealed class RequirementsDatabaseDocumentService : IRequirementsDocumentS
         return row;
     }
 
+    /// <summary>Bootstraps the standalone workspace from its requirements documents when needed.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-011, FR-MCP-174 ac-OfflineLocalReadAfterWrite.
+    /// Enrolled requests read authored data directly and never import machine-local documents on access.</remarks>
     private async Task EnsureBootstrappedAsync(McpDbContext ctx, CancellationToken ct)
     {
+        if (ctx.ProjectRoute is not null)
+            return;
+
         var workspaceId = RequireWorkspaceId(ctx);
         await EnsureWorkspaceRowAsync(ctx, workspaceId, ct).ConfigureAwait(false);
         await EnsureDefaultLayerAsync(ctx, workspaceId, ct).ConfigureAwait(false);
@@ -1509,11 +1528,21 @@ public sealed class RequirementsDatabaseDocumentService : IRequirementsDocumentS
         await ctx.SaveChangesAsync(ct).ConfigureAwait(false);
     }
 
-    private DbScope CreateScope()
+    /// <summary>Opens the authorized project or the existing host control context for machine-local state.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-011, FR-MCP-174 ac-OfflineLocalReadAfterWrite,
+    /// FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch and TR-MCP-FEDERATION-011.</remarks>
+    private DbScope CreateScope(bool controlOnly = false)
     {
         var scope = _scopeFactory.CreateAsyncScope();
+        var project = FederationProjectRequest.Current;
+        if (!controlOnly && project is not null)
+        {
+            project.Bind(scope.ServiceProvider.GetRequiredService<WorkspaceContext>());
+            return new DbScope(scope, scope.ServiceProvider.GetRequiredService<McpDbContext>());
+        }
+
         var requestCtx = _httpContextAccessor?.HttpContext?.RequestServices.GetService<WorkspaceContext>();
-        var workspacePath = requestCtx?.WorkspacePath;
+        var workspacePath = project?.Route.LocalPath ?? requestCtx?.WorkspacePath;
         if (string.IsNullOrWhiteSpace(workspacePath))
             workspacePath = TryInferWorkspacePathFromOptions();
         if (!string.IsNullOrWhiteSpace(workspacePath))

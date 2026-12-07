@@ -1415,13 +1415,25 @@ public sealed class McpDbContext : DbContext
         SanitizeStrings();
     }
 
-    /// <summary>Rejects every write whose stable workspace key differs from the bound project ID.</summary>
-    /// <remarks>2026-12-06: FR-MCP-176 ac-DifferentHostPathsSameProject; TR-MCP-FEDERATION-003.</remarks>
+    /// <summary>Rejects writes outside the bound project, including snapshots whose parent is outside it.</summary>
+    /// <remarks>
+    /// 2026-12-06: FR-MCP-176 ac-DifferentHostPathsSameProject; TR-MCP-FEDERATION-003.
+    /// 2026-12-07: TASK-FEDPH2-011, FR-MCP-174 ac-OfflineLocalReadAfterWrite.
+    /// An append-only memory snapshot inherits ownership through its existing parent foreign key.
+    /// </remarks>
     private void VerifyProjectDiscriminator()
     {
         foreach (var entry in ChangeTracker.Entries().Where(entry => entry.State is EntityState.Added or EntityState.Modified))
         {
-            if (!string.Equals(TryGetWorkspaceId(entry), _workspaceId, StringComparison.Ordinal))
+            var workspaceId = TryGetWorkspaceId(entry);
+            if (entry is { State: EntityState.Added, Entity: MemoryVersionEntity version })
+            {
+                var parent = Memories.Local.FindEntry(version.MemoryId);
+                if (parent?.Entity.Scope == MemoryEntity.WorkspaceScope)
+                    workspaceId = TryGetWorkspaceId(parent);
+            }
+
+            if (!string.Equals(workspaceId, _workspaceId, StringComparison.Ordinal))
                 throw new InvalidOperationException("A project write requires the bound immutable project ID.");
         }
     }

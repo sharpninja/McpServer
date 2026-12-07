@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Security.Claims;
 using QBrainAi.Cqrs.Search;
 using QBrainAi.Support.Mcp.Ingestion;
 using QBrainAi.Support.Mcp.Models;
@@ -868,11 +867,13 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
             .ConfigureAwait(false);
     }
 
+    /// <summary>Reports projection consistency against authoritative items and machine-local diagnostic history.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-010, TR-MCP-TODO-006, FR-MCP-184 ac-BackgroundWritersDoNotDirtyVersionedBranch.
+    /// Read enrolled diagnostics from the control store used by projection and repair writes.</remarks>
     private async Task<TodoProjectionStatusResult> GetProjectionStatusCoreAsync(CancellationToken cancellationToken)
     {
-        await using var scope = CreateScope();
-        var ctx = scope.Context;
-        var metadata = await ReadDocumentMetadataAsync(ctx, cancellationToken).ConfigureAwait(false);
+        await using var statusScope = CreateProjectionStatusScope();
+        var metadata = await ReadDocumentMetadataAsync(statusScope.Context, cancellationToken).ConfigureAwait(false);
         var projectedFile = await BuildProjectedTodoFileAsync(cancellationToken).ConfigureAwait(false);
         var todoPath = ResolveTodoPath();
 
@@ -928,7 +929,7 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
         // is only an alias for database mode.
         return new TodoProjectionStatusResult(
             AuthoritativeStore: "database",
-            AuthoritativeDataSource: ResolveAuthoritativeDatabaseEngine(ctx),
+            AuthoritativeDataSource: _project is null ? ResolveAuthoritativeDatabaseEngine(statusScope.Context) : "dolt",
             ProjectionTargetPath: todoPath,
             ProjectionTargetExists: projectionTargetExists,
             ProjectionConsistent: projectionConsistent,
@@ -1499,6 +1500,7 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
     /// <summary>Creates a detached scope for the selected local project or the existing workspace store.</summary>
     /// <remarks>2026-12-06: FR-MCP-174 ac-NodeWorksWithHubUnavailable, ac-OfflineLocalReadAfterWrite;
     /// TR-MCP-FEDERATION-001. Bind the local project before the scoped EF options or context resolve.
+    /// 2026-12-07: TASK-FEDPH2-011. Preserve admission through either ordinary MCP transport.
     /// </remarks>
     private DbScope CreateScope()
     {
@@ -1506,12 +1508,11 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
         if (_project is not null)
         {
             var workspace = scope.ServiceProvider.GetRequiredService<WorkspaceContext>();
-            workspace.BindProject(_project);
-            var http = _httpContextAccessor?.HttpContext;
-            var user = http?.User;
-            workspace.ProjectEditToken = http?.RequestServices.GetService<WorkspaceContext>()?.ProjectEditToken;
-            workspace.ProjectActor = user?.FindFirstValue(ClaimTypes.NameIdentifier) ?? user?.FindFirstValue("sub")
-                ?? workspace.ProjectEditToken?.SessionId;
+            var request = FederationProjectRequest.Current;
+            if (request?.Route == _project)
+                request.Bind(workspace);
+            else
+                workspace.BindProject(_project);
             return new DbScope(scope);
         }
 

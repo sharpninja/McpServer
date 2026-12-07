@@ -1,6 +1,7 @@
 using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Storage.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace QBrainAi.Support.Mcp.Services;
 
@@ -19,10 +20,12 @@ public sealed class MemoryCompetitiveOperations
     }
 
     /// <summary>AC-FR-MCP-MEMORY-010-01: Remembers a multi-layer memory.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-011, TR-MCP-FEDERATION-011. Retain the enrolled authored-memory route.</remarks>
     public async Task<MemoryRememberResult> RememberAsync(
         MemoryRememberRequest? request,
         bool readOnlyCaller,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IServiceScopeFactory? scopes = null)
     {
         if (readOnlyCaller)
             return new MemoryRememberResult(403, FailureKind: MemoryMutationFailureKind.Validation, Error: "Read-only caller cannot remember.");
@@ -34,7 +37,8 @@ public sealed class MemoryCompetitiveOperations
         if (validation is not null)
             return validation;
 
-        var service = new MemoryService(_db, Microsoft.Extensions.Logging.Abstractions.NullLogger<MemoryService>.Instance);
+        var service = new MemoryService(_db, Microsoft.Extensions.Logging.Abstractions.NullLogger<MemoryService>.Instance,
+            TimeProvider.System, scopes);
         var add = await service.AddAsync(new MemoryAddRequest
         {
             Id = request.Id,
@@ -160,6 +164,15 @@ public sealed class MemoryCompetitiveOperations
     /// <summary>Appends a version snapshot for create or content change.</summary>
     public async Task AppendVersionAsync(MemoryEntity entity, CancellationToken cancellationToken)
     {
+        await TrackVersionAsync(entity, cancellationToken).ConfigureAwait(false);
+        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Tracks the next authored snapshot for the caller's atomic save.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-011, FR-MCP-174 ac-OfflineLocalReadAfterWrite.
+    /// Versioned projects commit a memory and its snapshot in the same fenced transaction.</remarks>
+    internal async Task TrackVersionAsync(MemoryEntity entity, CancellationToken cancellationToken)
+    {
         var nextNumber = await NextVersionNumberAsync(entity.Id, cancellationToken).ConfigureAwait(false);
         _db.MemoryVersions.Add(new MemoryVersionEntity
         {
@@ -169,7 +182,6 @@ public sealed class MemoryCompetitiveOperations
             Content = MemoryLayerMapper.EffectiveContent(entity),
             CreatedAtUtc = entity.UpdatedAtUtc,
         });
-        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<int> NextVersionNumberAsync(string memoryId, CancellationToken cancellationToken)

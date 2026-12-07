@@ -85,6 +85,8 @@ public sealed class FederationProjectWriteJournal(FederationAuditLedger ledger, 
     }
 
     /// <summary>Captures stable entity identities and the semantic action without serializing free-form authored content.</summary>
+    /// <remarks>2026-12-07: TASK-FEDPH2-011, TR-MCP-FEDERATION-011. A memory snapshot uses
+    /// its parent and version number, which are known before the database assigns its surrogate key.</remarks>
     private static FederationAuditRecord[] DescribeMutations(
         EntityEntry[] entries, FederationProjectRoute route, string actor)
     {
@@ -101,10 +103,14 @@ public sealed class FederationProjectWriteJournal(FederationAuditLedger ledger, 
             .Select(entry =>
             {
                 var entity = entry.Metadata.ClrType.Name;
-                var key = entry.Entity is TodoItemEntity todo ? todo.Id : string.Join("|",
-                    entry.Metadata.FindPrimaryKey()!.Properties
+                var key = entry.Entity switch
+                {
+                    TodoItemEntity todo => todo.Id,
+                    MemoryVersionEntity version => FormattableString.Invariant($"{version.MemoryId}|{version.VersionNumber}"),
+                    _ => string.Join("|", entry.Metadata.FindPrimaryKey()!.Properties
                         .Where(property => property.Name != "WorkspaceId")
-                        .Select(property => Convert.ToString(entry.Property(property.Name).CurrentValue, System.Globalization.CultureInfo.InvariantCulture)));
+                        .Select(property => Convert.ToString(entry.Property(property.Name).CurrentValue, System.Globalization.CultureInfo.InvariantCulture))),
+                };
                 var action = entry.State == EntityState.Added ? "create" :
                     entry.State == EntityState.Deleted || entry.Properties.Any(property => property.Metadata.Name == "IsDeleted" && property.CurrentValue is true)
                         ? "delete" : "update";

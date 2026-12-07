@@ -330,6 +330,7 @@ public static class McpStdioHost
         builder.Services
             .AddMcpServer()
             .WithStdioServerTransport()
+            .WithLocalProjectBinding(localProcess: true)
             .WithToolsFromAssembly(typeof(FwhMcpTools).Assembly);
 
         var host = builder.Build();

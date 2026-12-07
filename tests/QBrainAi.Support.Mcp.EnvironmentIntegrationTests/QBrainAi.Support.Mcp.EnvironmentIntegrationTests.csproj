@@ -118,6 +118,8 @@
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase1/DoltProviderResolutionContract.cs" Link="Shared/Federation/Phase1/DoltProviderResolutionContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase2/FederationLocalExecutionContract.cs" Link="Shared/Federation/Phase2/FederationLocalExecutionContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase2/ProjectBranchContextContract.cs" Link="Shared/Federation/Phase2/ProjectBranchContextContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase2/FederationLocalEvidenceContract.cs" Link="Shared/Federation/Phase2/FederationLocalEvidenceContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase2/AuthoredProjectRouteContract.cs" Link="Shared/Federation/Phase2/AuthoredProjectRouteContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase2/FederationDataBoundaryContract.cs" Link="Shared/Federation/Phase2/FederationDataBoundaryContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase2/BranchEditLeaseContract.cs" Link="Shared/Federation/Phase2/BranchEditLeaseContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase1/ConfiguredProviderResolutionProbe.cs" Link="Shared/Federation/Phase1/ConfiguredProviderResolutionProbe.cs" />
