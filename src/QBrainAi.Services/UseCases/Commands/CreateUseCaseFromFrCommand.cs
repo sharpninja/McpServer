@@ -24,6 +24,8 @@ public sealed class CreateUseCaseFromFrCommandHandler(
     : ICommandHandler<CreateUseCaseFromFrCommand, UseCaseDetailDto>
 {
     /// <inheritdoc />
+    /// <remarks>2026-12-07: F1-R, FR-MCP-189 ac-LeaseLostDuringWriteRejected and TR-MCP-USECASE-002.
+    /// Persist the use case and its originating requirement link under the same fence.</remarks>
     public async Task<Result<UseCaseDetailDto>> HandleAsync(CreateUseCaseFromFrCommand command, CallContext context)
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -61,13 +63,9 @@ public sealed class CreateUseCaseFromFrCommandHandler(
                 CreatedAtUtc = now,
                 UpdatedAtUtc = now,
             };
-            db.UseCases.Add(entity);
-            await db.SaveChangesAsync(context.CancellationToken).ConfigureAwait(false);
-
-            db.UseCaseFrLinks.Add(new UseCaseFrLinkEntity
+            entity.FrLinks.Add(new UseCaseFrLinkEntity
             {
                 WorkspaceId = workspaceId,
-                UseCaseId = entity.UseCaseId,
                 FrId = frId,
                 FrKind = UseCaseConstants.FrKind,
                 LinkType = UseCaseConstants.DefaultLinkType,
@@ -75,6 +73,7 @@ public sealed class CreateUseCaseFromFrCommandHandler(
                 Notes = null,
                 CreatedAtUtc = now,
             });
+            db.UseCases.Add(entity);
             await db.SaveChangesAsync(context.CancellationToken).ConfigureAwait(false);
 
             var loaded = await UseCaseCqrsHelpers.LoadAggregateAsync(db, entity.UseCaseId, context.CancellationToken)

@@ -90,4 +90,77 @@ public sealed class AuthoredProjectRouteTests
         var before = new BranchProjectionState("C0", "C0", "before");
         return new AuthoredProjectEvidence(false, refusal, null, null, null, 0, before, before);
     }
+
+    /// <summary>Exercises the use-case create and reread assertions for all existing carriers.</summary>
+    /// <remarks>2026-12-07: F1-R, TEST-MCP-222 and TEST-MCP-225, FR-MCP-174 ac-OfflineLocalReadAfterWrite.</remarks>
+    [Theory]
+    [InlineData("rest")]
+    [InlineData("stdio")]
+    [InlineData("streamable-http")]
+    public void EnrolledUseCaseCreateAndReadRequiresProjectFence(string carrier)
+    {
+        var before = new BranchProjectionState("C0", "C0", "before");
+        var title = carrier + " offline use case";
+        var edit = new AuthoredProjectEvidence(true, null, title, null, null, 0, before,
+            before with { WorkingRoot = "authored-use-case" });
+        var expectedWorkspace = FederationLocalExecutionContract.Atlas.ToString("D");
+        var observation = new AuthoredUseCaseObservation(
+            edit, title, expectedWorkspace, expectedWorkspace, "Basic", UseCaseFixtureRequirement);
+        AuthoredProjectRouteContract.AssertAuthorizedUseCase(observation, title, expectedWorkspace, UseCaseFixtureRequirement);
+
+        // Each independent faulty result fails the same assertions used by the native binding.
+        foreach (var fault in new[]
+        {
+            observation with { RereadTitle = null },
+            observation with { RereadWorkspace = "host-path" },
+            observation with { PersistedWorkspace = "host-path" },
+            observation with { RereadFlow = null },
+            observation with { RereadRequirement = null },
+            observation with { Edit = edit with { PersistedValue = null } },
+            observation with { Edit = edit with { OtherBranchValue = title } },
+            observation with { Edit = edit with { ControlCopy = title } },
+        })
+        {
+            Assert.ThrowsAny<XunitException>(() =>
+                AuthoredProjectRouteContract.AssertAuthorizedUseCase(fault, title, expectedWorkspace, UseCaseFixtureRequirement));
+        }
+
+        foreach (var (input, code) in new[]
+        {
+            ("wrong subject", "unauthorized_project"),
+            ("missing fence", "lease_lost"),
+            ("stale fence", "lease_lost"),
+        })
+        {
+            var refusal = ScriptedRefusal(input);
+            AuthoredProjectRouteContract.AssertRefusedEdit(refusal, code);
+            Assert.ThrowsAny<XunitException>(() =>
+                AuthoredProjectRouteContract.AssertRefusedEdit(refusal with { Refusal = "generic_error" }, code));
+            Assert.ThrowsAny<XunitException>(() =>
+                AuthoredProjectRouteContract.AssertRefusedEdit(refusal with { ControlCopy = title }, code));
+        }
+    }
+
+    /// <summary>Identifies the scripted and native fixture requirement independently of handler output.</summary>
+    internal const string UseCaseFixtureRequirement = "FR-FIXTURE-UC";
+
+    /// <summary>Checks aggregate refusal and persisted audit identities with discriminating observations.</summary>
+    /// <remarks>2026-12-07: F1-R, FR-MCP-189 ac-LeaseLostDuringWriteRejected and TR-MCP-AUDIT-004.</remarks>
+    [Fact]
+    public void UseCaseAggregateRefusalRetainsWorkingSetAndAudit()
+    {
+        var refused = ScriptedRefusal("missing fence") with { Refusal = "validation_error" };
+        AuthoredProjectRouteContract.AssertRefusedUseCase(refused, "validation_error", 4, 4);
+        Assert.ThrowsAny<XunitException>(() =>
+            AuthoredProjectRouteContract.AssertRefusedUseCase(refused with { PersistedValue = "partial aggregate" },
+                "validation_error", 4, 4));
+        Assert.ThrowsAny<XunitException>(() =>
+            AuthoredProjectRouteContract.AssertRefusedUseCase(refused, "validation_error", 4, 5));
+
+        AuthoredProjectRouteContract.AssertUseCaseAuditIdentity(42, ["42"]);
+        Assert.ThrowsAny<XunitException>(() => AuthoredProjectRouteContract.AssertUseCaseAuditIdentity(42, ["-2147482647"]));
+        Assert.ThrowsAny<XunitException>(() => AuthoredProjectRouteContract.AssertUseCaseAuditIdentity(42, []));
+        Assert.ThrowsAny<XunitException>(() => AuthoredProjectRouteContract.AssertUseCaseAuditIdentity(42, ["42", "42"]));
+    }
+
 }

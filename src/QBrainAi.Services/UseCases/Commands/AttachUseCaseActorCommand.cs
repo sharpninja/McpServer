@@ -27,6 +27,8 @@ public sealed class AttachUseCaseActorCommandHandler(
     : ICommandHandler<AttachUseCaseActorCommand, UseCaseActorDto>
 {
     /// <inheritdoc />
+    /// <remarks>2026-12-07: F1-R, FR-MCP-189 ac-LeaseLostDuringWriteRejected and TR-MCP-USECASE-002.
+    /// Persist a new actor and its association under the same fence.</remarks>
     public async Task<Result<UseCaseActorDto>> HandleAsync(AttachUseCaseActorCommand command, CallContext context)
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -80,18 +82,19 @@ public sealed class AttachUseCaseActorCommandHandler(
                         Type = actorType,
                     };
                     db.Actors.Add(actor);
-                    await db.SaveChangesAsync(context.CancellationToken).ConfigureAwait(false);
                 }
             }
 
-            var join = await db.UseCaseActors
-                .IgnoreQueryFilters()
-                .FirstOrDefaultAsync(
-                    a => a.WorkspaceId == workspaceId
-                         && a.UseCaseId == command.UseCaseId
-                         && a.ActorId == actor.ActorId,
-                    context.CancellationToken)
-                .ConfigureAwait(false);
+            var join = db.Entry(actor).State == EntityState.Added
+                ? null
+                : await db.UseCaseActors
+                    .IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(
+                        a => a.WorkspaceId == workspaceId
+                             && a.UseCaseId == command.UseCaseId
+                             && a.ActorId == actor.ActorId,
+                        context.CancellationToken)
+                    .ConfigureAwait(false);
 
             if (join is null)
             {
@@ -99,7 +102,7 @@ public sealed class AttachUseCaseActorCommandHandler(
                 {
                     WorkspaceId = workspaceId,
                     UseCaseId = command.UseCaseId,
-                    ActorId = actor.ActorId,
+                    Actor = actor,
                     IsPrimary = command.Request.IsPrimary,
                 };
                 db.UseCaseActors.Add(join);

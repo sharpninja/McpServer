@@ -33,6 +33,33 @@ internal static class AuthoredProjectRouteContract
         Assert.Equal(0, evidence.HubRequests);
         Assert.Equal(evidence.Before, evidence.After);
     }
+
+    /// <summary>Requires a reread of the authored aggregate under the admitted project identity.</summary>
+    /// <remarks>2026-12-07: F1-R, FR-MCP-174 ac-OfflineLocalReadAfterWrite and TR-MCP-USECASE-002.</remarks>
+    internal static void AssertAuthorizedUseCase(
+        AuthoredUseCaseObservation observation, string title, string workspaceId, string frId)
+    {
+        AssertAuthorizedEdit(observation.Edit, title);
+        Assert.Equal(title, observation.RereadTitle);
+        Assert.Equal(workspaceId, observation.PersistedWorkspace);
+        Assert.Equal(workspaceId, observation.RereadWorkspace);
+        Assert.Equal("Basic", observation.RereadFlow);
+        Assert.Equal(frId, observation.RereadRequirement);
+    }
+
+    /// <summary>Requires an aggregate refusal to leave the working set, refs, control copy and audit count unchanged.</summary>
+    /// <remarks>2026-12-07: F1-R, FR-MCP-189 ac-LeaseLostDuringWriteRejected and TR-MCP-AUDIT-004.</remarks>
+    internal static void AssertRefusedUseCase(AuthoredProjectEvidence evidence, string refusal, int auditBefore, int auditAfter)
+    {
+        AssertRefusedEdit(evidence, refusal);
+        Assert.Equal(auditBefore, auditAfter);
+    }
+
+    /// <summary>Requires the single create audit to identify the exact durable aggregate.</summary>
+    /// <remarks>2026-12-07: F1-R and TR-MCP-AUDIT-004. Reject temporary keys and duplicate records.</remarks>
+    internal static void AssertUseCaseAuditIdentity(long useCaseId, IEnumerable<string> actualEntityIds) =>
+        Assert.Equal(useCaseId.ToString(System.Globalization.CultureInfo.InvariantCulture), Assert.Single(actualEntityIds));
+
 }
 
 /// <summary>Records separate observations of the active project, alternate branch, and operational store.</summary>
@@ -45,3 +72,13 @@ internal sealed record AuthoredProjectEvidence(
     int HubRequests,
     BranchProjectionState Before,
     BranchProjectionState After);
+
+/// <summary>Captures independent project persistence and an ordinary carrier's fresh aggregate read.</summary>
+/// <remarks>2026-12-07: F1-R, FR-MCP-174 ac-OfflineLocalReadAfterWrite and TR-MCP-USECASE-002.</remarks>
+internal sealed record AuthoredUseCaseObservation(
+    AuthoredProjectEvidence Edit,
+    string? RereadTitle,
+    string? PersistedWorkspace,
+    string? RereadWorkspace,
+    string? RereadFlow,
+    string? RereadRequirement);

@@ -24,6 +24,8 @@ public sealed class CreateUseCaseCommandHandler(
     : ICommandHandler<CreateUseCaseCommand, UseCaseDetailDto>
 {
     /// <inheritdoc />
+    /// <remarks>2026-12-07: F1-R, FR-MCP-189 ac-LeaseLostDuringWriteRejected and TR-MCP-USECASE-002.
+    /// Validate initial steps before tracking the aggregate and save all its rows under one fence.</remarks>
     public async Task<Result<UseCaseDetailDto>> HandleAsync(CreateUseCaseCommand command, CallContext context)
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -47,6 +49,10 @@ public sealed class CreateUseCaseCommandHandler(
                     return Result<UseCaseDetailDto>.Failure(frError);
             }
 
+            var initialSteps = command.Request.InitialSteps;
+            if (initialSteps?.Any(step => string.IsNullOrWhiteSpace(step.Action)) == true)
+                return Result<UseCaseDetailDto>.Failure("Initial step Action is required.");
+
             var now = DateTimeOffset.UtcNow;
             var entity = new UseCaseEntity
             {
@@ -61,15 +67,11 @@ public sealed class CreateUseCaseCommandHandler(
                 UpdatedAtUtc = now,
             };
 
-            db.UseCases.Add(entity);
-            await db.SaveChangesAsync(context.CancellationToken).ConfigureAwait(false);
-
             if (frId is not null)
             {
-                db.UseCaseFrLinks.Add(new UseCaseFrLinkEntity
+                entity.FrLinks.Add(new UseCaseFrLinkEntity
                 {
                     WorkspaceId = workspaceId,
-                    UseCaseId = entity.UseCaseId,
                     FrId = frId,
                     FrKind = UseCaseConstants.FrKind,
                     LinkType = linkType!,
@@ -79,33 +81,26 @@ public sealed class CreateUseCaseCommandHandler(
                 });
             }
 
-            var initialSteps = command.Request.InitialSteps;
             var createFlow = command.Request.CreateBasicFlow || (initialSteps is { Count: > 0 });
             if (createFlow)
             {
                 var flow = new UseCaseFlowEntity
                 {
                     WorkspaceId = workspaceId,
-                    UseCaseId = entity.UseCaseId,
                     FlowType = "Basic",
                     Name = "Basic",
                     SequenceNumber = 1,
                 };
-                db.UseCaseFlows.Add(flow);
-                await db.SaveChangesAsync(context.CancellationToken).ConfigureAwait(false);
+                entity.Flows.Add(flow);
 
                 if (initialSteps is { Count: > 0 })
                 {
                     var stepNumber = 1;
                     foreach (var stepReq in initialSteps)
                     {
-                        if (string.IsNullOrWhiteSpace(stepReq.Action))
-                            return Result<UseCaseDetailDto>.Failure("Initial step Action is required.");
-
-                        db.UseCaseSteps.Add(new UseCaseStepEntity
+                        flow.Steps.Add(new UseCaseStepEntity
                         {
                             WorkspaceId = workspaceId,
-                            FlowId = flow.FlowId,
                             StepNumber = stepReq.StepNumber ?? stepNumber,
                             ActorId = stepReq.ActorId,
                             Action = stepReq.Action.Trim(),
@@ -117,6 +112,7 @@ public sealed class CreateUseCaseCommandHandler(
                 }
             }
 
+            db.UseCases.Add(entity);
             await db.SaveChangesAsync(context.CancellationToken).ConfigureAwait(false);
 
             var loaded = await UseCaseCqrsHelpers.LoadAggregateAsync(db, entity.UseCaseId, context.CancellationToken)

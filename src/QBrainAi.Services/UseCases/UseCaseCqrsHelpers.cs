@@ -1,6 +1,7 @@
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.UseCases.Models;
 using QBrainAi.Support.Mcp.Storage;
+using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Storage.Entities;
 using Microsoft.EntityFrameworkCore;
 
@@ -38,7 +39,9 @@ internal static class UseCaseCqrsHelpers
                 cancellationToken)
             .ConfigureAwait(false);
 
-        var workspaceId = resolution.NormalizedPath;
+        var workspaceId = db.ProjectRoute is not null
+            ? ResolveProjectWorkspaceId(db, resolved)
+            : resolution.NormalizedPath;
         if (!string.Equals(db.CurrentWorkspaceId, workspaceId, StringComparison.OrdinalIgnoreCase))
             db.OverrideWorkspaceId(workspaceId);
 
@@ -58,10 +61,24 @@ internal static class UseCaseCqrsHelpers
         if (string.IsNullOrWhiteSpace(resolved))
             throw new InvalidOperationException("Workspace path is required for use case operations.");
 
+        if (db.ProjectRoute is not null)
+            return ResolveProjectWorkspaceId(db, resolved);
+
         if (!string.Equals(db.CurrentWorkspaceId, resolved, StringComparison.OrdinalIgnoreCase))
             db.OverrideWorkspaceId(resolved);
 
         return resolved;
+    }
+
+    /// <summary>Validates the request path and preserves the project GUID used by the authored model.</summary>
+    /// <remarks>2026-12-07: F1-R, FR-MCP-176 ac-DifferentHostPathsSameProject and TR-MCP-FEDERATION-011.</remarks>
+    private static string ResolveProjectWorkspaceId(McpDbContext db, string workspacePath)
+    {
+        var projectPath = db.ProjectRoute!.LocalPath;
+        if (!WorkspaceIdentity.AreEquivalent(projectPath, workspacePath))
+            throw new FederationBranchEditException("unauthorized_project");
+
+        return db.CurrentWorkspaceId;
     }
 
     /// <summary>Clears soft-delete shadow properties so a durable row becomes visible again.</summary>

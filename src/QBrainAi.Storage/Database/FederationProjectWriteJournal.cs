@@ -13,6 +13,8 @@ public sealed class FederationProjectWriteJournal(FederationAuditLedger ledger, 
 {
 
     /// <summary>Commits a guarded SQL change and then confirms its earlier durable audit reservation.</summary>
+    /// <remarks>2026-12-07: F1-R and TR-MCP-AUDIT-004. Use generated keys from the uncommitted write
+    /// while current change state is available and reserve audit before committing the project.</remarks>
     internal async Task<int> SaveAsync(
         McpDbContext context, FederationProjectRoute route, string actor, FederationBranchEditToken? editToken,
         Func<bool, CancellationToken, Task<int>> save, bool acceptAllChangesOnSuccess,
@@ -35,14 +37,13 @@ public sealed class FederationProjectWriteJournal(FederationAuditLedger ledger, 
         foreach (var intent in pending)
             await ResolveAsync(intent, before, cancellationToken).ConfigureAwait(false);
 
-        var records = DescribeMutations(changes, route, actor);
         var result = await DoltSchemaWriteGuard.SaveAsync(context, save, false, cancellationToken).ConfigureAwait(false);
         var after = await ReadWorkingRootAsync(context, cancellationToken).ConfigureAwait(false);
 
         var intents = new List<FederationAuditIntent>();
         if (!string.Equals(before, after, StringComparison.Ordinal))
         {
-            foreach (var record in records)
+            foreach (var record in DescribeMutations(changes, route, actor))
             {
                 intents.Add(await ledger.PrepareAsync(
                     record, route.Branch, before, after, cancellationToken).ConfigureAwait(false));
