@@ -40,8 +40,12 @@ public abstract class WorkspacePathGetFullPathRatchetContractTests
 
     /// <summary>
     /// Reviewed host-native uses (configuration files, process launch, export roots, physical
-    /// resolution, and file access after a host-native check). Counts may only go down.
+    /// resolution, and file access after a host-native check). Each reviewed count is an upper bound.
     /// </summary>
+    /// <remarks>2026-12-08: TR-MCP-FED-PATH-001; TEST-MCP-FED-PATH-001; FR-MCP-187
+    /// ac-ChangedSnapshotRejected, ac-DoltTodoExportPreservesNewWrites and
+    /// ac-FullProjectRecoveryPreservesAllDomains; TR-MCP-FEDERATION-014; TEST-MCP-235.
+    /// Record the exact reviewed bounds for native database files and the new recovery destinations.</remarks>
     internal static readonly Dictionary<string, int> HostNativeAllowlist = new(StringComparer.Ordinal)
     {
         ["src/QBrainAi.Client/BoundedFileSystemPolicy.cs"] = 3,
@@ -94,12 +98,16 @@ public abstract class WorkspacePathGetFullPathRatchetContractTests
         ["src/QBrainAi.SessionLog.Transcripts/TranscriptPathSecurity.cs"] = 3,
         ["src/QBrainAi.SessionLog.Transcripts/TranscriptRunArtifactWriter.cs"] = 3,
         ["src/QBrainAi.SessionLog.Transcripts/TranscriptUtilities.cs"] = 1,
+        ["src/QBrainAi.Storage/Database/FederationAuditLedger.cs"] = 3, // Compare the three physical SQLite file names before writing the audit ledger.
+        ["src/QBrainAi.Storage/Database/FederationFrozenMigrationSource.cs"] = 1, // Build the immutable SQLite URI from a local database file.
+        ["src/QBrainAi.Storage/Database/FederationRecoveryDoltArchive.cs"] = 1, // Build the Dolt backup URL from a local archive directory.
         ["src/QBrainAi.Storage/SqliteBoundedConnectionOpener.cs"] = 2,
         ["src/QBrainAi.Storage/WorkspaceContainedFileSystem.BoundedTraversal.cs"] = 6,
         ["src/QBrainAi.Storage/WorkspaceContainedFileSystem.cs"] = 5,
         ["src/QBrainAi.Storage/WorkspaceContainedFileSystem.ExportRoot.cs"] = 3,
         ["src/QBrainAi.Support.Mcp/Controllers/RequirementsController.cs"] = 2,
         ["src/QBrainAi.Support.Mcp/Controllers/SessionLogTranscriptIngestionController.cs"] = 2,
+        ["src/QBrainAi.Support.Mcp/DatabaseMaintenance/FederationMigrationAdministration.cs"] = 1, // Resolve the requested physical export directory before checking for an existing destination.
         ["src/QBrainAi.Support.Mcp/DatabaseMaintenance/McpDatabaseEncryptionTransitionCommand.cs"] = 1,
         ["src/QBrainAi.Support.Mcp/DatabaseMaintenance/McpDatabaseEncryptionTransitionRunner.cs"] = 3,
         // 2026-11-15, TR-MCP-PATHNORM-001 / TEST-MCP-PATHNORM-001: P1.5 physical backup/copy/report paths.
