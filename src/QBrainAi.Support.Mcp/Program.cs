@@ -122,7 +122,11 @@ if (OperatingSystem.IsWindows() && WindowsServiceHelpers.IsWindowsService())
     Directory.SetCurrentDirectory(AppContext.BaseDirectory);
 }
 
-var builder = WebApplication.CreateBuilder(args);
+// 2026-12-08: FR-MCP-187 ac-ChangedSnapshotRejected; TR-MCP-FEDERATION-014; TEST-MCP-235.
+// A local migration command uses effective server configuration without starting normal writers.
+var migrationSelected = FederationMigrationCommand.TryParse(args, out var migrationCommand, out var migrationError);
+var serverArguments = migrationSelected ? [] : args;
+var builder = WebApplication.CreateBuilder(serverArguments);
 EnsureApprovedWindowsServiceDeployment();
 DisableEnvironmentSpecificJsonConfigForWindowsService(builder);
 
@@ -130,8 +134,24 @@ builder.Configuration.AddYamlFile("appsettings.yaml", optional: true, reloadOnCh
 builder.Configuration.AddYamlFile($"appsettings.{builder.Environment.EnvironmentName}.yaml", optional: true, reloadOnChange: true);
 // Re-apply operational overrides after YAML so env vars and CLI args beat repo defaults.
 builder.Configuration.AddEnvironmentVariables();
-builder.Configuration.AddCommandLine(args);
+builder.Configuration.AddCommandLine(serverArguments);
 McpInstanceResolver.ProjectCanonicalSectionOverLegacy(builder.Configuration);
+
+if (migrationSelected)
+{
+    if (migrationCommand is null)
+    {
+        Console.Error.WriteLine(migrationError ?? FederationMigrationCommand.Usage);
+        Environment.ExitCode = 2;
+        return;
+    }
+
+    // 2026-12-08: FR-MCP-FED-BACKFILL-001 review20261110-2; TEST-MCP-FED-BACKFILL-001.
+    var maintenanceInstance = McpInstanceResolver.GetRequestedInstanceName(args);
+    Environment.ExitCode = await FederationMigrationCommand.RunAsync(migrationCommand, builder.Configuration, maintenanceInstance, default)
+        .ConfigureAwait(false);
+    return;
+}
 
 if (OperatingSystem.IsWindows())
 {

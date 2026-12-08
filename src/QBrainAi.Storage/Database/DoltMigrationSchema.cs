@@ -65,6 +65,21 @@ internal static class DoltMigrationSchema
         }
     }
 
+    /// <summary>Verifies the observed column inventory and CHECK expressions against the authored project model.</summary>
+    /// <param name="connection">Open connection to the isolated project catalog.</param>
+    /// <param name="mapped">The project's authored relational tables.</param>
+    /// <param name="cancellationToken">Cancels the read-only schema inspection.</param>
+    /// <exception cref="DoltIncompatibleSchemaException">Observed column shape or constraints differ from the mapping.</exception>
+    /// <remarks>2026-12-08: FR-MCP-187 ac-FailedVerifyCannotCutover; TR-MCP-FEDERATION-014; TEST-MCP-235.
+    /// Seed catalogs use an authored project model and have no standalone EF migration history.</remarks>
+    internal static async Task VerifyProjectColumnsAsync(DbConnection connection, IReadOnlyList<ITable> mapped,
+        CancellationToken cancellationToken)
+    {
+        var physical = await ReadColumnsAsync(connection, cancellationToken).ConfigureAwait(false);
+        VerifyMappedTables(mapped, physical);
+        await VerifyChecksAsync(connection, null, mapped, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Reads real column types and nullability in the selected database.</summary>
     private static async Task<Dictionary<string, Dictionary<string, ObservedColumn>>> ReadColumnsAsync(
         DbConnection connection, CancellationToken cancellationToken)

@@ -401,6 +401,29 @@
              Link="Shared/Federation/Phase0/Phase0SqlNetworkContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0ReviewOperationsContract.cs"
              Link="Shared/Federation/Phase0/Phase0ReviewOperationsContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase3/MigrationResumeContract.cs"
+             Link="Shared/Federation/Phase3/MigrationResumeContract.cs" />
+    <!-- 2026-12-08: FR-MCP-187 ac-SourceRetainedAfterCutover; TR-MCP-FEDERATION-014; TEST-MCP-235. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase3/DisposableCutoverContract.cs"
+             Link="Shared/Federation/Phase3/DisposableCutoverContract.cs" />
+    <!-- 2026-12-08: FR-MCP-FED-BACKFILL-001 review20261110-2; TEST-MCP-FED-BACKFILL-001. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase3/AuditPreparationContract.cs"
+             Link="Shared/Federation/Phase3/AuditPreparationContract.cs" />
+    <!-- 2026-12-08: FR-MCP-FED-WSSYNC-001 review20261110-1/2/3, FR-MCP-187 ac-FullProjectRecoveryPreservesAllDomains; TEST-MCP-235. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase3/PortableWorkspaceSeedContract.cs"
+             Link="Shared/Federation/Phase3/PortableWorkspaceSeedContract.cs" />
+    <!-- 2026-12-08: FR-MCP-184 ac-FullProjectSessionGraphPreserved, TEST-MCP-232. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase3/SessionPromotionContract.cs"
+             Link="Shared/Federation/Phase3/SessionPromotionContract.cs" />
+    <!-- 2026-12-08: FR-MCP-187 ac-ThreeSourceProviderRoundTrip; TR-MCP-FEDERATION-014; TEST-MCP-235. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase3/ThreeProviderSeedContract.cs"
+             Link="Shared/Federation/Phase3/ThreeProviderSeedContract.cs" />
+    <!-- 2026-12-08: FR-MCP-187 ac-FailedVerifyCannotCutover; TR-MCP-FEDERATION-014; TEST-MCP-235. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase3/SeedSchemaGuardContract.cs"
+             Link="Shared/Federation/Phase3/SeedSchemaGuardContract.cs" />
+    <!-- 2026-12-08: FR-MCP-187 ac-DoltTodoExportPreservesNewWrites; TR-MCP-FEDERATION-014; TEST-MCP-235. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase3/TodoRecoveryExportContract.cs"
+             Link="Shared/Federation/Phase3/TodoRecoveryExportContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/TestSupport/TriggeredTimerTimeProvider.cs"
              Link="Shared/TestSupport/TriggeredTimerTimeProvider.cs" />
   </ItemGroup>

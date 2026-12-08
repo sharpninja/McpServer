@@ -29,8 +29,8 @@ internal sealed class DoltMcpModelCustomizer(ModelCustomizerDependencies depende
         base.Customize(modelBuilder, context);
         modelBuilder.HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_bin");
         // 2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets; TR-MCP-FEDERATION-011; TEST-MCP-232.
-        if (context is McpDbContext { ProjectRoute: not null })
-            FederationProjectModelCustomizer.SelectEntities(modelBuilder);
+        if (context is McpDbContext { ProjectRoute: { } project })
+            FederationProjectModelCustomizer.SelectEntities(modelBuilder, project.SchemaVersion);
         if (modelBuilder.Model.FindEntityType(typeof(SessionLogEntity)) is not null)
         {
             ApplyConditionalUniqueness(modelBuilder);

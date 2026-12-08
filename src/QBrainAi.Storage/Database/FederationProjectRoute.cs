@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using MySqlConnector;
+using QBrainAi.Support.Mcp.Services;
 
 namespace QBrainAi.Support.Mcp.Storage.Database;
 
@@ -10,6 +11,10 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 /// </remarks>
 public sealed class FederationProjectRoute
 {
+    /// <summary>Project schema including the defined portable seed and recovery domains.</summary>
+    /// <remarks>2026-12-08: FR-MCP-187 ac-FullProjectRecoveryPreservesAllDomains; TEST-MCP-235.</remarks>
+    internal const string SeedRecoverySchema = "phase3";
+
     private readonly McpDatabaseProviderOptions _provider;
     private readonly string _database;
     private readonly DoltProjectConnectionGuard _connectionGuard;
@@ -103,6 +108,30 @@ public sealed class FederationProjectRoute
         var connection = new MySqlConnectionStringBuilder(_provider.ConnectionString) { Database = _database };
         return new FederationProjectRoute(
             ProjectId, NodeId, OwnerSubjectId, LocalPath, SchemaVersion, branch, connection.ConnectionString, CreatorTag);
+    }
+
+    /// <summary>Creates a seed-only route for a separately registered catalog without changing this enrollment.</summary>
+    /// <remarks>2026-12-08: FR-MCP-187 ac-SourceRetainedAfterCutover; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    internal FederationProjectRoute ForIsolatedSeed(string connectionString)
+    {
+        var targetDatabase = new MySqlConnectionStringBuilder(connectionString).Database;
+        if (string.IsNullOrWhiteSpace(targetDatabase) ||
+            string.Equals(_database, targetDatabase, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("invalid_migration_scope");
+
+        return new(ProjectId, NodeId, OwnerSubjectId, LocalPath, SchemaVersion, "main", connectionString, CreatorTag);
+    }
+
+    /// <summary>Creates a branch-bound inspection context with the normal project model and connection guard.</summary>
+    /// <remarks>2026-12-08: FR-MCP-187 ac-FullProjectRecoveryPreservesAllDomains; TR-MCP-FEDERATION-014; TEST-MCP-235.
+    /// No project write journal is installed for these recovery reads.</remarks>
+    internal McpDbContext CreateUntrackedContext()
+    {
+        var workspace = new WorkspaceContext();
+        workspace.BindProject(this);
+        var options = new DbContextOptionsBuilder<McpDbContext>();
+        ConfigureDatabase(options);
+        return new(options.Options, workspace);
     }
 
     /// <summary>Applies the private connection and per-lease verification to a route-bound context.</summary>

@@ -282,7 +282,10 @@ internal static class WorkspacePathRekey
         return restore;
     }
 
-    private static async Task BackupAsync(DbConnection connection, string path, CancellationToken ct, string backupConnectionSettings)
+    /// <summary>Creates and verifies a new provider-native backup for a held maintenance boundary.</summary>
+    /// <remarks>2026-12-08: FR-MCP-187 ac-FullProjectRecoveryPreservesAllDomains; TEST-MCP-235.
+    /// Recovery also uses the existing native SQLite and SQL Server backup procedures.</remarks>
+    internal static async Task BackupAsync(DbConnection connection, string path, CancellationToken ct, string backupConnectionSettings)
     {
         if (connection is SqliteConnection sqlite)
         {

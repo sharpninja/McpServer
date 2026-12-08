@@ -77,6 +77,19 @@ public sealed class SessionLogSanitizer : ISessionLogSanitizer
     /// <inheritdoc />
     public string? SanitizeString(string? value) => SanitizeString(value, "value");
 
+    /// <summary>Sanitizes a stored JSON snapshot field using the ordinary session payload rules.</summary>
+    /// <param name="json">Original structured storage value.</param>
+    /// <returns>Sanitized JSON with its structure and numeric values preserved.</returns>
+    /// <exception cref="JsonException">The original structured value is invalid.</exception>
+    /// <remarks>2026-12-08: FR-MCP-184 ac-FullProjectSessionGraphPreserved; TR-MCP-FED-SESSIONLOG-001; TEST-MCP-232.</remarks>
+    public string SanitizeStoredJson(string json)
+    {
+        if (string.IsNullOrEmpty(json))
+            return json;
+        using var document = JsonDocument.Parse(json);
+        return SanitizeJsonElement(document.RootElement, 0, []).GetRawText();
+    }
+
     private string? SanitizeString(string? value, string fieldPath)
     {
         if (!options.Enabled || string.IsNullOrEmpty(value))

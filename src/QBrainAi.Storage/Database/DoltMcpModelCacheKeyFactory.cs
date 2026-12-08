@@ -14,5 +14,9 @@ internal sealed class DoltMcpModelCacheKeyFactory(ModelCacheKeyFactoryDependenci
 
     /// <inheritdoc />
     public override object Create(DbContext context, bool designTime) =>
-        (base.Create(context, designTime), context is McpDbContext { ProjectRoute: not null });
+        // 2026-12-08: FR-MCP-187 ac-FullProjectRecoveryPreservesAllDomains; TEST-MCP-235.
+        (base.Create(context, designTime),
+            (context as McpDbContext)?.ProjectRoute is { } project
+                ? (IsProject: true, HasSeedRecovery: project.SchemaVersion == FederationProjectRoute.SeedRecoverySchema)
+                : (IsProject: false, HasSeedRecovery: false));
 }

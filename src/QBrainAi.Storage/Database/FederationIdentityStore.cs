@@ -107,7 +107,7 @@ public sealed class FederationIdentityStore(IServiceScopeFactory scopes)
         ArgumentException.ThrowIfNullOrWhiteSpace(canonicalId);
 
         var workspace = projectId.ToString("D");
-        var key = "fl:" + Fingerprint(Encode(workspace, family, legacyId, originNodeId), 60);
+        var key = AliasKey(workspace, family, legacyId, originNodeId);
         await using var scope = scopes.CreateAsyncScope();
         var context = OpenControl(scope);
         var existing = await ReadAliasByKeyAsync(context, key, cancellationToken).ConfigureAwait(false);
@@ -117,18 +117,7 @@ public sealed class FederationIdentityStore(IServiceScopeFactory scopes)
             return;
         }
 
-        context.DataAuditLogs.Add(new DataAuditLogEntity
-        {
-            AuditId = key,
-            WorkspaceId = workspace,
-            EntityKind = family,
-            EntityKey = canonicalId,
-            Actor = originNodeId,
-            Action = "alias",
-            SourceType = AliasSource,
-            RequestId = Fingerprint(Encode(family, legacyId), 64),
-            OccurredAtUtc = DateTimeOffset.UtcNow,
-        });
+        context.DataAuditLogs.Add(CreateAliasRow(workspace, key, originNodeId, family, legacyId, canonicalId));
         try
         {
             await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
@@ -142,6 +131,75 @@ public sealed class FederationIdentityStore(IServiceScopeFactory scopes)
             VerifyAlias(existing, canonicalId);
         }
     }
+
+    /// <summary>Commits the complete reviewed alias set durably to the unversioned control store.</summary>
+    /// <param name="manifest">Verified migration manifest whose alias decisions are approved for cutover.</param>
+    /// <param name="cancellationToken">Cancellation token for the control operation.</param>
+    /// <exception cref="InvalidOperationException">An already recorded key resolves to a different canonical identity.</exception>
+    /// <remarks>2026-12-08: FR-MCP-182 ac-LegacyCollisionPreservesReferences; TR-MCP-FEDERATION-009; TEST-MCP-230.
+    /// An existing tuple is accepted only when its canonical identity agrees. A conflict leaves the whole batch unmodified.</remarks>
+    internal async Task PersistMigrationAliasesAsync(FederationMigrationManifest manifest, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        ValidateProject(manifest.ProjectId);
+        var workspace = manifest.ProjectId.ToString("D");
+        var rows = manifest.Aliases.Select(alias => CreateAliasRow(workspace,
+            AliasKey(workspace, alias.EntityKind, alias.LegacyId, alias.OriginNodeId),
+            alias.OriginNodeId, alias.EntityKind, alias.LegacyId, alias.CanonicalId)).ToArray();
+        if (rows.Length == 0)
+            return;
+
+        await using var scope = scopes.CreateAsyncScope();
+        var context = OpenControl(scope);
+        foreach (var row in rows)
+        {
+            var existing = await ReadAliasByKeyAsync(context, row.AuditId, cancellationToken).ConfigureAwait(false);
+            if (existing is null)
+                context.DataAuditLogs.Add(row);
+            else
+                VerifyAlias(existing, row.EntityKey);
+        }
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (DbUpdateException)
+        {
+            await using var observer = scopes.CreateAsyncScope();
+            var control = OpenControl(observer);
+            foreach (var row in rows)
+            {
+                var existing = await ReadAliasByKeyAsync(control, row.AuditId, cancellationToken).ConfigureAwait(false);
+                if (existing is null)
+                    throw;
+
+                VerifyAlias(existing, row.EntityKey);
+            }
+        }
+    }
+
+    /// <summary>Builds the permanent control ledger key for an exact project, origin, family and legacy value.</summary>
+    /// <remarks>2026-12-08: FR-MCP-182 ac-LegacyCollisionPreservesReferences; TR-MCP-FEDERATION-009; TEST-MCP-230.</remarks>
+    private static string AliasKey(string workspace, string family, string legacyId, string originNodeId) =>
+        "fl:" + Fingerprint(Encode(workspace, family, legacyId, originNodeId), 60);
+
+    /// <summary>Builds one permanent alias without changing the established control ledger format.</summary>
+    /// <remarks>2026-12-08: FR-MCP-182 ac-LegacyCollisionPreservesReferences; TR-MCP-FEDERATION-009; TEST-MCP-230.</remarks>
+    private static DataAuditLogEntity CreateAliasRow(
+        string workspace, string key, string originNodeId, string family, string legacyId, string canonicalId) =>
+        new()
+        {
+            AuditId = key,
+            WorkspaceId = workspace,
+            EntityKind = family,
+            EntityKey = canonicalId,
+            Actor = originNodeId,
+            Action = "alias",
+            SourceType = AliasSource,
+            RequestId = Fingerprint(Encode(family, legacyId), 64),
+            OccurredAtUtc = DateTimeOffset.UtcNow,
+        };
 
     /// <summary>Resolves a legacy identity without normalizing spelling, numeric text, or origin.</summary>
     /// <exception cref="InvalidOperationException">Multiple origins resolve to different canonical identities.</exception>
@@ -157,7 +215,7 @@ public sealed class FederationIdentityStore(IServiceScopeFactory scopes)
         var workspace = projectId.ToString("D");
         if (originNodeId is not null)
         {
-            var key = "fl:" + Fingerprint(Encode(workspace, family, legacyId, originNodeId), 60);
+            var key = AliasKey(workspace, family, legacyId, originNodeId);
             return await ReadAliasByKeyAsync(context, key, cancellationToken).ConfigureAwait(false);
         }
 
@@ -171,6 +229,30 @@ public sealed class FederationIdentityStore(IServiceScopeFactory scopes)
             [var single] => single,
             _ => throw new InvalidOperationException("ambiguous_legacy_id"),
         };
+    }
+
+    /// <summary>Reads permanent alias receipts for one project from its unversioned control store.</summary>
+    /// <param name="context">Scoped control context, or the independently reopened control backup.</param>
+    /// <param name="projectId">The authorized project.</param>
+    /// <param name="todosOnly">Whether to restrict the aliases to the TODO family and its children.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <remarks>2026-12-08: FR-MCP-187 ac-DoltTodoExportPreservesNewWrites and ac-FullProjectRecoveryPreservesAllDomains;
+    /// TR-MCP-FEDERATION-014; TEST-MCP-235. The derived legacy lookup key survives even when the original ID has changed.</remarks>
+    internal static async Task<DataAuditLogEntity[]> ReadRecoveryAliasesAsync(McpDbContext context, Guid projectId,
+        bool todosOnly, CancellationToken cancellationToken)
+    {
+        ValidateProject(projectId);
+        if (context.ProjectRoute is not null || !context.Database.IsRelational())
+            throw new InvalidOperationException("migration_audit_store_unavailable");
+
+        var scope = projectId.ToString("D");
+        var rows = await context.DataAuditLogs.AsNoTracking().IgnoreQueryFilters()
+            .Where(row => row.SourceType == AliasSource && row.WorkspaceId == scope)
+            .ToArrayAsync(cancellationToken).ConfigureAwait(false);
+        return rows.Where(row => row.SourceType == AliasSource && row.WorkspaceId == scope &&
+                (!todosOnly || row.EntityKind is "EXEC-TODO" or "ISSUE" or "TODO" or "todo" ||
+                    row.EntityKind.StartsWith("TODO-", StringComparison.Ordinal)))
+            .OrderBy(row => row.AuditId, StringComparer.Ordinal).ToArray();
     }
 
     /// <summary>Reads an immutable origin-scoped mapping by its durable key.</summary>

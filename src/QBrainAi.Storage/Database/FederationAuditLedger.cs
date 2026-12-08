@@ -1,5 +1,9 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
+using Microsoft.Data.Sqlite;
+using Npgsql;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using QBrainAi.Support.Mcp.Storage.Entities;
@@ -17,9 +21,78 @@ public sealed class FederationAuditLedger(IServiceScopeFactory scopes)
     private const string PendingSource = "FederationAuditIntent";
     private const string RecordSource = "FederationAuditLedger";
     private const string ReceiptSource = "FederationAuditReceipt";
+    private const string HistoricalSource = "FederationHistoricalAudit";
+    private const string HistoricalSequenceSource = "FederationHistoricalAuditSequence";
     private const string AbortSource = "FederationAuditAbort";
     private const string KeyPrefix = "fa:";
     private readonly SemaphoreSlim _allocation = new(1, 1);
+
+    /// <summary>Refuses to prepare audit in a nonpersistent store, frozen catalog or retained copy.</summary>
+    /// <param name="source">Registered frozen legacy provider.</param>
+    /// <param name="backupPath">Path of the retained recovery artifact.</param>
+    /// <param name="backupFingerprint">Verified bytes of the retained artifact.</param>
+    /// <param name="cancellationToken">Cancels the read-only store check.</param>
+    /// <exception cref="InvalidOperationException">The control store is unavailable or overlaps the source.</exception>
+    /// <remarks>2026-12-08: FR-MCP-187 ac-ChangedSnapshotRejected; FR-MCP-FED-BACKFILL-001
+    /// review20261110-2; TEST-MCP-235 and TEST-MCP-FED-BACKFILL-001.</remarks>
+    internal async Task VerifyPreparationStoreAsync(McpDatabaseProviderOptions source, string backupPath,
+        string backupFingerprint, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<McpDbContext>();
+        if (context.ProjectRoute is not null || !context.Database.IsRelational())
+            throw new InvalidOperationException("migration_audit_store_unavailable");
+
+        var connection = context.Database.GetDbConnection();
+        switch (connection)
+        {
+            case SqliteConnection sqlite:
+                var control = new SqliteConnectionStringBuilder(sqlite.ConnectionString);
+                if (control.Mode is SqliteOpenMode.Memory or SqliteOpenMode.ReadOnly ||
+                    string.IsNullOrWhiteSpace(control.DataSource) ||
+                    control.DataSource.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ||
+                    !File.Exists(control.DataSource))
+                    throw new InvalidOperationException("migration_audit_store_unavailable");
+
+                var path = Path.GetFullPath(control.DataSource);
+                var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                var sourcePath = source.ProviderKind == McpDatabaseProviderKind.Sqlite
+                    ? new SqliteConnectionStringBuilder(source.ConnectionString).DataSource : null;
+                if (string.Equals(path, Path.GetFullPath(backupPath), comparison) ||
+                    (sourcePath is not null && string.Equals(path, Path.GetFullPath(sourcePath), comparison)))
+                    throw new InvalidOperationException("migration_audit_store_overlaps_source");
+
+                // Check retained bytes as well so a link or a different spelling of the same file is refused.
+                await using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    if (stream.Length == new FileInfo(backupPath).Length &&
+                        string.Equals(Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false)),
+                            backupFingerprint, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("migration_audit_store_overlaps_source");
+                }
+                break;
+            case NpgsqlConnection postgres:
+                EnsureDistinctCatalog(postgres.Database, source.ProviderKind == McpDatabaseProviderKind.PostgreSql
+                    ? new NpgsqlConnectionStringBuilder(source.ConnectionString).Database : null);
+                break;
+            case SqlConnection sqlServer:
+                EnsureDistinctCatalog(sqlServer.Database, source.ProviderKind == McpDatabaseProviderKind.SqlServer
+                    ? new SqlConnectionStringBuilder(source.ConnectionString).InitialCatalog : null);
+                break;
+            default:
+                throw new InvalidOperationException("migration_audit_store_unavailable");
+        }
+    }
+
+    /// <summary>Refuses ambiguous or potentially shared server catalog identity independently of host aliases.</summary>
+    /// <remarks>2026-12-08: FR-MCP-187 ac-SourceRetainedAfterCutover; TEST-MCP-235.</remarks>
+    private static void EnsureDistinctCatalog(string control, string? source)
+    {
+        if (string.IsNullOrWhiteSpace(control))
+            throw new InvalidOperationException("migration_audit_store_unavailable");
+        if (string.Equals(control, source, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("migration_audit_store_overlaps_source");
+    }
 
     /// <summary>Reserves the next sequence and persists the recoverable write before the project commits.</summary>
     internal async Task<FederationAuditIntent> PrepareAsync(
@@ -31,14 +104,9 @@ public sealed class FederationAuditLedger(IServiceScopeFactory scopes)
         {
             await using var scope = scopes.CreateAsyncScope();
             var context = Control(scope);
-            var prefix = KeyPrefix + "p:" + record.OriginNodeId + ":";
-            var last = await context.DataAuditLogs.AsNoTracking().IgnoreQueryFilters()
-                .Where(row => row.AuditId.StartsWith(prefix))
-                .OrderByDescending(row => row.AuditId).Select(row => row.AuditId)
-                .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
-            var sequence = last is null ? 1L : checked(long.Parse(last.AsSpan(prefix.Length), CultureInfo.InvariantCulture) + 1);
+            var (sequence, sequenceKey) = await AllocateSequenceAsync(context, record.OriginNodeId, cancellationToken).ConfigureAwait(false);
             var intent = new FederationAuditIntent(record with { OriginSequence = sequence }, branch, before, after);
-            var row = MakeRow(intent.Record, prefix + sequence.ToString("D19", CultureInfo.InvariantCulture), PendingSource);
+            var row = MakeRow(intent.Record, sequenceKey, PendingSource);
             row.CorrelationId = branch;
             row.MetadataJson = JsonSerializer.Serialize(intent, StorageAuditJsonContext.Default.FederationAuditIntent);
             context.DataAuditLogs.Add(row);
@@ -96,6 +164,95 @@ public sealed class FederationAuditLedger(IServiceScopeFactory scopes)
         row.MetadataJson = JsonSerializer.Serialize(record, StorageAuditJsonContext.Default.FederationAuditRecord);
         await AppendOnceAsync(row, cancellationToken).ConfigureAwait(false);
         return new FederationAuditReceipt(record.OriginNodeId, record.RecordId, record.PayloadHash);
+    }
+
+    /// <summary>Prepares undelivered history in the local ledger and recognizes an exact reapplication.</summary>
+    /// <remarks>2026-12-08: FR-MCP-AUDIT-001; FR-MCP-FED-BACKFILL-001 review20261110-2;
+    /// TR-MCP-AUDIT-004 and TR-MCP-FED-BACKFILL-001; TEST-MCP-FED-BACKFILL-001.
+    /// Historical records reserve the origin sequence without creating a live write intent or a receiver acknowledgement.</remarks>
+    internal async Task<(FederationAuditReceipt Receipt, bool AlreadyPrepared)> PrepareHistoricalAsync(
+        FederationAuditRecord record, CancellationToken cancellationToken)
+    {
+        ValidateIdentity(record);
+        if (record.OriginSequence != 0 || record.PayloadVersion != 1 ||
+            !string.Equals(record.PayloadHash, FederationAuditRecord.HashPayload(record.Payload), StringComparison.Ordinal))
+            throw new InvalidDataException("Invalid historical federation audit payload.");
+
+        var key = Key("h", record);
+        var receipt = new FederationAuditReceipt(record.OriginNodeId, record.RecordId, record.PayloadHash);
+        await _allocation.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var context = Control(scope);
+            var existing = await FindAsync(context, key, cancellationToken).ConfigureAwait(false);
+            if (existing is not null)
+            {
+                VerifyHistorical(record, existing);
+                return (receipt, true);
+            }
+
+            var (sequence, sequenceKey) = await AllocateSequenceAsync(context, record.OriginNodeId, cancellationToken).ConfigureAwait(false);
+            var prepared = record with { OriginSequence = sequence };
+            var envelope = MakeRow(prepared, key, HistoricalSource);
+            envelope.MetadataJson = JsonSerializer.Serialize(prepared, StorageAuditJsonContext.Default.FederationAuditRecord);
+            context.DataAuditLogs.AddRange(MakeRow(prepared, sequenceKey, HistoricalSequenceSource), envelope);
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                return (receipt, false);
+            }
+            catch (DbUpdateException)
+            {
+                await using var observer = scopes.CreateAsyncScope();
+                existing = await FindAsync(Control(observer), key, cancellationToken).ConfigureAwait(false);
+                if (existing is null)
+                    throw;
+                VerifyHistorical(record, existing);
+                return (receipt, true);
+            }
+        }
+        finally
+        {
+            _allocation.Release();
+        }
+    }
+
+    /// <summary>Reads prepared source history without invoking the receiver or the live outbox.</summary>
+    /// <remarks>2026-12-08: FR-MCP-FED-BACKFILL-001 review20261110-2; TR-MCP-FED-BACKFILL-001; TEST-MCP-FED-BACKFILL-001.</remarks>
+    internal async Task<IReadOnlyList<FederationAuditRecord>> ReadHistoricalAsync(
+        Guid projectId, string originNodeId, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var workspace = projectId.ToString("D");
+        var rows = await Control(scope).DataAuditLogs.AsNoTracking().IgnoreQueryFilters()
+            .Where(row => row.SourceType == HistoricalSource && row.WorkspaceId == workspace && row.RequestId == originNodeId)
+            .ToArrayAsync(cancellationToken).ConfigureAwait(false);
+        return rows.Select(ReadRecord).OrderBy(record => record.OriginSequence).ToArray();
+    }
+
+    /// <summary>Shares the positive origin sequence namespace across live audit and prepared history.</summary>
+    /// <remarks>2026-12-08: FR-MCP-FED-BACKFILL-001 review20261110-2; TR-MCP-FED-BACKFILL-001; TEST-MCP-FED-BACKFILL-001.</remarks>
+    private static async Task<(long Sequence, string Key)> AllocateSequenceAsync(
+        McpDbContext context, string origin, CancellationToken cancellationToken)
+    {
+        var prefix = KeyPrefix + "p:" + origin + ":";
+        var last = await context.DataAuditLogs.AsNoTracking().IgnoreQueryFilters()
+            .Where(row => row.AuditId.StartsWith(prefix))
+            .OrderByDescending(row => row.AuditId).Select(row => row.AuditId)
+            .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        var sequence = last is null ? 1L : checked(long.Parse(last.AsSpan(prefix.Length), CultureInfo.InvariantCulture) + 1);
+        return (sequence, prefix + sequence.ToString("D19", CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>Rejects changed history before accepting the existing local receipt.</summary>
+    /// <remarks>2026-12-08: FR-MCP-FED-BACKFILL-001 review20261110-2; TR-MCP-FED-BACKFILL-001; TEST-MCP-FED-BACKFILL-001.</remarks>
+    private static void VerifyHistorical(FederationAuditRecord expected, DataAuditLogEntity existing)
+    {
+        var stored = ReadRecord(existing);
+        if (existing.SourceType != HistoricalSource || stored.OriginSequence <= 0 ||
+            stored != expected with { OriginSequence = stored.OriginSequence })
+            throw new InvalidDataException("audit_id_conflict");
     }
 
     /// <summary>Reads the immutable records retained in this local or receiving ledger.</summary>
