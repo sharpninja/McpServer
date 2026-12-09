@@ -29,7 +29,7 @@ public sealed class FederationLocalHistoryService(
     public async Task ObservePublishedHeadAsync(
         FederationProjectRoute route, string head, CancellationToken cancellationToken)
     {
-        if (!IsHash(head))
+        if (!FederationHistorySql.IsHash(head))
             throw new FederationHistoryException("invalid_request");
 
         await using var gate = await leases.EnterAsync(route.Scope, cancellationToken).ConfigureAwait(false);
@@ -82,7 +82,7 @@ public sealed class FederationLocalHistoryService(
     public Task<string> AssessIncomingAsync(
         FederationProjectRoute route, string desiredHead, CancellationToken cancellationToken)
     {
-        if (!IsHash(desiredHead))
+        if (!FederationHistorySql.IsHash(desiredHead))
             throw new FederationHistoryException("invalid_request");
 
         return InspectAsync(route, async (_, connection, token) =>
@@ -99,7 +99,7 @@ public sealed class FederationLocalHistoryService(
         FederationLocalCommitRequest request, CancellationToken cancellationToken)
     {
         EnsureDetector();
-        if (request.RequestId == Guid.Empty || !IsHash(request.ExpectedHead) || !IsHash(request.ExpectedWorkingSet) ||
+        if (request.RequestId == Guid.Empty || !FederationHistorySql.IsHash(request.ExpectedHead) || !FederationHistorySql.IsHash(request.ExpectedWorkingSet) ||
             request.LeaseFence <= 0 || string.IsNullOrWhiteSpace(request.Message) ||
             string.IsNullOrWhiteSpace(actor) || actor.Length > 256 ||
             actor.Any(character => char.IsControl(character) || character is '<' or '>') ||
@@ -145,6 +145,29 @@ public sealed class FederationLocalHistoryService(
         }, cancellationToken);
     }
 
+    /// <summary>Checks exact merge inputs with the same detector and project table classification as explicit commits.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-002, FR-MCP-177 ac-BranchMergeRequiresExpectedHeads,
+    /// FR-MCP-184 ac-CommitPreviewBlocksSecret and TR-MCP-FEDERATION-004/011.</remarks>
+    internal async Task ValidateMergeAsync(McpDbContext context, DbConnection connection, string target,
+        string source, string actor, string message, CancellationToken cancellationToken)
+    {
+        EnsureDetector();
+        if (string.IsNullOrWhiteSpace(actor) || actor.Length > 256 ||
+            actor.Any(character => char.IsControl(character) || character is '<' or '>') ||
+            string.IsNullOrWhiteSpace(message))
+            throw new FederationHistoryException("invalid_request");
+
+        ValidateSafeText(actor);
+        ValidateSafeText(message);
+        await FederationHistorySql.ReadChangesAsync(connection, target, source, ProjectTables(context),
+            sanitize, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Records one local publication intent before acknowledging a versioned branch merge.</summary>
+    /// <remarks>2026-12-08: FR-MCP-175 ac-VersionCommitTriggersSync and FR-MCP-177 ac-BranchMergeRequiresExpectedHeads.</remarks>
+    internal Task RecordMergeAsync(FederationBranchScope branch, string head, Guid requestId, string actor) =>
+        intents.RecordAsync(branch, head, requestId, actor, CancellationToken.None);
+
     /// <summary>Checks visible work plus any separately staged changes before preview or commit.</summary>
     private async Task<IReadOnlyList<FederationHistoryChange>> ReadReviewedChangesAsync(
         McpDbContext context, DbConnection connection, FederationHistoryState state, CancellationToken cancellationToken)
@@ -188,7 +211,7 @@ public sealed class FederationLocalHistoryService(
     }
 
     /// <summary>Limits native revision arguments to exact contents or explicitly supported symbolic refs.</summary>
-    private static bool IsRevision(string value) => value is "HEAD" or "STAGED" or "WORKING" || IsHash(value);
+    private static bool IsRevision(string value) => value is "HEAD" or "STAGED" or "WORKING" || FederationHistorySql.IsHash(value);
 
     /// <summary>Resolves a currently observed row root to Dolt's corresponding symbolic revision.</summary>
     /// <remarks>2026-12-08: TASK-FEDPH4-001, TEST-MCP-223. Native commit hashes remain exact revisions.</remarks>
@@ -202,9 +225,6 @@ public sealed class FederationLocalHistoryService(
         return revision;
     }
 
-    /// <summary>Recognizes Dolt's lowercase, unpadded base-32 hash representation.</summary>
-    private static bool IsHash(string? value) =>
-        value is { Length: 32 } && value.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'v');
 }
 
 /// <summary>Combines separately observed local Dolt state and the latest retained public head.</summary>

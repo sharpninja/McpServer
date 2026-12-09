@@ -25,13 +25,20 @@ public static class FederationProjectAuthorization
 
     /// <summary>Checks an authenticated peer's exact project read scope before resolving remote objects.</summary>
     /// <remarks>Callers validate token identity, audience, and its current durable membership first.</remarks>
-    public static bool HasReadScope(Guid projectId, ClaimsPrincipal peer)
+    public static bool HasReadScope(Guid projectId, ClaimsPrincipal peer) => HasScope(projectId, peer, "read");
+
+    /// <summary>Checks the exact project publish grant separately from local branch ownership.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-002, FR-MCP-177 ac-BranchMergeRequiresExpectedHeads and TR-MCP-FEDERATION-010.</remarks>
+    public static bool HasPublishScope(Guid projectId, ClaimsPrincipal peer) => HasScope(projectId, peer, "publish");
+
+    /// <summary>Checks the individual project and access verb in the authenticated token's scopes.</summary>
+    private static bool HasScope(Guid projectId, ClaimsPrincipal peer, string permission)
     {
         ArgumentNullException.ThrowIfNull(peer);
         if (projectId == Guid.Empty)
             return false;
 
-        var scope = $"fed.project.{projectId:D}.read";
+        var scope = $"fed.project.{projectId:D}.{permission}";
         return peer.Identities.Where(identity => identity.IsAuthenticated)
             .SelectMany(identity => identity.FindAll("scope"))
             .SelectMany(claim => claim.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))

@@ -43,6 +43,16 @@ internal sealed record FederationCommitTrailer(
             request.ExpectedHead, Convert.ToHexString(SHA256.HashData(bytes)));
     }
 
+    /// <summary>Separates explicit merge replay from a single-parent commit with the same UUID.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-002, FR-MCP-177 ac-BranchMergeRequiresExpectedHeads and TEST-MCP-225.</remarks>
+    internal static FederationCommitTrailer CreateMerge(
+        FederationBranchScope scope, FederationBranchEditToken token, string actor, FederationBranchMergeRequest request)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { kind = "merge", scope, token.SessionId, actor, request });
+        return new(scope.ProjectId, scope.NodeId, scope.Branch, request.RequestId,
+            request.ExpectedTargetHead, Convert.ToHexString(SHA256.HashData(bytes)));
+    }
+
     /// <summary>Formats one trailing metadata record. The user message cannot supply reserved trailer text.</summary>
     internal string AppendTo(string message)
     {

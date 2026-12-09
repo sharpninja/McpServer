@@ -67,6 +67,10 @@ public sealed class FederationOptions
     /// <summary>Per-workspace routing overrides.</summary>
     public List<WorkspaceRouteOptions> WorkspaceRoutes { get; set; } = [];
 
+    /// <summary>Maximum age in seconds before an observed public branch head is displayed as stale.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-002, FR-MCP-183 ac-StaleBranchReportedNotDeleted and TEST-MCP-231.</remarks>
+    public int BranchStaleAfterSeconds { get; set; } = 86_400;
+
     /// <summary>Durable local outbox settings for proxy-side queued writes.</summary>
     public FederationQueueOptions Queue { get; set; } = new();
 

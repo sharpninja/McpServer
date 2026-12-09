@@ -72,7 +72,9 @@ internal sealed class TodoServiceFactory : ITodoServiceFactory
 
         var normalized = NormalizeWorkspaceRoot(workspacePath, QBrainAi.Client.WorkspacePathNormalizer.Process);
         // 2026-12-06: FR-MCP-177 ac-PooledConnectionDoesNotLeakBranch; TR-MCP-FEDERATION-004.
-        return BuildEfTodoService(normalized, workspaceContext.ProjectRoute ?? _projects?.Find(normalized));
+        // 2026-12-08: TASK-FEDPH4-002, TEST-MCP-225. Keep the factory's route consistent with the branch-scoped cache key.
+        return BuildEfTodoService(normalized, workspaceContext.ProjectRoute ??
+            FederationProjectRequest.SelectFor(_projects?.Find(normalized)));
     }
 
     /// <summary>Creates the existing TODO domain service with the selected storage scope.</summary>

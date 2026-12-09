@@ -142,6 +142,35 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
         return Assert.IsType<string>(FederationDoltContractStore.Scalar(candidate, "SELECT DOLT_HASHOF('HEAD')"));
     }
 
+    /// <summary>Reads an exact named branch from one independent native catalog.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-002, FR-MCP-177 and TEST-MCP-225.</remarks>
+    internal string? ReadNativeBranch(string branch, bool remote = false)
+    {
+        using var connection = Open(remote ? RemoteDatabase : ProjectDatabase);
+        return FederationDoltContractStore.Scalar(connection,
+            "SELECT hash FROM dolt_branches WHERE name=@p0", branch) as string;
+    }
+
+    /// <summary>Transfers an exact feature ref through a disposable native file transport into an independent catalog.</summary>
+    /// <remarks>2026-12-08: FR-MCP-177 ac-FeaturePublicationLeavesMainUnchanged and TEST-MCP-225.
+    /// This supplies a native peer for the scoped Phase 4 contract.</remarks>
+    internal void TransferFeatureToPeer(string branch)
+    {
+        const string remoteName = "phase4-feature-publish";
+        var path = Directory.CreateDirectory(Path.Combine(directory, remoteName)).FullName;
+        var remote = new Uri(path).AbsoluteUri;
+        using (var local = Open(ProjectDatabase))
+        {
+            FederationDoltContractStore.Execute(local, "CALL DOLT_REMOTE('add', @p0, @p1)", remoteName, remote);
+            FederationDoltContractStore.Execute(local, "CALL DOLT_PUSH(@p0, @p1)", remoteName, branch);
+        }
+
+        using var peer = Open(RemoteDatabase);
+        FederationDoltContractStore.Execute(peer, "CALL DOLT_REMOTE('add', @p0, @p1)", remoteName, remote);
+        FederationDoltContractStore.Execute(peer, "CALL DOLT_FETCH(@p0)", remoteName);
+        FederationDoltContractStore.Execute(peer, "CALL DOLT_BRANCH(@p0, @p1)", branch, remoteName + "/" + branch);
+    }
+
     /// <summary>Reads all values in a native query without deriving results from EF metadata.</summary>
     private static string[] ReadCells(MySqlConnection connection, string sql)
     {
@@ -218,8 +247,28 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
             ?? throw new InvalidOperationException("The Dolt pin resolver did not return a binary.");
     }
 
-    /// <summary>Starts the pinned database on a loopback-only listener and waits for the SQL version probe.</summary>
+    /// <summary>Starts the pinned server, retrying loopback allocation when the owned listener never reaches SQL.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-002, TEST-MCP-225/231. Mirrors the Nuke Dolt fixture's bounded port
+    /// retries. Every failed attempt stops and reports its process before opening another listener.</remarks>
     private async Task StartAsync(CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await StartOnNewPortAsync(cancellationToken);
+                return;
+            }
+            catch (InvalidOperationException error) when (attempt < 3 && error.InnerException is MySqlException)
+            {
+                TestContext.Current.TestOutputHelper?.WriteLine(
+                    $"Dolt loopback startup attempt {attempt} on port {_port} failed: {error.Message}");
+            }
+        }
+    }
+
+    /// <summary>Starts one owned loopback process and verifies its native SQL version before use.</summary>
+    private async Task StartOnNewPortAsync(CancellationToken cancellationToken)
     {
         using (var listener = new TcpListener(IPAddress.Loopback, 0))
         {

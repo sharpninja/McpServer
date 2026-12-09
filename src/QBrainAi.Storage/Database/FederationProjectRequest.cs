@@ -15,6 +15,23 @@ public sealed record FederationProjectRequest(FederationProjectRoute Route, Fede
     /// <summary>Gets the active verified binding, if the transport authorized an enrolled request.</summary>
     public static FederationProjectRequest? Current => s_invocation.Value?.Request;
 
+    /// <summary>Resolves the active request branch only within the exact host-local enrollment.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-002, FR-MCP-177 ac-PooledConnectionDoesNotLeakBranch and TEST-MCP-225.</remarks>
+    public static FederationProjectRoute? SelectFor(FederationProjectRoute? enrolled)
+    {
+        var request = Current;
+        return enrolled is not null && request is not null &&
+            request.Route.ProjectId == enrolled.ProjectId &&
+            string.Equals(request.Route.NodeId, enrolled.NodeId, StringComparison.Ordinal) &&
+            string.Equals(request.Route.LocalPath, enrolled.LocalPath, StringComparison.Ordinal)
+            ? request.Route : enrolled;
+    }
+
+    /// <summary>Verifies that a cached domain service belongs to the same exact request branch.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-002, FR-MCP-177 ac-PooledConnectionDoesNotLeakBranch and TEST-MCP-225.</remarks>
+    public bool MatchesBranch(FederationProjectRoute route) =>
+        Route.Scope == route.Scope && string.Equals(Route.LocalPath, route.LocalPath, StringComparison.Ordinal);
+
     /// <summary>Applies the verified route and writer information before resolving a project context.</summary>
     public void Bind(WorkspaceContext workspace)
     {

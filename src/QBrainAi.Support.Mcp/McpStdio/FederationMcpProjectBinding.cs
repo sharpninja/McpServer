@@ -70,6 +70,11 @@ internal static class FederationMcpProjectBinding
                 ReadString(parameters["_meta"] as JsonObject, FederationBranchEditToken.SessionHeader),
                 ReadString(parameters["_meta"] as JsonObject, FederationBranchEditToken.FenceHeader));
         var actor = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub");
+        // 2026-12-08: TASK-FEDPH4-002, FR-MCP-177 and TR-MCP-FEDERATION-004. Keep session selection scoped before tool dispatch.
+        var session = http is not null
+            ? (http.Request.Headers[FederationBranchEditToken.SessionHeader] is { Count: 1 } values ? values[0] : null)
+            : ReadString(parameters["_meta"] as JsonObject, FederationBranchEditToken.SessionHeader);
+        route = services.GetRequiredService<FederationBranchSelection>().Resolve(route, actor, session);
         using var binding = new FederationProjectRequest(route, token, actor).Enter();
         await next(context, cancellationToken).ConfigureAwait(false);
     }

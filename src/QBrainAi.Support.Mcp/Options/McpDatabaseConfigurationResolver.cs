@@ -54,6 +54,9 @@ internal static class McpDatabaseConfigurationResolver
         // 2026-12-08: FR-MCP-175 ac-VersionCommitTriggersSync and FR-MCP-184 ac-CommitPreviewBlocksSecret.
         services.AddSingleton<FederationCommitIntentStore>();
         services.AddSingleton<FederationPublishedObservationStore>();
+        // 2026-12-08: TASK-FEDPH4-002, FR-MCP-177, FR-MCP-183, TEST-MCP-225/231.
+        services.AddSingleton<FederationBranchSelection>();
+        services.AddSingleton<FederationBranchLifecycleService>();
         services.AddSingleton(provider => new FederationLocalHistoryService(
             provider.GetRequiredService<FederationBranchEditLeaseStore>(),
             provider.GetRequiredService<FederationCommitIntentStore>(),

@@ -54,7 +54,9 @@ public sealed class TodoServiceResolver : IDisposable
             return _primaryService;
 
         // 2026-12-06: FR-MCP-177 ac-PooledConnectionDoesNotLeakBranch; TR-MCP-FEDERATION-004.
-        var project = workspaceContext.ProjectRoute ?? _projects?.Find(workspaceContext.WorkspacePath);
+        // 2026-12-08: TASK-FEDPH4-002, TEST-MCP-225. Route ordinary HTTP and MCP TODO work to the authorized session branch.
+        var project = workspaceContext.ProjectRoute ??
+            FederationProjectRequest.SelectFor(_projects?.Find(workspaceContext.WorkspacePath));
         if (project is not null)
             return _projectServices.GetOrAdd((project.Scope, project.LocalPath), _ => CreateForWorkspace(project.LocalPath, workspaceContext));
 

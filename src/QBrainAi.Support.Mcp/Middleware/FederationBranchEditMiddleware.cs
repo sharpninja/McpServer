@@ -12,7 +12,9 @@ internal sealed class FederationBranchEditMiddleware(RequestDelegate next)
     /// <summary>Passes the verified route and issued fence to enrolled domain services.</summary>
     /// <remarks>2026-12-07: TASK-FEDPH2-011, FR-MCP-174 ac-OfflineLocalReadAfterWrite and
     /// FR-MCP-185 ac-OfflineLocalAuthorizationStillApplies. Preserve the request's control context.</remarks>
-    public async Task InvokeAsync(HttpContext context, WorkspaceContext workspace, FederationProjectCatalog projects)
+    /// <remarks>2026-12-08: TASK-FEDPH4-002, FR-MCP-177 and TR-MCP-FEDERATION-004. Resolve the authorized session's route before domain dispatch.</remarks>
+    public async Task InvokeAsync(HttpContext context, WorkspaceContext workspace, FederationProjectCatalog projects,
+        FederationBranchSelection selections)
     {
         var route = projects.Find(workspace.WorkspacePath);
         if (route is null || !ProductApiPaths.IsProductApi(context.Request.Path))
@@ -35,7 +37,8 @@ internal sealed class FederationBranchEditMiddleware(RequestDelegate next)
             : null;
         workspace.ProjectEditToken = token;
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.User.FindFirstValue("sub");
-        using var binding = new FederationProjectRequest(route, token, actor).Enter();
+        var selected = selections.Resolve(route, actor, session.Count == 1 ? session[0] : null);
+        using var binding = new FederationProjectRequest(selected, token, actor).Enter();
 
         try
         {

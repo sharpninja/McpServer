@@ -1,0 +1,166 @@
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
+
+namespace QBrainAi.Support.Mcp.Storage.Database;
+
+/// <summary>Creates and inspects native branch refs and binds one authorized editing session to a branch.</summary>
+/// <remarks>2026-12-08: TASK-FEDPH4-002, FR-MCP-177 ac-FeaturePublicationLeavesMainUnchanged,
+/// ac-BranchMergeRequiresExpectedHeads and FR-MCP-183 ac-StaleBranchReportedNotDeleted.
+/// TR-MCP-FEDERATION-004/010 and TEST-MCP-225/231.</remarks>
+public sealed partial class FederationBranchLifecycleService(
+    FederationBranchEditLeaseStore leases, FederationBranchSelection selections, FederationLocalHistoryService history)
+{
+    /// <summary>Identifies an ordinary branch and keeps protected protocol refs out of the user surface.</summary>
+    public static bool IsOrdinaryBranch(string? branch) =>
+        branch is { Length: > 0 and <= 120 } && !branch.EndsWith('/') &&
+        !branch.Contains("..", StringComparison.Ordinal) && !branch.Contains("//", StringComparison.Ordinal) &&
+        !branch.StartsWith("integration/", StringComparison.OrdinalIgnoreCase) &&
+        !branch.StartsWith("review/", StringComparison.OrdinalIgnoreCase) &&
+        !branch.StartsWith("upload/", StringComparison.OrdinalIgnoreCase) &&
+        branch.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.' or '/') &&
+        char.IsAsciiLetterOrDigit(branch[0]);
+
+    /// <summary>Lists each ordinary branch with the separately retained public observation.</summary>
+    public async Task<IReadOnlyList<FederationListedBranch>> ListAsync(
+        FederationProjectRoute enrolled, CancellationToken cancellationToken)
+    {
+        string[] branchNames;
+        await using (var context = enrolled.CreateUntrackedContext())
+        {
+            await context.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await using var command = context.Database.GetDbConnection().CreateCommand();
+            command.CommandText = "SELECT name FROM dolt_branches ORDER BY name";
+            await using var rows = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            var names = new List<string>();
+            while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var name = rows.GetString(0);
+                if (IsOrdinaryBranch(name))
+                    names.Add(name);
+            }
+
+            branchNames = names.ToArray();
+        }
+
+        var result = new List<FederationListedBranch>(branchNames.Length);
+        foreach (var branch in branchNames)
+        {
+            var status = await history.StatusAsync(enrolled.ForBranch(branch), cancellationToken).ConfigureAwait(false);
+            result.Add(new(branch, status.Local.Head, status.Local.Dirty, status.Published?.Head, status.Published?.ObservedUtc));
+        }
+
+        return result;
+    }
+
+    /// <summary>Creates a branch from an exact reviewed source head without copying its working draft.</summary>
+    public async Task<string> CreateAsync(FederationProjectRoute enrolled, FederationBranchCreateRequest request,
+        CancellationToken cancellationToken)
+    {
+        ValidateBranch(request.SourceBranch);
+        ValidateBranch(request.Branch);
+        if (request.RequestId == Guid.Empty || request.Branch == request.SourceBranch ||
+            !FederationHistorySql.IsHash(request.ExpectedHead))
+            throw new FederationHistoryException("invalid_request");
+
+        var source = enrolled.ForBranch(request.SourceBranch);
+        var destination = enrolled.ForBranch(request.Branch);
+        var order = string.CompareOrdinal(source.Branch, destination.Branch);
+        await using var first = await leases.EnterAsync(order < 0 ? source.Scope : destination.Scope, cancellationToken).ConfigureAwait(false);
+        await using var second = await leases.EnterAsync(order < 0 ? destination.Scope : source.Scope, cancellationToken).ConfigureAwait(false);
+        await using var database = enrolled.CreateUntrackedContext();
+        await database.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = database.Database.GetDbConnection();
+        var current = await ReadRefAsync(connection, request.SourceBranch, cancellationToken).ConfigureAwait(false);
+        if (!string.Equals(request.ExpectedHead, current, StringComparison.Ordinal))
+            throw new FederationHistoryException("head_changed");
+
+        var created = await ReadRefAsync(connection, request.Branch, cancellationToken).ConfigureAwait(false);
+        if (created is not null)
+            throw new FederationHistoryException("branch_busy");
+
+        await ExecuteAsync(connection, "CALL DOLT_BRANCH(@p0, @p1)", cancellationToken,
+            request.Branch, request.ExpectedHead).ConfigureAwait(false);
+        return await ReadRefAsync(connection, request.Branch, CancellationToken.None).ConfigureAwait(false)
+            ?? throw new FederationHistoryException("remote_unavailable");
+    }
+
+    /// <summary>Validates the requested branch fence before changing only the calling session's route.</summary>
+    public async Task<string> SelectAsync(FederationProjectRoute enrolled, string subject,
+        FederationBranchSelectRequest request, CancellationToken cancellationToken)
+    {
+        ValidateBranch(request.Branch);
+        if (request.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(request.SessionId) ||
+            request.SessionId.Length > 256 || request.LeaseFence <= 0)
+            throw new FederationHistoryException("invalid_request");
+
+        var target = enrolled.ForBranch(request.Branch);
+        await using var gate = await leases.EnterAsync(target.Scope, cancellationToken).ConfigureAwait(false);
+        var token = new FederationBranchEditToken(request.SessionId, request.LeaseFence);
+        await leases.ValidateAdmissionAsync(target.Scope, token, cancellationToken).ConfigureAwait(false);
+        await using var database = enrolled.CreateUntrackedContext();
+        await database.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var head = await ReadRefAsync(database.Database.GetDbConnection(), target.Branch, cancellationToken).ConfigureAwait(false)
+            ?? throw new FederationHistoryException("not_found");
+        selections.Record(target, subject, token.SessionId);
+        return head;
+    }
+
+    /// <summary>Reads the requested ref without using provider collation to resolve branch identity.</summary>
+    private static async Task<string?> ReadRefAsync(DbConnection connection, string branch, CancellationToken cancellationToken)
+    {
+        await using var command = CreateCommand(connection, "SELECT name, hash FROM dolt_branches WHERE name=@p0", branch);
+        await using var rows = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (string.Equals(rows.GetString(0), branch, StringComparison.Ordinal))
+                return rows.GetString(1);
+        }
+
+        return null;
+    }
+
+    /// <summary>Executes a native branch procedure with values bound as parameters.</summary>
+    private static async Task ExecuteAsync(DbConnection connection, string sql, CancellationToken cancellationToken,
+        params string[] values)
+    {
+        await using var command = CreateCommand(connection, sql, values);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Binds native command parameters in the caller's explicit order.</summary>
+    private static DbCommand CreateCommand(DbConnection connection, string sql, params string[] values)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = sql;
+        for (var index = 0; index < values.Length; index++)
+        {
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = FormattableString.Invariant($"@p{index}");
+            parameter.Value = values[index];
+            command.Parameters.Add(parameter);
+        }
+
+        return command;
+    }
+
+    /// <summary>Refuses malformed or reserved branch names at the storage service boundary.</summary>
+    private static void ValidateBranch(string? branch)
+    {
+        if (!IsOrdinaryBranch(branch))
+            throw new FederationHistoryException("invalid_request");
+    }
+}
+
+/// <summary>Names the source, expected head and new local branch for an explicit create request.</summary>
+/// <remarks>2026-12-08: TASK-FEDPH4-002, TR-MCP-FEDERATION-004 and TEST-MCP-225.</remarks>
+public sealed record FederationBranchCreateRequest(Guid RequestId, string SourceBranch, string ExpectedHead, string Branch);
+
+/// <summary>Names the branch and issued fence for a session-scoped selection.</summary>
+/// <remarks>2026-12-08: TASK-FEDPH4-002, TR-MCP-FEDERATION-004 and TEST-MCP-225.</remarks>
+public sealed record FederationBranchSelectRequest(Guid RequestId, string SessionId, string Branch, long LeaseFence);
+
+/// <summary>Shows a local ref, its draft state, and the last observed published head for the same branch.</summary>
+/// <remarks>2026-12-08: FR-MCP-177 ac-FeaturePublicationLeavesMainUnchanged,
+/// FR-MCP-183 ac-StaleBranchReportedNotDeleted, TR-MCP-FEDERATION-004/010 and TEST-MCP-225/231.</remarks>
+public sealed record FederationListedBranch(
+    string Name, string Head, bool Dirty, string? PublishedHead, DateTimeOffset? ObservedUtc);

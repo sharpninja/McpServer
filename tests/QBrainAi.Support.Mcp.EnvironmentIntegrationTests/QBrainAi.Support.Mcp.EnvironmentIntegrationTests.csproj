@@ -421,10 +421,13 @@
     <!-- 2026-12-08: FR-MCP-187 ac-FailedVerifyCannotCutover; TR-MCP-FEDERATION-014; TEST-MCP-235. -->
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase3/SeedSchemaGuardContract.cs"
              Link="Shared/Federation/Phase3/SeedSchemaGuardContract.cs" />
-    <!-- 2026-12-08: FR-MCP-187 ac-DoltTodoExportPreservesNewWrites; TR-MCP-FEDERATION-014; TEST-MCP-235. -->
     <!-- 2026-12-08: TASK-FEDPH4-001, TEST-MCP-223/232/237. Run the previously mock-proven assertions against the real HTTP and Dolt boundaries. -->
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase4/FederationCommitContract.cs"
              Link="Shared/Federation/Phase4/FederationCommitContract.cs" />
+    <!-- 2026-12-08: TASK-FEDPH4-002, TEST-MCP-225/231. Link the independently validated branch contract. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase4/FederationBranchContract.cs"
+             Link="Shared/Federation/Phase4/FederationBranchContract.cs" />
+    <!-- 2026-12-08: FR-MCP-187 ac-DoltTodoExportPreservesNewWrites; TR-MCP-FEDERATION-014; TEST-MCP-235. -->
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase3/TodoRecoveryExportContract.cs"
              Link="Shared/Federation/Phase3/TodoRecoveryExportContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/TestSupport/TriggeredTimerTimeProvider.cs"

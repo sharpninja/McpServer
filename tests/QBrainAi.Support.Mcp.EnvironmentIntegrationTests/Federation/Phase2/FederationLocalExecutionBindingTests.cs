@@ -748,11 +748,11 @@ public sealed partial class FederationLocalExecutionBindingTests
         }
 
         /// <summary>Creates a detached domain scope for an exact native branch and edit token.</summary>
-        private AsyncServiceScope OpenProjectScope(FederationBranchEditToken? token = null)
+        private AsyncServiceScope OpenProjectScope(FederationBranchEditToken? token = null, string? branch = null)
         {
             var scope = Host.Services.CreateAsyncScope();
             var workspace = scope.ServiceProvider.GetRequiredService<WorkspaceContext>();
-            workspace.BindProject(Route);
+            workspace.BindProject(branch is null ? Route : Route.ForBranch(branch));
             workspace.ProjectEditToken = token;
             workspace.ProjectActor = token?.SessionId;
             return scope;
@@ -957,7 +957,7 @@ public sealed partial class FederationLocalExecutionBindingTests
     }
 
     /// <summary>Issues signed local tokens for the actual bearer handler without a network identity dependency.</summary>
-    private sealed class LocalTokenIssuer
+    private sealed class LocalTokenIssuer(string? scope = null)
     {
         internal const string Authority = "https://disconnected-identity.invalid";
         internal const string Audience = "mcp-server-api";
@@ -977,7 +977,7 @@ public sealed partial class FederationLocalExecutionBindingTests
         {
             Issuer = Authority,
             Audience = Audience,
-            Subject = new ClaimsIdentity([new Claim("sub", subject)]),
+            Subject = new ClaimsIdentity(scope is null ? [new Claim("sub", subject)] : [new("sub", subject), new("scope", scope)]),
             Expires = DateTime.UtcNow.AddMinutes(10),
             SigningCredentials = new SigningCredentials(_key, SecurityAlgorithms.HmacSha256),
         });
@@ -993,6 +993,10 @@ public sealed partial class FederationLocalExecutionBindingTests
 
         /// <summary>Moves beyond the fixture's one-minute lease duration.</summary>
         internal void Advance() => Interlocked.Add(ref _ticks, TimeSpan.FromMinutes(2).Ticks);
+
+        /// <summary>Positions the host clock at the exact independently supplied branch observation instant.</summary>
+        /// <remarks>2026-12-08: FR-MCP-183 ac-StaleBranchReportedNotDeleted and TEST-MCP-231.</remarks>
+        internal void Set(DateTimeOffset time) => Interlocked.Exchange(ref _ticks, time.UtcTicks);
     }
 
     /// <summary>Binds the shared contract to real SQLite receipts, Dolt mutations and independently observed branch state.</summary>

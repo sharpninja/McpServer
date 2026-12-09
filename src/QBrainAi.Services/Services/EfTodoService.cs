@@ -1509,7 +1509,8 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
         {
             var workspace = scope.ServiceProvider.GetRequiredService<WorkspaceContext>();
             var request = FederationProjectRequest.Current;
-            if (request?.Route == _project)
+            // 2026-12-08: TASK-FEDPH4-002, TEST-MCP-225/237. Each request can reconstruct its verified branch route.
+            if (request is not null && request.MatchesBranch(_project))
                 request.Bind(workspace);
             else
                 workspace.BindProject(_project);

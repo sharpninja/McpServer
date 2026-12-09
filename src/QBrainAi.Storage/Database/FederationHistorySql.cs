@@ -25,6 +25,11 @@ public sealed record FederationHistoryEntry(string Hash, string? Parent, string 
 /// <remarks>2026-12-08: TASK-FEDPH4-001, TR-MCP-FEDERATION-002/011/016. Uses the native hash and Diff table functions.</remarks>
 internal static class FederationHistorySql
 {
+    /// <summary>Recognizes Dolt's lowercase, unpadded base-32 hash representation.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-002, TR-MCP-FEDERATION-004 and TEST-MCP-225.</remarks>
+    internal static bool IsHash(string? value) =>
+        value is { Length: 32 } && value.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'v');
+
     /// <summary>Reads head and native committed, working and staged roots in one observation.</summary>
     internal static async Task<FederationHistoryState> ReadStateAsync(
         DbConnection connection, CancellationToken cancellationToken)

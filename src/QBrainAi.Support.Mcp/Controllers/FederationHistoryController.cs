@@ -1,6 +1,8 @@
 using System.Data.Common;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using QBrainAi.Support.Mcp.Options;
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage.Database;
 
@@ -14,7 +16,9 @@ namespace QBrainAi.Support.Mcp.Controllers;
 [Route("qbrainai/federation/projects/{projectId:guid}")]
 [Route("mcpserver/federation/projects/{projectId:guid}")]
 public sealed class FederationHistoryController(
-    FederationLocalHistoryService history, WorkspaceContext workspace, FederationProjectCatalog projects) : ControllerBase
+    FederationLocalHistoryService history, FederationBranchLifecycleService branches,
+    WorkspaceContext workspace, FederationProjectCatalog projects, TimeProvider clock,
+    IOptions<FederationOptions> options) : ControllerBase
 {
     /// <summary>Reads the exact local branch state for an authorized project.</summary>
     [HttpGet("status")]
@@ -26,7 +30,7 @@ public sealed class FederationHistoryController(
             {
                 contractVersion = 1, projectId, branch = route.Branch, localHead = state.Local.Head,
                 state.Local.WorkingSet, state.Local.Dirty, publishedHead = state.Published?.Head,
-                observedUtc = state.Published?.ObservedUtc,
+                observedUtc = state.Published?.ObservedUtc, stale = IsStale(state.Published?.ObservedUtc, clock.GetUtcNow()),
             });
         });
 
@@ -79,6 +83,76 @@ public sealed class FederationHistoryController(
             return StatusCode(result.AlreadyApplied ? StatusCodes.Status200OK : StatusCodes.Status201Created, response);
         });
 
+    /// <summary>Lists authorized branches and the freshness of each published observation.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-002, FR-MCP-177 and FR-MCP-183, TEST-MCP-225/231.</remarks>
+    [HttpGet("branches")]
+    public Task<IActionResult> ListBranchesAsync(Guid projectId, CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, null, null, async route =>
+        {
+            var listed = await branches.ListAsync(route, cancellationToken).ConfigureAwait(false);
+            var now = clock.GetUtcNow();
+            var items = listed.Select(branch => new
+            {
+                branch.Name, branch.Head, branch.Dirty, branch.PublishedHead, branch.ObservedUtc,
+                stale = IsStale(branch.ObservedUtc, now),
+            }).ToArray();
+            return Ok(new { contractVersion = 1, projectId, items });
+        });
+
+    /// <summary>Creates a local branch from an explicit source and expected head.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-002, TR-MCP-FEDERATION-004 and TEST-MCP-225.</remarks>
+    [HttpPost("branches")]
+    public Task<IActionResult> CreateBranchAsync(Guid projectId, FederationBranchCreateRequest request,
+        CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, null, request.RequestId, async route =>
+        {
+            if (CurrentActor() is null)
+                return Failure("invalid_token", projectId, route.Branch, request.RequestId);
+
+            var head = await branches.CreateAsync(route, request, cancellationToken).ConfigureAwait(false);
+            return StatusCode(StatusCodes.Status201Created, new { contractVersion = 1, projectId, request.Branch, head });
+        });
+
+    /// <summary>Selects a branch for one authenticated session after validating its local lease.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-002, TR-MCP-FEDERATION-004 and TEST-MCP-225.</remarks>
+    [HttpPost("branches/select")]
+    public Task<IActionResult> SelectBranchAsync(Guid projectId, FederationBranchSelectRequest request,
+        CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, null, request.RequestId, async route =>
+        {
+            if (CurrentActor() is not { } actor)
+                return Failure("invalid_token", projectId, route.Branch, request.RequestId);
+
+            var head = await branches.SelectAsync(route, actor, request, cancellationToken).ConfigureAwait(false);
+            return Ok(new { contractVersion = 1, projectId, request.SessionId, request.Branch, head });
+        });
+
+    /// <summary>Applies an expected-head merge for the authorized publisher and target branch lease.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-002, FR-MCP-177 ac-BranchMergeRequiresExpectedHeads and TEST-MCP-225.</remarks>
+    [HttpPost("branches/merge")]
+    public Task<IActionResult> MergeBranchesAsync(Guid projectId, FederationBranchMergeRequest request,
+        CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, request.TargetBranch, request.RequestId, async route =>
+        {
+            if (CurrentActor() is not { } actor)
+                return Failure("invalid_token", projectId, route.Branch, request.RequestId);
+            if (!FederationProjectAuthorization.HasPublishScope(projectId, User))
+                return Failure("unauthorized_project", projectId, route.Branch, request.RequestId);
+            if (FederationProjectRequest.Current?.Token is not { } token)
+                return Failure("lease_lost", projectId, route.Branch, request.RequestId);
+
+            var result = await branches.MergeAsync(route, token, actor, request, cancellationToken).ConfigureAwait(false);
+            return StatusCode(result.AlreadyApplied ? StatusCodes.Status200OK : StatusCodes.Status201Created,
+                new { contractVersion = 1, projectId, branch = route.Branch, result.CommitHash, result.PublicationState });
+        });
+
+    /// <summary>Reads the verified caller identity established by the transport.</summary>
+    private string? CurrentActor() => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+
+    /// <summary>Reports staleness from the retained observation time without refreshing the record.</summary>
+    private bool IsStale(DateTimeOffset? observedUtc, DateTimeOffset now) =>
+        observedUtc.HasValue && now - observedUtc.Value > TimeSpan.FromSeconds(options.Value.BranchStaleAfterSeconds);
+
     /// <summary>Performs scoped authorization before resolving branch identity or accepting operation parameters.</summary>
     private async Task<IActionResult> WithProjectAsync(
         Guid projectId, string? branch, Guid? requestId, Func<FederationProjectRoute, Task<IActionResult>> operation)
@@ -88,8 +162,9 @@ public sealed class FederationHistoryController(
             !FederationProjectAuthorization.CanAccessLocal(enrolled, User, workspace.HasFullWorkspaceKey))
             return Failure("unauthorized_project", projectId, branch, requestId);
 
-        var selected = branch is null ? enrolled.Branch : Uri.UnescapeDataString(branch);
-        if (!IsBranchName(selected))
+        var defaultBranch = FederationProjectRequest.SelectFor(enrolled)!.Branch;
+        var selected = branch is null ? defaultBranch : Uri.UnescapeDataString(branch);
+        if (!FederationBranchLifecycleService.IsOrdinaryBranch(selected))
             return Failure("invalid_request", projectId, null, requestId);
 
         try
@@ -109,16 +184,6 @@ public sealed class FederationHistoryController(
             return Failure("remote_unavailable", projectId, selected, requestId);
         }
     }
-
-    /// <summary>Accepts explicit ordinary project branch names and excludes protected protocol refs.</summary>
-    private static bool IsBranchName(string branch) =>
-        branch is { Length: > 0 and <= 120 } && !branch.EndsWith('/') &&
-        !branch.Contains("..", StringComparison.Ordinal) && !branch.Contains("//", StringComparison.Ordinal) &&
-        !branch.StartsWith("integration/", StringComparison.OrdinalIgnoreCase) &&
-        !branch.StartsWith("review/", StringComparison.OrdinalIgnoreCase) &&
-        !branch.StartsWith("upload/", StringComparison.OrdinalIgnoreCase) &&
-        branch.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.' or '/') &&
-        char.IsAsciiLetterOrDigit(branch[0]);
 
     /// <summary>Maps stable errors without exposing SQL, credentials or the rejected content.</summary>
     private ObjectResult Failure(string code, Guid projectId, string? branch, Guid? requestId)
