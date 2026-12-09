@@ -171,6 +171,76 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
         FederationDoltContractStore.Execute(peer, "CALL DOLT_BRANCH(@p0, @p1)", branch, remoteName + "/" + branch);
     }
 
+    /// <summary>Moves two immutable test objects between independent native catalogs without publishing main.</summary>
+    /// <remarks>2026-12-08: FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart, TR-MCP-FEDERATION-002, TEST-MCP-223.</remarks>
+    internal string ImportRecoveryPeerCommit(string localHead, Guid projectId)
+    {
+        const string upload = "upload/phase4-recovery-local";
+        const string incoming = "integration/phase4-recovery-peer";
+        using var local = Open(ProjectDatabase);
+        using var peer = Open(RemoteDatabase);
+        FederationDoltContractStore.Execute(local, "CALL DOLT_BRANCH(@p0, @p1)", upload, localHead);
+        TransferRecoveryRef(local, peer, upload, "phase4-recovery-to-peer");
+        FederationDoltContractStore.Execute(peer, "CALL DOLT_BRANCH(@p0, @p1)", incoming, localHead);
+
+        string imported;
+        using (var candidate = Open(RemoteDatabase + "/" + incoming))
+        {
+            FederationDoltContractStore.Execute(candidate, "UPDATE TodoItems SET Title='peer commit' WHERE Id='T1'");
+            var metadata = JsonSerializer.Serialize(new
+            {
+                ProjectId = projectId,
+                NodeId = "peer-node",
+                Branch = "main",
+                RequestId = Guid.NewGuid(),
+                Parent = localHead,
+                PayloadHash = new string('A', 64),
+            });
+            FederationDoltContractStore.Execute(candidate, "CALL DOLT_COMMIT('-Am', @p0, '--author', @p1)",
+                "Independent peer commit\n\nMCP-Federation: " + metadata, "Peer <federation@project.invalid>");
+            imported = Assert.IsType<string>(FederationDoltContractStore.Scalar(candidate, "SELECT DOLT_HASHOF('HEAD')"));
+        }
+
+        TransferRecoveryRef(peer, local, incoming, "phase4-recovery-from-peer");
+        Assert.Equal(imported, ReadNativeBranch(incoming));
+        FederationDoltContractStore.Execute(local, "CALL DOLT_MERGE('--ff-only', @p0)", incoming);
+        Assert.Equal(imported, ReadNativeBranch("main"));
+        return imported;
+    }
+
+    /// <summary>Advances the fixture peer's published head and anchors the receipt to the observed native object.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-003, TEST-MCP-223. This is an isolated peer adapter for the delivery contract.</remarks>
+    internal string AcceptRecoveryPublication(string expectedHead, Guid requestId)
+    {
+        var receipt = "upload/phase4-receipt/" + requestId.ToString("N");
+        using var peer = Open(RemoteDatabase);
+        if (ReadNativeBranch(receipt, remote: true) is { } retained)
+        {
+            Assert.Equal(expectedHead, retained);
+            return receipt;
+        }
+
+        const string upload = "upload/phase4-recovery-local";
+        Assert.Equal(expectedHead, ReadNativeBranch(upload, remote: true));
+        if (Head(peer) != expectedHead)
+            FederationDoltContractStore.Execute(peer, "CALL DOLT_MERGE('--ff-only', @p0)", upload);
+        Assert.Equal(expectedHead, ReadNativeBranch("main", remote: true));
+        FederationDoltContractStore.Execute(peer, "CALL DOLT_BRANCH(@p0, @p1)", receipt, expectedHead);
+        Assert.Equal(expectedHead, ReadNativeBranch(receipt, remote: true));
+        return receipt;
+    }
+
+    /// <summary>Transfers one test ref over a fixture-owned native file remote.</summary>
+    private void TransferRecoveryRef(MySqlConnection source, MySqlConnection target, string branch, string remoteName)
+    {
+        var path = new Uri(Directory.CreateDirectory(Path.Combine(directory, remoteName)).FullName).AbsoluteUri;
+        FederationDoltContractStore.Execute(source, "CALL DOLT_REMOTE('add', @p0, @p1)", remoteName, path);
+        FederationDoltContractStore.Execute(source, "CALL DOLT_PUSH(@p0, @p1)", remoteName, branch);
+        FederationDoltContractStore.Execute(target, "CALL DOLT_REMOTE('add', @p0, @p1)", remoteName, path);
+        FederationDoltContractStore.Execute(target, "CALL DOLT_FETCH(@p0)", remoteName);
+        FederationDoltContractStore.Execute(target, "CALL DOLT_BRANCH(@p0, @p1)", branch, remoteName + "/" + branch);
+    }
+
     /// <summary>Reads all values in a native query without deriving results from EF metadata.</summary>
     private static string[] ReadCells(MySqlConnection connection, string sql)
     {

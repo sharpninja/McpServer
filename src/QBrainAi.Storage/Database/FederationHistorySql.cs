@@ -121,6 +121,35 @@ internal static class FederationHistorySql
         return hit;
     }
 
+    /// <summary>Finds recoverable intents for branch-owned commits in native history order, oldest first.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-003, FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart,
+    /// TR-MCP-FEDERATION-002 and TEST-MCP-223. Imported commit metadata cannot select another scope.</remarks>
+    internal static async Task<IReadOnlyList<FederationPublicationIntent>> ReadAuthoredIntentsAsync(
+        DbConnection connection, FederationBranchScope scope, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT log.commit_hash, ancestor.parent_hash, log.committer, log.message
+            FROM dolt_log AS log
+            JOIN dolt_commit_ancestors AS ancestor
+              ON log.commit_hash = ancestor.commit_hash AND ancestor.parent_index = 0
+            WHERE log.email = 'federation@project.invalid' AND log.message LIKE '%MCP-Federation:%'
+            """;
+
+        var intents = new List<FederationPublicationIntent>();
+        await using var rows = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var trailer = FederationCommitTrailer.Read(rows.GetString(3));
+            if (trailer is not null && trailer.BelongsTo(scope) &&
+                string.Equals(trailer.Parent, rows.GetString(1), StringComparison.Ordinal))
+                intents.Add(new(scope, rows.GetString(0), trailer.RequestId, rows.GetString(2)));
+        }
+
+        intents.Reverse();
+        return intents;
+    }
+
     /// <summary>Reads branch history in Dolt's order without writing metadata or disclosing internal trailers.</summary>
     internal static async Task<IReadOnlyList<FederationHistoryEntry>> ReadHistoryAsync(
         DbConnection connection, int count, Func<string?, string?> sanitize, CancellationToken cancellationToken)

@@ -62,6 +62,10 @@ public sealed class FederationProjectCatalog
         }
     }
 
+    /// <summary>Enumerates the host's enrolled project routes for server-owned local recovery.</summary>
+    /// <remarks>2026-12-08: FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart and TEST-MCP-223.</remarks>
+    public IEnumerable<FederationProjectRoute> LocalRoutes => _routes.Values.DistinctBy(route => route.Scope);
+
     /// <summary>Finds the exact enrollment by normalized workspace identity.</summary>
     /// <param name="workspacePath">Resolved workspace path, if present.</param>
     /// <returns>The route for this path or null when it has no enrollment.</returns>

@@ -15,6 +15,25 @@ public sealed class FederationLocalHistoryService(
     Func<bool> detectorEnabled,
     TimeProvider clock)
 {
+    /// <summary>Recreates missing intents and returns unresolved commits from this branch's authored history.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-003, FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart,
+    /// TR-MCP-FEDERATION-002 and TEST-MCP-223. Scope and the native first parent bind each retained request.</remarks>
+    public Task<IReadOnlyList<FederationPublicationIntent>> RecoverPublicationIntentsAsync(
+        FederationProjectRoute route, CancellationToken cancellationToken) =>
+        InspectAsync<IReadOnlyList<FederationPublicationIntent>>(route, async (_, connection, token) =>
+        {
+            var authored = await FederationHistorySql.ReadAuthoredIntentsAsync(connection, route.Scope, token).ConfigureAwait(false);
+            var pending = new List<FederationPublicationIntent>();
+            foreach (var intent in authored)
+            {
+                await intents.RecordAsync(intent.Scope, intent.Head, intent.RequestId, intent.Actor, token).ConfigureAwait(false);
+                if (!await intents.IsAcknowledgedAsync(intent, token).ConfigureAwait(false))
+                    pending.Add(intent);
+            }
+
+            return pending;
+        }, cancellationToken);
+
     /// <summary>Reads the native head and working state for one verified branch.</summary>
     public Task<FederationBranchHistoryStatus> StatusAsync(FederationProjectRoute route, CancellationToken cancellationToken) =>
         InspectAsync(route, async (_, connection, token) =>

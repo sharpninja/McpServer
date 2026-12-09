@@ -13,15 +13,14 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 public sealed class FederationCommitIntentStore(IServiceScopeFactory scopes, TimeProvider clock)
 {
     private const string IntentSource = "FederationCommitIntent";
+    private const string ReceiptSource = "FederationPublicationReceipt";
 
     /// <summary>Persists one intent by exact project, node, branch and commit hash while the caller holds the branch gate.</summary>
     internal async Task RecordAsync(FederationBranchScope scope, string commitHash, Guid requestId,
         string actor, CancellationToken cancellationToken)
     {
         await using var services = scopes.CreateAsyncScope();
-        var db = services.ServiceProvider.GetRequiredService<McpDbContext>();
-        if (db.ProjectRoute is not null || !db.Database.IsRelational())
-            throw new InvalidOperationException("Federation commit intents require the unversioned control store.");
+        var db = OpenControl(services);
 
         var key = Key(scope, commitHash);
         var existing = await db.DataAuditLogs.AsNoTracking().IgnoreQueryFilters()
@@ -52,6 +51,77 @@ public sealed class FederationCommitIntentStore(IServiceScopeFactory scopes, Tim
         });
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>Checks whether the exact pending intent already has a durable receipt.</summary>
+    /// <remarks>2026-12-08: FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart and TEST-MCP-223.</remarks>
+    internal async Task<bool> IsAcknowledgedAsync(FederationPublicationIntent intent, CancellationToken cancellationToken)
+    {
+        await using var services = scopes.CreateAsyncScope();
+        return await ReadReceiptAsync(OpenControl(services), intent, cancellationToken).ConfigureAwait(false) is not null;
+    }
+
+    /// <summary>Appends a receipt while the caller holds the same branch gate used to recover intents.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-003, TR-MCP-FEDERATION-002 and TEST-MCP-223.</remarks>
+    internal async Task AcknowledgeAsync(FederationPublicationIntent intent, FederationPublicationReceipt receipt,
+        CancellationToken cancellationToken)
+    {
+        await using var services = scopes.CreateAsyncScope();
+        var db = OpenControl(services);
+        var metadata = JsonSerializer.Serialize(receipt.ReceiptId);
+        var existing = await ReadReceiptAsync(db, intent, cancellationToken).ConfigureAwait(false);
+        if (existing is not null)
+        {
+            if (existing.MetadataJson != metadata)
+                throw new FederationHistoryException("request_id_conflict");
+            return;
+        }
+
+        db.DataAuditLogs.Add(new DataAuditLogEntity
+        {
+            AuditId = ReceiptKey(intent),
+            WorkspaceId = intent.Scope.ProjectId.ToString("D"),
+            EntityKind = "FederationCommit",
+            EntityKey = intent.Scope.Branch,
+            Action = "publication_acknowledged",
+            Actor = intent.Actor,
+            SourceType = ReceiptSource,
+            RequestId = intent.RequestId.ToString("D"),
+            FederationOperationId = intent.Head,
+            CorrelationId = intent.Scope.NodeId,
+            MetadataJson = metadata,
+            OccurredAtUtc = clock.GetUtcNow(),
+        });
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads only the receipt for the supplied scope, request and immutable native hash.</summary>
+    private static async Task<DataAuditLogEntity?> ReadReceiptAsync(
+        McpDbContext db, FederationPublicationIntent intent, CancellationToken cancellationToken)
+    {
+        var key = ReceiptKey(intent);
+        var receipt = await db.DataAuditLogs.AsNoTracking().IgnoreQueryFilters()
+            .SingleOrDefaultAsync(row => row.AuditId == key, cancellationToken).ConfigureAwait(false);
+        if (receipt is not null && (receipt.SourceType != ReceiptSource || receipt.FederationOperationId != intent.Head ||
+            receipt.RequestId != intent.RequestId.ToString("D") || receipt.Actor != intent.Actor ||
+            receipt.WorkspaceId != intent.Scope.ProjectId.ToString("D") || receipt.CorrelationId != intent.Scope.NodeId ||
+            receipt.EntityKey != intent.Scope.Branch || string.IsNullOrWhiteSpace(receipt.MetadataJson)))
+            throw new FederationHistoryException("request_id_conflict");
+
+        return receipt;
+    }
+
+    /// <summary>Opens host-local control storage outside the versioned project route.</summary>
+    private static McpDbContext OpenControl(AsyncServiceScope services)
+    {
+        var db = services.ServiceProvider.GetRequiredService<McpDbContext>();
+        if (db.ProjectRoute is not null || !db.Database.IsRelational())
+            throw new InvalidOperationException("Federation commit intents require the unversioned control store.");
+
+        return db;
+    }
+
+    /// <summary>Allocates a receipt key separate from the immutable intent at the same hash.</summary>
+    private static string ReceiptKey(FederationPublicationIntent intent) => Key(intent.Scope, "publication:" + intent.Head);
 
     /// <summary>Creates an immutable key that does not depend on control-provider collation.</summary>
     private static string Key(FederationBranchScope scope, string commitHash) =>

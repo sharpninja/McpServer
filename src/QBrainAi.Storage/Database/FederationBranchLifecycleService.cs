@@ -24,25 +24,8 @@ public sealed partial class FederationBranchLifecycleService(
     public async Task<IReadOnlyList<FederationListedBranch>> ListAsync(
         FederationProjectRoute enrolled, CancellationToken cancellationToken)
     {
-        string[] branchNames;
-        await using (var context = enrolled.CreateUntrackedContext())
-        {
-            await context.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-            await using var command = context.Database.GetDbConnection().CreateCommand();
-            command.CommandText = "SELECT name FROM dolt_branches ORDER BY name";
-            await using var rows = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            var names = new List<string>();
-            while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                var name = rows.GetString(0);
-                if (IsOrdinaryBranch(name))
-                    names.Add(name);
-            }
-
-            branchNames = names.ToArray();
-        }
-
-        var result = new List<FederationListedBranch>(branchNames.Length);
+        var branchNames = await ListBranchNamesAsync(enrolled, cancellationToken).ConfigureAwait(false);
+        var result = new List<FederationListedBranch>(branchNames.Count);
         foreach (var branch in branchNames)
         {
             var status = await history.StatusAsync(enrolled.ForBranch(branch), cancellationToken).ConfigureAwait(false);
@@ -50,6 +33,27 @@ public sealed partial class FederationBranchLifecycleService(
         }
 
         return result;
+    }
+
+    /// <summary>Enumerates ordinary refs for branch status and host-local publication recovery.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-003, FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart and TEST-MCP-223.</remarks>
+    public static async Task<IReadOnlyList<string>> ListBranchNamesAsync(
+        FederationProjectRoute enrolled, CancellationToken cancellationToken)
+    {
+        await using var context = enrolled.CreateUntrackedContext();
+        await context.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = context.Database.GetDbConnection().CreateCommand();
+        command.CommandText = "SELECT name FROM dolt_branches ORDER BY name";
+        await using var rows = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        var names = new List<string>();
+        while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var name = rows.GetString(0);
+            if (IsOrdinaryBranch(name))
+                names.Add(name);
+        }
+
+        return names;
     }
 
     /// <summary>Creates a branch from an exact reviewed source head without copying its working draft.</summary>

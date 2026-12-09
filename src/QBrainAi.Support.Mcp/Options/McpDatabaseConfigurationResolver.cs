@@ -65,6 +65,11 @@ internal static class McpDatabaseConfigurationResolver
             () => provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<SessionLogSanitizationOptions>>().Value.Enabled,
             provider.GetRequiredService<TimeProvider>()));
 
+        // 2026-12-08: FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart, TR-MCP-FEDERATION-002 and TEST-MCP-223.
+        services.AddSingleton<FederationPublicationRecovery>();
+        if (federation.Enabled && federation.Projects.Count > 0)
+            services.AddHostedService<FederationPublicationRecoveryStartup>();
+
         if (isTestEnvironment && ShouldUseInMemoryDatabase(configuration, instanceName))
         {
             services.AddDbContext<McpDbContext>((provider, options) =>

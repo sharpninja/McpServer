@@ -1,0 +1,47 @@
+namespace QBrainAi.Support.Mcp.Storage.Database;
+
+/// <summary>Identifies one branch-owned commit eligible for guarded delivery.</summary>
+/// <remarks>2026-12-08: FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart, TR-MCP-FEDERATION-002 and TEST-MCP-223.</remarks>
+public sealed record FederationPublicationIntent(FederationBranchScope Scope, string Head, Guid RequestId, string Actor);
+
+/// <summary>Identifies a durable acknowledgement issued for the exact delivered commit.</summary>
+/// <remarks>2026-12-08: FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart and TEST-MCP-223.</remarks>
+public sealed record FederationPublicationReceipt(FederationBranchScope Scope, string Head, Guid RequestId, string ReceiptId);
+
+/// <summary>Delivers one intent to a peer that retains replay-safe acknowledgements by request identifier.</summary>
+/// <remarks>2026-12-08: TASK-FEDPH4-003, TEST-MCP-223. Phase 5 binds the authenticated publication transport.</remarks>
+public interface IFederationPublicationTransport
+{
+    /// <summary>Gets whether publication can currently use this transport.</summary>
+    bool IsAvailable { get; }
+
+    /// <summary>Returns a durable receipt only after observing the intended history at the receiver.</summary>
+    Task<FederationPublicationReceipt> PublishAsync(FederationPublicationIntent intent, CancellationToken cancellationToken);
+}
+
+/// <summary>Repairs local publication intents and reconciles durable delivery acknowledgements.</summary>
+/// <remarks>2026-12-08: TASK-FEDPH4-003, FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart,
+/// TR-MCP-FEDERATION-002 and TEST-MCP-223. The network path never holds a local branch gate.</remarks>
+public sealed class FederationPublicationRecovery(
+    FederationLocalHistoryService history, FederationCommitIntentStore store, FederationBranchEditLeaseStore leases)
+{
+    /// <summary>Reconciles authored native history even while disconnected and delivers only pending work.</summary>
+    public async Task DispatchAsync(
+        FederationProjectRoute route, IFederationPublicationTransport transport, CancellationToken cancellationToken)
+    {
+        var pending = await history.RecoverPublicationIntentsAsync(route, cancellationToken).ConfigureAwait(false);
+        foreach (var intent in pending)
+        {
+            if (!transport.IsAvailable)
+                break;
+
+            var receipt = await transport.PublishAsync(intent, cancellationToken).ConfigureAwait(false);
+            if (receipt.Scope != intent.Scope || receipt.Head != intent.Head || receipt.RequestId != intent.RequestId ||
+                string.IsNullOrWhiteSpace(receipt.ReceiptId) || receipt.ReceiptId.Length > 256)
+                throw new FederationHistoryException("request_id_conflict");
+
+            await using var gate = await leases.EnterAsync(intent.Scope, cancellationToken).ConfigureAwait(false);
+            await store.AcknowledgeAsync(intent, receipt, cancellationToken).ConfigureAwait(false);
+        }
+    }
+}
