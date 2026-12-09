@@ -1,0 +1,217 @@
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
+
+namespace QBrainAi.Support.Mcp.Storage.Database;
+
+/// <summary>Combines branch-owned Dolt history with recoverable host-local publication intent.</summary>
+/// <remarks>2026-12-08: TASK-FEDPH4-001, FR-MCP-175 ac-SaveDoesNotPublish/ac-VersionCommitTriggersSync/
+/// ac-HubRequestDoesNotCommitDraft, FR-MCP-184 ac-CommitPreviewBlocksSecret and FR-MCP-189
+/// ac-CommitRetryReturnsSameHash/ac-PreviewChangeRequiresReview. TR-MCP-FEDERATION-002/011/016.</remarks>
+public sealed class FederationLocalHistoryService(
+    FederationBranchEditLeaseStore leases,
+    FederationCommitIntentStore intents,
+    FederationPublishedObservationStore observations,
+    Func<string?, string?> sanitize,
+    Func<bool> detectorEnabled,
+    TimeProvider clock)
+{
+    /// <summary>Reads the native head and working state for one verified branch.</summary>
+    public Task<FederationBranchHistoryStatus> StatusAsync(FederationProjectRoute route, CancellationToken cancellationToken) =>
+        InspectAsync(route, async (_, connection, token) =>
+        {
+            var local = await FederationHistorySql.ReadStateAsync(connection, token).ConfigureAwait(false);
+            var published = await observations.ReadAsync(route.Scope, token).ConfigureAwait(false);
+            return new FederationBranchHistoryStatus(local, published);
+        }, cancellationToken);
+
+    /// <summary>Records the exact public head from a trusted control observation on the selected branch.</summary>
+    /// <remarks>2026-12-08: TR-MCP-FEDERATION-010, TEST-MCP-231. A local commit never calls this operation.</remarks>
+    public async Task ObservePublishedHeadAsync(
+        FederationProjectRoute route, string head, CancellationToken cancellationToken)
+    {
+        if (!IsHash(head))
+            throw new FederationHistoryException("invalid_request");
+
+        await using var gate = await leases.EnterAsync(route.Scope, cancellationToken).ConfigureAwait(false);
+        await observations.RecordAsync(route.Scope, head, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads safe row changes between two allowed revisions in the selected project.</summary>
+    public Task<IReadOnlyList<FederationHistoryChange>> DiffAsync(
+        FederationProjectRoute route, string from, string to, CancellationToken cancellationToken)
+    {
+        EnsureDetector();
+        if (!IsRevision(from) || !IsRevision(to))
+            throw new FederationHistoryException("invalid_request");
+
+        return InspectAsync(route, async (context, connection, token) =>
+        {
+            var state = await FederationHistorySql.ReadStateAsync(connection, token).ConfigureAwait(false);
+            return await FederationHistorySql.ReadChangesAsync(connection,
+                MatchRoot(from, state), MatchRoot(to, state), ProjectTables(context), sanitize, token).ConfigureAwait(false);
+        }, cancellationToken);
+    }
+
+    /// <summary>Reads a limited, sanitized view of the branch's ordered native history.</summary>
+    public Task<IReadOnlyList<FederationHistoryEntry>> HistoryAsync(
+        FederationProjectRoute route, int count, CancellationToken cancellationToken)
+    {
+        EnsureDetector();
+        if (count is < 1 or > 1000)
+            throw new FederationHistoryException("invalid_request");
+
+        return InspectAsync(route, (_, connection, token) => FederationHistorySql.ReadHistoryAsync(
+            connection, count, sanitize, token), cancellationToken);
+    }
+
+    /// <summary>Reads exact native roots and safe diff under the same branch inspection.</summary>
+    public Task<FederationCommitPreview> PreviewAsync(FederationProjectRoute route, CancellationToken cancellationToken)
+    {
+        EnsureDetector();
+        return InspectAsync(route, async (context, connection, token) =>
+        {
+            var state = await FederationHistorySql.ReadStateAsync(connection, token).ConfigureAwait(false);
+            var changes = await ReadReviewedChangesAsync(context, connection, state, token).ConfigureAwait(false);
+            return new FederationCommitPreview(state.Head, state.WorkingSet, changes);
+        }, cancellationToken);
+    }
+
+    /// <summary>Observes a dirty or leased branch without implicitly committing, staging or transferring it.</summary>
+    /// <remarks>2026-12-08: FR-MCP-175 ac-HubRequestDoesNotCommitDraft and TEST-MCP-223.
+    /// A desired commit can be observed before its objects are fetched.</remarks>
+    public Task<string> AssessIncomingAsync(
+        FederationProjectRoute route, string desiredHead, CancellationToken cancellationToken)
+    {
+        if (!IsHash(desiredHead))
+            throw new FederationHistoryException("invalid_request");
+
+        return InspectAsync(route, async (_, connection, token) =>
+        {
+            var state = await FederationHistorySql.ReadStateAsync(connection, token).ConfigureAwait(false);
+            var lease = await leases.ReadAsync(route.Scope, token).ConfigureAwait(false);
+            return state.Dirty || lease?.ExpiresUtc > clock.GetUtcNow() ? "waiting_local_work" : "ready";
+        }, cancellationToken);
+    }
+
+    /// <summary>Creates one commit after token and preview validation or returns the exact retained attempt.</summary>
+    public Task<FederationLocalCommitResult> CommitAsync(
+        FederationProjectRoute route, FederationBranchEditToken token, string actor,
+        FederationLocalCommitRequest request, CancellationToken cancellationToken)
+    {
+        EnsureDetector();
+        if (request.RequestId == Guid.Empty || !IsHash(request.ExpectedHead) || !IsHash(request.ExpectedWorkingSet) ||
+            request.LeaseFence <= 0 || string.IsNullOrWhiteSpace(request.Message) ||
+            string.IsNullOrWhiteSpace(actor) || actor.Length > 256 ||
+            actor.Any(character => char.IsControl(character) || character is '<' or '>') ||
+            !string.Equals(actor, request.Author, StringComparison.Ordinal))
+            throw new FederationHistoryException("invalid_request");
+
+        ValidateSafeText(request.Message);
+        ValidateSafeText(actor);
+        var expected = FederationCommitTrailer.Create(route.Scope, token, request);
+        var message = expected.AppendTo(request.Message);
+        if (token.Fence != request.LeaseFence)
+            throw new FederationHistoryException("lease_lost");
+
+        return InspectAsync(route, async (context, connection, ct) =>
+        {
+            var previous = await FederationHistorySql.FindRequestAsync(connection, expected, ct).ConfigureAwait(false);
+            if (previous is not null)
+            {
+                await intents.RecordAsync(route.Scope, previous.Hash, request.RequestId, actor, ct).ConfigureAwait(false);
+                return new FederationLocalCommitResult(previous.Hash, AlreadyApplied: true);
+            }
+
+            await leases.ValidateAdmissionAsync(route.Scope, token, ct).ConfigureAwait(false);
+            var before = await FederationHistorySql.ReadStateAsync(connection, ct).ConfigureAwait(false);
+            if (!string.Equals(request.ExpectedHead, before.Head, StringComparison.Ordinal))
+                throw new FederationHistoryException("head_changed");
+            if (!string.Equals(request.ExpectedWorkingSet, before.WorkingSet, StringComparison.Ordinal))
+                throw new FederationHistoryException("working_set_changed");
+
+            var changes = await ReadReviewedChangesAsync(context, connection, before, ct).ConfigureAwait(false);
+            if (changes.Count == 0)
+                throw new FederationHistoryException("invalid_request");
+
+            var hash = await FederationHistorySql.CommitAsync(
+                connection, message, string.Concat(actor, " <federation@project.invalid>"), ct).ConfigureAwait(false);
+            var committed = await FederationHistorySql.ReadStateAsync(connection, CancellationToken.None).ConfigureAwait(false);
+            if (!string.Equals(committed.Head, hash, StringComparison.Ordinal) ||
+                !string.Equals(committed.CommittedRoot, before.WorkingSet, StringComparison.Ordinal))
+                throw new FederationHistoryException("commit_failed");
+
+            await intents.RecordAsync(route.Scope, hash, request.RequestId, actor, CancellationToken.None).ConfigureAwait(false);
+            return new FederationLocalCommitResult(hash, AlreadyApplied: false);
+        }, cancellationToken);
+    }
+
+    /// <summary>Checks visible work plus any separately staged changes before preview or commit.</summary>
+    private async Task<IReadOnlyList<FederationHistoryChange>> ReadReviewedChangesAsync(
+        McpDbContext context, DbConnection connection, FederationHistoryState state, CancellationToken cancellationToken)
+    {
+        var projectTables = ProjectTables(context);
+        if (!string.Equals(state.StagedRoot, state.CommittedRoot, StringComparison.Ordinal) &&
+            !string.Equals(state.StagedRoot, state.WorkingSet, StringComparison.Ordinal))
+            await FederationHistorySql.ReadChangesAsync(connection, "HEAD", "STAGED", projectTables,
+                sanitize, cancellationToken).ConfigureAwait(false);
+
+        return await FederationHistorySql.ReadChangesAsync(connection, "HEAD", "WORKING", projectTables,
+            sanitize, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Serializes the operation with other branch edits and keeps the connection branch-pinned.</summary>
+    private async Task<T> InspectAsync<T>(FederationProjectRoute route,
+        Func<McpDbContext, DbConnection, CancellationToken, Task<T>> inspect, CancellationToken cancellationToken)
+    {
+        await using var gate = await leases.EnterAsync(route.Scope, cancellationToken).ConfigureAwait(false);
+        await using var context = route.CreateUntrackedContext();
+        await context.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await inspect(context, context.Database.GetDbConnection(), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads the installed project model, which excludes host-local tables.</summary>
+    private static HashSet<string> ProjectTables(McpDbContext context) =>
+        context.Model.GetRelationalModel().Tables.Select(table => table.Name).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>Rejects display, preview and writes when the approved detector is disabled.</summary>
+    private void EnsureDetector()
+    {
+        if (!detectorEnabled())
+            throw new FederationHistoryException("unsupported_capability");
+    }
+
+    /// <summary>Rejects any text that would be altered by the selected detector.</summary>
+    private void ValidateSafeText(string value)
+    {
+        if (!string.Equals(value, sanitize(value), StringComparison.Ordinal))
+            throw new FederationHistoryException("secret_detected");
+    }
+
+    /// <summary>Limits native revision arguments to exact contents or explicitly supported symbolic refs.</summary>
+    private static bool IsRevision(string value) => value is "HEAD" or "STAGED" or "WORKING" || IsHash(value);
+
+    /// <summary>Resolves a currently observed row root to Dolt's corresponding symbolic revision.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-001, TEST-MCP-223. Native commit hashes remain exact revisions.</remarks>
+    private static string MatchRoot(string revision, FederationHistoryState state)
+    {
+        if (string.Equals(revision, state.WorkingSet, StringComparison.Ordinal))
+            return "WORKING";
+        if (string.Equals(revision, state.StagedRoot, StringComparison.Ordinal))
+            return "STAGED";
+
+        return revision;
+    }
+
+    /// <summary>Recognizes Dolt's lowercase, unpadded base-32 hash representation.</summary>
+    private static bool IsHash(string? value) =>
+        value is { Length: 32 } && value.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'v');
+}
+
+/// <summary>Combines separately observed local Dolt state and the latest retained public head.</summary>
+/// <remarks>2026-12-08: FR-MCP-175 ac-VersionCommitTriggersSync, TR-MCP-FEDERATION-010, TEST-MCP-223.</remarks>
+public sealed record FederationBranchHistoryStatus(FederationHistoryState Local, FederationPublishedObservation? Published);
+
+/// <summary>Identifies the exact branch revisions covered by the sanitized changes.</summary>
+/// <remarks>2026-12-08: FR-MCP-184 ac-CommitPreviewBlocksSecret and FR-MCP-189 ac-PreviewChangeRequiresReview.</remarks>
+public sealed record FederationCommitPreview(
+    string Head, string WorkingSet, IReadOnlyList<FederationHistoryChange> Changes);

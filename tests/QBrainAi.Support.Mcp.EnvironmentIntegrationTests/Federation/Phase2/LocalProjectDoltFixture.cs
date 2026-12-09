@@ -35,7 +35,9 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
     internal string ProjectConnection => ConnectionString(ProjectDatabase);
 
     /// <summary>Seeds a committed TODO and an independent remote with the same head.</summary>
-    internal async Task PrepareAsync(CancellationToken cancellationToken, Guid? projectId = null, string title = "old")
+    /// <remarks>2026-12-08: TASK-FEDPH4-001, TEST-MCP-232. Supports the promoted-session schema for a disposable secret fixture.</remarks>
+    internal async Task PrepareAsync(
+        CancellationToken cancellationToken, Guid? projectId = null, string title = "old", string schema = "phase1")
     {
         _binary = await ResolveBinaryAsync(cancellationToken);
         await StartAsync(cancellationToken);
@@ -45,7 +47,7 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
 
         var route = new FederationProjectRoute(
             projectId ?? FederationLocalExecutionContract.Atlas, "LG", FederationLocalExecutionContract.AuthorizedOwner,
-            directory, "phase1", "main", ProjectConnection);
+            directory, schema, "main", ProjectConnection);
         var options = new DbContextOptionsBuilder<McpDbContext>();
         route.ConfigureDatabase(options);
         var workspace = new WorkspaceContext();
@@ -126,6 +128,20 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
         return (current.ToArray(), committed.ToArray(), tables);
     }
 
+    /// <summary>Stages an incoming publication candidate in the independent catalog without advancing its main ref.</summary>
+    /// <remarks>2026-12-08: FR-MCP-175 ac-HubRequestDoesNotCommitDraft, TR-MCP-FEDERATION-002, TEST-MCP-223.</remarks>
+    internal string CreateIncomingCandidate()
+    {
+        using (var remote = Open(RemoteDatabase))
+            FederationDoltContractStore.Execute(remote, "CALL DOLT_BRANCH('candidate')");
+
+        using var candidate = Open(RemoteDatabase + "/candidate");
+        FederationDoltContractStore.Execute(candidate, "UPDATE TodoItems SET Title='hub candidate' WHERE Id='T1'");
+        FederationDoltContractStore.Execute(candidate,
+            "CALL DOLT_COMMIT('-Am', 'Incoming fixture', '--author', 'Hub <hub@example.invalid>')");
+        return Assert.IsType<string>(FederationDoltContractStore.Scalar(candidate, "SELECT DOLT_HASHOF('HEAD')"));
+    }
+
     /// <summary>Reads all values in a native query without deriving results from EF metadata.</summary>
     private static string[] ReadCells(MySqlConnection connection, string sql)
     {
@@ -163,9 +179,17 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
     /// <summary>Reads the actual independently observed project and remote heads.</summary>
     internal (string Local, string Remote) ReadHeads()
     {
+        var (local, remote) = ReadNativeHeads();
+        return (Label(local), Label(remote));
+    }
+
+    /// <summary>Reads both native main hashes without applying symbolic test labels.</summary>
+    /// <remarks>2026-12-08: TASK-FEDPH4-001, TEST-MCP-223/237. Compare the wire acknowledgement with a separate SQL observation.</remarks>
+    internal (string Local, string Remote) ReadNativeHeads()
+    {
         using var local = Open(ProjectDatabase);
         using var remote = Open(RemoteDatabase);
-        return (Label(Head(local)), Label(Head(remote)));
+        return (Head(local), Head(remote));
     }
 
     /// <summary>Stops the owned fixture process before its caller removes the test directory.</summary>

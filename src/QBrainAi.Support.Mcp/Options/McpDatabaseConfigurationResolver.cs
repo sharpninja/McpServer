@@ -51,6 +51,16 @@ internal static class McpDatabaseConfigurationResolver
         services.AddSingleton(provider => new FederationBranchEditLeaseStore(
             provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<TimeProvider>(), branchGates));
         services.AddSingleton<FederationProjectWriteJournal>();
+        // 2026-12-08: FR-MCP-175 ac-VersionCommitTriggersSync and FR-MCP-184 ac-CommitPreviewBlocksSecret.
+        services.AddSingleton<FederationCommitIntentStore>();
+        services.AddSingleton<FederationPublishedObservationStore>();
+        services.AddSingleton(provider => new FederationLocalHistoryService(
+            provider.GetRequiredService<FederationBranchEditLeaseStore>(),
+            provider.GetRequiredService<FederationCommitIntentStore>(),
+            provider.GetRequiredService<FederationPublishedObservationStore>(),
+            provider.GetRequiredService<ISessionLogSanitizer>().SanitizeString,
+            () => provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<SessionLogSanitizationOptions>>().Value.Enabled,
+            provider.GetRequiredService<TimeProvider>()));
 
         if (isTestEnvironment && ShouldUseInMemoryDatabase(configuration, instanceName))
         {

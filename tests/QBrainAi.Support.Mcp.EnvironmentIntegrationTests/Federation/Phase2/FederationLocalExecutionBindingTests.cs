@@ -341,7 +341,11 @@ public sealed partial class FederationLocalExecutionBindingTests
     }
 
     /// <summary>Backs the same case interface with a real app, control catalog, and separately observed Dolt state.</summary>
-    private sealed partial class NativeLocalExecutionProbe(string node, string role, LeaseClock? clock = null, string? editingSession = "fixture-author", LocalTokenIssuer? issuer = null, ObservedEffectDependencies? effects = null) : ILocalExecutionProbe, IAsyncDisposable
+    /// <remarks>2026-12-08: TASK-FEDPH4-001, TEST-MCP-223/232/237. Allows the native commit fixture to select a subject and promoted-session schema.</remarks>
+    private sealed partial class NativeLocalExecutionProbe(
+        string node, string role, LeaseClock? clock = null, string? editingSession = "fixture-author",
+        LocalTokenIssuer? issuer = null, ObservedEffectDependencies? effects = null,
+        IReadOnlyDictionary<string, string?>? settings = null) : ILocalExecutionProbe, IAsyncDisposable
     {
         private readonly string _workspace = Directory.CreateTempSubdirectory("phase2-local-").FullName;
         private readonly bool _directProxy = string.Equals(role, "DirectProxy", StringComparison.Ordinal);
@@ -363,7 +367,8 @@ public sealed partial class FederationLocalExecutionBindingTests
             if (!_directProxy)
             {
                 _dolt = new LocalProjectDoltFixture(_workspace);
-                await _dolt.PrepareAsync(TestContext.Current.CancellationToken);
+                await _dolt.PrepareAsync(TestContext.Current.CancellationToken,
+                    schema: settings?.GetValueOrDefault("Mcp:Federation:Projects:0:SchemaVersion") ?? "phase1");
             }
 
             await OpenApplicationAsync();
@@ -819,7 +824,7 @@ public sealed partial class FederationLocalExecutionBindingTests
         /// <remarks>2026-12-07: TASK-FEDPH2-011. Share a migrated control catalog with the native stdio child.</remarks>
         private async Task OpenApplicationAsync()
         {
-            _host = new LocalProjectHost(_workspace, node, role, _branch, _dolt?.ProjectConnection, _upstream, clock, issuer, effects);
+            _host = new LocalProjectHost(_workspace, node, role, _branch, _dolt?.ProjectConnection, _upstream, clock, issuer, effects, settings);
             _client = _host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
             await using var scope = _host.Services.CreateAsyncScope();
             var database = scope.ServiceProvider.GetRequiredService<McpDbContext>();
@@ -863,7 +868,9 @@ public sealed partial class FederationLocalExecutionBindingTests
 
     /// <summary>Uses production service registration, workspace auth, middleware, and TODO handlers.</summary>
     private sealed class LocalProjectHost(
-        string workspace, string node, string role, string branch, string? dolt, UpstreamObservation upstream, LeaseClock? clock, LocalTokenIssuer? issuer, ObservedEffectDependencies? effects)
+        string workspace, string node, string role, string branch, string? dolt, UpstreamObservation upstream,
+        LeaseClock? clock, LocalTokenIssuer? issuer, ObservedEffectDependencies? effects,
+        IReadOnlyDictionary<string, string?>? additionalSettings)
         : WebApplicationFactory<McpApiEntryPoint>
     {
         /// <inheritdoc />
@@ -917,6 +924,12 @@ public sealed partial class FederationLocalExecutionBindingTests
                 settings["Mcp:Federation:DefaultTarget"] = "legacy";
                 settings["Mcp:Federation:Targets:0:Name"] = "legacy";
                 settings["Mcp:Federation:Targets:0:BaseUrl"] = "http://legacy.invalid";
+            }
+
+            if (additionalSettings is not null)
+            {
+                foreach (var (key, value) in additionalSettings)
+                    settings[key] = value;
             }
 
             builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(settings));

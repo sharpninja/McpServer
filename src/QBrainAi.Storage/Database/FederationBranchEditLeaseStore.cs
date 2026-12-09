@@ -117,12 +117,7 @@ public sealed class FederationBranchEditLeaseStore(IServiceScopeFactory scopes, 
         var gate = await EnterAsync(branch, cancellationToken).ConfigureAwait(false);
         try
         {
-            var lease = await ReadAsync(branch, cancellationToken).ConfigureAwait(false);
-            if (lease is null || token is null || token.Fence != lease.Fence || lease.ExpiresUtc <= clock.GetUtcNow())
-                throw new FederationBranchEditException("lease_lost");
-            if (!string.Equals(lease.OwnerSessionId, token.SessionId, StringComparison.Ordinal))
-                throw new FederationBranchEditException("branch_busy");
-
+            await ValidateAdmissionAsync(branch, token, cancellationToken).ConfigureAwait(false);
             return gate;
         }
         catch
@@ -130,6 +125,19 @@ public sealed class FederationBranchEditLeaseStore(IServiceScopeFactory scopes, 
             await gate.DisposeAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    /// <summary>Checks the current durable token while the caller holds the exclusive branch gate.</summary>
+    /// <remarks>2026-12-08: FR-MCP-189 ac-CommitRetryReturnsSameHash and ac-PreviewChangeRequiresReview.
+    /// An exact historical replay can be resolved before admitting a new live mutation.</remarks>
+    internal async Task ValidateAdmissionAsync(
+        FederationBranchScope branch, FederationBranchEditToken? token, CancellationToken cancellationToken)
+    {
+        var lease = await ReadAsync(branch, cancellationToken).ConfigureAwait(false);
+        if (lease is null || token is null || token.Fence != lease.Fence || lease.ExpiresUtc <= clock.GetUtcNow())
+            throw new FederationBranchEditException("lease_lost");
+        if (!string.Equals(lease.OwnerSessionId, token.SessionId, StringComparison.Ordinal))
+            throw new FederationBranchEditException("branch_busy");
     }
 
     /// <summary>Acquires the owning host's exclusive file handle for an exact project branch.</summary>

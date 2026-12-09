@@ -422,6 +422,9 @@
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase3/SeedSchemaGuardContract.cs"
              Link="Shared/Federation/Phase3/SeedSchemaGuardContract.cs" />
     <!-- 2026-12-08: FR-MCP-187 ac-DoltTodoExportPreservesNewWrites; TR-MCP-FEDERATION-014; TEST-MCP-235. -->
+    <!-- 2026-12-08: TASK-FEDPH4-001, TEST-MCP-223/232/237. Run the previously mock-proven assertions against the real HTTP and Dolt boundaries. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase4/FederationCommitContract.cs"
+             Link="Shared/Federation/Phase4/FederationCommitContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase3/TodoRecoveryExportContract.cs"
              Link="Shared/Federation/Phase3/TodoRecoveryExportContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/TestSupport/TriggeredTimerTimeProvider.cs"
