@@ -40,6 +40,11 @@ partial class Build
     [Parameter("Test-database env file for Linux provider test provisioning (default ~/.config/qbrain-test/test-db.env)")]
     readonly string TestDbEnvFile = string.Empty;
 
+    /// <summary>Excludes the live QuadBrain Ollama inference cases from the migration lane when explicitly requested.</summary>
+    /// <remarks>2026-12-11, TASK-FEDPH5-006, TEST-MCP-QBOLLAMA-001 AC-001 and AC-002: select the Federation scope while retaining the remaining migration cases.</remarks>
+    [Parameter("Exclude live QuadBrain Ollama inference cases from MigrationIntegrationTests")]
+    readonly bool ExcludeLiveOllamaInference = false;
+
     /// <summary>TR-MCP-NUKE-019, retained plan section 11 design: check the Windows lane session before dependency provisioning; former AC-5 is historical.</summary>
     public Target IntegrationLanePrecondition => _ => _
         .Description("Refuse a noninteractive Windows lane before dependency provisioning")
@@ -138,7 +143,9 @@ partial class Build
             // TR-MCP-USECASE-018 AC-006; from QBrainAi.Support.Mcp.IntegrationTests only the classes it names run).
             var solutionProjects = Solution.GetAllProjects("*").ToArray();
             var projectsWithIntegrationTests = IntegrationLaneExecution.Compose(
-                solutionProjects.Select(project => (project.Name, project.Path.ToString())).ToArray(), IntegrationLaneFilter.CurrentHost());
+                solutionProjects.Select(project => (project.Name, project.Path.ToString())).ToArray(),
+                IntegrationLaneFilter.CurrentHost(),
+                ExcludeLiveOllamaInference);
 
             // TR-MCP-NUKE-019 AC-1 and AC-3: select this host's integration cases and name the filter in the log.
             var laneFilter = new IntegrationLaneFilter().Compose(IntegrationLaneFilter.CurrentHost());

@@ -5,8 +5,8 @@ namespace QBrainAi.Support.Mcp.IntegrationTests.Controllers;
 
 /// <summary>
 /// TEST-MCP-QBOLLAMA-001 / TEST-MCP-QBOLLAMA-002: xUnit fixture that guarantees a reachable Ollama server
-/// for the QuadBrain integration tests. Adopts an already-running server and leaves it alone at teardown;
-/// otherwise launches 'ollama serve' from a discovered executable and terminates that process at teardown.
+/// for the live QuadBrain integration cases. Adopts an already-running server and leaves it alone at teardown,
+/// or launches 'ollama serve' from a discovered executable and terminates that process at teardown.
 /// Implements FR-MCP-QBOLLAMA-002 over <see cref="OllamaServerController"/>.
 /// </summary>
 public sealed class OllamaServerFixture : IAsyncLifetime
@@ -17,22 +17,30 @@ public sealed class OllamaServerFixture : IAsyncLifetime
     private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(60);
 
     private readonly OllamaServerController _controller;
+    private readonly Lazy<Task> _ready;
 
     /// <summary>Initializes the fixture with the real probe, executable resolver, and process launcher.</summary>
+    /// <remarks>2026-12-11, TEST-MCP-QBOLLAMA-001 AC-001 through AC-004: start the shared fixture when a case uses live inference.</remarks>
     public OllamaServerFixture()
-        => _controller = new OllamaServerController(
+    {
+        _controller = new OllamaServerController(
             probeAsync: ProbeAsync,
             resolveExecutable: ResolveExecutable,
             startProcess: StartServerProcess,
             pollInterval: PollInterval,
             startupTimeout: StartupTimeout);
+        _ready = new Lazy<Task>(() => _controller.EnsureRunningAsync(CancellationToken.None));
+    }
 
     /// <summary>Gets a value indicating whether this fixture launched the server it is using.</summary>
     public bool StartedByFixture => _controller.LastResult?.StartedByController ?? false;
 
     /// <inheritdoc />
-    public async ValueTask InitializeAsync()
-        => await _controller.EnsureRunningAsync(CancellationToken.None).ConfigureAwait(false);
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
+    /// <summary>Starts or adopts the server once when a live case needs it.</summary>
+    /// <returns>The shared startup task for the live cases in the test class.</returns>
+    internal Task EnsureRunningAsync() => _ready.Value;
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync()

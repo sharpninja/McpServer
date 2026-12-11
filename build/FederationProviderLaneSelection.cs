@@ -16,6 +16,10 @@ internal static class FederationProviderLaneSelection
         Project + ".Federation.Phase1.DoltCommitBoundaryTests",
         Project + ".Federation.Phase1.DoltProviderCompatibilityTests",
         Project + ".Federation.Phase1.DoltRemoteAuthorizationTests",
+        // 2026-12-11: FR-MCP-176 ac-DifferentHostPathsSameProject, TR-MCP-FEDERATION-003, TEST-MCP-224.
+        Project + ".Federation.Phase5.FederationHubPublicRepositoryBindingTests",
+        // 2026-12-11: FR-MCP-185 ac-RevokedCredentialFailsFetchAndPublish, TR-MCP-FEDERATION-012, TEST-MCP-233.
+        Project + ".Federation.Phase5.FederationHubIdentityBindingTests",
     ];
 
     /// <summary>Requires one occurrence of each canonical provider before provisioning.</summary>

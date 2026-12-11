@@ -28,13 +28,12 @@ namespace QBrainAi.Support.Mcp.IntegrationTests.Controllers;
 [Trait("Category", "Integration")]
 public sealed class QuadBrainOllamaEndpointIntegrationTests : IClassFixture<OllamaServerFixture>
 {
-    /// <summary>Initializes the test class with the fixture that guarantees a reachable Ollama server.</summary>
-    /// <param name="ollama">
-    /// Fixture that adopts an already-running Ollama server or launches one and stops it at teardown
-    /// (FR-MCP-QBOLLAMA-002). Injection alone is what binds the server lifetime to this class.
-    /// </param>
+    private readonly OllamaServerFixture _ollama;
+
+    /// <summary>Initializes the test class with the fixture used by its live inference cases.</summary>
+    /// <param name="ollama">Fixture that adopts or runs a server for live inference (FR-MCP-QBOLLAMA-002).</param>
     public QuadBrainOllamaEndpointIntegrationTests(OllamaServerFixture ollama)
-        => ArgumentNullException.ThrowIfNull(ollama);
+        => _ollama = ollama ?? throw new ArgumentNullException(nameof(ollama));
 
     private const string Endpoint = "v1/chat/completions";
     private const string SourceType = "QBAgent";
@@ -739,10 +738,12 @@ public sealed class QuadBrainOllamaEndpointIntegrationTests : IClassFixture<Olla
     /// <list type="table">
     /// <listheader><term>Date</term><description>Requirements; AC; change and reason</description></listheader>
     /// <item><term>2026-11-02</term><description>TR-MCP-NUKE-016 AC-001 (appended: the required model is chosen by one rule that InstallOllama and these cases both use): reads both variables through the shared rule and requires that model, instead of reading only the legacy variable and falling back to the first installed model, because hostile validation finding R9-F5 showed the cases could request a different model than provisioning installed (operator 2026-11-02: "Strengthen 5 ACs, fix all 8 (Recommended)").</description></item>
+    /// <item><term>2026-12-11</term><description>TEST-MCP-QBOLLAMA-001 AC-001 and AC-002 use the same owned fixture when resolving the live model.</description></item>
     /// </list>
     /// </remarks>
-    private static async Task<string> ResolveDefaultOllamaModelAsync()
+    private async Task<string> ResolveDefaultOllamaModelAsync()
     {
+        await _ollama.EnsureRunningAsync().ConfigureAwait(true);
         var model = QBrainAi.Build.Shared.QuadBrainOllamaModel.Select(
             Environment.GetEnvironmentVariable(QBrainAi.Build.Shared.QuadBrainOllamaModel.CanonicalVariable),
             Environment.GetEnvironmentVariable(QBrainAi.Build.Shared.QuadBrainOllamaModel.LegacyVariable));

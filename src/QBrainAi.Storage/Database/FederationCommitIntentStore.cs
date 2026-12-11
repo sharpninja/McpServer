@@ -16,6 +16,8 @@ public sealed class FederationCommitIntentStore(IServiceScopeFactory scopes, Tim
     private const string ReceiptSource = "FederationPublicationReceipt";
 
     /// <summary>Persists one intent by exact project, node, branch and commit hash while the caller holds the branch gate.</summary>
+    /// <remarks>2026-12-11: FR-MCP-175 ac-VersionCommitTriggersSync, TR-MCP-FEDERATION-006, TEST-MCP-223/227.
+    /// Wake the configured node worker only after a new publication intent is durable.</remarks>
     internal async Task RecordAsync(FederationBranchScope scope, string commitHash, Guid requestId,
         string actor, CancellationToken cancellationToken)
     {
@@ -50,6 +52,7 @@ public sealed class FederationCommitIntentStore(IServiceScopeFactory scopes, Tim
             OccurredAtUtc = clock.GetUtcNow(),
         });
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        services.ServiceProvider.GetService<FederationNodePollCadence>()?.Wake();
     }
 
     /// <summary>Checks whether the exact pending intent already has a durable receipt.</summary>

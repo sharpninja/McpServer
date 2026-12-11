@@ -47,11 +47,22 @@ internal static class IdentityServerExtensions
             idsvr.UserInteraction.DeviceVerificationUrl = "/device";
             idsvr.UserInteraction.DeviceVerificationUserCodeParameter = "userCode";
         })
-        .AddAspNetIdentity<McpUser>()
-        .AddInMemoryIdentityResources(IdentityServerConfig.GetIdentityResources())
-        .AddInMemoryApiScopes(IdentityServerConfig.GetApiScopes(options))
-        .AddInMemoryApiResources(IdentityServerConfig.GetApiResources(options))
-        .AddInMemoryClients(IdentityServerConfig.GetClients(options));
+        .AddAspNetIdentity<McpUser>();
+
+        // 2026-12-11: FR-MCP-185, TR-MCP-FEDERATION-012, TEST-MCP-233. The hub validates and revokes persisted grants.
+        var federation = FederationIdentityStores.Resolve(configuration, options, identityConnectionString);
+        if (federation is null)
+        {
+            isBuilder.AddInMemoryIdentityResources(IdentityServerConfig.GetIdentityResources())
+                .AddInMemoryApiScopes(IdentityServerConfig.GetApiScopes(options))
+                .AddInMemoryApiResources(IdentityServerConfig.GetApiResources(options))
+                .AddInMemoryClients(IdentityServerConfig.GetClients(options));
+        }
+        else
+        {
+            federation.AddTo(isBuilder);
+            services.AddSingleton(federation);
+        }
 
         return services;
     }

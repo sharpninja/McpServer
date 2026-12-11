@@ -45,11 +45,15 @@ internal static class FederationHistorySql
     }
 
     /// <summary>Enumerates changed rows for the selected revisions and refuses unapproved table or schema changes.</summary>
+    /// <remarks>2026-12-11: FR-MCP-182 ac-OfflineHumanIdPublicationDenied, FR-MCP-186
+    /// ac-UnsupportedSchemaRejected, TEST-MCP-230/234. Dolt's summary can flag a table after a data-only
+    /// insert into an auto-increment table. The dedicated schema diff verifies the actual definitions.</remarks>
     internal static async Task<IReadOnlyList<FederationHistoryChange>> ReadChangesAsync(
         DbConnection connection, string from, string to, IReadOnlySet<string> projectTables,
-        Func<string?, string?> sanitize, CancellationToken cancellationToken)
+        Func<string?, string?> sanitize, CancellationToken cancellationToken, bool verifySchema = false)
     {
         var tables = new List<string>();
+        var checkNativeSchema = verifySchema;
         await using (var summary = connection.CreateCommand())
         {
             summary.CommandText = """
@@ -64,13 +68,17 @@ internal static class FederationHistorySql
             {
                 var fromTable = reader.IsDBNull(0) ? null : reader.GetString(0);
                 var toTable = reader.IsDBNull(1) ? null : reader.GetString(1);
-                if (reader.GetBoolean(2) || toTable is null || !string.Equals(fromTable, toTable, StringComparison.Ordinal) ||
+                if (toTable is null || !string.Equals(fromTable, toTable, StringComparison.Ordinal) ||
                     !projectTables.Contains(toTable))
                     throw new FederationHistoryException("incompatible_schema");
 
+                checkNativeSchema |= reader.GetBoolean(2);
                 tables.Add(toTable);
             }
         }
+
+        if (checkNativeSchema)
+            await RequireUnchangedSchemaAsync(connection, from, to, cancellationToken).ConfigureAwait(false);
 
         var result = new List<FederationHistoryChange>();
         foreach (var table in tables)
@@ -86,6 +94,19 @@ internal static class FederationHistorySql
         }
 
         return result;
+    }
+
+    /// <summary>Rejects every native structural difference between the exact revisions.</summary>
+    /// <remarks>2026-12-11: FR-MCP-186 ac-UnsupportedSchemaRejected, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
+    private static async Task RequireUnchangedSchemaAsync(DbConnection connection, string from, string to,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM DOLT_SCHEMA_DIFF(@fromRevision, @toRevision) LIMIT 1";
+        Parameter(command, "@fromRevision", from);
+        Parameter(command, "@toRevision", to);
+        if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null)
+            throw new FederationHistoryException("incompatible_schema");
     }
 
     /// <summary>Checks native history for one exact UUID and binds any matching trailer to its direct parent.</summary>

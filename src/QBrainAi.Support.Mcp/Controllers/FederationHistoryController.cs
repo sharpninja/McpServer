@@ -83,6 +83,32 @@ public sealed class FederationHistoryController(
             return StatusCode(result.AlreadyApplied ? StatusCodes.Status200OK : StatusCodes.Status201Created, response);
         });
 
+    /// <summary>Requests an explicit synchronization of the selected authorized branch.</summary>
+    /// <remarks>2026-12-11: TASK-FEDPH5-004, FR-MCP-179 ac-AckOldGenerationPreservesNewRequest, TR-MCP-FEDERATION-006 and TEST-MCP-227.</remarks>
+    [HttpPost("branches/{branch}/sync")]
+    public Task<IActionResult> RequestSyncAsync(Guid projectId, string branch, FederationImmediateSyncRequest request,
+        CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, branch, request.RequestId, async route =>
+        {
+            if (request.RequestId == Guid.Empty)
+                return Failure("invalid_request", projectId, route.Branch, request.RequestId);
+            if (CurrentActor() is null)
+                return Failure("invalid_token", projectId, route.Branch, request.RequestId);
+            var services = HttpContext.RequestServices;
+            var control = services.GetService<FederationNodeControlClient>();
+            var cadence = services.GetService<FederationNodePollCadence>();
+            if (control is null || cadence is null)
+                return Failure("remote_unavailable", projectId, route.Branch, request.RequestId);
+
+            var receipt = await control.RequestSyncAsync(route, request.RequestId, cancellationToken).ConfigureAwait(false);
+            cadence.Wake();
+            return Ok(new
+            {
+                contractVersion = 1, projectId, branch = route.Branch, receipt.RequestId, receipt.ReceiptId, receipt.HubEpoch,
+                desiredGeneration = receipt.ObservedGeneration,
+            });
+        });
+
     /// <summary>Lists authorized branches and the freshness of each published observation.</summary>
     /// <remarks>2026-12-08: TASK-FEDPH4-002, FR-MCP-177 and FR-MCP-183, TEST-MCP-225/231.</remarks>
     [HttpGet("branches")]
@@ -195,7 +221,7 @@ public sealed class FederationHistoryController(
             "unauthorized_project" => StatusCodes.Status403Forbidden,
             "not_found" => StatusCodes.Status404NotFound,
             "secret_detected" => StatusCodes.Status422UnprocessableEntity,
-            "remote_unavailable" => StatusCodes.Status503ServiceUnavailable,
+            "remote_unavailable" or "identity_unavailable" => StatusCodes.Status503ServiceUnavailable,
             "unsupported_capability" => StatusCodes.Status501NotImplemented,
             _ => StatusCodes.Status409Conflict,
         };
@@ -206,3 +232,7 @@ public sealed class FederationHistoryController(
         });
     }
 }
+
+/// <summary>Identifies one explicit synchronization request across local retries.</summary>
+/// <remarks>2026-12-11: TASK-FEDPH5-004, TR-MCP-FEDERATION-006 and TEST-MCP-227.</remarks>
+public sealed record FederationImmediateSyncRequest(Guid RequestId);

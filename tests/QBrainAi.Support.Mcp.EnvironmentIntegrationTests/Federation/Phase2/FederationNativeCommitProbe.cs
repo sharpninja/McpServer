@@ -1,13 +1,18 @@
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using MySqlConnector;
+using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Storage.Database;
+using QBrainAi.Support.Mcp.Tests.Federation.Phase2;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase4;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase2;
@@ -34,6 +39,63 @@ public sealed partial class FederationLocalExecutionBindingTests
         await assertion(probe);
     }
 
+    /// <summary>Commits an ordinary authenticated node edit and waits for its independently persisted delivery receipt.</summary>
+    /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-175 ac-VersionCommitTriggersSync, FR-MCP-178,
+    /// TR-MCP-FEDERATION-002/005/008 and TEST-MCP-223/226/229.</remarks>
+    internal static async Task<string> VerifyPhase5PublicationOriginAsync(FederationProjectRoute route, string connection,
+        FederationNativeCloneRemote remote, string pin, string secret, Guid requestId, Task preparationSeen)
+    {
+        var project = route.ProjectId.ToString("D");
+        var prefix = $"Mcp:Federation:InitialClone:{project}";
+        var settings = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["Mcp:Federation:Projects:0:ProjectId"] = project,
+            ["Mcp:Federation:Projects:0:OwnerSubjectId"] = route.OwnerSubjectId,
+            ["Mcp:Federation:Projects:0:CreatorTag"] = route.CreatorTag,
+            ["Mcp:Federation:Projects:0:SchemaVersion"] = route.SchemaVersion,
+            ["Mcp:Federation:HubGatewayOrigin"] = remote.Endpoint.GetLeftPart(UriPartial.Authority),
+            ["Mcp:Federation:HubGatewayCertificateSha256"] = pin,
+            [$"Mcp:Federation:NodeCredentials:{route.NodeId}"] = secret,
+            [$"{prefix}:ExecutablePath"] = remote.ExecutablePath,
+            [$"{prefix}:ExecutableSha256"] = remote.ExecutableSha256,
+            [$"{prefix}:TransportPolicyPath"] = remote.TransportPolicyPath,
+        };
+        await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", editingSession: route.OwnerSubjectId,
+            issuer: new LocalTokenIssuer(), settings: settings, externalProject: connection);
+        await node.PrepareAsync();
+        return await node.CommitPhase5CandidateAsync(requestId, preparationSeen);
+    }
+
+    /// <summary>Captures only stable codes emitted by the production polling worker during a binding failure.</summary>
+    /// <remarks>2026-12-11: TASK-FEDPH5-003, TEST-MCP-226/229. Credentials and transport exceptions are excluded.</remarks>
+    private sealed class PublicationWorkerDiagnostics : ILoggerProvider, ILogger
+    {
+        private readonly ConcurrentQueue<string> _codes = new();
+
+        public ILogger CreateLogger(string categoryName) => categoryName == typeof(FederationNodePollingWorker).FullName
+            ? this : Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (state is not IReadOnlyList<KeyValuePair<string, object?>> fields)
+                return;
+            var code = fields.FirstOrDefault(field => field.Key == "Code").Value as string;
+            if (code is { Length: > 0 and <= 64 } && code.All(character => char.IsAsciiLetterLower(character) || character == '_'))
+                _codes.Enqueue($"{eventId.Name}={code}");
+        }
+
+        internal string Read() => string.Join(", ", _codes.Distinct(StringComparer.Ordinal));
+
+        public void Dispose()
+        {
+        }
+    }
+
     /// <summary>Observes native roots and durable control rows independently of the products' route responses.</summary>
     /// <remarks>2026-12-08: TR-MCP-FEDERATION-002/011/016 and TEST-MCP-223/232/237.</remarks>
     private sealed partial class NativeLocalExecutionProbe : IFederationCommitProbe
@@ -47,6 +109,54 @@ public sealed partial class FederationLocalExecutionBindingTests
         private LocalProjectDoltFixture CommitNative => Assert.IsType<LocalProjectDoltFixture>(_dolt);
         private CancellationToken CommitToken => TestContext.Current.CancellationToken;
         private FederationLocalHistoryService CommitHistory => Host.Services.GetRequiredService<FederationLocalHistoryService>();
+
+        /// <summary>Uses the normal commit endpoint and observes its worker acknowledgement without driving transport from the fixture.</summary>
+        /// <remarks>2026-12-11: TASK-FEDPH5-003, TEST-MCP-226/229.</remarks>
+        internal async Task<string> CommitPhase5CandidateAsync(Guid requestId, Task preparationSeen)
+        {
+            Assert.True(Host.Services.GetRequiredService<FederationNodeControlClient>().HasPublicationTransport(Route.ProjectId));
+            var diagnostics = new PublicationWorkerDiagnostics();
+            Host.Services.GetRequiredService<ILoggerFactory>().AddProvider(diagnostics);
+            var edit = new LocalEdit(Route.NodeId, Route.ProjectId, Route.Branch, Route.OwnerSubjectId, "T1", "node candidate");
+            Assert.Equal(200, await EditAsync(edit));
+            var preview = await CommitHistory.PreviewAsync(Route, CommitToken);
+            var token = Assert.IsType<FederationBranchEditToken>(_editToken);
+            using var request = CommitHttpRequest(HttpMethod.Post, "branches/main/commits");
+            request.Content = JsonContent.Create(new FederationLocalCommitRequest(requestId, preview.Head, preview.WorkingSet,
+                token.Fence, Route.OwnerSubjectId, "Publish owned node candidate"));
+            using var response = await Client.SendAsync(request, CommitToken);
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            var payload = await RequireCommitSuccessAsync(response);
+            var commit = payload.GetProperty("commitHash").GetString()!;
+            Assert.NotEqual(preview.Head, commit);
+            var intent = new FederationPublicationIntent(Route.Scope, commit, requestId, Route.OwnerSubjectId);
+            var store = Host.Services.GetRequiredService<FederationCommitIntentStore>();
+
+            try
+            {
+                await preparationSeen.WaitAsync(TimeSpan.FromSeconds(15), CommitToken);
+            }
+            catch (TimeoutException)
+            {
+                Assert.Fail($"The worker did not initiate publication after the commit. Worker outcomes: {diagnostics.Read()}");
+            }
+
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CommitToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(90));
+            try
+            {
+                while (!await store.IsAcknowledgedAsync(intent, deadline.Token))
+                    await Task.Delay(TimeSpan.FromMilliseconds(50), deadline.Token);
+            }
+            catch (OperationCanceledException) when (!CommitToken.IsCancellationRequested)
+            {
+                var pending = (await CommitHistory.RecoverPublicationIntentsAsync(Route, CommitToken)).Count;
+                Assert.Fail($"No publication acknowledgement. Pending commits: {pending}. Worker outcomes: {diagnostics.Read()}");
+            }
+            Assert.Equal(commit, (await CommitHistory.StatusAsync(Route, CommitToken)).Local.Head);
+            Assert.Equal(edit.Title, await ReadTitleAsync(edit));
+            return commit;
+        }
 
         /// <summary>Establishes the literal fence and persists an independently observed public baseline.</summary>
         internal async Task PrepareCommitAssertionsAsync(LeaseClock leaseClock)

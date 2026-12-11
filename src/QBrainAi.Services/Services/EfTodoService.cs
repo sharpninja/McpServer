@@ -286,23 +286,10 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        // 2026-12-06: FR-MCP-182 ac-TwoNodesCreateDistinctIds, ac-BranchRevertDoesNotReuseSequence;
-        // TR-MCP-FEDERATION-009. A project create without a human ID reserves a local provisional identity.
-        var allocated = _project is not null && string.IsNullOrWhiteSpace(request.Id);
-        if (allocated)
-        {
-            var project = _project!;
-            var creator = project.CreatorTag ?? throw new InvalidOperationException("The enrolled project has no creator tag.");
-            await using var allocation = _scopeFactory.CreateAsyncScope();
-            var identities = allocation.ServiceProvider.GetRequiredService<FederationIdentityStore>();
-            var requestId = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? Guid.NewGuid().ToString("N") : request.IdempotencyKey;
-            var allocatedId = await identities.AllocateAsync(project.ProjectId, creator, "EXEC-TODO", requestId, cancellationToken)
-                .ConfigureAwait(false);
-            request = request with { Id = allocatedId };
-        }
-
-        var idError = _project is not null && FederationGeneratedIdentity.TryParse(request.Id, out var generated) &&
-            generated.Family is "EXEC-TODO" or "BUG-TRIAGE" or "IMPL-UNITGREEN" ? null : TodoValidator.ValidateTodoId(request.Id);
+        var suppliedId = !string.IsNullOrWhiteSpace(request.Id);
+        var generatedId = FederationGeneratedIdentity.TryParse(request.Id, out var generated) &&
+            generated.Family is "EXEC-TODO" or "BUG-TRIAGE" or "IMPL-UNITGREEN";
+        var idError = _project is not null && (!suppliedId || generatedId) ? null : TodoValidator.ValidateTodoId(request.Id);
         if (idError is not null)
             return new TodoMutationResult(false, idError, FailureKind: TodoMutationFailureKind.Validation);
 
@@ -317,6 +304,17 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
         {
             await using var scope = CreateScope();
             var ctx = scope.Context;
+
+            // Keep existing legacy rows addressable by their original IDs. Only a new offline request is provisional.
+            var allocated = _project is not null && !generatedId && (!suppliedId ||
+                !await ctx.TodoItems.IgnoreQueryFilters().AnyAsync(i =>
+                    i.Id == request.Id && i.WorkspaceId == ctx.CurrentWorkspaceId, cancellationToken).ConfigureAwait(false));
+            var requestedHumanId = allocated && suppliedId ? request.Id : null;
+            if (allocated)
+            {
+                var id = await AllocateTodoIdAsync(_project!, request, requestedHumanId, cancellationToken).ConfigureAwait(false);
+                request = request with { Id = id };
+            }
 
             var existingItem = await ctx.TodoItems
                 .IgnoreQueryFilters()
@@ -394,6 +392,17 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
                 request.DependsOn,
                 request.FunctionalRequirements,
                 request.TechnicalRequirements);
+            if (requestedHumanId is not null)
+            {
+                listItems.Add(new TodoItemListItemEntity
+                {
+                    WorkspaceId = workspaceId,
+                    TodoId = entity.Id,
+                    ListType = TodoItemListItemEntity.FederationHumanIdListType,
+                    Ordinal = 0,
+                    Value = requestedHumanId,
+                });
+            }
             var taskRows = BuildTaskRows(workspaceId, entity.Id, request.ImplementationTasks);
             ctx.TodoItemListItems.AddRange(listItems);
             ctx.TodoItemTasks.AddRange(taskRows);
@@ -1711,12 +1720,36 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
             .Where(r => r.WorkspaceId == entity.WorkspaceId && r.TodoId == entity.Id)
             .ToListAsync(ct)
             .ConfigureAwait(false);
-        ctx.TodoItemListItems.RemoveRange(existingLists);
+        ctx.TodoItemListItems.RemoveRange(existingLists.Where(row => row.ListType != TodoItemListItemEntity.FederationHumanIdListType));
         ctx.TodoItemTasks.RemoveRange(existingTasks);
         ctx.TodoItemListItems.AddRange(listItems);
         ctx.TodoItemTasks.AddRange(taskRows);
-        entity.ListItems = listItems;
+        entity.ListItems = [.. listItems, .. existingLists.Where(row => row.ListType == TodoItemListItemEntity.FederationHumanIdListType)];
         entity.ImplementationTaskRows = taskRows;
+    }
+
+
+    /// <summary>Allocates a stable node-local identity for a new federated TODO before its project write.</summary>
+    /// <remarks>2026-12-06: FR-MCP-182 ac-TwoNodesCreateDistinctIds and ac-BranchRevertDoesNotReuseSequence.
+    /// 2026-12-11: ac-OfflineHumanIdPublicationDenied, TR-MCP-FEDERATION-009 and TEST-MCP-230.
+    /// An explicit human label uses its own allocation namespace and follows the authored record as project metadata.</remarks>
+    private async Task<string> AllocateTodoIdAsync(FederationProjectRoute project, TodoCreateRequest request,
+        string? requestedHumanId, CancellationToken cancellationToken)
+    {
+        var creator = project.CreatorTag ?? throw new InvalidOperationException("The enrolled project has no creator tag.");
+        var family = requestedHumanId switch
+        {
+            { } label when label.StartsWith("IMPL-UNITGREEN-", StringComparison.Ordinal) => "IMPL-UNITGREEN",
+            { } label when label.StartsWith("BUG-TRIAGE-", StringComparison.Ordinal) => "BUG-TRIAGE",
+            _ => "EXEC-TODO",
+        };
+        var allocationKey = requestedHumanId is not null
+            ? "human-todo:" + requestedHumanId
+            : string.IsNullOrWhiteSpace(request.IdempotencyKey) ? Guid.NewGuid().ToString("N") : request.IdempotencyKey;
+        await using var allocation = _scopeFactory.CreateAsyncScope();
+        var identities = allocation.ServiceProvider.GetRequiredService<FederationIdentityStore>();
+        return await identities.AllocateAsync(project.ProjectId, creator, family, allocationKey, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private static List<string>? ListValues(TodoItemEntity e, string listType)

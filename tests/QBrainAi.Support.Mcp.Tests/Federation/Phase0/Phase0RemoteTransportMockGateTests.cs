@@ -58,7 +58,8 @@ public sealed class Phase0RemoteTransportMockGateTests
                 var backendCount = pair.Value.Steps.Count(step => step.Forward);
                 for (var i = 0; i < backendCount; i++)
                 foreach (var faultField in RequestFields)
-                    yield return [pair.Key, $"Backend:{i}:{faultField}"];
+                    if (faultField != "Host")
+                        yield return [pair.Key, $"Backend:{i}:{faultField}"];
             }
         }
     }

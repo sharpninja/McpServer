@@ -20,6 +20,11 @@
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
     <PackageReference Include="OpenAI" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
+    <!-- 2026-12-11: FR-MCP-185, TR-MCP-FEDERATION-012, TEST-MCP-233. Native gateway uses the pinned Dolt service definition. -->
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.AspNetCore.Server" />
+    <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
     <PackageReference Include="Duende.IdentityServer" />
     <PackageReference Include="Duende.IdentityServer.AspNetIdentity" />
     <PackageReference Include="Duende.IdentityServer.EntityFramework" />
@@ -89,5 +94,8 @@
     <Content Include="..\..\config\brain-slots\**\*.yaml" Link="config\brain-slots\%(RecursiveDir)%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+  </ItemGroup>
+  <ItemGroup>
+    <Protobuf Include="Services/FederationTransport/chunkstore.proto" GrpcServices="Both" />
   </ItemGroup>
 </Project>

@@ -4,10 +4,21 @@ namespace NukeBuild.Tests;
 public sealed class IntegrationLaneExecutionBindingTests
 {
     /// <summary>The real composition retains names, paths, filters, log messages and TRX names on both simulated hosts.</summary>
+    /// <remarks>2026-12-11, TASK-FEDPH5-006, TEST-MCP-QBOLLAMA-001 AC-001 and AC-002: bind the same selector contract for both scopes.</remarks>
     [Fact]
-    public void ProductionComposition_SatisfiesMockGatedContract() =>
-        IntegrationLaneExecutionContractTests.AssertComposition((projects, host) => IntegrationLaneExecution.Compose(projects, host)
-            .Select(step => new IntegrationLaneExecutionContractTests.Step(step.Name, step.Path, step.Filter, step.LogLine, step.TrxName)).ToArray());
+    public void ProductionComposition_SatisfiesMockGatedContract()
+    {
+        IntegrationLaneExecutionContractTests.AssertComposition(
+            (projects, host) => Compose(projects, host, excludeLiveOllama: false));
+        IntegrationLaneExecutionContractTests.AssertComposition(
+            (projects, host) => Compose(projects, host, excludeLiveOllama: true), excludeLiveOllama: true);
+
+        static IntegrationLaneExecutionContractTests.Step[] Compose(
+            IReadOnlyList<(string Name, string Path)> projects, IntegrationLaneHost host, bool excludeLiveOllama)
+            => IntegrationLaneExecution.Compose(projects, host, excludeLiveOllama)
+                .Select(step => new IntegrationLaneExecutionContractTests.Step(
+                    step.Name, step.Path, step.Filter, step.LogLine, step.TrxName)).ToArray();
+    }
 
     /// <summary>The actual result validator refuses empty, skipped, failed, inconsistent and malformed TRX evidence.</summary>
     [Fact]

@@ -27,6 +27,10 @@ public sealed class SqliteMcpDatabaseProviderStrategy : IMcpDatabaseProviderStra
 
         optionsBuilder.UseSqlite(
             providerOptions.ConnectionString,
-            sqlite => sqlite.MigrationsAssembly(providerOptions.MigrationsAssembly));
+            sqlite =>
+            {
+                sqlite.MigrationsAssembly(providerOptions.MigrationsAssembly);
+                providerOptions.ConfigureHistoryTable(table => sqlite.MigrationsHistoryTable(table));
+            });
     }
 }

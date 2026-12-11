@@ -28,7 +28,11 @@ public sealed class PostgreSqlMcpDatabaseProviderStrategy : IMcpDatabaseProvider
 
         optionsBuilder.UseNpgsql(
             providerOptions.ConnectionString,
-            npgsql => npgsql.MigrationsAssembly(providerOptions.MigrationsAssembly));
+            npgsql =>
+            {
+                npgsql.MigrationsAssembly(providerOptions.MigrationsAssembly);
+                providerOptions.ConfigureHistoryTable(table => npgsql.MigrationsHistoryTable(table));
+            });
         optionsBuilder.ConfigureWarnings(warnings => warnings.Ignore(RelationalEventId.PendingModelChangesWarning));
     }
 }

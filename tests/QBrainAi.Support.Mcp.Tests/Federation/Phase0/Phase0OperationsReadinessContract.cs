@@ -172,6 +172,7 @@ internal static class Phase0OperationsReadinessContract
 
     /// <summary>Checks actual configuration against public policy frozen before endpoint setup.</summary>
     /// <param name="probe">Disposable boundary.</param><param name="host">Host.</param><param name="inputs">Preselected inputs.</param>
+    /// <remarks>2026-12-11: TR-MCP-FEDERATION-012, TEST-MCP-233. The native backend port remains checked without requiring a loopback bind address.</remarks>
     internal static void AssertPublicTrust(IPhase0OperationsReadinessProbe probe, string host, Phase0OperationsInputs inputs)
     {
         var expected = inputs.Trust;
@@ -183,7 +184,20 @@ internal static class Phase0OperationsReadinessContract
         Assert.False(string.IsNullOrWhiteSpace(trust.Owner)); Assert.False(string.IsNullOrWhiteSpace(trust.Rotation));
         Assert.Matches("\\A[0-9A-Fa-f]{64}\\z", trust.RootHash); Assert.Equal(2, trust.Pins.Distinct().Count());
         Assert.All(trust.Pins, pin => Assert.Matches("\\A[0-9A-Fa-f]{64}\\z", pin));
-        Assert.Equal(expected.Listeners.OrderBy(p => p.Key), trust.Listeners.OrderBy(p => p.Key));
+        Assert.Equal(expected.Listeners.Keys.Order(), trust.Listeners.Keys.Order());
+        foreach (var (role, address) in expected.Listeners)
+        {
+            var observed = trust.Listeners[role];
+            if (role == "backend")
+            {
+                Assert.True(System.Net.IPEndPoint.TryParse(observed, out var backend));
+                Assert.Equal(System.Net.IPEndPoint.Parse(address).Port, backend.Port);
+            }
+            else
+            {
+                Assert.Equal(address, observed);
+            }
+        }
     }
 
     /// <summary>Checks safe preview refusal and disclosure response without unapproved history actions.</summary>

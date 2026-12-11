@@ -182,6 +182,10 @@
           "description": "Process ID returned by StartDoltTestInstance",
           "format": "int32"
         },
+        "ExcludeLiveOllamaInference": {
+          "type": "boolean",
+          "description": "Exclude live QuadBrain Ollama inference cases from MigrationIntegrationTests"
+        },
         "FirstInstance": {
           "type": "string",
           "description": "First MCP instance name"

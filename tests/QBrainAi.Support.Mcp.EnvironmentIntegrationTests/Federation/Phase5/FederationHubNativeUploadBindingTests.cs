@@ -1,0 +1,158 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using QBrainAi.Support.Mcp.Services;
+using QBrainAi.Support.Mcp.Storage.Database;
+using static QBrainAi.Support.Mcp.Tests.Federation.Phase5.FederationEnrollmentContract;
+using static QBrainAi.Support.Mcp.Tests.Federation.Phase5.FederationPublicationContract;
+using FixtureProcess = QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase5.FederationPinnedCloneBindingTests.FixtureProcess;
+
+namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase5;
+
+public sealed partial class FederationHubIdentityBindingTests
+{
+    /// <summary>Provides the approved native remotesapi backend behind the real hub gateway.</summary>
+    /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-HubDraftDoesNotBlockRemote,
+    /// FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy, TR-MCP-FEDERATION-005/012, TEST-MCP-226/233.</remarks>
+    private sealed class NativeCandidateUpload(FixtureProcess backend, string directory, string archive, string source,
+        Uri origin, string grpc, string objects, string credential, FederationNativeCloneRemote remote) : IAsyncDisposable
+    {
+        internal string Archive { get; } = archive;
+        internal Uri Origin { get; } = origin;
+        internal string Grpc { get; } = grpc;
+        internal string Objects { get; } = objects;
+        internal string Credential { get; } = credential;
+
+        /// <summary>Seeds isolated native stores and a committed node snapshot from the disposable SQL fixtures.</summary>
+        internal static async Task<NativeCandidateUpload> StartAsync(DirectoryInfo directory, string published, string candidate,
+            X509Certificate2 certificate, X509Certificate2 authority, CancellationToken cancellationToken)
+        {
+            var files = FederationPinnedCloneBindingTests.GetPinnedUploadInputs();
+            var root = directory.CreateSubdirectory("native-backend");
+            var publicArchive = root.CreateSubdirectory("atlas-public").FullName;
+            var candidateArchive = root.CreateSubdirectory("atlas-upload").FullName;
+            var nodeArchive = directory.CreateSubdirectory("node-archive").FullName;
+            await ExportFixtureAsync(published, publicArchive, cancellationToken);
+            await ExportFixtureAsync(published, candidateArchive, cancellationToken);
+            await ExportFixtureAsync(candidate, nodeArchive, cancellationToken);
+
+            var source = Path.Combine(directory.FullName, "node-snapshot");
+            await CloneArchiveAsync(files.Dolt, directory.FullName, nodeArchive, source, cancellationToken);
+            var port = ReserveLoopbackPort();
+            var origin = new UriBuilder(Uri.UriSchemeHttps, "127.0.0.1", port).Uri;
+            var originText = origin.GetLeftPart(UriPartial.Authority);
+            var backendCredential = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            var backend = new FixtureProcess(files.Backend, directory.FullName, root.FullName, originText);
+            try
+            {
+                await backend.Input.WriteLineAsync(backendCredential);
+                await backend.Input.FlushAsync(cancellationToken);
+                using var descriptor = JsonDocument.Parse(await backend.ReadLineAsync(cancellationToken));
+                var grpc = FederationPinnedCloneBindingTests.ReadPrivateOrigin(descriptor, "grpc");
+                var objects = FederationPinnedCloneBindingTests.ReadPrivateOrigin(descriptor, "object");
+                var ca = Path.Combine(directory.FullName, "gateway-ca.pem");
+                await File.WriteAllTextAsync(ca, authority.ExportCertificatePem(), cancellationToken);
+                var policy = Path.Combine(directory.FullName, "native-transport.json");
+                var pin = Convert.ToBase64String(SHA256.HashData(certificate.PublicKey.ExportSubjectPublicKeyInfo()));
+                await FederationPinnedCloneBindingTests.WritePolicyAsync(policy, origin, ca, pin, files.Helper, files.Pwsh, cancellationToken);
+                var remote = new FederationNativeCloneRemote(new Uri(origin, "atlas/upload"), files.Dolt, files.ClientSha, policy);
+                return new(backend, directory.FullName, candidateArchive, source, origin, grpc, objects, backendCredential, remote);
+            }
+            catch
+            {
+                await backend.DisposeAsync();
+                throw;
+            }
+        }
+
+        /// <summary>Binds the real client, pinned certificate, and independently observed native refs to the shared assertions.</summary>
+        internal ICandidateUploadProbe Observe(HttpClient client, string secret, string published, string foreign, string initial,
+            string candidate, CancellationToken cancellationToken) =>
+            new NativeCandidateProbe(this, client, secret, published, foreign, initial, candidate, cancellationToken);
+
+        /// <summary>Exports exactly committed main to a new detached Dolt store.</summary>
+        private static async Task ExportFixtureAsync(string from, string destination, CancellationToken cancellationToken)
+        {
+            var alias = "native-fixture-" + Guid.NewGuid().ToString("N");
+            await RunPublicationFixtureSqlAsync(from, $"CALL DOLT_REMOTE('add', '{alias}', @url)", cancellationToken,
+                new Uri(destination).AbsoluteUri);
+            try
+            {
+                var result = await RunPublicationFixtureSqlAsync(from, $"CALL DOLT_PUSH('{alias}', 'main')", cancellationToken);
+                Assert.Equal(0, Convert.ToInt32(result, CultureInfo.InvariantCulture));
+            }
+            finally
+            {
+                await RunPublicationFixtureSqlAsync(from, $"CALL DOLT_REMOTE('remove', '{alias}')", CancellationToken.None);
+            }
+        }
+
+        /// <summary>Clones the owned detached archive without opening a live server repository.</summary>
+        private static async Task CloneArchiveAsync(string dolt, string root, string source, string destination,
+            CancellationToken cancellationToken)
+        {
+            await using var process = new FixtureProcess(dolt, root, "clone", new Uri(source).AbsoluteUri, destination);
+            process.Input.Close();
+            var exit = await process.WaitAsync(cancellationToken);
+            var diagnostic = await process.DiagnosticAsync();
+            Assert.True(exit == 0, $"Native detached clone exited {exit} ({diagnostic ?? "unclassified"}).");
+        }
+
+        /// <summary>Selects an ephemeral local port before programming the backend's single object URL origin.</summary>
+        private static int ReserveLoopbackPort()
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            return ((IPEndPoint)listener.LocalEndpoint).Port;
+        }
+
+        /// <inheritdoc />
+        public ValueTask DisposeAsync() => backend.DisposeAsync();
+
+        /// <summary>Pushes the exact node snapshot and reads each private, public and foreign head independently.</summary>
+        private sealed class NativeCandidateProbe(NativeCandidateUpload owner, HttpClient client, string secret, string published,
+            string foreign, string initial, string candidate, CancellationToken cancellationToken) : ICandidateUploadProbe
+        {
+            private readonly FederationNativeCloneRemote _remote = owner.Remote;
+
+            public async Task<bool> PushAsync(Guid authorizedRequest)
+            {
+                var token = await IssueAsync(client, $"fed.project.{Atlas:D}.publish", secret, cancellationToken, authorizedRequest);
+                var push = () => FederationInitialCloneService.PushCandidateAsync(owner.Source, "main", _remote,
+                    _ => ValueTask.FromResult<string?>(token), cancellationToken);
+                if (authorizedRequest != RequestA)
+                {
+                    var error = await Assert.ThrowsAsync<FederationHistoryException>(push);
+                    Assert.Equal("remote_unavailable", error.Code);
+                    return false;
+                }
+
+                await push();
+                return true;
+            }
+
+            public async Task<UploadState> ReadUploadAsync()
+            {
+                var destination = Path.Combine(owner.Directory, "observe-" + Guid.NewGuid().ToString("N"));
+                await CloneArchiveAsync(_remote.ExecutablePath, owner.Directory, owner.Archive, destination, cancellationToken);
+                await using var sql = new FixtureProcess(_remote.ExecutablePath, destination, "sql", "-r", "csv", "-q",
+                    "SELECT DOLT_HASHOF('HEAD') AS head");
+                sql.Input.Close();
+                var rows = await sql.ReadOutputAsync(cancellationToken);
+                Assert.Equal(0, await sql.WaitAsync(cancellationToken));
+                var uploaded = rows.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)[1];
+                return new(Label(uploaded), Label(await ReadHeadAsync(published, "main", cancellationToken)),
+                    Label(await ReadHeadAsync(foreign, "main", cancellationToken)));
+            }
+
+            private string Label(string hash) => hash == initial ? "C0" : hash == candidate ? "A1" : hash;
+        }
+
+        private string Directory { get; } = directory;
+        private string Source { get; } = source;
+        internal FederationNativeCloneRemote Remote { get; } = remote;
+    }
+}

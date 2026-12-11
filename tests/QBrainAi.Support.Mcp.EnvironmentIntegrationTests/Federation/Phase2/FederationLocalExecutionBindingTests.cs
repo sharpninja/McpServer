@@ -245,6 +245,86 @@ public sealed partial class FederationLocalExecutionBindingTests
         }
     }
 
+    /// <summary>Proves actual local audit delivery after reconnect via the issued, TLS-protected hub credential.</summary>
+    /// <remarks>2026-12-11: TASK-FEDPH5-005, FR-MCP-184 ac-AuditReachesHub, TR-MCP-AUDIT-004, TEST-MCP-232.</remarks>
+    internal static async Task VerifyPhase5AuditOriginAsync(Guid project, string nodeId, string owner, string hubOrigin,
+        string pin, string secret, FederationAuditLedger hub, CancellationToken cancellationToken)
+    {
+        var settings = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["Mcp:Federation:Projects:0:ProjectId"] = project.ToString("D"),
+            ["Mcp:Federation:Projects:0:OwnerSubjectId"] = owner,
+            ["Mcp:Federation:Projects:0:CreatorTag"] = "LG",
+        };
+        await using var node = new NativeLocalExecutionProbe(nodeId, "LocalProxy", settings: settings);
+        await node.PrepareAsync();
+        var before = await node.ObserveAsync(nodeId);
+        var edit = new LocalEdit(nodeId, project, "main", owner, FederationLocalExecutionContract.TodoId, "offline draft");
+        Assert.Equal(200, await node.EditAsync(edit));
+        Assert.Equal("offline draft", await node.ReadTitleAsync(edit));
+        var offline = Assert.Single(await node.AuditLedger.ReadAsync(project, nodeId, cancellationToken));
+        Assert.Equal(offline, Assert.Single(await node.AuditLedger.ReadOutboxAsync(project, nodeId, cancellationToken)));
+        Assert.Equal((edit.Id, "TODO title changed"), (offline.EntityId, offline.Payload));
+        Assert.Empty(await hub.ReadAsync(project, nodeId, cancellationToken));
+
+        settings["Mcp:Federation:HubGatewayOrigin"] = hubOrigin;
+        settings["Mcp:Federation:HubGatewayCertificateSha256"] = pin;
+        settings[$"Mcp:Federation:NodeCredentials:{nodeId}"] = secret;
+        await node.RestartAsync(nodeId);
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        while ((await node.AuditLedger.ReadOutboxAsync(project, nodeId, deadline.Token)).Count > 0)
+            await Task.Delay(TimeSpan.FromMilliseconds(50), deadline.Token);
+
+        Assert.Equal(offline, Assert.Single(await node.AuditLedger.ReadAsync(project, nodeId, cancellationToken)));
+        Assert.Equal(offline, Assert.Single(await hub.ReadAsync(project, nodeId, cancellationToken)));
+        Assert.Equal("offline draft", await node.ReadTitleAsync(edit));
+        var after = await node.ObserveAsync(nodeId);
+        Assert.Equal((before.LocalHead, before.RemoteHead), (after.LocalHead, after.RemoteHead));
+    }
+
+
+    /// <summary>Creates an offline provisional TODO through the real local HTTP app using an already owned Dolt catalog.</summary>
+    /// <remarks>2026-12-11: TASK-FEDPH5-005, FR-MCP-182 ac-OfflineHumanIdPublicationDenied,
+    /// TR-MCP-FEDERATION-009 and TEST-MCP-230.</remarks>
+    internal static async Task<string> CreatePhase5ProvisionalTodoAsync(Guid project, string nodeId, string owner,
+        string connection, string label, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var settings = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["Mcp:Federation:Projects:0:ProjectId"] = project.ToString("D"),
+            ["Mcp:Federation:Projects:0:OwnerSubjectId"] = owner,
+            ["Mcp:Federation:Projects:0:CreatorTag"] = "AA",
+            ["Mcp:Federation:Projects:0:SchemaVersion"] = FederationProjectRoute.SeedRecoverySchema,
+        };
+        await using var node = new NativeLocalExecutionProbe(nodeId, "LocalProxy", settings: settings, externalProject: connection);
+        await node.PrepareAsync();
+        return await node.CreateProvisionalTodoAsync("phase5-human-id", "Offline TODO", label);
+    }
+
+    /// <summary>Starts the ordinary node host with its pinned control connection and an owned native catalog.</summary>
+    /// <remarks>2026-12-11: TASK-FEDPH5-004, FR-MCP-179 and FR-MCP-181 ac-OldWorkerEpochCannotReportSuccess, TEST-MCP-227/229.</remarks>
+    internal static async Task WithPhase5PollingNodeAsync(FederationProjectRoute route, string nativeConnection,
+        string hubOrigin, string pin, string secret, Func<Func<Guid, Task<(long Generation, Guid ReceiptId)>>, Task> verify)
+    {
+        var settings = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["Mcp:Federation:Projects:0:ProjectId"] = route.ProjectId.ToString("D"),
+            ["Mcp:Federation:Projects:0:OwnerSubjectId"] = route.OwnerSubjectId,
+            ["Mcp:Federation:Projects:0:CreatorTag"] = "AA",
+            ["Mcp:Federation:Projects:0:SchemaVersion"] = route.SchemaVersion,
+            ["Mcp:Federation:HubGatewayOrigin"] = hubOrigin,
+            ["Mcp:Federation:HubGatewayCertificateSha256"] = pin,
+            [$"Mcp:Federation:NodeCredentials:{route.NodeId}"] = secret,
+        };
+        await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", issuer: new LocalTokenIssuer(),
+            settings: settings, externalProject: nativeConnection);
+        await node.PrepareAsync();
+        await verify(requestId => node.RequestImmediateSyncAsync(route, requestId));
+    }
+
     /// <summary>Provisions the same append-only storage schema in a separate disposable hub control database.</summary>
     private static async Task<ServiceProvider> OpenHubLedgerAsync(string directory, CancellationToken cancellationToken)
     {
@@ -345,7 +425,7 @@ public sealed partial class FederationLocalExecutionBindingTests
     private sealed partial class NativeLocalExecutionProbe(
         string node, string role, LeaseClock? clock = null, string? editingSession = "fixture-author",
         LocalTokenIssuer? issuer = null, ObservedEffectDependencies? effects = null,
-        IReadOnlyDictionary<string, string?>? settings = null) : ILocalExecutionProbe, IAsyncDisposable
+        IReadOnlyDictionary<string, string?>? settings = null, string? externalProject = null) : ILocalExecutionProbe, IAsyncDisposable
     {
         private readonly string _workspace = Directory.CreateTempSubdirectory("phase2-local-").FullName;
         private readonly bool _directProxy = string.Equals(role, "DirectProxy", StringComparison.Ordinal);
@@ -364,10 +444,12 @@ public sealed partial class FederationLocalExecutionBindingTests
         internal async Task PrepareAsync(bool migratedControl = false)
         {
             _migratedControl = migratedControl;
-            if (!_directProxy)
+            if (!_directProxy && externalProject is null)
             {
                 _dolt = new LocalProjectDoltFixture(_workspace);
-                await _dolt.PrepareAsync(TestContext.Current.CancellationToken,
+                var configuredProject = Guid.TryParse(settings?.GetValueOrDefault("Mcp:Federation:Projects:0:ProjectId"),
+                    out var projectId) ? projectId : (Guid?)null;
+                await _dolt.PrepareAsync(TestContext.Current.CancellationToken, configuredProject,
                     schema: settings?.GetValueOrDefault("Mcp:Federation:Projects:0:SchemaVersion") ?? "phase1");
             }
 
@@ -471,12 +553,13 @@ public sealed partial class FederationLocalExecutionBindingTests
         /// <summary>Opens the production allocation and alias store on the disposable host control database.</summary>
         internal FederationIdentityStore IdentityStore => Host.Services.GetRequiredService<FederationIdentityStore>();
 
-        /// <summary>Creates an enrolled TODO through the ordinary HTTP route with a blank ID.</summary>
-        internal async Task<string> CreateProvisionalTodoAsync(string requestId, string title)
+        /// <summary>Creates an enrolled TODO through the ordinary HTTP route with a generated or requested human ID.</summary>
+        /// <remarks>2026-12-11: TASK-FEDPH5-005, FR-MCP-182 ac-OfflineHumanIdPublicationDenied.</remarks>
+        internal async Task<string> CreateProvisionalTodoAsync(string requestId, string title, string? requestedHumanId = null)
         {
             using var message = CreateRequest(HttpMethod.Post, string.Empty);
             message.RequestUri = new Uri("/qbrainai/todo", UriKind.Relative);
-            message.Content = JsonContent.Create(new { id = string.Empty, title, section = "Implementation", priority = "Medium", idempotencyKey = requestId });
+            message.Content = JsonContent.Create(new { id = requestedHumanId ?? string.Empty, title, section = "Implementation", priority = "Medium", idempotencyKey = requestId });
             using var response = await Client.SendAsync(message, TestContext.Current.CancellationToken);
             var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
             Assert.True(response.StatusCode == HttpStatusCode.Created,
@@ -794,6 +877,23 @@ public sealed partial class FederationLocalExecutionBindingTests
         /// <summary>Gets the production dispatcher backed by the permanent local ledger.</summary>
         internal FederationAuditDispatcher AuditDispatcher => Host.Services.GetRequiredService<FederationAuditDispatcher>();
 
+        /// <summary>Calls the ordinary node API as the owner of this exact branch.</summary>
+        /// <remarks>2026-12-11: TASK-FEDPH5-004, TR-MCP-FEDERATION-006 and TEST-MCP-227.</remarks>
+        internal async Task<(long Generation, Guid ReceiptId)> RequestImmediateSyncAsync(FederationProjectRoute route, Guid requestId)
+        {
+            var ct = TestContext.Current.CancellationToken;
+            using var message = CreateRequest(HttpMethod.Post, string.Empty, subject: route.OwnerSubjectId);
+            message.RequestUri = new Uri(
+                $"/qbrainai/federation/projects/{route.ProjectId:D}/branches/{Uri.EscapeDataString(route.Branch)}/sync",
+                UriKind.Relative);
+            message.Content = JsonContent.Create(new { requestId });
+            using var response = await Client.SendAsync(message, ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var receipt = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+            Assert.Equal(requestId, receipt.GetProperty("requestId").GetGuid());
+            return (receipt.GetProperty("desiredGeneration").GetInt64(), receipt.GetProperty("receiptId").GetGuid());
+        }
+
         /// <summary>Returns the currently running fixture application.</summary>
         private WebApplicationFactory<McpApiEntryPoint> Host =>
             _host ?? throw new InvalidOperationException("Start the fixture before using it.");
@@ -824,7 +924,8 @@ public sealed partial class FederationLocalExecutionBindingTests
         /// <remarks>2026-12-07: TASK-FEDPH2-011. Share a migrated control catalog with the native stdio child.</remarks>
         private async Task OpenApplicationAsync()
         {
-            _host = new LocalProjectHost(_workspace, node, role, _branch, _dolt?.ProjectConnection, _upstream, clock, issuer, effects, settings);
+            var projectConnection = externalProject ?? _dolt?.ProjectConnection;
+            _host = new LocalProjectHost(_workspace, node, role, _branch, projectConnection, _upstream, clock, issuer, effects, settings);
             _client = _host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
             await using var scope = _host.Services.CreateAsyncScope();
             var database = scope.ServiceProvider.GetRequiredService<McpDbContext>();
@@ -846,7 +947,7 @@ public sealed partial class FederationLocalExecutionBindingTests
                 await database.SaveChangesAsync(cancellation);
             }
 
-            if (editingSession is not null && _dolt is not null)
+            if (editingSession is not null && projectConnection is not null)
             {
                 var lease = await RequestLeaseAsync(editingSession);
                 _editToken = new FederationBranchEditToken(lease.OwnerSessionId, lease.Fence);

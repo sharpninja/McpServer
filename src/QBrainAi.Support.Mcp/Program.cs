@@ -125,7 +125,9 @@ if (OperatingSystem.IsWindows() && WindowsServiceHelpers.IsWindowsService())
 // 2026-12-08: FR-MCP-187 ac-ChangedSnapshotRejected; TR-MCP-FEDERATION-014; TEST-MCP-235.
 // A local migration command uses effective server configuration without starting normal writers.
 var migrationSelected = FederationMigrationCommand.TryParse(args, out var migrationCommand, out var migrationError);
-var serverArguments = migrationSelected ? [] : args;
+var cloneSelected = FederationCloneCommand.TryParse(args, out var cloneCommand);
+var restoreSelected = FederationRestoreEpochCommand.Selects(args);
+var serverArguments = migrationSelected || cloneSelected || restoreSelected ? [] : args;
 var builder = WebApplication.CreateBuilder(serverArguments);
 EnsureApprovedWindowsServiceDeployment();
 DisableEnvironmentSpecificJsonConfigForWindowsService(builder);
@@ -136,6 +138,52 @@ builder.Configuration.AddYamlFile($"appsettings.{builder.Environment.Environment
 builder.Configuration.AddEnvironmentVariables();
 builder.Configuration.AddCommandLine(serverArguments);
 McpInstanceResolver.ProjectCanonicalSectionOverLegacy(builder.Configuration);
+
+// 2026-12-11: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006, TEST-MCP-227.
+if (restoreSelected)
+{
+    if (!FederationRestoreEpochCommand.IsValid(args))
+    {
+        Console.Error.WriteLine(FederationRestoreEpochCommand.Usage);
+        Environment.ExitCode = 2;
+        return;
+    }
+
+    Environment.ExitCode = await FederationRestoreEpochCommand.RunAsync(builder.Configuration,
+        McpInstanceResolver.GetRequestedInstanceName(args), default).ConfigureAwait(false);
+    return;
+}
+
+// 2026-12-11: FR-MCP-176 ac-CloneRefusesNonemptyTarget, TR-MCP-FEDERATION-003, TEST-MCP-224.
+if (cloneSelected)
+{
+    if (cloneCommand is null)
+    {
+        Console.Error.WriteLine(FederationCloneCommand.Usage);
+        Environment.ExitCode = 2;
+        return;
+    }
+
+    using var cancellation = new CancellationTokenSource();
+    Console.CancelKeyPress += CancelClone;
+    try
+    {
+        Environment.ExitCode = await FederationCloneCommand.RunAsync(cloneCommand, builder.Configuration,
+            McpInstanceResolver.GetRequestedInstanceName(args), cancellation.Token).ConfigureAwait(false);
+    }
+    finally
+    {
+        Console.CancelKeyPress -= CancelClone;
+    }
+
+    return;
+
+    void CancelClone(object? _, ConsoleCancelEventArgs signal)
+    {
+        signal.Cancel = true;
+        cancellation.Cancel();
+    }
+}
 
 if (migrationSelected)
 {
@@ -820,7 +868,15 @@ builder.Services.AddSwaggerGen(options =>
     options.SwaggerDoc("v1", new() { Title = "MCP Context API", Version = "v1" });
 });
 
+// 2026-12-11: FR-MCP-179 ac-MissedNotificationReconciles/ac-HubRestoreFromOlderBackup, TEST-MCP-227.
+if (builder.Services.Any(descriptor => descriptor.ServiceType == typeof(FederationHubRecovery)))
+    builder.Services.AddHostedService<FederationHubReconciliationWorker>();
+
 var app = builder.Build();
+using var hubStartupDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+await using var hubLifetime = app.Services.GetService<FederationHubRecovery>() is null ? null :
+    await app.Services.GetRequiredService<FederationBranchEditLeaseStore>()
+        .EnterAsync(FederationHubRecovery.LifetimeScope, hubStartupDeadline.Token).ConfigureAwait(false);
 
 var serverProcessId = Environment.ProcessId;
 var serverCommandLine = Environment.CommandLine;
@@ -958,6 +1014,20 @@ app.UseMiddleware<WorkspaceAuthMiddleware>();
 // 2026-12-06: FR-MCP-189 ac-ExpiredLeaseFenced; TR-MCP-FEDERATION-016.
 app.UseMiddleware<FederationBranchEditMiddleware>();
 app.UseAuthorization();
+
+// 2026-12-11: FR-MCP-176/185, TR-MCP-FEDERATION-003/010/012, TEST-MCP-224/233.
+if (app.Services.GetService<FederationHubPublicRepositories>() is not null)
+    FederationEnrollmentEndpoint.Map(app);
+
+// 2026-12-11: FR-MCP-185 ac-ForeignProjectCloneDenied, TR-MCP-FEDERATION-012, TEST-MCP-233.
+if (app.Services.GetService<FederationNativeRemoteCatalog>() is not null)
+{
+    FederationNativeRemoteGateway.Map(app);
+    FederationPublicationEndpoint.Map(app);
+    FederationSyncEndpoint.Map(app);
+    FederationAuditEndpoint.Map(app);
+    FederationHumanIdEndpoint.Map(app);
+}
 
 app.MapDefaultEndpoints();
 MemoryUiEndpoints.Map(app);
@@ -1136,6 +1206,11 @@ app.MapGet("/pair/qr", async (HttpContext context, IOptions<PairingOptions> opts
     var svg = PairingQrCode.GenerateSvg(loginUrl);
     return Results.Content(svg, "image/svg+xml");
 }).ExcludeFromDescription();
+
+// 2026-12-11: FR-MCP-185 ac-RevokedCredentialFailsFetchAndPublish, TR-MCP-FEDERATION-012, TEST-MCP-233.
+if (app.Services.GetService<FederationIdentityStores>() is { } federationIdentity)
+    await StartupStorageBootstrap.TryInitializeAsync(
+        token => federationIdentity.InitializeAsync(app.Services, token), app.Logger).ConfigureAwait(false);
 
 // Seed IdentityServer defaults (admin user, roles) on first run
 if (identityServerOptions is { Enabled: true, SeedDefaults: true })

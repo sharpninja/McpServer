@@ -31,6 +31,18 @@ public static class FederationProjectAuthorization
     /// <remarks>2026-12-08: TASK-FEDPH4-002, FR-MCP-177 ac-BranchMergeRequiresExpectedHeads and TR-MCP-FEDERATION-010.</remarks>
     public static bool HasPublishScope(Guid projectId, ClaimsPrincipal peer) => HasScope(projectId, peer, "publish");
 
+    /// <summary>Checks the enrollment grant for one exact logical project.</summary>
+    /// <remarks>2026-12-11: FR-MCP-176 ac-UnauthorizedProjectDenied, TR-MCP-FEDERATION-003/012, TEST-MCP-224/233.</remarks>
+    public static bool HasEnrollScope(Guid projectId, ClaimsPrincipal peer) => HasScope(projectId, peer, "enroll");
+
+    /// <summary>Checks the exact project control grant used by polls, reconnect claims and reports.</summary>
+    /// <remarks>2026-12-11: TASK-FEDPH5-004, FR-MCP-179/181, TEST-MCP-227/229.</remarks>
+    public static bool HasControlScope(Guid projectId, ClaimsPrincipal peer) => HasScope(projectId, peer, "control");
+
+    /// <summary>Checks the exact project's audit delivery scope.</summary>
+    /// <remarks>2026-12-11: FR-MCP-184 ac-AuditReachesHub, TR-MCP-AUDIT-004, TEST-MCP-232.</remarks>
+    public static bool HasAuditScope(Guid projectId, ClaimsPrincipal peer) => HasScope(projectId, peer, "audit");
+
     /// <summary>Checks the individual project and access verb in the authenticated token's scopes.</summary>
     private static bool HasScope(Guid projectId, ClaimsPrincipal peer, string permission)
     {

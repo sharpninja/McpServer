@@ -71,7 +71,10 @@ public sealed class FederationMiddleware
         WorkspaceContext workspaceContext,
         FederationProjectCatalog? projects = null)
     {
-        if (projects?.Find(workspaceContext.WorkspacePath) is not null)
+        // 2026-12-11: FR-MCP-185 ac-ForeignProjectCloneDenied, TR-MCP-FEDERATION-012, TEST-MCP-233.
+        // Node endpoints authenticate at their local handler and must not be forwarded by legacy federation.
+        if (context.GetEndpoint()?.Metadata.GetMetadata<Identity.FederationNodeEndpoint>() is not null ||
+            projects?.Find(workspaceContext.WorkspacePath) is not null)
         {
             await _next(context).ConfigureAwait(false);
             return;

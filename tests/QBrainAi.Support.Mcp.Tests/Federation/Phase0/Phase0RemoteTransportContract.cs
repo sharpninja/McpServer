@@ -54,7 +54,7 @@ internal sealed record Phase0GrpcTermination(string Status, bool TrailersOnly, i
 /// <param name="Code">Stable application error code, empty on success.</param>
 /// <param name="Node">Actual node-to-gateway requests.</param>
 /// <param name="Admissions">Per-request gateway identity/authorization decisions.</param>
-/// <param name="Backend">Actual gateway-to-loopback-backend requests.</param>
+/// <param name="Backend">Actual gateway-to-backend requests.</param>
 /// <param name="Grpc">Observed gRPC termination, absent on HTTP-only and locally refused exchanges.</param>
 /// <remarks>2026-11-18: TASK-FEDPH0-003; FR-MCP-185; TR-MCP-FEDERATION-012; TEST-MCP-233.
 /// These observations are not production response DTOs and contain no credential values.</remarks>
@@ -182,7 +182,8 @@ internal static class Phase0RemoteTransportContract
     /// <param name="method">Expected gRPC name or HTTP verb.</param>
     /// <param name="ranged">Whether Range bytes=4-11 must survive.</param>
     /// <param name="upload">Whether a PUT body is required.</param>
-    /// <param name="backend">Checks backend credentials and loopback independently.</param>
+    /// <param name="backend">Checks backend credentials and HTTP transport.</param>
+    /// <remarks>2026-12-11: TR-MCP-FEDERATION-012 and TEST-MCP-233. Remove the native backend loopback check while retaining the gateway origin and authorization checks for ac-RawRemoteCannotBypassPublicationPolicy.</remarks>
     private static void AssertRequest(Phase0TransportRequest? request, int ordinal, string method,
         bool ranged, bool upload, bool backend)
     {
@@ -193,7 +194,8 @@ internal static class Phase0RemoteTransportContract
         Assert.True(Uri.TryCreate(request.Origin, UriKind.Absolute, out var origin));
         Assert.NotNull(origin);
         Assert.Equal(backend ? "http" : "https", origin.Scheme);
-        Assert.Equal(backend ? "127.0.0.1" : "gateway.fixture.test", origin.Host);
+        if (!backend)
+            Assert.Equal("gateway.fixture.test", origin.Host);
         Assert.True(backend ? origin.Port is > 0 and < 65536 : origin.Port == 443);
         Assert.Equal("/", origin.AbsolutePath);
         Assert.Equal("", origin.UserInfo);

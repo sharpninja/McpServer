@@ -68,7 +68,16 @@ internal static class McpDatabaseConfigurationResolver
         // 2026-12-08: FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart, TR-MCP-FEDERATION-002 and TEST-MCP-223.
         services.AddSingleton<FederationPublicationRecovery>();
         if (federation.Enabled && federation.Projects.Count > 0)
+        {
             services.AddHostedService<FederationPublicationRecoveryStartup>();
+            // 2026-12-11: TASK-FEDPH5-004, TR-MCP-FEDERATION-006 and TEST-MCP-227.
+            if (federation.HubGatewayCertificateSha256 is not null)
+            {
+                services.AddSingleton<FederationNodePollCadence>();
+                services.AddSingleton(_ => new FederationNodeControlClient(federation, configuration));
+                services.AddHostedService<FederationNodePollingWorker>();
+            }
+        }
 
         if (isTestEnvironment && ShouldUseInMemoryDatabase(configuration, instanceName))
         {
@@ -89,6 +98,20 @@ internal static class McpDatabaseConfigurationResolver
 
         var runtimeOptions = ResolveRuntimeOptions(configuration, instanceName);
         var providerOptions = runtimeOptions.ProviderOptions;
+        // 2026-12-11: FR-MCP-176/179/185, TR-MCP-FEDERATION-003/006/012, TEST-MCP-224/227/233.
+        if (federation is { Enabled: true, Role: FederationRole.Hub, HubPublicRepositories.Count: > 0 })
+        {
+            services.AddSingleton(new FederationHubPublicRepositories(federation, configuration, runtimeOptions));
+            services.AddSingleton<FederationHubEnrollmentStore>();
+            services.AddSingleton<FederationHubRecovery>();
+            services.AddScoped<Identity.FederationReferenceTokenAdmission>();
+            if (!string.IsNullOrWhiteSpace(federation.HubGatewayOrigin))
+            {
+                services.AddSingleton(new FederationNativeRemoteCatalog(federation, configuration));
+                services.AddGrpc();
+                services.AddSingleton<FederationHubCandidateValidator>();
+            }
+        }
         services.AddSingleton(runtimeOptions);
         services.AddSingleton(providerOptions);
         services.AddDbContext<McpDbContext>((provider, options) =>

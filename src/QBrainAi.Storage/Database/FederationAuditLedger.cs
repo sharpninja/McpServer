@@ -16,7 +16,7 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 /// TEST-MCP-232. Reuses the existing append-only data audit schema in every supported control
 /// provider. A new DI scope always resolves the host model. Status changes append immutable rows.
 /// </remarks>
-public sealed class FederationAuditLedger(IServiceScopeFactory scopes)
+public sealed partial class FederationAuditLedger(IServiceScopeFactory scopes)
 {
     private const string PendingSource = "FederationAuditIntent";
     private const string RecordSource = "FederationAuditLedger";
@@ -359,9 +359,9 @@ public sealed class FederationAuditLedger(IServiceScopeFactory scopes)
     private static void ValidateIdentity(FederationAuditRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
-        if (record.RecordId == Guid.Empty || record.ProjectId == Guid.Empty ||
+        if (record.RecordId == Guid.Empty || record.ProjectId == Guid.Empty || string.IsNullOrEmpty(record.OriginNodeId) ||
             record.OriginNodeId.Length is < 1 or > 16 ||
-            record.OriginNodeId.Any(character => !char.IsAsciiLetterOrDigit(character)))
+            record.OriginNodeId.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('-' or '_')))
             throw new InvalidDataException("Invalid federation audit identity.");
     }
 

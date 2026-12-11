@@ -87,7 +87,8 @@ public sealed class Phase0OperationsReadinessMockGateTests
             Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Phase0OperationsReadinessContract.AssertRestoreOrdering(new Probe(restoreField: facet), host, Inputs(host)));
     }
 
-    /// <summary>Approved public policy and owned addresses pass on both host labels.</summary>
+    /// <summary>Approved public policy and owned endpoints pass on both host labels.</summary>
+    /// <remarks>2026-12-11: TR-MCP-FEDERATION-012, TEST-MCP-233. The existing valid case accepts a native backend bound to a non-loopback address.</remarks>
     /// <param name="host">Host.</param>
     [Theory, MemberData(nameof(Hosts))]
     public void CorrectPublicTrustPasses(string host)
@@ -220,7 +221,7 @@ public sealed class Phase0OperationsReadinessMockGateTests
         {
             Calls.Add("trust"); if (trustFault == "Missing") return null;
             var addresses = new Dictionary<string, string> { ["sql"] = "127.0.0.1:13306" };
-            if (host == "LAB-OMARCHY") { addresses["backend"] = "127.0.0.1:17448"; addresses["gateway"] = "10.42.0.214:17447"; }
+            if (host == "LAB-OMARCHY") { addresses["backend"] = "192.0.2.1:17448"; addresses["gateway"] = "10.42.0.214:17447"; }
             var observed = new Phase0PublicTrust(host, "fixture-operator", "QBrain Lab Federation Root CA", new string('B', 64), [new string('C', 64), new string('D', 64)], ["10.42.0.214", "LAB-OMARCHY"],
                 new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 11, 19, 0, 0, 0, TimeSpan.Zero), "rotate-current-to-next", "existing-ssh-trust", false, false, addresses);
             if (trustFault == "SqlExternal") addresses["sql"] = "0.0.0.0:13306";

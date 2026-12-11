@@ -67,6 +67,14 @@ public sealed class WorkspaceAuthMiddleware
     {
         var path = context.Request.Path;
 
+        // 2026-12-11: FR-MCP-185, TR-MCP-FEDERATION-012, TEST-MCP-233.
+        // The Federation node endpoint requires its own scoped IdentityServer reference grant.
+        if (context.GetEndpoint()?.Metadata.GetMetadata<Identity.FederationNodeEndpoint>() is not null)
+        {
+            await _next(context).ConfigureAwait(false);
+            return;
+        }
+
         // Protect /qbrainai/* and the 1.x /mcpserver/* aliases. /mcp-transport and other routes pass through.
         if (!ProductApiPaths.IsProductApi(path))
         {

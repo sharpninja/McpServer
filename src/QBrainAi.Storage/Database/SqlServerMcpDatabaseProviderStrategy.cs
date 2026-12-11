@@ -37,7 +37,11 @@ public sealed class SqlServerMcpDatabaseProviderStrategy : IMcpDatabaseProviderS
 
         optionsBuilder.UseSqlServer(
             BuildResilientConnectionString(providerOptions.ConnectionString),
-            sqlServer => sqlServer.MigrationsAssembly(providerOptions.MigrationsAssembly));
+            sqlServer =>
+            {
+                sqlServer.MigrationsAssembly(providerOptions.MigrationsAssembly);
+                providerOptions.ConfigureHistoryTable(table => sqlServer.MigrationsHistoryTable(table));
+            });
     }
 
     private static string BuildResilientConnectionString(string connectionString)

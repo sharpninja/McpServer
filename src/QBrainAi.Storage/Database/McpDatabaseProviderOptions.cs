@@ -43,4 +43,16 @@ public sealed class McpDatabaseProviderOptions
 
     /// <summary>Gets the assembly name that owns this provider's migration history.</summary>
     public string MigrationsAssembly { get; }
+
+    /// <summary>Gets the independent history table when a control model shares this database.</summary>
+    /// <remarks>2026-12-11: FR-MCP-179 and FR-MCP-186 ac-OriginalProviderMigrationsUnchanged,
+    /// TR-MCP-FEDERATION-006/013, TEST-MCP-227/234.</remarks>
+    internal string? MigrationsHistoryTable { get; init; }
+
+    /// <summary>Applies an explicitly configured history table through the provider's public API.</summary>
+    internal void ConfigureHistoryTable(Action<string> configure)
+    {
+        if (MigrationsHistoryTable is not null)
+            configure(MigrationsHistoryTable);
+    }
 }

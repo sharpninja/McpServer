@@ -72,6 +72,14 @@ public sealed class WorkspaceResolutionMiddleware
     {
         var path = context.Request.Path;
 
+        // 2026-12-11: FR-MCP-176/185, TR-MCP-FEDERATION-003/012, TEST-MCP-224/233.
+        // The node endpoint resolves no host-local workspace. It validates project and owner from its reference token.
+        if (context.GetEndpoint()?.Metadata.GetMetadata<Identity.FederationNodeEndpoint>() is not null)
+        {
+            await _next(context).ConfigureAwait(false);
+            return;
+        }
+
         // FR-MCP-QBOPENAI-001: the QuadBrain OpenAI-compatible endpoint (/v1) authenticates with the
         // workspace token presented as a Bearer credential (or X-Api-Key) and does not send X-Workspace-Path.
         // Resolve and scope the workspace from that token so workspace-scoped brain slots are visible to the

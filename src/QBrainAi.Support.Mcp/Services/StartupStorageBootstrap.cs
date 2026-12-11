@@ -38,6 +38,14 @@ public static class StartupStorageBootstrap
         {
             var context = scope.ServiceProvider.GetRequiredService<McpDbContext>();
             await McpDatabaseMigrationCoordinator.EnsureReadyAsync(context, runtime, token).ConfigureAwait(false);
+            // 2026-12-11: FR-MCP-176/179/186, TR-MCP-FEDERATION-003/006/013, TEST-MCP-224/227/234.
+            if (services.GetService<FederationHubPublicRepositories>() is { } hub)
+            {
+                await FederationHubControlDbContext.EnsureReadyAsync(runtime, token).ConfigureAwait(false);
+                var enrollment = services.GetRequiredService<FederationHubEnrollmentStore>();
+                await hub.ProvisionMembershipsAsync(enrollment, token).ConfigureAwait(false);
+            }
+
             await initializeOwnedDatabase(scope.ServiceProvider, context, token).ConfigureAwait(false);
         }, logger, cancellationToken).ConfigureAwait(false);
     }

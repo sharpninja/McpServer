@@ -14,6 +14,10 @@ namespace QBrainAi.Support.Mcp.Storage.Entities;
 /// </summary>
 public sealed class TodoItemListItemEntity
 {
+    /// <summary>Retains the human label requested when this TODO received a provisional generated ID.</summary>
+    /// <remarks>2026-12-11: FR-MCP-182 ac-OfflineHumanIdPublicationDenied, TR-MCP-FEDERATION-009 and TEST-MCP-230.</remarks>
+    public const string FederationHumanIdListType = "FederationHumanId";
+
     /// <summary>Auto-generated primary key.</summary>
     [Key]
     public long Id { get; set; }

@@ -35,4 +35,36 @@ public sealed class IdentityServerOptions
 
     /// <summary>API resource name.</summary>
     public string ApiResourceName { get; set; } = "mcp-server-api";
+
+    /// <summary>Named SQL Server connection for the Federation IdentityServer configuration store.</summary>
+    /// <remarks>2026-12-11: FR-MCP-185 ac-RevokedCredentialFailsFetchAndPublish,
+    /// TR-MCP-FEDERATION-012, TEST-MCP-233.</remarks>
+    public string FederationConfigurationConnectionName { get; set; } = "";
+
+    /// <summary>Named SQL Server connection for the Federation IdentityServer persisted-grant store.</summary>
+    /// <remarks>2026-12-11: FR-MCP-185 ac-RevokedCredentialFailsFetchAndPublish,
+    /// TR-MCP-FEDERATION-012, TEST-MCP-233.</remarks>
+    public string FederationOperationalConnectionName { get; set; } = "";
+
+    /// <summary>Operator-provisioned clients with exact permitted scopes and precomputed secret hashes.</summary>
+    /// <remarks>2026-12-11: FR-MCP-185 ac-RevokedNodeCannotPublish, TR-MCP-FEDERATION-012, TEST-MCP-233.</remarks>
+    public List<FederationIdentityClientOptions> FederationClients { get; set; } = [];
+}
+
+/// <summary>Describes the initial provisioning of a Federation reference-token client.</summary>
+/// <remarks>2026-12-11: FR-MCP-185 ac-RevokedNodeCannotPublish and ac-RevokedCredentialFailsFetchAndPublish,
+/// TR-MCP-FEDERATION-012, TEST-MCP-233. Durable updates and revocation remain owned by IdentityServer.</remarks>
+public sealed class FederationIdentityClientOptions
+{
+    /// <summary>Suffix of the node's unique <c>fed.node.</c> client identifier.</summary>
+    public string NodeId { get; set; } = "";
+
+    /// <summary>Operator-approved subject that owns the node.</summary>
+    public string OwnerSubjectId { get; set; } = "";
+
+    /// <summary>Base64-encoded SHA-256 of the node client secret supplied out of band.</summary>
+    public string SecretHash { get; set; } = "";
+
+    /// <summary>Exact project scope strings authorized for this node.</summary>
+    public List<string> AllowedScopes { get; set; } = [];
 }

@@ -64,6 +64,31 @@ public sealed class FederationOptions
     /// <remarks>2026-12-06: FR-MCP-176 ac-DifferentHostPathsSameProject; TR-MCP-FEDERATION-003.</remarks>
     public List<LocalFederationProjectOptions> Projects { get; set; } = [];
 
+    /// <summary>Separate public Dolt repositories registered with the hub.</summary>
+    /// <remarks>2026-12-11: FR-MCP-176 and FR-MCP-178 ac-HubDraftDoesNotBlockRemote,
+    /// TR-MCP-FEDERATION-003/005, TEST-MCP-224/226.</remarks>
+    public List<FederationHubPublicRepositoryOptions> HubPublicRepositories { get; set; } = [];
+
+    /// <summary>Isolated upload repositories registered for one project, node and publication request.</summary>
+    /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-ConcurrentPublishPreservesBothHistories,
+    /// FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy, TR-MCP-FEDERATION-005/012, TEST-MCP-226/233.</remarks>
+    public List<FederationHubUploadRepositoryOptions> HubUploadRepositories { get; set; } = [];
+
+
+    /// <summary>Canonical public HTTPS origin used by the native Dolt gateway and its object URLs.</summary>
+    /// <remarks>2026-12-11: FR-MCP-185 ac-ForeignProjectCloneDenied and ac-UnknownCertificatePinRejected,
+    /// TR-MCP-FEDERATION-012, TEST-MCP-233.</remarks>
+    public string HubGatewayOrigin { get; set; } = "";
+
+    /// <summary>SHA-256 certificate pin for a local project's versioned node connection to the hub.</summary>
+    /// <remarks>2026-12-11: FR-MCP-179 and FR-MCP-185 ac-UnknownCertificatePinRejected, TR-MCP-FEDERATION-006/012, TEST-MCP-227/233.</remarks>
+    public string? HubGatewayCertificateSha256 { get; set; }
+
+    /// <summary>Operator-approved node owners and schemas to provision into the durable hub control store.</summary>
+    /// <remarks>2026-12-11: FR-MCP-176 ac-DifferentHostPathsSameProject and ac-UnauthorizedProjectDenied,
+    /// TR-MCP-FEDERATION-003, TEST-MCP-224.</remarks>
+    public List<FederationHubMembershipOptions> HubMemberships { get; set; } = [];
+
     /// <summary>Per-workspace routing overrides.</summary>
     public List<WorkspaceRouteOptions> WorkspaceRoutes { get; set; } = [];
 
@@ -82,6 +107,76 @@ public sealed class FederationOptions
 
     /// <summary>Machine-local execution settings for signed hub envelopes.</summary>
     public FederationLocalExecutionOptions LocalExecution { get; set; } = new();
+}
+
+/// <summary>Declares an operator-approved hub membership before a node can request enrollment.</summary>
+/// <remarks>2026-12-11: FR-MCP-176 ac-UnauthorizedProjectDenied, TR-MCP-FEDERATION-003, TEST-MCP-224.
+/// The hub uses this configuration to persist the membership. Node requests cannot provision it.</remarks>
+public sealed class FederationHubMembershipOptions
+{
+    /// <summary>Logical project for which this node has enrollment permission.</summary>
+    public Guid ProjectId { get; set; }
+
+    /// <summary>Node identifier suffix of the approved IdentityServer client.</summary>
+    public string NodeId { get; set; } = "";
+
+    /// <summary>Subject identified by the operator as the node's owner.</summary>
+    public string OwnerSubjectId { get; set; } = "";
+
+    /// <summary>Approved immutable project schema.</summary>
+    public string SchemaVersion { get; set; } = "";
+}
+
+/// <summary>Registers one separately provisioned public Dolt catalog by its logical project ID.</summary>
+/// <remarks>2026-12-11: FR-MCP-176 and FR-MCP-178 ac-HubDraftDoesNotBlockRemote,
+/// TR-MCP-FEDERATION-003/005, TEST-MCP-224/226.</remarks>
+public sealed class FederationHubPublicRepositoryOptions : FederationHubNativeRepositoryOptions
+{
+    /// <summary>Named local connection for the hub's public repository.</summary>
+    public string ConnectionName { get; set; } = "";
+}
+
+/// <summary>Registers a physically isolated candidate repository for one approved publication request.</summary>
+/// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-ConcurrentPublishPreservesBothHistories,
+/// FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy, TR-MCP-FEDERATION-005/012, TEST-MCP-226/233.</remarks>
+public sealed class FederationHubUploadRepositoryOptions : FederationHubNativeRepositoryOptions
+{
+    /// <summary>Approved IdentityServer node identifier that owns this candidate repository.</summary>
+    public string NodeId { get; set; } = "";
+
+    /// <summary>Named loopback SQL connection to the isolated upload repository inspected by the publisher.</summary>
+    public string ConnectionName { get; set; } = "";
+
+    /// <summary>Host-local native archive written by the gateway backend when it is separate from the inspection catalog.</summary>
+    /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-HubDraftDoesNotBlockRemote, TR-MCP-FEDERATION-005 and TEST-MCP-226.</remarks>
+    public string? UploadArchiveDirectory { get; set; }
+
+    /// <summary>Exact publication request for which this repository stores a candidate.</summary>
+    public Guid RequestId { get; set; }
+}
+
+/// <summary>Defines the common exact wire selector and private backend for registered native repositories.</summary>
+/// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy,
+/// TR-MCP-FEDERATION-012 and TEST-MCP-233.</remarks>
+public abstract class FederationHubNativeRepositoryOptions
+{
+    /// <summary>Logical project accepted by the hub.</summary>
+    public Guid ProjectId { get; set; }
+
+    /// <summary>Exact native <c>organization/repository</c> identity of the public catalog.</summary>
+    /// <remarks>2026-12-11: FR-MCP-185 ac-ForeignProjectCloneDenied, TR-MCP-FEDERATION-012, TEST-MCP-233.</remarks>
+    public string WireRepositoryPath { get; set; } = "";
+
+    /// <summary>Configured gRPC origin for the private native repository backend.</summary>
+    /// <remarks>2026-12-11: TR-MCP-FEDERATION-012, TEST-MCP-233 and ac-RawRemoteCannotBypassPublicationPolicy. The operator configures the backend origin independently of its bind address.</remarks>
+    public string PrivateRemoteGrpcOrigin { get; set; } = "";
+
+    /// <summary>Configured HTTP or HTTPS origin for the private backend's sealed object URLs.</summary>
+    /// <remarks>2026-12-11: TR-MCP-FEDERATION-012, TEST-MCP-233 and ac-RawRemoteCannotBypassPublicationPolicy. The gateway forwards to this configured origin.</remarks>
+    public string PrivateRemoteObjectOrigin { get; set; } = "";
+
+    /// <summary>Name of the gateway-only credential setting for the private backend.</summary>
+    public string PrivateRemoteCredentialName { get; set; } = "";
 }
 
 /// <summary>FR-MCP-103: Supported federation topology roles.</summary>

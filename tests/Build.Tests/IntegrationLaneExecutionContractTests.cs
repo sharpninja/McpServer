@@ -33,9 +33,23 @@ public sealed class IntegrationLaneExecutionContractTests
         ("inconsistent counters", Trx(2, 1, 0, 0), false),
     ];
 
-    /// <summary>The scripted composition satisfies both host filters and preserves project identity throughout.</summary>
+    /// <summary>The scripted composition preserves project identity in default and Federation invocations.</summary>
+    /// <remarks>2026-12-11: TR-MCP-NUKE-019 AC-2/AC-3 and TASK-FEDPH5-006. Federation excludes only live model inference.</remarks>
     [Fact]
-    public void ScriptedComposition_SatisfiesContract() => AssertComposition(ScriptedComposition);
+    public void ScriptedComposition_SatisfiesContract()
+    {
+        AssertComposition((projects, host) => ScriptedComposition(projects, host));
+        AssertComposition((projects, host) => ScriptedComposition(projects, host, excludeLiveOllama: true), excludeLiveOllama: true);
+        Assert.ThrowsAny<XunitException>(() => AssertComposition(
+            (projects, host) => ScriptedComposition(projects, host), excludeLiveOllama: true));
+        Assert.ThrowsAny<XunitException>(() => AssertComposition(
+            (projects, host) => ScriptedComposition(projects, host, excludeLiveOllama: true)));
+        Assert.ThrowsAny<XunitException>(() => AssertComposition(
+            (projects, host) => ScriptedComposition(projects, host, excludeLiveOllama: true).Select(step =>
+                step.Name == "QBrainAi.Support.Mcp.IntegrationTests"
+                    ? step with { Filter = step.Filter + "&FullyQualifiedName!~.QuadBrainOllamaEndpointIntegrationTests." }
+                    : step).ToArray(), excludeLiveOllama: true));
+    }
 
     /// <summary>
     /// Wrong project keys, filters, log lines and TRX names are independently rejected; TR-MCP-NUKE-019 AC-8: so are a
@@ -129,8 +143,11 @@ public sealed class IntegrationLaneExecutionContractTests
     /// AC-8: every project's filter and logged filter line hold the quarantine exclusion.
     /// </summary>
     /// <param name="compose">The composer under test.</param>
+    /// <param name="excludeLiveOllama">Whether the invocation excludes the two live model methods.</param>
     /// <remarks>2026-11-07, FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-8: the expected filters carry the quarantine exclusion after the host clause, and the filter and the log line are each checked to hold it.</remarks>
-    internal static void AssertComposition(Func<IReadOnlyList<(string Name, string Path)>, IntegrationLaneHost, IReadOnlyList<Step>> compose)
+    /// <remarks>2026-12-11: TASK-FEDPH5-006, TR-MCP-NUKE-019 AC-2/AC-3. Verify exact invocation scope and matching log.</remarks>
+    internal static void AssertComposition(Func<IReadOnlyList<(string Name, string Path)>, IntegrationLaneHost, IReadOnlyList<Step>> compose,
+        bool excludeLiveOllama = false)
     {
         foreach (var host in new[] { IntegrationLaneHost.Linux, IntegrationLaneHost.Windows })
         {
@@ -142,6 +159,11 @@ public sealed class IntegrationLaneExecutionContractTests
                 {
                     Assert.Equal(Projects.Single(project => project.Name == step.Name).Path, step.Path);
                     var filter = ExpectedFilter(step.Name, host);
+                    if (excludeLiveOllama && step.Name == "QBrainAi.Support.Mcp.IntegrationTests")
+                    {
+                        filter += "&FullyQualifiedName!~.QuadBrainOllamaEndpointIntegrationTests.ChatCompletions_LocalOllamaDefaultModel_TriggersNormalBrainSlots"
+                            + "&FullyQualifiedName!~.QuadBrainOllamaEndpointIntegrationTests.QBAgentRunLoop_LocalOllamaDefaultModel_DisplaysQuadBrainResponse";
+                    }
                     Assert.Equal(filter, step.Filter);
                     Assert.Equal($"Integration lane filter for {step.Name}: {filter}", step.LogLine);
                     Assert.Contains("&" + IntegrationLaneFilterContract.QuarantineExclusion, step.Filter, StringComparison.Ordinal);
@@ -229,11 +251,18 @@ public sealed class IntegrationLaneExecutionContractTests
     /// <param name="host">The host.</param>
     /// <returns>The expected steps.</returns>
     /// <remarks>2026-11-07, FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-8: builds each filter with the shared expected-filter helper, so it carries the quarantine exclusion.</remarks>
-    private static IReadOnlyList<Step> ScriptedComposition(IReadOnlyList<(string Name, string Path)> projects, IntegrationLaneHost host) =>
+    /// <remarks>2026-12-11: TASK-FEDPH5-006, TR-MCP-NUKE-019 AC-2/AC-3. Script only the two live method exclusions.</remarks>
+    private static IReadOnlyList<Step> ScriptedComposition(IReadOnlyList<(string Name, string Path)> projects, IntegrationLaneHost host,
+        bool excludeLiveOllama = false) =>
         Projects.Select(expected =>
         {
             var project = projects.Single(input => input.Name == expected.Name);
             var filter = ExpectedFilter(project.Name, host);
+            if (excludeLiveOllama && project.Name == "QBrainAi.Support.Mcp.IntegrationTests")
+            {
+                filter += "&FullyQualifiedName!~.QuadBrainOllamaEndpointIntegrationTests.ChatCompletions_LocalOllamaDefaultModel_TriggersNormalBrainSlots";
+                filter += "&FullyQualifiedName!~.QuadBrainOllamaEndpointIntegrationTests.QBAgentRunLoop_LocalOllamaDefaultModel_DisplaysQuadBrainResponse";
+            }
             return new Step(project.Name, project.Path, filter, $"Integration lane filter for {project.Name}: {filter}", project.Name + ".trx");
         }).ToArray();
 
