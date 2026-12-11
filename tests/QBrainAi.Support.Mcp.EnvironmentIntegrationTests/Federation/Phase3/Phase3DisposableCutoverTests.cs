@@ -32,7 +32,7 @@ public sealed class Phase3DisposableCutoverTests
     private const string Workspace = "/phase3-disposable-cutover";
     private const string Project = "atlas";
     private const string Neighbor = "unrelated-project";
-    private const string ThirdTodo = "ISSUE-3";
+    private const string RequestedThirdTodo = "ISSUE-3";
     private const string ProjectionName = "cutover-derived-view.yaml";
 
     /// <summary>Runs both faults after independent native verification and preserves the original source.</summary>
@@ -150,6 +150,8 @@ public sealed class Phase3DisposableCutoverTests
         FederationMigrationPlanInput planInput, FederationMigrationManifest manifest, FederationSeedExecutionReceipt receipt,
         CancellationToken token) : IDisposableCutoverProbe
     {
+        private string? _postCutoverTodoId;
+
         /// <inheritdoc />
         public Task KillDuringCutoverAsync(DisposableCutoverCheckpoint checkpoint) =>
             Phase3NativeChild.KillAtCheckpointAsync(typeof(Phase3DisposableCutoverTests), nameof(ProviderSwitchRecoversBothProcessDeaths),
@@ -188,11 +190,15 @@ public sealed class Phase3DisposableCutoverTests
         }
 
         /// <inheritdoc />
+        /// <remarks>2026-12-11, FR-MCP-187 ac-DoltTodoExportPreservesNewWrites and FR-MCP-182
+        /// ac-OfflineHumanIdPublicationDenied; TR-MCP-FEDERATION-009/014 and TEST-MCP-230/235.
+        /// Retain the locally assigned TODO identity across restart and export.</remarks>
         public async Task WriteTodoAndRestartAsync()
         {
             await using var control = await OpenRouteAsync(root, token);
             var state = await ReadRouteAsync(control, Project, token);
             Assert.Equal(("dolt", true), (state.Provider, state.Writable));
+            string postCutoverTodoId;
             await using (var services = BuildServices(root))
             {
                 await using var project = services.CreateAsyncScope();
@@ -205,25 +211,29 @@ public sealed class Phase3DisposableCutoverTests
                 using var todos = OpenTodoService(services);
                 var created = await todos.CreateAsync(new TodoCreateRequest
                 {
-                    Id = ThirdTodo, Title = "After cutover", Section = "fixture", Priority = "medium",
+                    Id = RequestedThirdTodo, Title = "After cutover", Section = "fixture", Priority = "medium",
                     Description = ["A durable post-cutover write"],
                 }, token);
                 Assert.True(created.Success, created.Error);
+                Assert.NotNull(created.Item);
+                postCutoverTodoId = created.Item.Id;
             }
+
+            _postCutoverTodoId = postCutoverTodoId;
 
             await using var restarted = BuildServices(root);
             using var after = OpenTodoService(restarted);
-            Assert.Equal("After cutover", (await after.GetByIdAsync(ThirdTodo, token))?.Title);
+            Assert.Equal("After cutover", (await after.GetByIdAsync(postCutoverTodoId, token))?.Title);
             Assert.True((await after.GetProjectionStatusAsync(token)).ProjectionConsistent);
-            await VerifyTodoExportAsync(restarted);
+            await VerifyTodoExportAsync(restarted, postCutoverTodoId);
         }
 
         /// <summary>Reopens the new SQLite TODO export and measures the same post-cutover write, child and alias.</summary>
         /// <remarks>2026-12-08: FR-MCP-187 ac-DoltTodoExportPreservesNewWrites; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
-        private async Task VerifyTodoExportAsync(ServiceProvider services)
+        private async Task VerifyTodoExportAsync(ServiceProvider services, string postCutoverTodoId)
         {
             var identity = services.GetRequiredService<FederationIdentityStore>();
-            await identity.AddAliasAsync(route.ProjectId, "LB", "ISSUE", "older-3", ThirdTodo, token);
+            await identity.AddAliasAsync(route.ProjectId, "LB", "ISSUE", "older-3", postCutoverTodoId, token);
             await identity.AddAliasAsync(route.ProjectId, "LB", "FR-MCP", "older-requirement", "FR-NOT-EXPORTED", token);
             var workspaceId = route.ProjectId.ToString("D");
             var output = Path.Combine(root, "recovered-todos");
@@ -267,10 +277,10 @@ public sealed class Phase3DisposableCutoverTests
             await using var restoredScope = restored.CreateAsyncScope();
             var db = restoredScope.ServiceProvider.GetRequiredService<McpDbContext>();
             db.OverrideWorkspaceId(workspaceId);
-            var todo = await db.TodoItems.AsNoTracking().SingleAsync(row => row.Id == ThirdTodo, token);
+            var todo = await db.TodoItems.AsNoTracking().SingleAsync(row => row.Id == postCutoverTodoId, token);
             Assert.Equal("After cutover", todo.Title);
             var child = await db.TodoItemListItems.AsNoTracking()
-                .SingleAsync(row => row.TodoId == ThirdTodo && row.Value == "A durable post-cutover write", token);
+                .SingleAsync(row => row.TodoId == postCutoverTodoId && row.Value == "A durable post-cutover write", token);
             var resolved = await restored.GetRequiredService<FederationIdentityStore>()
                 .ResolveAliasAsync(route.ProjectId, "ISSUE", "older-3", "LB", token);
             Assert.Null(await restored.GetRequiredService<FederationIdentityStore>()
@@ -283,7 +293,7 @@ public sealed class Phase3DisposableCutoverTests
             var refused = await Assert.ThrowsAsync<SqliteException>(() => write.ExecuteNonQueryAsync(token));
             TodoRecoveryExportContract.AssertExport(new(todo.Id, child.TodoId, resolved ?? "", before, afterSource,
                 refused.SqliteErrorCode == 8, path == exported.SqlitePath, exported.SqliteSha256 == await FingerprintAsync(path, token)),
-                ThirdTodo);
+                postCutoverTodoId);
         }
 
         /// <inheritdoc />
@@ -307,7 +317,7 @@ public sealed class Phase3DisposableCutoverTests
             actualHead.CommandText = "SELECT DOLT_HASHOF('HEAD')";
             var observedHead = Assert.IsType<string>(await actualHead.ExecuteScalarAsync(token));
             var originalIds = await ReadIdsAsync(original, "SELECT Id FROM TodoItems ORDER BY Id", token);
-            var targetIds = await ReadIdsAsync(target, "SELECT Id FROM TodoItems ORDER BY Id", token);
+            var targetIds = await ReadIdsAsync(target, "SELECT Id FROM TodoItems ORDER BY Id", token, _postCutoverTodoId);
             var pending = await ReadIdsAsync(original, "SELECT OperationId FROM FederationOperations WHERE Status = 'queued'", token);
             Assert.Equal("legacy-federation-op", Assert.Single(pending));
             var activated = await ReadIdsAsync(target, """
@@ -420,16 +430,23 @@ public sealed class Phase3DisposableCutoverTests
         }
     }
 
-    /// <summary>Reads native row identities and maps the fixture's fixed values to the existing contract labels.</summary>
-    private static async Task<string[]> ReadIdsAsync(System.Data.Common.DbConnection database, string sql, CancellationToken token)
+    /// <summary>Reads native row identities and returns the ordered logical labels used by the recovery contract.</summary>
+    private static async Task<string[]> ReadIdsAsync(System.Data.Common.DbConnection database, string sql, CancellationToken token,
+        string? postCutoverTodoId = null)
     {
         await using var command = database.CreateCommand();
         command.CommandText = sql;
         await using var row = await command.ExecuteReaderAsync(token);
         var values = new List<string>();
         while (await row.ReadAsync(token))
-            values.Add(row.GetString(0) switch { "ISSUE-1" => "T1", "ISSUE-2" => "T2", ThirdTodo => "T3", var value => value });
-        return [.. values];
+            values.Add(row.GetString(0) switch
+            {
+                "ISSUE-1" => "T1",
+                "ISSUE-2" => "T2",
+                var value when value == postCutoverTodoId => "T3",
+                var value => value,
+            });
+        return [.. values.Order(StringComparer.Ordinal)];
     }
 
     /// <summary>Hashes the preserved original source bytes.</summary>

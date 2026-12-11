@@ -15,10 +15,12 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
 /// <summary>Executes the proven schema write assertions against a disposable Dolt SQL store.</summary>
 /// <remarks>2026-12-04: FR-MCP-186 ac-UnsupportedSchemaRejected, TR-MCP-FEDERATION-013, TEST-MCP-234.
 /// The observations come from newly opened SQL sessions independent of the EF write.</remarks>
+/// <param name="writerFixture">The class-owned EF MySQL writer services.</param>
 [Trait("Category", "Integration")]
 [Trait("Category", "FederationMigrations")]
 [Collection(DoltNativeCatalogCollection.Name)]
-public sealed class DoltSchemaWriteBindingTests
+public sealed class DoltSchemaWriteBindingTests(DoltSchemaWriteBindingTests.WriterFixture writerFixture)
+    : IClassFixture<DoltSchemaWriteBindingTests.WriterFixture>
 {
     /// <summary>Requires exact retained data and no changes for rejected operations.</summary>
     [Theory]
@@ -33,7 +35,7 @@ public sealed class DoltSchemaWriteBindingTests
     [InlineData(DoltSchemaWriteCase.MissingEvidence, false)]
     [InlineData(DoltSchemaWriteCase.StaleEvidence, false)]
     public void WritesRequireVerifiedSchema(DoltSchemaWriteCase operation, bool compatible)
-        => DoltSchemaWriteContract.AssertOperation(operation, compatible, new NativeProbe(operation));
+        => DoltSchemaWriteContract.AssertOperation(operation, compatible, new NativeProbe(operation, writerFixture.Provider));
 
     /// <summary>Checks the MCP storage readiness probe on a reachable and missing Dolt catalog.</summary>
     [Theory]
@@ -41,7 +43,7 @@ public sealed class DoltSchemaWriteBindingTests
     [InlineData(false)]
     public async Task StorageHealthFollowsTheConfiguredDoltCatalog(bool reachable)
     {
-        var fixture = new NativeProbe(DoltSchemaWriteCase.OlderApplicationSharedField);
+        var fixture = new NativeProbe(DoltSchemaWriteCase.OlderApplicationSharedField, writerFixture.Provider);
         var configuration = new MySqlConnectionStringBuilder(fixture.ConnectionString);
         if (!reachable)
             configuration.Database += "_missing";
@@ -56,20 +58,40 @@ public sealed class DoltSchemaWriteBindingTests
         Assert.Equal(reachable ? HealthStatus.Healthy : HealthStatus.Unhealthy, result.Status);
     }
 
+    /// <summary>Owns the internal EF MySQL services shared by this class's schema write cases.</summary>
+    /// <remarks>2026-12-11: FR-MCP-186 ac-UnsupportedSchemaRejected; TR-MCP-FEDERATION-013; TEST-MCP-234.
+    /// Reuse one writer service provider across isolated catalogs without changing EF warning behavior.</remarks>
+    public sealed class WriterFixture : IAsyncDisposable
+    {
+        private readonly ServiceProvider _provider = new ServiceCollection()
+            .AddEntityFrameworkMySql()
+            .BuildServiceProvider(validateScopes: true);
+
+        /// <summary>Gets the internal EF provider used only by the native schema writers.</summary>
+        internal IServiceProvider Provider => _provider;
+
+        /// <inheritdoc />
+        public ValueTask DisposeAsync() => _provider.DisposeAsync();
+    }
+
     /// <summary>Prepares a physical schema independently of the model and observes persisted records and heads.</summary>
     private sealed class NativeProbe : IDoltSchemaWriteProbe
     {
         private readonly DoltSchemaWriteCase _operation;
         private readonly string _connectionString;
+        private readonly IServiceProvider _writerServices;
         private readonly bool _hasExtra;
         private int _writeCount;
 
         /// <summary>Creates a uniquely named database in the isolated loopback fixture.</summary>
         /// <remarks>2026-12-05: FR-MCP-186 ac-DoltBaselineAndUpgrade; TR-MCP-FEDERATION-013; TEST-MCP-234.
         /// Send each transaction-start command separately to the Dolt SQL fixture.</remarks>
-        internal NativeProbe(DoltSchemaWriteCase operation)
+        /// <param name="operation">The schema operation exercised by the probe.</param>
+        /// <param name="writerServices">The class-owned internal EF provider for the writer.</param>
+        internal NativeProbe(DoltSchemaWriteCase operation, IServiceProvider writerServices)
         {
             _operation = operation;
+            _writerServices = writerServices;
             _hasExtra = operation is not (DoltSchemaWriteCase.NewerApplicationSharedField or DoltSchemaWriteCase.MissingStoredField);
             var configuredPort = Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_DOLT_PORT");
             Assert.True(uint.TryParse(configuredPort, out var port) && port is >= 1024 and <= 65535,
@@ -143,6 +165,7 @@ public sealed class DoltSchemaWriteBindingTests
             Assert.Equal(_operation, operation);
             var interceptor = new RevisionObserver(operation == DoltSchemaWriteCase.StaleEvidence);
             var options = new DbContextOptionsBuilder()
+                .UseInternalServiceProvider(_writerServices)
                 .UseMySql(_connectionString, new MySqlServerVersion(new Version(8, 0, 33)))
                 .AddInterceptors(interceptor).Options;
             using var writer = MakeWriter(options, operation);

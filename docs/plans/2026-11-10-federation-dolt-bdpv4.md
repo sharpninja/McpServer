@@ -67,7 +67,7 @@ Ph0 exit consists of the following numbered **blocking outputs**. The implementa
 9. B9: single writer ownership, write gate/fence transitions including every worker live-branch mutation, working-set hash API, requestId commit trailers and crash reconciliation (Ph2/Ph4-Ph6).
 10. B10: measured fixture-scale storage/latency/history growth, resource budgets and explicit operating limits; no unsupported throughput/SLA claim (Ph1/Ph5/Ph8).
 11. B11: polling/retry/stale-branch and15minute/24hour review-age thresholds, subscription-state schema and monotonic generation/epoch semantics (Ph5/Ph7).
-12. B12: local/remote candidate/review refs, GC/retention, hub-restore epoch/reconciliation, network loopback isolation, named CA/pins and secret-safe receipts, plus secret-detection and disclosure response (Ph4-Ph8).
+12. B12: local/remote candidate/review refs, GC/retention, hub-restore epoch/reconciliation, SQL loopback isolation, named CA/pins and secret-safe receipts, plus secret-detection and disclosure response (Ph4-Ph8).
 
 Per the operator decision of 2026-11-11 (MEMORY-PREFERENCE-002; architecture section 8), a prerelease or community-fork EF10 provider, patched by this project and contributed upstream as needed, is an accepted dependency for the Dolt project context, so the absence of a GA-maintained provider does not block B1. If no EF10 provider can be made to drive Dolt's required semantics even with reasonable patching, report concrete options for approval; do not downgrade the repository silently or ship a bespoke from-scratch provider without the operator's agreement. This plan is executable through Ph0 but is not implementation-ready for later slices until these evidence-dependent choices are locked.
 

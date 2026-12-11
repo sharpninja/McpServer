@@ -6,7 +6,7 @@ workspace "Federation planning baseline" "Proposed deployment. DEPLOY HOLD remai
             hDb = container "H project working database" "Independent drafts and versioned project history" "Dolt SQL / loopback 3306"
             hLocal = container "H operational store" "Local audit, leases, ID allocation and durable outboxes" "SQLite or supported provider"
             gateway = container "Federation gateway and publication API" "IdentityServer introspection; per-project remote relay; candidate validation; only publisher of public refs" "HTTPS / 10.42.0.214:7447"
-            remote = container "Shared committed-history remote" "Separate from H working copy; backend reachable only by gateway" "Dolt remotesapi / loopback 7448"
+            remote = container "Shared committed-history remote" "Separate from H working copy; backend reachable only by gateway" "Dolt remotesapi / port 7448"
             control = container "Hub control store" "Enrollment, subscriptions, receipts, aliases and restore epoch" "Unversioned relational database"
             audit = container "Hub append-only audit store" "Idempotent node audit records and durable receipts; never branchable" "Unversioned relational database"
             identity = container "Existing IdentityServer" "Per-node client credentials, owner binding, project scopes and revocation" "Duende / HTTPS gateway /connect"

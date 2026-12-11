@@ -117,11 +117,11 @@
 <!-- 45 -->
 <g id="45" class="node">
 <title>45</title>
-<polygon fill="#eef5f7" stroke="#39747c" points="2139.15,-1497.1 1706.55,-1497.1 1706.55,-1246.9 2139.15,-1246.9 2139.15,-1497.1"/>
+<polygon fill="#eef5f7" stroke="#39747c" points="2117.78,-1497.1 1727.93,-1497.1 1727.93,-1246.9 2117.78,-1246.9 2117.78,-1497.1"/>
 <text xml:space="preserve" text-anchor="start" x="1868.48" y="-1444.2" font-family="Arial" font-size="34.00" fill="#173647">Shared</text>
 <text xml:space="preserve" text-anchor="start" x="1788.23" y="-1410.2" font-family="Arial" font-size="34.00" fill="#173647">committed&#45;history</text>
 <text xml:space="preserve" text-anchor="start" x="1869.98" y="-1376.2" font-family="Arial" font-size="34.00" fill="#173647">remote</text>
-<text xml:space="preserve" text-anchor="start" x="1735.35" y="-1356.45" font-family="Arial" font-size="19.00" fill="#173647">[Container: Dolt remotesapi / loopback 7448]</text>
+<text xml:space="preserve" text-anchor="start" x="1757.48" y="-1356.45" font-family="Arial" font-size="19.00" fill="#173647">[Container: Dolt remotesapi / port 7448]</text>
 <text xml:space="preserve" text-anchor="start" x="1756.73" y="-1318.7" font-family="Arial" font-size="24.00" fill="#173647">Separate from H working copy;</text>
 <text xml:space="preserve" text-anchor="start" x="1778.85" y="-1294.7" font-family="Arial" font-size="24.00" fill="#173647">backend reachable only by</text>
 <text xml:space="preserve" text-anchor="start" x="1877.85" y="-1270.7" font-family="Arial" font-size="24.00" fill="#173647">gateway</text>
@@ -129,8 +129,8 @@
 <!-- 43&#45;&gt;45 -->
 <g id="46" class="edge">
 <title>43&#45;&gt;45</title>
-<path fill="none" stroke="#444444" stroke-dasharray="5,2" d="M1174.31,-1236.71C1325.24,-1264.03 1535.96,-1302.16 1695.22,-1330.98"/>
-<polygon fill="#444444" stroke="#444444" points="1694.16,-1334.35 1704.63,-1332.69 1695.41,-1327.46 1694.16,-1334.35"/>
+<path fill="none" stroke="#444444" stroke-dasharray="5,2" d="M1174.31,-1236.71C1332.06,-1265.26 1555.12,-1305.63 1716.48,-1334.83"/>
+<polygon fill="#444444" stroke="#444444" points="1715.55,-1338.22 1726.01,-1336.56 1716.8,-1331.33 1715.55,-1338.22"/>
 <text xml:space="preserve" text-anchor="start" x="1354.13" y="-1390.97" font-family="Arial" font-size="24.00" fill="#444444">Validated public&#45;ref</text>
 <text xml:space="preserve" text-anchor="start" x="1327.5" y="-1366.97" font-family="Arial" font-size="24.00" fill="#444444">publication and guarded</text>
 <text xml:space="preserve" text-anchor="start" x="1395" y="-1342.97" font-family="Arial" font-size="24.00" fill="#444444">object relay</text>
@@ -198,7 +198,7 @@
 <!-- 45&#45;&gt;53 -->
 <g id="56" class="edge">
 <title>45&#45;&gt;53</title>
-<path fill="none" stroke="#444444" stroke-dasharray="5,2" d="M2139.33,-1395.7C2243.4,-1408.88 2369.75,-1427.42 2481.9,-1451 2489.99,-1452.7 2498.22,-1454.53 2506.51,-1456.45"/>
+<path fill="none" stroke="#444444" stroke-dasharray="5,2" d="M2118.01,-1393.04C2225.81,-1406.33 2361.97,-1425.78 2481.9,-1451 2489.99,-1452.7 2498.22,-1454.53 2506.51,-1456.45"/>
 <polygon fill="#444444" stroke="#444444" points="2505.43,-1459.79 2515.97,-1458.69 2507.04,-1452.98 2505.43,-1459.79"/>
 <text xml:space="preserve" text-anchor="start" x="2187.15" y="-1456.25" font-family="Arial" font-size="24.00" fill="#444444">Committed refs and objects</text>
 </g>

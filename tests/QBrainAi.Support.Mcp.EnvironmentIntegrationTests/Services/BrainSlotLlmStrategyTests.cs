@@ -24,6 +24,7 @@ public sealed class BrainSlotLlmStrategyTests
     /// <remarks>
     /// <para>Integration: reads the live server project file (TR-MCP-USECASE-018 AC-006).</para>
     /// <para>2026-12-04, FR-MCP-186 ac-DoltBaselineAndUpgrade; TR-MCP-FEDERATION-013; TEST-MCP-234: include the approved Dolt migration assembly in the explicit reference list while retaining the no-new-agent-SDK assertion.</para>
+    /// <para>2026-12-11, FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy; TR-MCP-FEDERATION-012; TEST-MCP-233: pin the four Protobuf and gRPC references for Dolt native transport in the exact dependency inventory.</para>
     /// </remarks>
     [Trait("Category", "Integration")]
     [Fact]
@@ -43,7 +44,9 @@ public sealed class BrainSlotLlmStrategyTests
         string[] expectedPackages =
         [
             "Microsoft.EntityFrameworkCore", "Microsoft.AspNetCore.Authentication.JwtBearer", "Microsoft.Extensions.AI.OpenAI", "OpenAI",
-            "Microsoft.AspNetCore.Identity.EntityFrameworkCore", "Duende.IdentityServer", "Duende.IdentityServer.AspNetIdentity",
+            "Microsoft.AspNetCore.Identity.EntityFrameworkCore",
+            "Google.Protobuf", "Grpc.AspNetCore.Server", "Grpc.Net.Client", "Grpc.Tools",
+            "Duende.IdentityServer", "Duende.IdentityServer.AspNetIdentity",
             "Duende.IdentityServer.EntityFramework", "Microsoft.Extensions.Hosting.WindowsServices", "Microsoft.EntityFrameworkCore.Sqlite",
             "Microsoft.EntityFrameworkCore.SqlServer", "Npgsql.EntityFrameworkCore.PostgreSQL", "Microsoft.EntityFrameworkCore.InMemory",
             "Microsoft.EntityFrameworkCore.Design", "Microsoft.EntityFrameworkCore.Analyzers", "Microsoft.CodeAnalysis.Common",
