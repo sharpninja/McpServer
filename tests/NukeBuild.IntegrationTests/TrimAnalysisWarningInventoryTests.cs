@@ -11,6 +11,7 @@ namespace NukeBuild.IntegrationTests;
 /// <remarks>
 /// <para>2026-11-07, TEST-MCP-AIUNIT-002; TR-MCP-NUKE-010 AC-001; FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-7: moved whole from Build.Tests into the integration-owned Build.IntegrationTests (root namespace NukeBuild.IntegrationTests), so the infrastructure-owned Build.Tests holds no Category=Integration case (slice S4, hostile validation finding R14-F4; operator 2026-11-06: "Move them (Recommended)"). Its artifact cleanup TryDeleteArtifacts moved unchanged into the linked TrimArtifactCleanup, which TrimArtifactCleanupTests in Build.Tests also calls, so the infrastructure case no longer reaches into this class; RunTrimAnalysisAsync calls it there, the using of System.Diagnostics went with it, and nothing else changed but the namespace.</para>
 /// <para>2026-11-07, FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-7: Build.IntegrationTests, the project the entry above names, is now NukeBuild.IntegrationTests, renamed to its root namespace (operator 2026-11-07: "Project names and root namespaces for the project should match, so fix the project name."); the class and its cases are unchanged.</para>
+/// <para>2026-12-10, TEST-MCP-AIUNIT-002; TR-MCP-NUKE-019 AC-7: refresh the Repl.Host inventory after the audited dependency update. The Windows and Linux cumulative lanes both recorded 10 IL2026 and 5 IL2104 warnings, with no IL2037.</para>
 /// </remarks>
 public sealed partial class TrimAnalysisWarningInventoryTests
 {
@@ -74,7 +75,6 @@ public sealed partial class TrimAnalysisWarningInventoryTests
             new Dictionary<string, int>(StringComparer.Ordinal)
             {
                 ["IL2026"] = 10,
-                ["IL2037"] = 1,
                 ["IL2104"] = 5,
             }),
     ];
