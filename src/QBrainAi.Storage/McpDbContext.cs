@@ -28,7 +28,7 @@ public sealed class McpDbContext : DbContext
     public McpDbContext(
         DbContextOptions<McpDbContext> options, WorkspaceContext? workspaceContext = null,
         FederationProjectWriteJournal? projectJournal = null)
-        : base(options)
+        : base(ApplyMigrationWarningPolicy(options))
     {
         ProjectRoute = workspaceContext?.ProjectRoute;
         _projectJournal = projectJournal;
@@ -312,20 +312,22 @@ public sealed class McpDbContext : DbContext
     /// <summary>TR-MCP-HOSTILEREVIEW-002: Hostile-review diagnostics.</summary>
     public DbSet<HostileReviewDiagnosticEntity> HostileReviewDiagnostics => Set<HostileReviewDiagnosticEntity>();
 
-    /// <inheritdoc />
-    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    /// <summary>Applies the migration snapshot warning policy before EF Core caches the context options.</summary>
+    /// <param name="options">The caller's configured provider, migrations and other context options.</param>
+    /// <returns>Context options with the existing migration snapshot warning policy.</returns>
+    /// <remarks>2026-12-11: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// Finalize options before construction so the runtime and design-time factory checks do not
+    /// register a second EF service provider when resolving the database for SQLite header DDL.</remarks>
+    private static DbContextOptions<McpDbContext> ApplyMigrationWarningPolicy(DbContextOptions<McpDbContext> options)
     {
-        ArgumentNullException.ThrowIfNull(optionsBuilder);
-        base.OnConfiguring(optionsBuilder);
-
-        // EF Core 10 throws PendingModelChangesWarning by default when the runtime model
-        // differs from the resolved snapshot. The production database strategy already
-        // suppresses this warning (see SqliteMcpDatabaseProviderStrategy and friends).
-        // Mirror that here so tests and ad-hoc consumers that construct the context with
-        // a bare provider (e.g. UseSqlite without MigrationsAssembly) do not throw when
-        // the snapshot lives in one of the per-provider migrations assemblies.
-        optionsBuilder.ConfigureWarnings(warnings =>
-            warnings.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning));
+        ArgumentNullException.ThrowIfNull(options);
+        var configured = new DbContextOptionsBuilder<McpDbContext>(options)
+            .ConfigureWarnings(warnings =>
+                warnings.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning))
+            .Options;
+        if (options.IsFrozen)
+            configured.Freeze();
+        return configured;
     }
 
     /// <summary>
