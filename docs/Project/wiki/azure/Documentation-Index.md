@@ -32,7 +32,7 @@
 - [REPL User Guide](REPL-USER-GUIDE.md)
 - [REPL Agent Guide](REPL-AGENT-GUIDE.md)
 - [REPL Migration Guide](REPL-MIGRATION-GUIDE.md)
-- [Federation Reference](context/federation.md)
+- [Federation Reference](https://github.com/sharpninja/McpServer/wiki/Federation) (forwarding roles and Dolt-backed hub validation status)
 - [API Capabilities](context/api-capabilities.md)
 - [Module Bootstrap](context/module-bootstrap.md)
 - [YAML Object Mutation](context/yaml-object-mutation.md)

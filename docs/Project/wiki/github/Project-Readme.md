@@ -307,6 +307,7 @@ failure names the `InstallOllama` target, which stages the portable binaries and
 | [Azure Pipelines](docs/AZURE-PIPELINES.md) | CI/CD variables and retention |
 | [Permanent local audit storage](docs/Operations/permanent-local-audit-sqlserver.md) | Audit migration, SQL Server runtime role, and local-only export policy |
 | [Workspace path rekey](docs/workspace-path-rekey.md) | Offline backup, rehearsal, apply, and validation workflow for canonical workspace keys |
+| [Federation](https://github.com/sharpninja/McpServer/wiki/Federation) | Forwarding roles and Dolt-backed hub validation and rollout status |
 
 ## License
 

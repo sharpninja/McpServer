@@ -9,7 +9,15 @@ Load this file when implementing, testing, or diagnosing MCP server federation.
 - `Hub`: authoritative server for enrolled proxies, global workspace inventory, operation intake, sync fanout, queue status, and conflicts.
 - `LocalProxy`: local server that forwards `/qbrainai/*` and `/mcp-transport` requests to `HubBaseUrl`, excluding local health/readiness/marker/federation diagnostics. Supported mutating REST requests are queued when the hub is unavailable; raw `/mcp-transport` streams are not accepted into the offline queue.
 
-For implementation and validation, `PAYTON-DESKTOP` is the default hub machine and `PAYTON-LEGION2` is the default local proxy machine. Treat these as environment defaults, not hard-coded product constants.
+For lab validation, the planned hub is LAB-OMARCHY and the Windows peer is PAYTON-LEGION2. These roles are configured per deployment.
+
+## Dolt-backed hub
+
+The Dolt federation candidate uses per-project enrollment and separate public catalogs. Its gateway supports native clone and candidate upload. The hub validates candidates and moves the public branch only when its current head matches the expected head. The control API supports polling, claims, sync requests, and generation-aware reports. Hub audit ingestion deduplicates repeated batches.
+
+On 2026-12-12, independent review accepted all 21 Phase 5 criteria at candidate [`29740a20`](https://github.com/sharpninja/McpServer/commit/29740a202c22178ece4cda9e0ec62fd2d03f64aa). The final check showed that a revoked reference token receives HTTP 401 with `invalid_token` on guarded publication and that the remote project's `main` head stays unchanged. The requirements record this check under FR-MCP-185, TR-MCP-FEDERATION-012, and TEST-MCP-233.
+
+Federation is disabled by default. See the [Dolt federation plan](https://github.com/sharpninja/McpServer/wiki/Federation-Dolt-BDPv4-Plan#13-ph8-two-host-acceptance-three-peer-fixture-and-held-cutover) for the remaining real-host acceptance and the production deployment hold. The Phase 5 review applies to the candidate linked above.
 
 ## Required Status Surface
 
