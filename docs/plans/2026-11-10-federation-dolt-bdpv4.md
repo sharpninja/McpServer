@@ -333,6 +333,8 @@ Group key `ph4-commits`; phase Ph4; plan section 9. Commits, not saves, create h
 
 Group key `ph5-hub`; phase Ph5; plan section 10. Hub shared remote, enrollment, guarded publication, SyncSubscription control table, polling, audit ingestion and human-ID reservation.
 
+**Acceptance recorded (2026-12-11).** All seven Phase 5 tasks and `GRP-FEDPH5-001` are complete in MCP. The ten Windows and Linux gate runs passed at `29740a202c22178ece4cda9e0ec62fd2d03f64aa`. The independent Grok 4.7 xhigh review on PAYTON-LEGION2 returned AGREE at 100/100 overall and for each task, with zero FAIL, UNKNOWN, or regressions. The review is recorded in MCP session `GrokCode-20261211T201532Z-plugin-session`, turn `req-20261211T203233Z-001-phase5-hostile-validation`. DEPLOY HOLD remains in effect.
+
 - `TASK-FEDPH5-001` (group ordinal 1): Hub shared remote provisioning, node enrollment and project/branch subscription. Initial state: Planning. Depends on: GRP-FEDPH4-001.
   - FR/AC: FR-MCP-176: CloneRefusesNonemptyTarget, UnauthorizedProjectDenied; FR-MCP-185: ForeignProjectCloneDenied, RevokedNodeCannotPublish.
   - TR: TR-MCP-FEDERATION-003, TR-MCP-FEDERATION-012. TEST: TEST-MCP-224, TEST-MCP-233. Classes: FederationEnrollmentTests.

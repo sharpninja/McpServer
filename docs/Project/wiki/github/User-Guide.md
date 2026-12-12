@@ -164,6 +164,39 @@ Mcp:
       ConnectionString: "Host=localhost;Port=5432;Database=mcp;Username=postgres;Password=postgres"
 ```
 
+For Dolt, set `Mcp:Database:Provider` to `dolt` and supply the connection through
+`Mcp:Database:Dolt:ConnectionString`, `ConnectionStrings:McpDolt`, or
+`MCP_DOLT_CONNECTION_STRING`. The storage health field reports reachability for the
+selected provider.
+
+`Mcp:Database:Role` defaults to `standalone`. Standalone and `control` stores follow
+`Mcp:Database:AutoMigrate` at startup. The `versioned-project` role requires Dolt and
+leaves schema management to the versioned schema rollout. HTTP and stdio both use
+that startup boundary.
+
+Dolt owns a separate EF history in `QBrainAi.Storage.DoltMigrations`. When scaffolding
+a Dolt migration, use that project for both EF's target and startup project. Set
+`MCP_EF_PROVIDER=dolt` and supply an explicit design-time connection through
+`MCP_EF_CONNECTION_STRING` or `MCP_DOLT_CONNECTION_STRING`.
+
+Run the federation provider validation from the repository root with
+`./build.ps1 TestFederationProviders --providers sqlite,postgresql,sqlserver,dolt --test-run-id <run-id>`.
+The target provisions disposable fixtures and writes their preflight results, the
+selected test case inventory, and the TRX under
+`TestResults/<run-id>/federation-providers/`. On Windows, set
+`QBRAIN_FEDERATION_DOCKER_WSL` to the name of a WSL distribution running Docker.
+On Linux, the target uses the local Docker daemon. The lane also verifies
+accepted Phase 0 publication captures with the maintained assertions. Those
+cases replay the captured checkpoints. The live cases use the provisioned
+SQL fixtures.
+
+The separate `MigrationIntegrationTests` gate uses a disposable native Dolt
+2.7.4 SQL server on loopback for its federation migration cases. Start the
+fixture in an empty test directory with `dolt sql-server --host 127.0.0.1 --port <port>`
+and set `QBRAIN_FEDERATION_DOLT_PORT` to that port for the build process.
+Each native migration case creates its own test catalog and confirms the
+Dolt version.
+
 Supported environment-variable overrides:
 
 - `MCP_DATABASE_PROVIDER`
@@ -171,6 +204,7 @@ Supported environment-variable overrides:
 - `MCP_SQLITE_DATA_SOURCE`
 - `MCP_POSTGRES_CONNECTION_STRING`
 - `MCP_SQLSERVER_CONNECTION_STRING`
+- `MCP_DOLT_CONNECTION_STRING`
 
 Provider integration-test notes:
 

@@ -11,6 +11,12 @@ Load this file when implementing, testing, or diagnosing MCP server federation.
 
 For implementation and validation, `PAYTON-DESKTOP` is the default hub machine and `PAYTON-LEGION2` is the default local proxy machine. Treat these as environment defaults, not hard-coded product constants.
 
+## Dolt-backed hub
+
+The Dolt-backed hub enrolls nodes by project, keeps each project's public catalog separate, and exposes the Federation gateway for native clone and candidate upload. The hub validates candidates and moves the public branch only when its current head matches the expected head. The control API supports polling, claims, sync requests, and generation-aware reports. Hub audit batches are idempotent, and human-readable IDs are reserved through the hub.
+
+Federation is disabled by default. The Phase 5 hub contract passed the Windows and Linux test gates and the independent PAYTON-LEGION2 review. Production rollout remains under the deployment hold described in the [Federation plan](../plans/2026-11-10-federation-dolt-bdpv4.md#14-traceability-review-and-readiness).
+
 ## Required Status Surface
 
 Use `GET /qbrainai/federation/status` or the corresponding client/plugin wrapper. Agents should report these fields when topology matters:
