@@ -20,6 +20,9 @@ internal static class FederationProviderLaneSelection
         Project + ".Federation.Phase5.FederationHubPublicRepositoryBindingTests",
         // 2026-12-11: FR-MCP-185 ac-RevokedCredentialFailsFetchAndPublish, TR-MCP-FEDERATION-012, TEST-MCP-233.
         Project + ".Federation.Phase5.FederationHubIdentityBindingTests",
+        // 2026-12-16: TASK-FEDPH6-006, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+        // Keep the tagged Phase 6 incoming owner cases in exact discovery and TRX membership checks.
+        Project + ".Federation.Phase6.FederationIncomingOwnerApplyTests",
     ];
 
     /// <summary>Requires one occurrence of each canonical provider before provisioning.</summary>
