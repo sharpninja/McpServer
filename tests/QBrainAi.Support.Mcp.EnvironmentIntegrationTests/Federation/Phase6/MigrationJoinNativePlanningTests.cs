@@ -1,8 +1,10 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using MySqlConnector;
+using QBrainAi.Support.Mcp.DatabaseMaintenance;
 using QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
 using QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase3;
 using QBrainAi.Support.Mcp.Storage;
@@ -70,6 +72,60 @@ public sealed class MigrationJoinNativePlanningTests
             var common = Assert.IsType<string>(await read.ExecuteScalarAsync(cancellation));
             read.CommandText = "SELECT hash FROM dolt_branches WHERE name LIKE 'migration/%'";
             var imported = await read.ExecuteScalarAsync(cancellation);
+            var baseline = new FederationJoinBase(route.ProjectId, "main", Guid.NewGuid(), seedHead, seedHead);
+            var pendingPlan = FederationMigrationJoinPlan.Create(sourcePlan, baseline, inventory);
+            Assert.True(pendingPlan.ReviewRequired);
+            Assert.Null(todo.SelectedHash);
+            var reviewId = Guid.NewGuid();
+            var keep = new FederationJoinDecision(todo.Table, todo.KeyHash, todo.SourceHash,
+                Assert.IsType<string>(todo.SeedHash), reviewId, "keep");
+            var manual = ImmutableDictionary<string, JsonElement>.Empty.Add("Title",
+                JsonSerializer.SerializeToElement("C", JsonSerializerOptions.Web));
+
+            var keepResult = await ReviewAsync(keep);
+            var takeResult = await ReviewAsync(keep with { Choice = "take" });
+            var manualResult = await ReviewAsync(keep with { Choice = "manual", ManualValues = manual });
+            Assert.Equal(todo.SeedHash, keepResult.Item.SelectedHash);
+            Assert.Equal(todo.SourceHash, takeResult.Item.SelectedHash);
+            Assert.Equal(reviewId, keepResult.Item.ReviewId);
+            Assert.Equal(reviewId, takeResult.Item.ReviewId);
+            Assert.Equal(reviewId, manualResult.Item.ReviewId);
+
+            var expectedManualHash = await FederationSeedPlanningService.WithVerifiedProjectAsync(legacy.Provider, route, legacy.Input,
+                [], sourcePlan.ManifestHash, async (_, reader, token) =>
+                {
+                    var table = Assert.Single(reader.Tables, table => table.Target.Name == "TodoItems");
+                    var projection = Assert.IsType<FederationMigrationProjection>(table.Plan.Table.Projection);
+                    var columns = projection.Columns.Select(column => column.Name).ToArray();
+                    await foreach (var row in FederationSeedExecutor.ReadTargetRowsAsync(target, table, seedHead, token))
+                    {
+                        row[Array.IndexOf(columns, "Title")] = "C";
+                        return FederationMigrationRowDigest.HashRow(projection.SchemaIdentity, row);
+                    }
+
+                    return "";
+                }, cancellation);
+            Assert.Equal(expectedManualHash, manualResult.Item.SelectedHash);
+            Assert.Equal(4, new[] { pendingPlan.ManifestHash, keepResult.Plan.ManifestHash, takeResult.Plan.ManifestHash,
+                manualResult.Plan.ManifestHash }.Distinct(StringComparer.Ordinal).Count());
+            var stale = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ReviewAsync(keep with { SourceHash = new string('0', 64) }));
+            Assert.Equal("migration_review_changed", stale.Message);
+            var keyChange = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ReviewAsync(keep with { Choice = "manual", ManualValues = manual.Add("Id", JsonSerializer.SerializeToElement("OTHER", JsonSerializerOptions.Web)) }));
+            Assert.Equal("invalid_migration_review", keyChange.Message);
+
+            Assert.Equal(seedHead, before.Head);
+            Assert.Equal(before, await FederationHistorySql.ReadStateAsync(target, cancellation));
+
+            async Task<(FederationJoinRow Item, FederationMigrationJoinPlan Plan)> ReviewAsync(FederationJoinDecision decision)
+            {
+                var rows = await FederationSeedPlanningService.WithVerifiedProjectAsync(legacy.Provider, route, legacy.Input, [],
+                    sourcePlan.ManifestHash, (_, reader, token) =>
+                        FederationJoinInventory.ReadAsync(target, before.Head, seedHead, reader, token, [decision]), cancellation);
+                return (Assert.Single(rows, row => row.Table == "TodoItems"),
+                    FederationMigrationJoinPlan.Create(sourcePlan, baseline, rows));
+            }
             string legacyTitle;
             var readOnly = new SqliteConnectionStringBuilder(legacy.Provider.ConnectionString) { Mode = SqliteOpenMode.ReadOnly };
             await using (var original = new SqliteConnection(readOnly.ConnectionString))
@@ -85,8 +141,6 @@ public sealed class MigrationJoinNativePlanningTests
             var observed = new MigrationJoinContract.DivergentRow(CanonicalKey, seedTitle, legacyTitle);
             MigrationJoinContract.VerifyPendingDivergence(expected,
                 new(observed, todo.RequiresReview, common == seedHead, imported as string));
-            Assert.Equal(seedHead, before.Head);
-            Assert.Equal(before, await FederationHistorySql.ReadStateAsync(target, cancellation));
             Assert.Equal(legacy.Input.SourceFingerprint, await ReadFingerprintAsync(legacy.Path, cancellation));
         }
         finally

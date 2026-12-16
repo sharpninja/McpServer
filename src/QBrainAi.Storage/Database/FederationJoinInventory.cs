@@ -13,6 +13,15 @@ internal sealed record FederationJoinRow(string Table, string KeyHash, string So
 {
     /// <summary>Requires a review only when the same mapped identity already has different seed content.</summary>
     internal bool RequiresReview => SeedHash is not null && !string.Equals(SeedHash, SourceHash, StringComparison.Ordinal);
+
+    /// <summary>Identifies the explicit review applied to this divergence, when present.</summary>
+    public Guid? ReviewId { get; init; }
+
+    /// <summary>Retains the exact authorized keep, take or manual operation.</summary>
+    public string? Choice { get; init; }
+
+    /// <summary>Identifies the exact typed outcome, or null while a divergence awaits review.</summary>
+    public string? SelectedHash { get; init; }
 }
 
 /// <summary>Builds the immutable per-row work inventory before a join can write an import commit.</summary>
@@ -26,21 +35,30 @@ internal static class FederationJoinInventory
     /// <param name="seedHead">The immutable published seed pin for this migration.</param>
     /// <param name="source">Frozen project reader with reviewed identity mappings.</param>
     /// <param name="cancellationToken">Cancels the read-only native and source operations.</param>
+    /// <param name="decisions">Explicit version-bound choices scoped to this inventory.</param>
     /// <returns>One row per mapped legacy source identity ordered by authored table and canonical key digest.</returns>
     internal static async Task<ImmutableArray<FederationJoinRow>> ReadAsync(MySqlConnection connection, string publishedMain,
-        string seedHead, FederationSeedProjectReader source, CancellationToken cancellationToken)
+        string seedHead, FederationSeedProjectReader source, CancellationToken cancellationToken,
+        IReadOnlyList<FederationJoinDecision>? decisions = null)
     {
         await VerifySeedAsync(connection, publishedMain, seedHead, cancellationToken).ConfigureAwait(false);
+        var choices = new Dictionary<(string Table, string KeyHash), FederationJoinDecision>();
+        foreach (var decision in decisions ?? [])
+        {
+            if (decision is null || !choices.TryAdd((decision.Table, decision.KeyHash), decision))
+                throw new InvalidOperationException("invalid_migration_review");
+        }
+
         var inventory = ImmutableArray.CreateBuilder<FederationJoinRow>();
         foreach (var table in source.Tables)
         {
             var projection = table.Plan.Table.Projection!;
-            var seed = new Dictionary<string, string>(StringComparer.Ordinal);
+            var seed = new Dictionary<string, object?[]>(StringComparer.Ordinal);
             await foreach (var row in FederationSeedExecutor.ReadTargetRowsAsync(connection, table, seedHead, cancellationToken)
                 .ConfigureAwait(false))
             {
                 var key = HashKey(table, row);
-                if (!seed.TryAdd(key, FederationMigrationRowDigest.HashRow(projection.SchemaIdentity, row)))
+                if (!seed.TryAdd(key, row))
                     throw new InvalidOperationException("migration_verification_failed");
             }
 
@@ -51,7 +69,29 @@ internal static class FederationJoinInventory
                 {
                     var key = HashKey(table, row);
                     var digest = FederationMigrationRowDigest.HashRow(projection.SchemaIdentity, row);
-                    if (!mapped.TryAdd(key, new(table.Target.Name, key, digest, seed.GetValueOrDefault(key))))
+                    var baseline = seed.GetValueOrDefault(key);
+                    var seedDigest = baseline is null ? null :
+                        FederationMigrationRowDigest.HashRow(projection.SchemaIdentity, baseline);
+                    var item = new FederationJoinRow(table.Target.Name, key, digest, seedDigest);
+                    if (choices.Remove((item.Table, item.KeyHash), out var decision))
+                    {
+                        if (baseline is null)
+                            throw new InvalidOperationException("migration_review_changed");
+
+                        var selected = FederationJoinDecisions.Select(decision, item, table, baseline, row);
+                        item = item with
+                        {
+                            ReviewId = decision.ReviewId,
+                            Choice = decision.Choice,
+                            SelectedHash = FederationMigrationRowDigest.HashRow(projection.SchemaIdentity, selected),
+                        };
+                    }
+                    else if (!item.RequiresReview)
+                    {
+                        item = item with { SelectedHash = item.SourceHash };
+                    }
+
+                    if (!mapped.TryAdd(key, item))
                         throw new InvalidOperationException("ambiguous_legacy_id");
                 }
             }
@@ -59,6 +99,9 @@ internal static class FederationJoinInventory
             // Only the frozen source contributes dispositions. Its omissions never remove seed rows.
             inventory.AddRange(mapped.Values.OrderBy(row => row.KeyHash, StringComparer.Ordinal));
         }
+
+        if (choices.Count != 0)
+            throw new InvalidOperationException("migration_review_changed");
 
         return inventory.ToImmutable();
     }

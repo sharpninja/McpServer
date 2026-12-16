@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Options;
 using MySqlConnector;
 using QBrainAi.Support.Mcp.Options;
@@ -17,7 +18,13 @@ namespace QBrainAi.Support.Mcp.DatabaseMaintenance;
 /// <param name="Mode">Seed mode. Join is unavailable in Phase 3.</param>
 /// <remarks>2026-12-08: FR-MCP-187 ac-ChangedSnapshotRejected and ac-SeedPhaseRejectsJoin;
 /// TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
-public sealed record FederationMigrationPlanRequest(Guid MigrationId, Guid ProjectId, string Source, string Mode = "seed");
+public sealed record FederationMigrationPlanRequest(Guid MigrationId, Guid ProjectId, string Source, string Mode = "seed")
+{
+    /// <summary>Explicit row decisions bound to the immutable versions returned by the join dry run.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinDivergentRowRequiresReview; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<FederationJoinDecision>? JoinReview { get; init; }
+}
 
 /// <summary>Addresses one approved seed attempt using the fingerprints returned by its dry run.</summary>
 /// <param name="MigrationId">Stable attempt identifier.</param>
@@ -82,7 +89,7 @@ internal static class FederationMigrationAdministration
             var inventory = await FederationSeedPlanningService.WithVerifiedProjectAsync(registration.Provider, main,
                 registration.Input, registration.LegacyHistory, source.Manifest.ManifestHash,
                 (_, reader, token) => FederationJoinInventory.ReadAsync(connection, baseline.PublishedHead,
-                    baseline.SeedHead, reader, token), cancellationToken).ConfigureAwait(false);
+                    baseline.SeedHead, reader, token, request.JoinReview), cancellationToken).ConfigureAwait(false);
             await VerifyBackupAsync(registration.BackupPath, registration.BackupFingerprint, cancellationToken).ConfigureAwait(false);
             return FederationMigrationJoinPlan.Create(source.Manifest, baseline, inventory);
         }
@@ -349,7 +356,8 @@ internal static class FederationMigrationAdministration
                 or "migration_audit_store_overlaps_source" or "audit_id_conflict" or "export_destination_exists"
                 or "migration_archive_verifier_unavailable" or "migration_control_store_unavailable"
                 or "migration_identity_store_unavailable" or "remote_unavailable" or "tls_peer_untrusted"
-                or "hub_epoch_changed" or "unauthorized_project" => exception.Message,
+                or "hub_epoch_changed" or "unauthorized_project" or "migration_review_changed"
+                or "invalid_migration_review" => exception.Message,
             _ => "migration_source_invalid",
         };
     }

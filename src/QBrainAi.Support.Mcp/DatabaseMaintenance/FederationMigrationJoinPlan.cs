@@ -17,14 +17,15 @@ internal sealed record FederationMigrationJoinPlan(FederationMigrationManifest S
     public string Mode => "join";
 
     /// <summary>Reports whether any mapped legacy identity requires a recorded choice before import.</summary>
-    public bool ReviewRequired => Rows.Any(row => row.RequiresReview);
+    public bool ReviewRequired => Rows.Any(row => row.RequiresReview && row.ReviewId is null);
 
     /// <summary>Derives the immutable source and seed digest using the canonical typed migration format.</summary>
     internal static FederationMigrationJoinPlan Create(FederationMigrationManifest source, FederationJoinBase baseline,
         ImmutableArray<FederationJoinRow> inventory)
     {
         var rowHash = FederationMigrationRowDigest.HashTable(inventory.Select(row =>
-            FederationMigrationRowDigest.HashRow("join-inventory-row-v1", [row.Table, row.KeyHash, row.SourceHash, row.SeedHash])));
+            FederationMigrationRowDigest.HashRow("join-inventory-row-v2",
+                [row.Table, row.KeyHash, row.SourceHash, row.SeedHash, row.ReviewId?.ToString("D"), row.Choice, row.SelectedHash])));
         var hash = FederationMigrationRowDigest.HashRow("join-inventory-v1",
             [source.ProjectId.ToString("D"), source.MigrationId.ToString("D"), source.ManifestHash, baseline.SeedHead, rowHash]);
         return new(source, baseline, inventory, hash);
