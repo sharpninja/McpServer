@@ -6,6 +6,7 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase6;
 /// <summary>Exercises the durable operator maintenance fence on the native host filesystem.</summary>
 /// <remarks>2026-12-15: FR-MCP-186 ac-ContractBlockedUntilLocalBranchesAttested,
 /// TR-MCP-FEDERATION-013 and TEST-MCP-234.</remarks>
+[Trait("Category", "Integration")]
 public sealed class FederationMaintenanceFenceBindingTests
 {
     /// <summary>Checks that an exact maintenance fence survives a new store instance and excludes other branch writes.</summary>

@@ -9,6 +9,7 @@ namespace NukeBuild.IntegrationTests;
 /// <summary>Exercises the Nuke replacement preflight over the actual HTTP request and staging-file boundary.</summary>
 /// <remarks>2026-12-15: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade; TR-MCP-FEDERATION-013 and TEST-MCP-234.
 /// The HTTP transport returns independent fixture outcomes and no live service is deployed.</remarks>
+[Trait("Category", "Integration")]
 public sealed class FederationDeploymentMaintenanceTests
 {
     /// <summary>Requires a dirty refusal before the replacement callback and proves the successful ordering.</summary>

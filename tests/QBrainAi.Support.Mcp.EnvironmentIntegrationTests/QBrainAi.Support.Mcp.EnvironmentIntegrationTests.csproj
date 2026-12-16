@@ -450,9 +450,6 @@
     <!-- 2026-12-15: TASK-FEDPH6-002, FR-MCP-180 and TEST-MCP-228. Reuse the mock-gated assertions for native bindings. -->
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationConflictReviewContract.cs"
              Link="Shared/Federation/Phase6/FederationConflictReviewContract.cs" />
-    <!-- 2026-12-15: TASK-FEDPH6-003, FR-MCP-181/186, TR-MCP-FEDERATION-008/013 and TEST-MCP-229/234. -->
-    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationDirtyWorkingSetTests.cs"
-             Link="Shared/Federation/Phase6/FederationDirtyWorkingSetTests.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationWorkerGateContract.cs"
              Link="Shared/Federation/Phase6/FederationWorkerGateContract.cs" />
     <!-- 2026-12-16: TASK-FEDPH6-005, FR-MCP-188 ac-ImportedOperationalRowsRemainInert and TEST-MCP-236. -->
