@@ -11,6 +11,10 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
 /// <summary>Binds Task002's migration, typed CRUD and query assertions to a real Dolt process.</summary>
 /// <remarks>2026-11-26: FR-MCP-186 ac-DoltBaselineAndUpgrade, TR-MCP-FEDERATION-013, TEST-MCP-234.
 /// The native Windows receipt is independent of the prior mock execution. 2026-12-04: Enroll the same disposable-fixture assertions on Windows and Linux under the existing criteria.</remarks>
+/// <remarks>2026-12-16: FR-MCP-186 ac-FourProvidersResolve and ac-DoltBaselineAndUpgrade;
+/// TR-MCP-FEDERATION-013; TEST-MCP-234. Serialize catalog introspection against the shared Dolt fixture
+/// to prevent other tests from changing the catalog while these assertions read information_schema.</remarks>
+[Collection(DoltNativeCatalogCollection.Name)]
 [Trait("Category", "Integration")]
 [Trait("Category", "FederationProviders")]
 public sealed partial class DoltProviderCompatibilityTests(ITestOutputHelper output)

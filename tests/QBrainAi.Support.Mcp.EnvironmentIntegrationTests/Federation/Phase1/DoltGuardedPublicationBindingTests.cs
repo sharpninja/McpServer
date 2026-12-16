@@ -11,13 +11,18 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
 public sealed partial class DoltCommitBoundaryTests
 {
     /// <summary>Exercises clean, dirty, stale-head, and dropped-reply publication with one pinned native binary.</summary>
+    /// <remarks>2026-12-16: FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
+    /// Retain scenario receipts in the provider lane while staging native working directories under a shorter
+    /// repository-local test path so Windows can start each owned Dolt process.</remarks>
     [Fact]
     public async Task DoltGuardedPublicationDroppedReplyRecoversSameRequestAtCurrentHead()
     {
         var root = TestRepositoryRoot.Resolve();
         var directory = Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_PUBLICATION_RESULTS")
             ?? Path.Combine(root, "TestResults", "phase1-guarded-publication");
-        var run = Directory.CreateDirectory(Path.Combine(directory, Guid.NewGuid().ToString("N"))).FullName;
+        var runId = Guid.NewGuid().ToString("N");
+        var receipts = Directory.CreateDirectory(Path.Combine(directory, runId)).FullName;
+        var runtime = Directory.CreateDirectory(Path.Combine(root, "TestResults", "publication-runtime", runId)).FullName;
         var assembly = Path.Combine(AppContext.BaseDirectory, "QBrainAi.ProcessTree.TestHelper.dll");
         var launcher = Path.Combine(root, "tools", "powershell", "federation", "Invoke-DoltTestInstance.ps1");
         var fixture = Path.Combine(root, "tests", "QBrainAi.Support.Mcp.EnvironmentIntegrationTests",
@@ -38,10 +43,10 @@ public sealed partial class DoltCommitBoundaryTests
             ("dropped-reply", ["-Fault", "ReplyLost"]),
         })
         {
-            var receiptPath = Path.Combine(run, scenario.Name + ".json");
+            var receiptPath = Path.Combine(receipts, scenario.Name + ".json");
             var arguments = new string[]
             {
-                "-File", fixture, "-Runtime", run, "-Assembly", assembly, "-Dolt", dolt,
+                "-File", fixture, "-Runtime", runtime, "-Assembly", assembly, "-Dolt", dolt,
                 "-Dotnet", dotnet, "-Receipt", receiptPath,
             };
             var summaryText = await RunPublicationToolAsync(root, [.. arguments, .. scenario.Options]);
