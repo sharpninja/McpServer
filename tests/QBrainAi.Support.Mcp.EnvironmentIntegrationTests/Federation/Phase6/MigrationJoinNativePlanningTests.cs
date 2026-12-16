@@ -199,6 +199,25 @@ public sealed class MigrationJoinNativePlanningTests
                     importedRow.Parameters.AddWithValue("@head", head);
                     importedRow.Parameters.AddWithValue("@id", CanonicalKey);
                     Assert.Equal("C", await importedRow.ExecuteScalarAsync(token));
+                    var isolatedRoute = route.ForIsolatedSeed(isolatedFixture.ConnectionString);
+                    Assert.Null(await FederationJoinReviewedMain.ReadAsync(isolatedRoute, baseline, head, token));
+                    var scopes = control.GetRequiredService<IServiceScopeFactory>();
+                    var leases = new FederationBranchEditLeaseStore(scopes, TimeProvider.System,
+                        directory.CreateSubdirectory("edit-admission").FullName);
+                    var intents = new FederationCommitIntentStore(scopes, TimeProvider.System);
+                    var observations = new FederationPublishedObservationStore(scopes, TimeProvider.System);
+                    var history = new FederationLocalHistoryService(leases, intents, observations, value => value,
+                        static () => true, TimeProvider.System);
+                    var lifecycle = new FederationBranchLifecycleService(leases, new FederationBranchSelection(), history);
+                    await using var main = isolatedRoute.CreateUntrackedContext();
+                    var lease = await leases.RequestAsync(main, "migration-fixture", TimeSpan.FromMinutes(2),
+                        cancellationToken: token);
+                    var merge = await lifecycle.MergeAsync(isolatedRoute, new("migration-fixture", lease.Fence), "owner",
+                        new(Guid.NewGuid(), branch, "main", head, seedHead, lease.Fence, "Merge the reviewed join"), token);
+                    Assert.Null(await FederationJoinReviewedMain.ReadAsync(isolatedRoute, baseline, head, token));
+                    Assert.Equal(merge.CommitHash, await FederationJoinReviewedMain.ReadAsync(isolatedRoute,
+                        baseline with { PublishedHead = merge.CommitHash }, head, token));
+                    Assert.Equal(seedHead, (await FederationHistorySql.ReadStateAsync(published, token)).Head);
                     Assert.Equal(before, await FederationHistorySql.ReadStateAsync(target, token));
                     return head;
                 }, cancellation);

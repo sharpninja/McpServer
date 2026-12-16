@@ -10,7 +10,7 @@ namespace QBrainAi.Support.Mcp.DatabaseMaintenance;
 /// <summary>Receipts for the independently verified migration branch, before any merge or routing change.</summary>
 /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
 internal sealed record FederationJoinExecutionReceipt(Guid ProjectId, Guid MigrationId, string SourceFingerprint,
-    string ManifestHash, string Branch, string SeedHead, string ImportedHead);
+    string ManifestHash, string Branch, string SeedHead, string ImportedHead, string? ReviewedMain = null);
 
 internal static partial class FederationMigrationAdministration
 {
@@ -91,8 +91,11 @@ internal static partial class FederationMigrationAdministration
                             audit => FederationJoinReviewAudit.AppendAsync(ledger, main, approved, actor, audit), token).ConfigureAwait(false);
                     }
                     await VerifyBackupAsync(registration.BackupPath, registration.BackupFingerprint, token).ConfigureAwait(false);
+                    var reviewedMain = operation == "verify"
+                        ? await FederationJoinReviewedMain.ReadAsync(isolated, baseline, head, token).ConfigureAwait(false)
+                        : null;
                     return new FederationJoinExecutionReceipt(identity.ProjectId, identity.MigrationId, identity.SourceFingerprint,
-                        identity.ManifestHash, branch, baseline.SeedHead, head);
+                        identity.ManifestHash, branch, baseline.SeedHead, head, reviewedMain);
                 }, cancellationToken).ConfigureAwait(false);
         }
         finally
