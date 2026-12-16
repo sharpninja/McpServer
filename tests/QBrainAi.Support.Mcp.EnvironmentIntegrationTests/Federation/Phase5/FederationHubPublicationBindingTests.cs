@@ -100,7 +100,7 @@ public sealed partial class FederationHubIdentityBindingTests
     internal static async Task RunPublicationAcceptanceAsync(string publicationCase, bool nativeUpload,
         bool ordinaryUpload = false, string controlProviderKey = "sqlite", bool ordinaryReceive = false,
         bool restartAfterLostAck = false, bool reconcileRestoreAudit = false, bool verifyRestoreHistory = false,
-        string? recoveryBackend = null)
+        string? recoveryBackend = null, bool verifyRecoveryReview = false)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var directory = Directory.CreateTempSubdirectory("phase5-native-accept-");
@@ -167,7 +167,7 @@ public sealed partial class FederationHubIdentityBindingTests
                         "SELECT TargetValue FROM TodoItems WHERE Id='T1'", cancellationToken)));
             }
 
-            var retainReviews = workerReview || publicationCase == "ReviewPins";
+            var retainReviews = workerReview || verifyRecoveryReview || publicationCase == "ReviewPins";
             var receiverBase = expectedHead;
             var receiverMigration = schemaCatchUp ? "20261204221312_Schema2" : "20261215_RequiredReceiverValue";
             const string receiverSchema = "2";
@@ -282,6 +282,8 @@ public sealed partial class FederationHubIdentityBindingTests
             };
             if (retainReviews)
             {
+                if (verifyRecoveryReview)
+                    hubOptions.HubUploadRepositories[0].NodeId = secondNode;
                 hubOptions.HubReviewIngressRepositories.Add(hubOptions.HubUploadRepositories[0]);
                 hubOptions.HubUploadRepositories.RemoveAt(0);
             }
@@ -327,7 +329,8 @@ public sealed partial class FederationHubIdentityBindingTests
                     NodeId = secondNode,
                     OwnerSubjectId = secondOwner,
                     SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(alternativeSecret))),
-                    AllowedScopes = workerReview ? [publishScope, otherScope] : ordinaryReceive ? [publishScope, readScope, controlScope] : [publishScope],
+                    AllowedScopes = workerReview ? [publishScope, otherScope] :
+                        ordinaryReceive || recoveryBackend is not null ? [publishScope, readScope, controlScope] : [publishScope],
                 }],
             };
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -375,6 +378,9 @@ public sealed partial class FederationHubIdentityBindingTests
             }
 
             var preparationSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var recoveryWriteInterrupted = 0;
+            string? recoveryHeadAtFailure = null;
+            long recoveryGenerationAtFailure = 0;
             var hubAuditFile = Path.Combine(directory.FullName, "hub-audit-original.db");
             var restoredAuditFile = Path.Combine(directory.FullName, "hub-audit-restored.db");
 
@@ -468,6 +474,19 @@ public sealed partial class FederationHubIdentityBindingTests
                             }
 
                             synchronizationTrace.AddOrUpdate((operation, 0), 1, static (_, count) => count + 1);
+                            if (recoveryBackend is not null && operation == "native-object-PUT" &&
+                                Interlocked.CompareExchange(ref recoveryWriteInterrupted, 1, 0) == 0)
+                            {
+                                // 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+                                // Refuse one native write and record the independently observed public state before retry.
+                                recoveryHeadAtFailure = await publicRepositories.ReadHeadAsync(Atlas, "main", cancellationToken);
+                                var targetAtFailure = await controlStore.ReadOrInitializeTargetAsync(Atlas, "main",
+                                    recoveryHeadAtFailure, cancellationToken);
+                                recoveryGenerationAtFailure = targetAtFailure.Generation;
+                                context.Response.StatusCode = 503;
+                                synchronizationTrace.AddOrUpdate((operation, 503), 1, static (_, count) => count + 1);
+                                return;
+                            }
                             await next(context);
                             var trailers = context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpResponseTrailersFeature>()?.Trailers;
                             var grpcStatus = trailers?["grpc-status"].ToString();
@@ -935,8 +954,51 @@ public sealed partial class FederationHubIdentityBindingTests
                         {
                             try
                             {
+                                var pin = certificate.GetCertHashString(HashAlgorithmName.SHA256);
                                 await historyRecovery.VerifyWorkerAsync(restoredStore, catalog.ConnectionString, native!.Remote,
-                                    certificate.GetCertHashString(HashAlgorithmName.SHA256), secret, recoveryArchiveRoot, cancellationToken);
+                                    pin, secret, recoveryArchiveRoot, cancellationToken);
+                                Assert.Equal(expectedHead, recoveryHeadAtFailure);
+                                Assert.Equal(40L, recoveryGenerationAtFailure);
+                                await native.MirrorPublicHeadAsync(catalog.ConnectionString, cancellationToken);
+
+                                var incomingRoute = new FederationProjectRoute(Atlas, secondNode, secondOwner, directory.FullName,
+                                    FederationProjectRoute.SeedRecoverySchema, "main", peer, "BB");
+                                Assert.Equal(expectedHead, await ReadHeadAsync(peer, "main", cancellationToken));
+                                var pending = await restoredStore.PollAsync(Atlas, "main", secondNode, secondOwner, cancellationToken);
+                                var originalWork = Assert.Single(pending.Subscriptions);
+                                Assert.Equal((candidateHead, 41L), (originalWork.PublishedHead, originalWork.DesiredGeneration));
+                                var readRemote = native.Remote with { Endpoint = new Uri(native.Origin, "atlas/public") };
+                                FederationSyncWork? latest = originalWork;
+                                async Task<FederationSyncWork?> ReadPeerWorkAsync(CancellationToken token)
+                                {
+                                    var work = await restoredStore.PollAsync(Atlas, "main", secondNode, secondOwner, token);
+                                    latest = work.Subscriptions.SingleOrDefault();
+                                    return latest;
+                                }
+
+                                if (verifyRecoveryReview)
+                                {
+                                    await RunPublicationFixtureSqlAsync(peer,
+                                        "UPDATE TodoItems SET Title='retained peer change' WHERE Id='T1'", cancellationToken);
+                                    await RunPublicationFixtureSqlAsync(peer,
+                                        "CALL DOLT_COMMIT('-Am', 'retained peer change')", cancellationToken);
+                                    var competingHead = await ReadHeadAsync(peer, "main", cancellationToken);
+                                    var review = await FederationLocalExecutionBindingTests.VerifyPhase6ReviewOriginAsync(
+                                        incomingRoute, peer, readRemote, pin, alternativeSecret, async token =>
+                                            (await ReadPeerWorkAsync(token))?.Outcome == "needs_review",
+                                        advanceHub: null, () => DescribeHubWork(latest));
+                                    Assert.Equal((expectedHead, competingHead, candidateHead),
+                                        (review.BaseHead, review.LocalHead, review.IncomingHead));
+                                    Assert.Equal(competingHead, await ReadHeadAsync(peer, "main", cancellationToken));
+                                    Assert.Equal(candidateHead, await ReadHeadAsync(catalog.ConnectionString, "main", cancellationToken));
+                                }
+                                else
+                                {
+                                    await FederationLocalExecutionBindingTests.VerifyPhase6IncomingOriginAsync(incomingRoute, peer, readRemote,
+                                        pin, alternativeSecret, candidateHead, async token => await ReadPeerWorkAsync(token) is null,
+                                        () => DescribeHubWork(latest));
+                                    Assert.Equal(candidateHead, await ReadHeadAsync(peer, "main", cancellationToken));
+                                }
                             }
                             finally
                             {

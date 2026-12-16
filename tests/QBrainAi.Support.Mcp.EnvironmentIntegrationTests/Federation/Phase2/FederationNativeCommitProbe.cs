@@ -117,10 +117,12 @@ public sealed partial class FederationLocalExecutionBindingTests
     }
 
     /// <summary>Observes a conflict opened by the ordinary node worker and its authenticated project route.</summary>
-    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview, TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
+    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview, TR-MCP-FEDERATION-007 and TEST-MCP-228.
+    /// 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227. Verify a stale resolution only when the case
+    /// supplies an independent next hub publication.</remarks>
     internal static async Task<FederationArchivedConflict> VerifyPhase6ReviewOriginAsync(FederationProjectRoute route,
         string connection, FederationNativeCloneRemote remote, string pin, string secret,
-        Func<CancellationToken, Task<bool>> reviewReported, Func<CancellationToken, Task<string>> advanceHub, Func<string> readHubWork)
+        Func<CancellationToken, Task<bool>> reviewReported, Func<CancellationToken, Task<string>>? advanceHub, Func<string> readHubWork)
     {
         var settings = NativeWorkerSettings(route, remote, pin, secret);
         settings[$"Mcp:Federation:InitialClone:{route.ProjectId:D}:Endpoint"] = remote.Endpoint.AbsoluteUri;
@@ -128,7 +130,8 @@ public sealed partial class FederationLocalExecutionBindingTests
             issuer: new LocalTokenIssuer($"fed.project.{route.ProjectId:D}.publish"), settings: settings, externalProject: connection);
         await node.PrepareAsync();
         var archive = await node.ObservePhase6ReviewAsync(reviewReported, readHubWork);
-        await node.VerifyStalePhase6ReviewAsync(archive, advanceHub);
+        if (advanceHub is not null)
+            await node.VerifyStalePhase6ReviewAsync(archive, advanceHub);
         return archive;
     }
 

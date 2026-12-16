@@ -254,10 +254,13 @@ public sealed partial class FederationHubIdentityBindingTests
 /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
 public sealed class FederationOrdinaryRecoveryBindingTests
 {
-    /// <summary>Runs the older-backup scenario with the exact fixture binary pinned by the Nuke evidence runner.</summary>
-    [Fact]
+    /// <summary>Runs the older-backup scenario and checks an ordinary peer with clean or conflicting history.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227. The Nuke runner pins the native backend.</remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     [Trait("Category", "Integration")]
-    public Task OrdinaryNodeRepublishesPreviouslyObservedHeadThroughNativeUpload()
+    public Task OrdinaryNodeRepublishesPreviouslyObservedHeadThroughNativeUpload(bool peerHasConflict)
     {
         var backend = Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_RECOVERY_BACKEND");
         var hash = Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_RECOVERY_BACKEND_SHA256");
@@ -266,6 +269,6 @@ public sealed class FederationOrdinaryRecoveryBindingTests
         using var stream = File.OpenRead(backend);
         Assert.Equal(hash, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)));
         return FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("Restore", nativeUpload: true,
-            verifyRestoreHistory: true, recoveryBackend: backend);
+            verifyRestoreHistory: true, recoveryBackend: backend, verifyRecoveryReview: peerHasConflict);
     }
 }
