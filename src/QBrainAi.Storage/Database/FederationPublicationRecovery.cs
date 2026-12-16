@@ -66,13 +66,23 @@ public sealed class FederationPublicationRecovery(
             if (!transport.IsAvailable)
                 break;
 
-            var receipt = await transport.PublishAsync(intent, cancellationToken).ConfigureAwait(false);
-            if (receipt.Scope != intent.Scope || receipt.Head != intent.Head || receipt.RequestId != intent.RequestId ||
-                string.IsNullOrWhiteSpace(receipt.ReceiptId) || receipt.ReceiptId.Length > 256)
-                throw new FederationHistoryException("request_id_conflict");
-
-            await using var gate = await leases.EnterAsync(intent.Scope, cancellationToken).ConfigureAwait(false);
-            await store.AcknowledgeAsync(intent, receipt, cancellationToken).ConfigureAwait(false);
+            await DeliverAsync(intent, transport, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Delivers one exact durable intent and appends its independently verified response under the usual branch gate.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-JoinCutoverRequiresReviewedMain, FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit;
+    /// TR-MCP-FEDERATION-008/014; TEST-MCP-229/235. The migration path delivers its own reviewed main only.</remarks>
+    internal async Task<FederationPublicationReceipt> DeliverAsync(FederationPublicationIntent intent,
+        IFederationPublicationTransport transport, CancellationToken cancellationToken)
+    {
+        var receipt = await transport.PublishAsync(intent, cancellationToken).ConfigureAwait(false);
+        if (receipt.Scope != intent.Scope || receipt.Head != intent.Head || receipt.RequestId != intent.RequestId ||
+            string.IsNullOrWhiteSpace(receipt.ReceiptId) || receipt.ReceiptId.Length > 256)
+            throw new FederationHistoryException("request_id_conflict");
+
+        await using var gate = await leases.EnterAsync(intent.Scope, cancellationToken).ConfigureAwait(false);
+        await store.AcknowledgeAsync(intent, receipt, cancellationToken).ConfigureAwait(false);
+        return receipt;
     }
 }

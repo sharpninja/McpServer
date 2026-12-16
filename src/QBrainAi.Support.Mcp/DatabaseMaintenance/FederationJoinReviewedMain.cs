@@ -48,7 +48,7 @@ internal static class FederationJoinReviewedMain
 
     /// <summary>Reads the scoped authored review marker and checks both native parents at the exact M1 hash.</summary>
     /// <remarks>2026-12-16: FR-MCP-187 ac-JoinCutoverRequiresReviewedMain; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
-    private static async Task<bool> ReadMergeAsync(MySqlConnection connection, FederationBranchScope scope,
+    internal static async Task<bool> ReadMergeAsync(MySqlConnection connection, FederationBranchScope scope,
         string main, string imported, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();

@@ -78,13 +78,13 @@ public sealed class FederationMigrationController(
         {
             if (request.Mode == "join")
                 return Ok(await FederationMigrationAdministration.ExecuteJoinAsync(operation, request, project, configuration, ledger,
-                    User.FindFirstValue(ClaimTypes.NameIdentifier) ?? project.OwnerSubjectId, cancellationToken).ConfigureAwait(false));
+                    HttpContext.RequestServices.GetService<FederationJoinIntegration>(), User.FindFirstValue(ClaimTypes.NameIdentifier) ?? project.OwnerSubjectId, cancellationToken).ConfigureAwait(false));
 
             var result = await FederationMigrationAdministration.ExecuteAsync(operation, request, project, configuration, ledger, cancellationToken)
                 .ConfigureAwait(false);
             return Ok(result);
         }
-        catch (Exception exception) when (exception is ArgumentException or DbException or IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception exception) when (exception is ArgumentException or DbException or HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
         {
             var code = FederationMigrationAdministration.GetFailureCode(exception);
             return code == "unsupported_capability"

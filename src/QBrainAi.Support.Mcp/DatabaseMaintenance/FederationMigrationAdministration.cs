@@ -349,6 +349,9 @@ internal static partial class FederationMigrationAdministration
         if (exception is DoltIncompatibleSchemaException)
             return DoltIncompatibleSchemaException.ErrorCode;
 
+        if (exception is HttpRequestException)
+            return "remote_unavailable";
+
         if (exception is IOException or UnauthorizedAccessException or System.Data.Common.DbException)
             return "migration_source_unavailable";
 

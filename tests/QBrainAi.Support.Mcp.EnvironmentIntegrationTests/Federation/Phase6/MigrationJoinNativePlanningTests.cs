@@ -209,14 +209,20 @@ public sealed class MigrationJoinNativePlanningTests
                     var history = new FederationLocalHistoryService(leases, intents, observations, value => value,
                         static () => true, TimeProvider.System);
                     var lifecycle = new FederationBranchLifecycleService(leases, new FederationBranchSelection(), history);
-                    await using var main = isolatedRoute.CreateUntrackedContext();
-                    var lease = await leases.RequestAsync(main, "migration-fixture", TimeSpan.FromMinutes(2),
-                        cancellationToken: token);
-                    var merge = await lifecycle.MergeAsync(isolatedRoute, new("migration-fixture", lease.Fence), "owner",
-                        new(Guid.NewGuid(), branch, "main", head, seedHead, lease.Fence, "Merge the reviewed join"), token);
+                    var recovery = new FederationPublicationRecovery(history, intents, leases);
+                    var integration = new FederationJoinIntegration(leases, lifecycle, intents, recovery);
+                    var imported = new FederationJoinExecutionReceipt(route.ProjectId, manifest.MigrationId,
+                        manifest.SourceFingerprint, approved.ManifestHash, branch, seedHead, head);
+                    var transport = new InterruptAfterPublication();
+                    await Assert.ThrowsAsync<IOException>(() =>
+                        integration.CompleteAsync(isolatedRoute, imported, baseline, "owner", transport, token));
                     Assert.Null(await FederationJoinReviewedMain.ReadAsync(isolatedRoute, baseline, head, token));
-                    Assert.Equal(merge.CommitHash, await FederationJoinReviewedMain.ReadAsync(isolatedRoute,
-                        baseline with { PublishedHead = merge.CommitHash }, head, token));
+                    var accepted = await integration.CompleteAsync(isolatedRoute, imported, baseline, "owner", transport, token);
+                    Assert.Equal(accepted, await integration.CompleteAsync(isolatedRoute, imported,
+                        baseline with { PublishedHead = accepted.Head }, "owner", transport, token));
+                    Assert.Equal(accepted.Head, await FederationJoinReviewedMain.ReadAsync(isolatedRoute,
+                        baseline with { PublishedHead = accepted.Head }, head, token));
+                    Assert.Equal(3, transport.Attempts);
                     Assert.Equal(seedHead, (await FederationHistorySql.ReadStateAsync(published, token)).Head);
                     Assert.Equal(before, await FederationHistorySql.ReadStateAsync(target, token));
                     return head;
@@ -244,6 +250,35 @@ public sealed class MigrationJoinNativePlanningTests
         }
     }
 
+    /// <summary>Offers the same acknowledgement on retry after losing the first response to the exact merge intent.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-JoinCutoverRequiresReviewedMain and FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit;
+    /// TR-MCP-FEDERATION-008/014; TEST-MCP-229/235. Native merge and local receipts are observed outside this test transport.</remarks>
+    private sealed class InterruptAfterPublication : IFederationPublicationTransport
+    {
+        private FederationPublicationReceipt? _accepted;
+
+        /// <inheritdoc />
+        public bool IsAvailable => true;
+
+        /// <summary>Counts deliveries to demonstrate unmodified intent reuse after the interruption.</summary>
+        internal int Attempts { get; private set; }
+
+        /// <inheritdoc />
+        public Task<FederationPublicationReceipt> PublishAsync(FederationPublicationIntent intent, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Attempts++;
+            var receipt = new FederationPublicationReceipt(intent.Scope, intent.Head, intent.RequestId, "accepted-main");
+            if (_accepted is null)
+            {
+                _accepted = receipt;
+                throw new IOException("Lost acknowledgement after accepting main");
+            }
+
+            Assert.Equal(_accepted, receipt);
+            return Task.FromResult(receipt);
+        }
+    }
     /// <summary>Creates a distinct frozen source with the same explicit canonical identity mapping.</summary>
     private static async Task<FrozenFixture> CreateFrozenAsync(DirectoryInfo directory, FederationProjectRoute route,
         string name, string title, CancellationToken cancellation)

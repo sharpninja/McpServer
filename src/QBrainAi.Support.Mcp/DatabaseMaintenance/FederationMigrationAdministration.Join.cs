@@ -19,7 +19,7 @@ internal static partial class FederationMigrationAdministration
     /// TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
     internal static async Task<FederationJoinExecutionReceipt> ExecuteJoinAsync(string operation,
         FederationMigrationExecutionRequest request, FederationProjectRoute project, IConfiguration configuration,
-        FederationAuditLedger? ledger, string actor, CancellationToken cancellationToken)
+        FederationAuditLedger? ledger, FederationJoinIntegration? integration, string actor, CancellationToken cancellationToken)
     {
         var options = configuration.GetSection(FederationOptions.SectionName).Get<FederationOptions>();
         if (operation is not ("run" or "resume" or "verify") || options is not { Enabled: true } ||
@@ -33,6 +33,8 @@ internal static partial class FederationMigrationAdministration
             throw new InvalidOperationException("invalid_migration_scope");
         if (ledger is null)
             throw new InvalidOperationException("migration_audit_store_unavailable");
+        if (operation != "verify" && integration is null)
+            throw new InvalidOperationException("migration_control_store_unavailable");
 
         var main = project.ForBranch("main");
         var registration = await LoadFrozenSourceAsync(plan, main, configuration, cancellationToken).ConfigureAwait(false);
@@ -56,7 +58,7 @@ internal static partial class FederationMigrationAdministration
                 .ConfigureAwait(false);
             await using var published = new MySqlConnection(clone.BranchConnectionString);
             await published.OpenAsync(cancellationToken).ConfigureAwait(false);
-            return await FederationSeedPlanningService.WithVerifiedProjectAsync(registration.Provider, main, registration.Input,
+            var import = await FederationSeedPlanningService.WithVerifiedProjectAsync(registration.Provider, main, registration.Input,
                 registration.LegacyHistory, initial.Manifest.ManifestHash, async (manifest, reader, token) =>
                 {
                     await FederationJoinInventory.VerifySeedAsync(published, baseline.PublishedHead, baseline.SeedHead, token)
@@ -97,6 +99,18 @@ internal static partial class FederationMigrationAdministration
                     return new FederationJoinExecutionReceipt(identity.ProjectId, identity.MigrationId, identity.SourceFingerprint,
                         identity.ManifestHash, branch, baseline.SeedHead, head, reviewedMain);
                 }, cancellationToken).ConfigureAwait(false);
+            if (operation == "verify")
+                return import;
+
+            var delivered = await integration!.CompleteAsync(isolated, import, baseline, actor,
+                new FederationNodePublicationTransport(isolated, control), cancellationToken).ConfigureAwait(false);
+            var publishedMain = await control.ReadJoinBaseAsync(main, cancellationToken).ConfigureAwait(false);
+            var reviewed = await FederationJoinReviewedMain.ReadAsync(isolated, publishedMain, import.ImportedHead,
+                cancellationToken).ConfigureAwait(false);
+            if (reviewed != delivered.Head)
+                throw new InvalidOperationException("migration_verification_failed");
+
+            return import with { ReviewedMain = reviewed };
         }
         finally
         {

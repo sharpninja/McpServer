@@ -177,7 +177,7 @@ internal static class FederationMigrationCommand
             {
                 result = execution.Mode == "join"
                     ? await FederationMigrationAdministration.ExecuteJoinAsync(invocation.Operation, execution with { JoinReview = decisions },
-                        route, configuration, ledger, "local-migration-command", cancellationToken).ConfigureAwait(false)
+                        route, configuration, ledger, dependencies.GetService<FederationJoinIntegration>(), "local-migration-command", cancellationToken).ConfigureAwait(false)
                     : await FederationMigrationAdministration.ExecuteAsync(invocation.Operation, execution, route, configuration,
                         ledger, cancellationToken).ConfigureAwait(false);
             }
@@ -191,7 +191,7 @@ internal static class FederationMigrationCommand
             Console.WriteLine(JsonSerializer.Serialize(result, JsonSerializerOptions.Web));
             return 0;
         }
-        catch (Exception exception) when (exception is ArgumentException or DbException or IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception exception) when (exception is ArgumentException or DbException or HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
         {
             Console.Error.WriteLine(FederationMigrationAdministration.GetFailureCode(exception));
             return 1;

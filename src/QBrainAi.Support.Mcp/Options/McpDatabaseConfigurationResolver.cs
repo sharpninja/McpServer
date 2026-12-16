@@ -71,6 +71,8 @@ internal static class McpDatabaseConfigurationResolver
 
         // 2026-12-08: FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart, TR-MCP-FEDERATION-002 and TEST-MCP-223.
         services.AddSingleton<FederationPublicationRecovery>();
+        // 2026-12-16: FR-MCP-187 ac-JoinCutoverRequiresReviewedMain; TR-MCP-FEDERATION-014; TEST-MCP-235.
+        services.AddSingleton<QBrainAi.Support.Mcp.DatabaseMaintenance.FederationJoinIntegration>();
         if (federation.Enabled && federation.Projects.Count > 0)
         {
             services.AddHostedService<FederationPublicationRecoveryStartup>();
