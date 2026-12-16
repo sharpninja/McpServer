@@ -1,5 +1,7 @@
 namespace QBrainAi.Support.Mcp.Tests.Federation.Phase6;
 
+using static MigrationCutoverContract;
+
 /// <summary>Checks routing at the reviewed-main boundary using a disposable scripted route.</summary>
 /// <remarks>2026-12-10, TASK-FEDPH6J-001. FR-MCP-187 ac-JoinCutoverRequiresReviewedMain,
 /// TR-MCP-FEDERATION-014, TEST-MCP-235.</remarks>
@@ -18,31 +20,6 @@ public sealed class MigrationCutoverTests
     [InlineData("accepted-route-missing")]
     public Task IncorrectCutoverIsRejected(string fault) =>
         Assert.ThrowsAnyAsync<Xunit.Sdk.XunitException>(() => VerifyCutoverAsync(new ScriptedCutover(fault)));
-
-    private static async Task VerifyCutoverAsync(ICutoverProbe probe)
-    {
-        var blocked = await probe.TryCutoverAsync(new CutoverInput("J1", true, null, false)).ConfigureAwait(true);
-        Assert.Equal(409, blocked.Status);
-        Assert.Equal("migration_verification_failed", blocked.Diagnostic);
-        Assert.Equal("legacy", blocked.Routing);
-        Assert.Equal(0, blocked.RouteChanges);
-
-        var accepted = await probe.TryCutoverAsync(new CutoverInput("J1", true, "M1", true)).ConfigureAwait(true);
-        Assert.InRange(accepted.Status, 200, 299);
-        Assert.Equal("M1", accepted.AcceptedMain);
-        Assert.Equal("joined", accepted.Routing);
-        Assert.Equal(1, accepted.RouteChanges);
-    }
-
-    /// <summary>Exercises the checked cutover boundary and reads routing and accepted main by independent probes.</summary>
-    private interface ICutoverProbe
-    {
-        Task<CutoverObservation> TryCutoverAsync(CutoverInput input);
-    }
-
-    private sealed record CutoverInput(string JoinHead, bool JoinVerified, string? ReviewedMain, bool MainVerified);
-
-    private sealed record CutoverObservation(int Status, string Diagnostic, string Routing, int RouteChanges, string? AcceptedMain);
 
     private sealed class ScriptedCutover(string? fault = null) : ICutoverProbe
     {

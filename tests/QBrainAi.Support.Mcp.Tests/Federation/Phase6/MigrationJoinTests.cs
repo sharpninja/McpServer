@@ -4,6 +4,8 @@ using System.Text;
 
 namespace QBrainAi.Support.Mcp.Tests.Federation.Phase6;
 
+using static MigrationJoinContract;
+
 /// <summary>Tests join ancestry, explicit merge choices and original audit receipt accounting.</summary>
 /// <remarks>2026-12-10, TASK-FEDPH6J-001/002. FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor and
 /// ac-MigrationJoinDivergentRowRequiresReview, FR-MCP-184 ac-AuditBackfillVerified.
@@ -59,92 +61,6 @@ public sealed class MigrationJoinTests
 
     private static Task VerifyRejectionAsync(Func<Task> scenario) =>
         Assert.ThrowsAnyAsync<Xunit.Sdk.XunitException>(scenario);
-
-    private static async Task VerifyAncestryAsync(IJoinProbe probe)
-    {
-        var result = await probe.JoinPublishedSeedAsync("C0", "frozen-source-1").ConfigureAwait(true);
-        Assert.Equal("J1", result.ImportedHead);
-        Assert.Equal("M1", result.ReviewedMain);
-        Assert.Contains("C0", result.ImportAncestors);
-        Assert.Contains("C0", result.MainAncestors);
-        Assert.Contains("J1", result.MainAncestors);
-        Assert.Equal("C0", Assert.Single(result.Roots));
-        Assert.Equal("frozen-source-1", result.SourceReceipt);
-    }
-
-    private static async Task VerifyDivergenceAsync(IJoinProbe probe, string choice, string title)
-    {
-        var row = new DivergentRow("T1", "A", "B");
-        var pending = await probe.PlanDivergentJoinAsync(row).ConfigureAwait(true);
-        Assert.Equal(row, pending.Row);
-        Assert.True(pending.ReviewRequired);
-        Assert.True(pending.StorageCouldFastForward);
-        Assert.Null(pending.ImportedCommit);
-        var decision = new RowDecision(choice, choice == "manual" ? "C" : null);
-        var accepted = await probe.ResolveAndImportAsync(row, decision).ConfigureAwait(true);
-        Assert.Equal(decision, accepted.RecordedDecision);
-        Assert.Equal("J1", accepted.ImportedCommit);
-        Assert.Equal(title, accepted.ImportedTitle);
-        Assert.Equal("B", accepted.FrozenSourceTitle);
-        Assert.Equal(new[] { "decision-persisted", "join-committed" }, accepted.Steps);
-    }
-
-    private static async Task VerifyBackfillAsync(IJoinProbe probe)
-    {
-        var source = BuildAuditBatch();
-        var observed = await probe.BackfillAuditAsync(source).ConfigureAwait(true);
-        Assert.True(observed.Ready);
-        Assert.Equal(source, observed.Verified.OrderBy(record => record.Id, StringComparer.Ordinal));
-        Assert.Equal(0, observed.OutboundDispatches);
-    }
-
-    private static async Task VerifyIncompleteBackfillAsync(IJoinProbe probe)
-    {
-        var source = BuildAuditBatch();
-        var observed = await probe.BackfillAuditAsync(source).ConfigureAwait(true);
-        var complete = observed.Verified.OrderBy(record => record.Id, StringComparer.Ordinal).SequenceEqual(source);
-        Assert.False(complete);
-        Assert.False(observed.Ready);
-        Assert.Equal(0, observed.OutboundDispatches);
-    }
-
-    private static AuditEntry[] BuildAuditBatch() =>
-        Enumerable.Range(0, 120).Select(index =>
-        {
-            var category = index < 100 ? "Todo" : "generic";
-            var ordinal = index.ToString("D3", CultureInfo.InvariantCulture);
-            var id = category + "-" + ordinal;
-            var payload = Encoding.UTF8.GetBytes("frozen audit payload " + id);
-            return new AuditEntry(id, Convert.ToHexString(SHA256.HashData(payload)), "receipt-" + id);
-        }).OrderBy(record => record.Id, StringComparer.Ordinal).ToArray();
-
-    /// <summary>Runs staged join and audit operations and reads native heads, review records and hub receipts.</summary>
-    private interface IJoinProbe
-    {
-        Task<JoinObservation> JoinPublishedSeedAsync(string seedHead, string frozenSourceReceipt);
-
-        Task<JoinPlan> PlanDivergentJoinAsync(DivergentRow row);
-
-        Task<JoinImport> ResolveAndImportAsync(DivergentRow row, RowDecision decision);
-
-        Task<AuditObservation> BackfillAuditAsync(IReadOnlyList<AuditEntry> source);
-    }
-
-    private sealed record JoinObservation(string ImportedHead, string ReviewedMain, IReadOnlyList<string> ImportAncestors,
-        IReadOnlyList<string> MainAncestors, IReadOnlyList<string> Roots, string SourceReceipt);
-
-    private sealed record DivergentRow(string RowId, string SeedTitle, string FrozenSourceTitle);
-
-    private sealed record JoinPlan(DivergentRow Row, bool ReviewRequired, bool StorageCouldFastForward, string? ImportedCommit);
-
-    private sealed record RowDecision(string Choice, string? ManualTitle);
-
-    private sealed record JoinImport(RowDecision? RecordedDecision, string ImportedCommit, string ImportedTitle,
-        string FrozenSourceTitle, IReadOnlyList<string> Steps);
-
-    private sealed record AuditEntry(string Id, string PayloadHash, string HubReceipt);
-
-    private sealed record AuditObservation(bool Ready, IReadOnlyList<AuditEntry> Verified, int OutboundDispatches);
 
     /// <summary>Supplies the staged observations and independently varies a single required condition.</summary>
     private sealed class ScriptedJoin(string? fault = null) : IJoinProbe
