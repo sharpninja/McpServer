@@ -173,6 +173,42 @@ public sealed partial class FederationHubIdentityBindingTests
                 Label(hubAfter), receipt.PublishedGeneration, Label(nodeAfter)));
         }
 
+        /// <summary>Checks the restored public ref and durable receipt after the ordinary node uploads over remotesapi.</summary>
+        /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227. The disposable hub starts with a
+        /// project-level archive root. The test makes no per-request changes and writes no commit into the recovery archive.</remarks>
+        internal async Task VerifyWorkerAsync(FederationHubEnrollmentStore hubStore, string publicCatalog,
+            FederationNativeCloneRemote remote, string pin, string secret, string archiveRoot, CancellationToken cancellationToken)
+        {
+            var epoch = await hubStore.GetCurrentHubEpochAsync(cancellationToken);
+            Assert.NotEqual(oldEpoch, epoch);
+            var route = MakeRoute(directory, nodeCatalog);
+            var requestId = FederationPublicationIntent.CreateRecoveryRequestId(route.Scope, epoch, baseHead, knownHead);
+            var command = new FederationPublicationRequest(Atlas, "main", requestId, knownHead, baseHead, epoch);
+            Assert.Equal(baseHead, await ReadHeadAsync(publicCatalog, "main", cancellationToken));
+            Assert.Empty(Directory.EnumerateDirectories(archiveRoot, "recovery-*"));
+            Assert.Null(await hubStore.ReadPublicationReceiptAsync(Node, command, cancellationToken));
+
+            await Phase2.FederationLocalExecutionBindingTests.VerifyPhase6RecoveryOriginAsync(route, nodeCatalog, remote,
+                pin, secret, knownHead, oldEpoch, unpublishedHead,
+                async token => await hubStore.ReadPublicationReceiptAsync(Node, command, token) is not null);
+
+            var receipt = Assert.IsType<FederationHubPublicationReceipt>(
+                await hubStore.ReadPublicationReceiptAsync(Node, command, cancellationToken));
+            Assert.NotEqual(Guid.Empty, receipt.ReceiptId);
+            Assert.Equal(epoch, receipt.HubEpoch);
+            Assert.Equal(41L, receipt.PublishedGeneration);
+            Assert.Equal(knownHead, await ReadHeadAsync(publicCatalog, "main", cancellationToken));
+            Assert.Equal(unpublishedHead, await ReadHeadAsync(nodeCatalog, "main", cancellationToken));
+            Assert.False(await hubStore.HasActiveRecoveryUploadAsync(Node, command, cancellationToken));
+            var recoveryArchive = Assert.Single(Directory.EnumerateDirectories(archiveRoot, "recovery-*"));
+            Assert.Equal("recovery-" + requestId.ToString("N"), Path.GetFileName(recoveryArchive));
+            await using var native = new MySqlConnection(publicCatalog);
+            await native.OpenAsync(cancellationToken);
+            var ancestry = await FederationHistorySql.ReadReachableCommitsAsync(native, knownHead, cancellationToken);
+            Assert.Contains(baseHead, ancestry);
+            Assert.DoesNotContain(unpublishedHead, ancestry);
+        }
+
         /// <summary>Sends an exact recovery proposal through the authenticated publication endpoint.</summary>
         /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
         private static async Task<HttpResponseMessage> PrepareAsync(HttpClient hub, string publisher,
@@ -211,5 +247,25 @@ public sealed partial class FederationHubIdentityBindingTests
         /// <summary>Maps only independently pinned fixture refs to labels.</summary>
         private string Label(string head) => head == baseHead ? "C0" : head == knownHead ? "A1" :
             head == unpublishedHead ? "A2" : head;
+    }
+}
+
+/// <summary>Validates recovery from a restored isolated hub with the real background worker and native upload.</summary>
+/// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
+public sealed class FederationOrdinaryRecoveryBindingTests
+{
+    /// <summary>Runs the older-backup scenario with the exact fixture binary pinned by the Nuke evidence runner.</summary>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task OrdinaryNodeRepublishesPreviouslyObservedHeadThroughNativeUpload()
+    {
+        var backend = Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_RECOVERY_BACKEND");
+        var hash = Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_RECOVERY_BACKEND_SHA256");
+        Assert.False(string.IsNullOrWhiteSpace(backend));
+        Assert.False(string.IsNullOrWhiteSpace(hash));
+        using var stream = File.OpenRead(backend);
+        Assert.Equal(hash, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)));
+        return FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("Restore", nativeUpload: true,
+            verifyRestoreHistory: true, recoveryBackend: backend);
     }
 }

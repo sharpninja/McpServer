@@ -55,6 +55,20 @@ public sealed partial class FederationLocalExecutionBindingTests
         return await node.CommitPhase5CandidateAsync(requestId, preparationSeen);
     }
 
+    /// <summary>Lets the normal polling worker restore an exact observation through pinned native transport.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227. The fixture supplies
+    /// the old observation and independently waits for the hub receipt. The worker performs all network operations.</remarks>
+    internal static async Task VerifyPhase6RecoveryOriginAsync(FederationProjectRoute route, string connection,
+        FederationNativeCloneRemote remote, string pin, string secret, string knownHead, Guid oldEpoch,
+        string unpublishedHead, Func<CancellationToken, Task<bool>> recovered)
+    {
+        var settings = NativeWorkerSettings(route, remote, pin, secret);
+        await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", editingSession: null,
+            issuer: new LocalTokenIssuer(), settings: settings, externalProject: connection);
+        await node.PrepareAsync();
+        await node.ObservePhase6RecoveryAsync(knownHead, oldEpoch, unpublishedHead, recovered);
+    }
+
     /// <summary>Starts an ordinary node host and observes both native owner convergence and the hub's accepted generation.</summary>
     /// <remarks>2026-12-13: TASK-FEDPH6-001, FR-MCP-178 ac-ThreeWriterCleanConvergence and TEST-MCP-226.</remarks>
     internal static async Task VerifyPhase6IncomingOriginAsync(FederationProjectRoute route,
@@ -308,6 +322,36 @@ public sealed partial class FederationLocalExecutionBindingTests
             }
 
             await database.SaveChangesAsync(CommitToken);
+        }
+
+        /// <summary>Seeds retained history and observes exact publication without driving the native upload.</summary>
+        /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227. Ownership and the unpublished
+        /// descendant remain local after the normal worker recovers a previously accepted commit.</remarks>
+        internal async Task ObservePhase6RecoveryAsync(string knownHead, Guid oldEpoch, string unpublishedHead,
+            Func<CancellationToken, Task<bool>> recovered)
+        {
+            Assert.True(Host.Services.GetRequiredService<FederationNodeControlClient>().HasPublicationTransport(Route.ProjectId));
+            var diagnostics = new PublicationWorkerDiagnostics();
+            Host.Services.GetRequiredService<ILoggerFactory>().AddProvider(diagnostics);
+            await CommitHistory.ObservePublishedHeadAsync(Route, knownHead, oldEpoch, CommitToken);
+            var before = (await CommitHistory.StatusAsync(Route, CommitToken)).Local;
+            Assert.Equal(unpublishedHead, before.Head);
+            Assert.False(before.Dirty);
+            Host.Services.GetRequiredService<FederationNodePollCadence>().Wake();
+
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CommitToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(90));
+            try
+            {
+                while (!await recovered(deadline.Token))
+                    await Task.Delay(TimeSpan.FromMilliseconds(100), deadline.Token);
+            }
+            catch (OperationCanceledException) when (!CommitToken.IsCancellationRequested)
+            {
+                Assert.Fail($"The worker did not restore {knownHead}: {await DescribeWorkerAsync(diagnostics, static () => "no receipt")}");
+            }
+
+            Assert.Equal(before, (await CommitHistory.StatusAsync(Route, CommitToken)).Local);
         }
 
         /// <summary>Waits for the normal background worker and independently checks the native owner state.</summary>
