@@ -67,10 +67,21 @@ public sealed partial class FederationHubIdentityBindingTests
         }
     }
 
+    /// <summary>Replays the exact lost publication acknowledgement after restarting the disposable hub.</summary>
+    /// <remarks>2026-12-16: TASK-FEDPH6-004, FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit,
+    /// TR-MCP-FEDERATION-008 and TEST-MCP-229. The original and restarted hosts use the same durable stores.</remarks>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task RecoveryReplaysLostAcknowledgmentAfterHubRestart() =>
+        RunPublicationAcceptanceAsync(nameof(PublicationCase.LostAcknowledgment), nativeUpload: false, restartAfterLostAck: true);
+
     /// <summary>Runs the same publication contract with either pre-staged SQL or the pinned native upload boundary.</summary>
-    /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-HubDraftDoesNotBlockRemote, TR-MCP-FEDERATION-005 and TEST-MCP-226.</remarks>
+    /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-HubDraftDoesNotBlockRemote, TR-MCP-FEDERATION-005 and TEST-MCP-226.
+    /// 2026-12-16: TASK-FEDPH6-004, FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit, TEST-MCP-229. Enable
+    /// the hub restart in the recovery case while preserving the other publication cases' fixture lifecycle.</remarks>
     internal static async Task RunPublicationAcceptanceAsync(string publicationCase, bool nativeUpload,
-        bool ordinaryUpload = false, string controlProviderKey = "sqlite", bool ordinaryReceive = false)
+        bool ordinaryUpload = false, string controlProviderKey = "sqlite", bool ordinaryReceive = false,
+        bool restartAfterLostAck = false)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var directory = Directory.CreateTempSubdirectory("phase5-native-accept-");
@@ -873,13 +884,36 @@ public sealed partial class FederationHubIdentityBindingTests
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
             Assert.Equal(expectedHead, await ReadHeadAsync(publicConnection, "main", cancellationToken));
 
-            using var probe = new NativePublicationProbe(() => CreateClient(new Uri(GetAddress(app)), certificate),
-                enrollment, new(Atlas, target.HubEpoch, publicConnection, dolt.ProjectConnection, peer, expectedHead),
-                new(Node, ClientId, secret, uploadConnection, mergeA, candidateHead),
-                new(secondNode, "fed.node." + secondNode, alternativeSecret, alternative, mergeB, alternativeHead),
-                directory.FullName, cancellationToken);
-            await probe.ReconnectAsync();
-            await AssertAcceptanceAsync(Enum.Parse<PublicationCase>(publicationCase), probe);
+            WebApplication? restartedHub = null;
+            var currentStore = enrollment;
+
+            // 2026-12-16: FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit and TEST-MCP-229.
+            // Rebuild host, repository and control-store instances over the retained durable data.
+            async Task RestartHubAsync()
+            {
+                await app.StopAsync(cancellationToken);
+                currentStore = new FederationHubEnrollmentStore(provider, TimeProvider.System);
+                restartedHub = await StartHubAsync(new(hubOptions, configuration, runtime), currentStore, configuration);
+            }
+
+            try
+            {
+                using var probe = new NativePublicationProbe(
+                    () => CreateClient(new Uri(GetAddress(restartedHub ?? app)), certificate),
+                    () => currentStore, new(Atlas, target.HubEpoch, publicConnection, dolt.ProjectConnection, peer, expectedHead),
+                    new(Node, ClientId, secret, uploadConnection, mergeA, candidateHead),
+                    new(secondNode, "fed.node." + secondNode, alternativeSecret, alternative, mergeB, alternativeHead),
+                    directory.FullName, cancellationToken, restartAfterLostAck ? RestartHubAsync : null);
+                await probe.ReconnectAsync();
+                await AssertAcceptanceAsync(Enum.Parse<PublicationCase>(publicationCase), probe);
+                if (restartAfterLostAck)
+                    Assert.NotNull(restartedHub);
+            }
+            finally
+            {
+                if (restartedHub is not null)
+                    await restartedHub.DisposeAsync();
+            }
             if (native is not null)
                 Assert.Equal(candidateHead, await ReadHeadAsync(inspection, "main", cancellationToken));
 
@@ -1148,10 +1182,11 @@ public sealed partial class FederationHubIdentityBindingTests
 
     /// <summary>Binds the approved publication assertions to authenticated requests and independent native and control reads.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-ConcurrentPublishPreservesBothHistories,
-    /// FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit, TR-MCP-FEDERATION-005/008 and TEST-MCP-226/229.</remarks>
-    private sealed class NativePublicationProbe(Func<HttpClient> connect, FederationHubEnrollmentStore store,
+    /// FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit, TR-MCP-FEDERATION-005/008 and TEST-MCP-226/229.
+    /// 2026-12-16: TASK-FEDPH6-004, TEST-MCP-229. Reconnect through the replacement hub in recovery tests.</remarks>
+    private sealed class NativePublicationProbe(Func<HttpClient> connect, Func<FederationHubEnrollmentStore> store,
         PublicationFixture fixture, PublicationWriter a, PublicationWriter b, string directory,
-        CancellationToken cancellationToken) : IPublicationProbe, IDisposable
+        CancellationToken cancellationToken, Func<Task>? restartHub) : IPublicationProbe, IDisposable
     {
         private HttpClient? _client;
         private string? _tokenA;
@@ -1218,9 +1253,16 @@ public sealed partial class FederationHubIdentityBindingTests
         }
 
         /// <summary>Reopens TLS transport and obtains fresh independently scoped reference tokens for both writers.</summary>
+        /// <remarks>2026-12-16: FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit and TEST-MCP-229.
+        /// At the replay boundary, optionally stop the original hub and open a fresh host.</remarks>
         public async Task ReconnectAsync()
         {
-            _client?.Dispose();
+            if (_client is not null)
+            {
+                _client.Dispose();
+                if (restartHub is not null)
+                    await restartHub();
+            }
             _client = connect();
             var scope = $"fed.project.{fixture.Project:D}.publish";
             _tokenA = await IssueAsync(_client, scope, a.Secret, cancellationToken, clientId: a.ClientId);
@@ -1233,7 +1275,7 @@ public sealed partial class FederationHubIdentityBindingTests
             var request = requestId == RequestA ? new AcceptRequest(RequestA, "C0", "A1") :
                 requestId == RequestB ? new AcceptRequest(RequestB, "C0", "B1") :
                 new AcceptRequest(MergeRequest, _mergeParent!, "M1");
-            var receipt = await store.ReadPublicationReceiptAsync(Writer(requestId).Node, Resolve(request), cancellationToken);
+            var receipt = await store().ReadPublicationReceiptAsync(Writer(requestId).Node, Resolve(request), cancellationToken);
             return receipt is null ? null : ProjectReceipt(receipt);
         }
 
