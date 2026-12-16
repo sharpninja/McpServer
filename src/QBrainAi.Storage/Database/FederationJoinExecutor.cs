@@ -68,9 +68,8 @@ internal static class FederationJoinExecutor
         await FederationSeedExecutor.VerifyCatalogAsync(connection, source, true, cancellationToken).ConfigureAwait(false);
         var state = await journal.ReadStatusAsync(cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("migration_verification_failed");
-        var digest = FederationMigrationRowDigest.HashTable(import.ExpectedTables.Select(table =>
-            FederationMigrationRowDigest.HashRow("join-verified-table-v1", [table.Table, table.Rows, table.TypedHash])));
-        var message = $"Join migration {identity.MigrationId:D} using manifest {identity.ManifestHash}";
+        var digest = HashCatalog(import);
+        var message = CommitMessage(identity);
         if (state.Attempt.State == "running")
         {
             if (head != seedHead)
@@ -103,6 +102,44 @@ internal static class FederationJoinExecutor
             await journal.ChangeStateAsync("verifying", "verified", head, digest, cancellationToken).ConfigureAwait(false);
         return head;
     }
+
+    /// <summary>Independently rechecks the exact immutable J1 and verified attempt without opening a write path.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor and ac-JoinCutoverRequiresReviewedMain;
+    /// TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    internal static async Task<string> VerifyAsync(MySqlConnection connection, string branch, string seedHead,
+        FederationSeedAttemptIdentity identity, FederationSeedProjectReader source, FederationJoinPreparation import,
+        CancellationToken cancellationToken)
+    {
+        if (!FederationHistorySql.IsHash(seedHead) ||
+            !Equals(await FederationSeedExecutor.ScalarAsync(connection, "SELECT ACTIVE_BRANCH()", cancellationToken)
+                .ConfigureAwait(false), branch))
+            throw new InvalidOperationException("invalid_migration_scope");
+
+        await FederationSeedExecutor.VerifyCatalogAsync(connection, source, true, cancellationToken).ConfigureAwait(false);
+        var journal = new FederationSeedBatchStore(connection, identity);
+        var status = await journal.ReadStatusAsync(cancellationToken).ConfigureAwait(false);
+        var head = await FederationSeedExecutor.ReadHeadAsync(connection, cancellationToken).ConfigureAwait(false);
+        if (status is null || status.Value.Attempt.State != "verified" || status.Value.Attempt.TargetHead != head ||
+            status.Value.Attempt.VerificationHash != HashCatalog(import))
+            throw new InvalidOperationException("migration_verification_failed");
+
+        await VerifyCommitAsync(connection, head, seedHead, CommitMessage(identity), cancellationToken).ConfigureAwait(false);
+        await VerifyTablesAsync(connection, source, import.ExpectedTables, head, cancellationToken).ConfigureAwait(false);
+        if (await FederationSeedExecutor.ReadHeadAsync(connection, cancellationToken).ConfigureAwait(false) != head)
+            throw new InvalidOperationException("migration_verification_failed");
+        return head;
+    }
+
+    /// <summary>Hashes the independently accounted typed table measurements in the verified attempt.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinDivergentRowRequiresReview; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    private static string HashCatalog(FederationJoinPreparation import) =>
+        FederationMigrationRowDigest.HashTable(import.ExpectedTables.Select(table =>
+            FederationMigrationRowDigest.HashRow("join-verified-table-v1", [table.Table, table.Rows, table.TypedHash])));
+
+    /// <summary>Builds the native immutable marker for this exact migration and approved manifest.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    private static string CommitMessage(FederationSeedAttemptIdentity identity) =>
+        $"Join migration {identity.MigrationId:D} using manifest {identity.ManifestHash}";
 
     /// <summary>Verifies all canonical project rows against the independently computed C0-plus-approved-rows result.</summary>
     /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinDivergentRowRequiresReview; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>

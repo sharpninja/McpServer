@@ -22,7 +22,7 @@ internal static partial class FederationMigrationAdministration
         FederationAuditLedger? ledger, string actor, CancellationToken cancellationToken)
     {
         var options = configuration.GetSection(FederationOptions.SectionName).Get<FederationOptions>();
-        if (operation is not ("run" or "resume") || options is not { Enabled: true } ||
+        if (operation is not ("run" or "resume" or "verify") || options is not { Enabled: true } ||
             string.IsNullOrWhiteSpace(options.HubGatewayOrigin))
             throw new InvalidOperationException("unsupported_capability");
 
@@ -73,11 +73,23 @@ internal static partial class FederationMigrationAdministration
                     await using var destination = isolated.CreateUntrackedContext();
                     await destination.Database.OpenConnectionAsync(token).ConfigureAwait(false);
                     var native = (MySqlConnection)destination.Database.GetDbConnection();
-                    await PrepareJoinBranchAsync(native, published, root, isolated.ProjectId, branch, baseline, token)
-                        .ConfigureAwait(false);
                     var identity = FederationSeedAttemptIdentity.FromManifest(manifest) with { ManifestHash = approved.ManifestHash };
-                    var head = await FederationJoinExecutor.ExecuteAsync(native, branch, baseline.SeedHead, identity, reader, prepared,
-                        audit => FederationJoinReviewAudit.AppendAsync(ledger, main, approved, actor, audit), token).ConfigureAwait(false);
+                    string head;
+                    if (operation == "verify")
+                    {
+                        await FederationDetachedRefTransfer.ScalarAsync(native, "CALL DOLT_CHECKOUT(@branch)", token,
+                            ("@branch", branch)).ConfigureAwait(false);
+                        head = await FederationJoinExecutor.VerifyAsync(native, branch, baseline.SeedHead, identity, reader,
+                            prepared, token).ConfigureAwait(false);
+                        await FederationJoinReviewAudit.VerifyAsync(ledger, main, approved, token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await PrepareJoinBranchAsync(native, published, root, isolated.ProjectId, branch, baseline, token)
+                            .ConfigureAwait(false);
+                        head = await FederationJoinExecutor.ExecuteAsync(native, branch, baseline.SeedHead, identity, reader, prepared,
+                            audit => FederationJoinReviewAudit.AppendAsync(ledger, main, approved, actor, audit), token).ConfigureAwait(false);
+                    }
                     await VerifyBackupAsync(registration.BackupPath, registration.BackupFingerprint, token).ConfigureAwait(false);
                     return new FederationJoinExecutionReceipt(identity.ProjectId, identity.MigrationId, identity.SourceFingerprint,
                         identity.ManifestHash, branch, baseline.SeedHead, head);

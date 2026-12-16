@@ -173,9 +173,25 @@ public sealed class MigrationJoinNativePlanningTests
                     await Assert.ThrowsAsync<IOException>(() => FederationJoinExecutor.ExecuteAsync(isolated, branch,
                         seedHead, identity, reader, preparation, RecordAsync, token));
                     Assert.Equal(seedHead, (await FederationHistorySql.ReadStateAsync(isolated, token)).Head);
+                    var premature = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                        FederationJoinExecutor.VerifyAsync(isolated, branch, seedHead, identity, reader, preparation, token));
+                    Assert.Equal("migration_verification_failed", premature.Message);
+                    Assert.Equal(seedHead, (await FederationHistorySql.ReadStateAsync(isolated, token)).Head);
                     var head = await FederationJoinExecutor.ExecuteAsync(isolated, branch, seedHead, identity, reader,
                         preparation, RecordAsync, token);
                     Assert.NotEqual(seedHead, head);
+                    await using var verification = new MySqlConnection(isolatedFixture.ConnectionString);
+                    await verification.OpenAsync(token);
+                    await using (var select = verification.CreateCommand())
+                    {
+                        select.CommandText = "CALL DOLT_CHECKOUT(@branch)";
+                        select.Parameters.AddWithValue("@branch", branch);
+                        await select.ExecuteNonQueryAsync(token);
+                    }
+
+                    Assert.Equal(head, await FederationJoinExecutor.VerifyAsync(verification, branch, seedHead,
+                        identity, reader, preparation, token));
+                    await FederationJoinReviewAudit.VerifyAsync(ledger, route, approved, token);
                     Assert.Equal(head, await FederationJoinExecutor.ExecuteAsync(isolated, branch, seedHead, identity,
                         reader, preparation, RecordAsync, token));
                     await using var importedRow = isolated.CreateCommand();

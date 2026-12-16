@@ -14,7 +14,7 @@ internal static class FederationMigrationCommand
 {
     internal const string Usage =
         "database migrate <plan|dry-run|run|resume|verify|status|abort> --project-id <id> --workspace <path> --source <name> --migration-id <id> [--mode seed]"
-        + " (join supports plan, dry-run, run and resume with optional --review-file <path>. Operations after plan require --manifest-hash <sha256> --source-fingerprint <sha256>)"
+        + " (join supports plan, dry-run, run, resume and verify with optional --review-file <path>. Operations after plan require --manifest-hash <sha256> --source-fingerprint <sha256>)"
         + "\n   or database migrate <export-project|export-todos> --project-id <id> --workspace <path> --output-directory <new directory>";
 
     /// <summary>A parsed local migration command with only operator-facing references.</summary>
@@ -140,7 +140,7 @@ internal static class FederationMigrationCommand
         Invocation invocation, IConfiguration configuration, string? instanceName, CancellationToken cancellationToken)
     {
         if (invocation.Request is { } request && request.Mode != "seed" &&
-            (request.Mode != "join" || invocation.Operation is not ("plan" or "dry-run" or "run" or "resume")))
+            (request.Mode != "join" || invocation.Operation is not ("plan" or "dry-run" or "run" or "resume" or "verify")))
         {
             Console.Error.WriteLine("unsupported_capability");
             return 2;
