@@ -243,22 +243,38 @@ internal sealed partial class FederationHubPublicRepositories
     /// <summary>Creates or reopens the exact private native staging archive and its isolated SQL inspection catalog.</summary>
     /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
     /// The publication endpoint holds the public and private gates while seeding the detached repository.</remarks>
-    internal async Task<Candidate> PrepareRecoveryCandidateAsync(FederationNativeRemoteCatalog.Backend backend,
+    internal async Task PrepareRecoveryCandidateAsync(FederationNativeRemoteCatalog.Backend backend,
         FederationPublicationRequest request, CancellationToken cancellationToken)
     {
         var candidate = ResolveRecoveryCandidate(backend);
         var archive = new DirectoryInfo(candidate.UploadArchiveDirectory!);
         if (!File.Exists(Path.Combine(archive.FullName, "manifest")))
         {
-            archive.Create();
-            await using var source = CreatePublicConnection(request.ProjectId, request.Branch);
-            await source.OpenAsync(cancellationToken).ConfigureAwait(false);
-            var state = await FederationHistorySql.ReadStateAsync(source, cancellationToken).ConfigureAwait(false);
-            if (state.Head != request.ExpectedPublishedHead)
-                throw new FederationHistoryException("head_changed");
+            var parent = archive.Parent ?? throw new FederationHistoryException("remote_unavailable");
+            parent.Create();
+            var seed = new DirectoryInfo(Path.Combine(parent.FullName, ".seed-" + Guid.NewGuid().ToString("N")));
+            seed.Create();
+            try
+            {
+                await using var source = CreatePublicConnection(request.ProjectId, request.Branch);
+                await source.OpenAsync(cancellationToken).ConfigureAwait(false);
+                var state = await FederationHistorySql.ReadStateAsync(source, cancellationToken).ConfigureAwait(false);
+                if (state.Head != request.ExpectedPublishedHead)
+                    throw new FederationHistoryException("head_changed");
 
-            await using var transfer = new FederationDetachedRefTransfer(source, archive, ownsSnapshot: false);
-            await transfer.PushAsync(source, request.Branch + ":main", cancellationToken).ConfigureAwait(false);
+                await using var transfer = new FederationDetachedRefTransfer(source, seed, ownsSnapshot: false);
+                await transfer.PushAsync(source, request.Branch + ":main", cancellationToken).ConfigureAwait(false);
+                if (!File.Exists(Path.Combine(seed.FullName, "manifest")))
+                    throw new FederationHistoryException("remote_unavailable");
+
+                // Both are names inside the same trusted, checked private root. The final name only receives a complete seed.
+                Directory.Move(seed.FullName, archive.FullName);
+            }
+            finally
+            {
+                if (Directory.Exists(seed.FullName))
+                    seed.Delete(recursive: true);
+            }
         }
 
         var (_, connection) = _recovery[backend.ProjectId];
@@ -276,8 +292,6 @@ internal sealed partial class FederationHubPublicRepositories
             if (result is null || Convert.ToInt64(result, CultureInfo.InvariantCulture) != 0)
                 throw new FederationHistoryException("remote_unavailable");
         }
-
-        return candidate;
     }
 
     /// <summary>Derives only server-owned inspection coordinates from an admitted recovery repository.</summary>

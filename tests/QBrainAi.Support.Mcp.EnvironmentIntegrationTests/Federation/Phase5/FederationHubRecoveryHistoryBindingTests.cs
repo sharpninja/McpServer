@@ -116,6 +116,11 @@ public sealed partial class FederationHubIdentityBindingTests
 
             Assert.Equal("atlas/recovery-" + recovered.RequestId.ToString("N"), accepted.WirePath);
             Assert.True(await hubStore.HasActiveRecoveryUploadAsync(Node, accepted.Command, cancellationToken));
+            using var stillPending = await PrepareAsync(hub, publisher, proposal, cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, stillPending.StatusCode);
+            Assert.Equal(accepted, await stillPending.Content.ReadFromJsonAsync(
+                FederationPublicationJsonContext.Default.FederationPreparedPublication, cancellationToken));
+            Assert.Single(Directory.GetDirectories(archiveRoot));
             using var beforeUpload = await SubmitPublicationAsync(hub, publisher, accepted.Command, cancellationToken);
             Assert.Equal(HttpStatusCode.Conflict, beforeUpload.StatusCode);
             var pendingHead = await ReadHeadAsync(publicCatalog, "main", cancellationToken);

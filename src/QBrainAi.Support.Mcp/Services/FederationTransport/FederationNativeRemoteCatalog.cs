@@ -315,7 +315,8 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
         }
 
         if (backend.Recovery is { } recovery &&
-            (!await enrollment.HasBranchMembershipAsync(backend.ProjectId, recovery.Branch, node.NodeId, node.OwnerSubjectId,
+            (!backend.IsRecoveryReady ||
+             !await enrollment.HasBranchMembershipAsync(backend.ProjectId, recovery.Branch, node.NodeId, node.OwnerSubjectId,
                 cancellationToken).ConfigureAwait(false) ||
              !await enrollment.HasActiveRecoveryUploadAsync(node.NodeId, recovery, cancellationToken).ConfigureAwait(false)))
             throw Denied();
@@ -418,6 +419,7 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
     internal sealed class Backend(Guid projectId, string path, Uri grpcOrigin, string objectOrigin,
         string credential, UploadKey? upload) : IDisposable
     {
+        private bool _recoveryReady;
         private readonly GrpcChannel _channel = GrpcChannel.ForAddress(grpcOrigin,
             new GrpcChannelOptions { HttpHandler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false }, DisposeHttpClient = true });
 
@@ -425,6 +427,12 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
         internal string Path { get; } = path;
         internal UploadKey? Upload { get; } = upload;
         internal FederationPublicationRequest? Recovery { get; init; }
+
+        /// <summary>Exposes the temporary selector only after its private archive and inspection catalog are ready.</summary>
+        /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
+        internal bool IsRecoveryReady => Volatile.Read(ref _recoveryReady);
+        internal void MarkRecoveryReady() => Volatile.Write(ref _recoveryReady, true);
+
         internal string ObjectOrigin { get; } = objectOrigin;
         internal string Credential { get; } = credential;
         internal ChunkStoreService.ChunkStoreServiceClient Rpc => new(_channel);

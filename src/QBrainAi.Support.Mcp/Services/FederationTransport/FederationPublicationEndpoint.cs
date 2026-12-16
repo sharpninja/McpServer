@@ -85,6 +85,7 @@ internal static class FederationPublicationEndpoint
                 .ConfigureAwait(false);
             var upload = nativeRoutes.RegisterRecoveryUpload(node.NodeId, request);
             await repositories.PrepareRecoveryCandidateAsync(upload, request, cancellationToken).ConfigureAwait(false);
+            upload.MarkRecoveryReady();
             return Results.Json(new FederationPreparedPublication(request, upload.Path, null),
                 FederationPublicationJsonContext.Default.FederationPreparedPublication);
         }
