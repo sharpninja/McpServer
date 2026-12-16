@@ -52,7 +52,7 @@ internal static class FederationAuditEndpoint
 
             var missing = await ledger.FindMissingRecordsAsync(request.ProjectId, node.NodeId, request.Offered, token)
                 .ConfigureAwait(false);
-            return Results.Json(new FederationAuditInventoryResponse(1, request.HubEpoch, missing),
+            return Results.Json(new FederationAuditInventoryResponse(1, request.HubEpoch, missing) { ReceiptsVerified = true },
                 FederationAuditJsonContext.Default.FederationAuditInventoryResponse);
         }
         catch (FederationHistoryException error)
@@ -173,7 +173,12 @@ internal sealed record FederationAuditInventoryRequest(Guid ProjectId, Guid HubE
 /// <summary>Identifies only the immutable records absent in the verified hub epoch.</summary>
 /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
 internal sealed record FederationAuditInventoryResponse(int ContractVersion, Guid HubEpoch,
-    IReadOnlyList<FederationAuditRecordKey> Missing);
+    IReadOnlyList<FederationAuditRecordKey> Missing)
+{
+    /// <summary>Confirms that inventory checked durable receiver receipts as well as record payload hashes.</summary>
+    /// <remarks>2026-12-16: FR-MCP-184 ac-AuditBackfillVerified; TR-MCP-FEDERATION-011; TEST-MCP-232.</remarks>
+    public bool ReceiptsVerified { get; init; }
+}
 
 /// <summary>Returns the durable receipt for each submitted record in request order.</summary>
 /// <remarks>2026-12-11: TR-MCP-AUDIT-004, TEST-MCP-232.</remarks>

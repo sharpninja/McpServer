@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -326,7 +327,7 @@ public sealed partial class FederationHubIdentityBindingTests
                     NodeId = Node,
                     OwnerSubjectId = Owner,
                     SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret))),
-                    AllowedScopes = reconcileRestoreAudit
+                    AllowedScopes = reconcileRestoreAudit || automaticJoin
                         ? [publishScope, readScope, controlScope, auditScope]
                         : [publishScope, readScope, controlScope],
                 }, new()
@@ -410,6 +411,7 @@ public sealed partial class FederationHubIdentityBindingTests
             var recoveryWriteInterrupted = 0;
             string? recoveryHeadAtFailure = null;
             long recoveryGenerationAtFailure = 0;
+            var joinPrepareInterrupted = 0;
             var hubAuditFile = Path.Combine(directory.FullName, "hub-audit-original.db");
             var restoredAuditFile = Path.Combine(directory.FullName, "hub-audit-restored.db");
 
@@ -511,7 +513,18 @@ public sealed partial class FederationHubIdentityBindingTests
                             }
 
                             synchronizationTrace.AddOrUpdate((operation, 0), 1, static (_, count) => count + 1);
-                            if (!automaticUpload && recoveryBackend is not null && operation == "native-object-PUT" &&
+                            if (automaticJoin && operation == "publication-prepare" &&
+                                Interlocked.CompareExchange(ref joinPrepareInterrupted, 1, 0) == 0)
+                            {
+                                // 2026-12-16: FR-MCP-187 ac-JoinCutoverRequiresReviewedMain and TEST-MCP-235.
+                                // Leave J1 and the local M1 intent intact on the published C0.
+                                await Results.Json(new FederationEnrollmentError(1, "remote_unavailable", "Injected join interruption.",
+                                    null, Atlas, "main", true, null), FederationEnrollmentJsonContext.Default.FederationEnrollmentError,
+                                    statusCode: StatusCodes.Status503ServiceUnavailable).ExecuteAsync(context);
+                                return;
+                            }
+
+                            if (!automaticJoin && !automaticUpload && recoveryBackend is not null && operation == "native-object-PUT" &&
                                 Interlocked.CompareExchange(ref recoveryWriteInterrupted, 1, 0) == 0)
                             {
                                 // 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
@@ -570,7 +583,7 @@ public sealed partial class FederationHubIdentityBindingTests
             }
 
             await using var app = await StartHubAsync(repositories, enrollment, configuration,
-                reconcileRestoreAudit ? hubAuditFile : null);
+                reconcileRestoreAudit || automaticJoin ? hubAuditFile : null);
             using var client = CreateClient(new Uri(GetAddress(app)), certificate);
             if (effectIsolation)
             {
@@ -612,7 +625,9 @@ public sealed partial class FederationHubIdentityBindingTests
                                 {
                                     ["Mcp:Federation:BackendCredentials:refreshed-join-read"] = refreshedReader.Credential,
                                 }).Build();
-                            reopenedHub = await StartHubAsync(new(hubOptions, refreshedConfiguration, runtime), enrollment, refreshedConfiguration);
+                            reopenedHub = await StartHubAsync(new(hubOptions, refreshedConfiguration, runtime), enrollment,
+                                refreshedConfiguration, hubAuditFile);
+                            return reopenedHub.Services.GetRequiredService<FederationAuditLedger>();
                         }, cancellationToken);
                 }
                 finally

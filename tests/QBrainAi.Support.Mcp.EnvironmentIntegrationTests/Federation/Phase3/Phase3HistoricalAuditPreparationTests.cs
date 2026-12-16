@@ -125,29 +125,44 @@ public sealed class Phase3HistoricalAuditPreparationTests
 
     /// <summary>Writes the approved 100 TODO and 20 generic legacy records and an independent foreign-workspace control.</summary>
     /// <remarks>2026-12-08: FR-MCP-FED-BACKFILL-001 review20261110-2; TEST-MCP-FED-BACKFILL-001.</remarks>
-    private static async Task CreateSourceAsync(McpDatabaseProviderOptions source, CancellationToken token)
+    /// <remarks>2026-12-16: FR-MCP-184 ac-AuditBackfillVerified; TR-MCP-FEDERATION-011; TEST-MCP-232.
+    /// The join fixture shares this exact audit roster without extra application-generated seed events.</remarks>
+    internal static async Task CreateSourceAsync(McpDatabaseProviderOptions source, CancellationToken token,
+        string path = Workspace, string todoId = "TODO-7", string title = "Original title")
     {
         var builder = new DbContextOptionsBuilder<McpDbContext>();
         McpDatabaseProviderFactory.Configure(builder, source);
         await using var database = new McpDbContext(builder.Options);
         await database.Database.MigrateAsync(token);
-        var workspace = WorkspaceIdentity.GetStorageKey(Workspace);
+        var workspace = WorkspaceIdentity.GetStorageKey(path);
         // The legacy fixture already contains both audit families. Import fixture-only baseline rows without firing a new app audit.
         await database.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO Workspaces (WorkspaceId, WorkspacePath, Name, TodoPath, IsPrimary, IsEnabled,
                 CurrentRequirementLayerKey, DateTimeCreated, DateTimeModified)
-            VALUES ({workspace}, {Workspace}, 'Atlas', 'docs/roadmap.yaml', 1, 1, 'layer-1', {s_occurred}, {s_occurred}),
+            VALUES ({workspace}, {path}, 'Atlas', 'docs/roadmap.yaml', 1, 1, 'layer-1', {s_occurred}, {s_occurred}),
                 ('other-workspace', 'other-workspace', 'Foreign', 'docs/roadmap.yaml', 0, 1, 'layer-1', {s_occurred}, {s_occurred});
             INSERT INTO TodoItems (WorkspaceId, Id, Title, Section, Priority, Done, ItemKind, SectionOrder, ItemOrder)
-            VALUES ({workspace}, 'TODO-7', 'Original title', 'fixture', 'medium', 0, 'standard', 0, 0);
+            VALUES ({workspace}, {todoId}, {title}, 'fixture', 'medium', 0, 'standard', 0, 0);
             """, token);
+        await AppendAuditFixtureAsync(database, workspace, todoId, token);
+        await database.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO DataAuditLogs (AuditId, WorkspaceId, EntityKind, EntityKey, Action, Actor, SourceType, OccurredAtUtc,
+                PayloadEncodingVersion, CurrentSnapshotJson)
+            VALUES ('foreign', 'other-workspace', 'todo', 'TODO-7', 'updated', 'foreign', 'legacy', {s_occurred.ToString("O", CultureInfo.InvariantCulture)}, NULL, 'other workspace')
+            """, token);
+    }
+
+    /// <summary>Appends the original 100 TODO and 20 generic fixture records to an existing project.</summary>
+    /// <remarks>2026-12-16: FR-MCP-184 ac-AuditBackfillVerified, TR-MCP-FEDERATION-011 and TEST-MCP-232.</remarks>
+    private static async Task AppendAuditFixtureAsync(McpDbContext database, string workspace, string todoId, CancellationToken token)
+    {
         await using var transaction = await database.Database.BeginTransactionAsync(token);
         var occurred = s_occurred.ToString("O", CultureInfo.InvariantCulture);
         foreach (var number in Enumerable.Range(1, 100))
         {
             await database.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO TodoAuditHistory (AuditId, WorkspaceId, TodoId, Version, RecordedAtUtc, Action, Source, SnapshotJson)
-                VALUES ({number}, {workspace}, 'TODO-7', {number}, {occurred}, 'updated', 'legacy-cli', {Payload(TodoTable, number)})
+                VALUES ({number}, {workspace}, {todoId}, {number}, {occurred}, 'updated', 'legacy-cli', {Payload(TodoTable, number)})
                 """, token);
         }
 
@@ -157,22 +172,18 @@ public sealed class Phase3HistoricalAuditPreparationTests
             await database.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO DataAuditLogs (AuditId, WorkspaceId, EntityKind, EntityKey, Action, Actor, SourceType, OccurredAtUtc,
                     PayloadEncodingVersion, CurrentSnapshotJson)
-                VALUES ({key}, {workspace}, 'todo', 'TODO-7', 'updated', 'legacy-operator', 'legacy', {occurred},
+                VALUES ({key}, {workspace}, 'todo', {todoId}, 'updated', 'legacy-operator', 'legacy', {occurred},
                     NULL, {Payload(GenericTable, number)})
                 """, token);
         }
 
-        await database.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO DataAuditLogs (AuditId, WorkspaceId, EntityKind, EntityKey, Action, Actor, SourceType, OccurredAtUtc,
-                PayloadEncodingVersion, CurrentSnapshotJson)
-            VALUES ('foreign', 'other-workspace', 'todo', 'TODO-7', 'updated', 'foreign', 'legacy', {occurred}, NULL, 'other workspace')
-            """, token);
         await transaction.CommitAsync(token);
     }
 
     /// <summary>Observes the actual original SQL values using a separate read-only connection.</summary>
     /// <remarks>2026-12-08: FR-MCP-FED-BACKFILL-001 review20261110-2; TEST-MCP-FED-BACKFILL-001.</remarks>
-    private static async Task<HistoricalAuditRow[]> ReadOriginalAsync(string connectionString, CancellationToken token)
+    internal static async Task<HistoricalAuditRow[]> ReadOriginalAsync(string connectionString, CancellationToken token,
+        string workspacePath = Workspace, string origin = Origin)
     {
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(token);
@@ -182,13 +193,13 @@ public sealed class Phase3HistoricalAuditPreparationTests
             UNION ALL
             SELECT 'DataAuditLogs', AuditId, CurrentSnapshotJson FROM DataAuditLogs WHERE WorkspaceId = $workspace
             """;
-        query.Parameters.AddWithValue("$workspace", WorkspaceIdentity.GetStorageKey(Workspace));
+        query.Parameters.AddWithValue("$workspace", WorkspaceIdentity.GetStorageKey(workspacePath));
         await using var rows = await query.ExecuteReaderAsync(token);
         var observed = new List<HistoricalAuditRow>();
         while (await rows.ReadAsync(token))
         {
             var payload = rows.GetString(2);
-            observed.Add(new(Origin, rows.GetString(0), rows.GetString(1), payload, FederationAuditRecord.HashPayload(payload)));
+            observed.Add(new(origin, rows.GetString(0), rows.GetString(1), payload, FederationAuditRecord.HashPayload(payload)));
         }
 
         return [.. observed];
@@ -196,7 +207,7 @@ public sealed class Phase3HistoricalAuditPreparationTests
 
     /// <summary>Extracts the exact original text and identity from a separately reopened local ledger.</summary>
     /// <remarks>2026-12-08: FR-MCP-FED-BACKFILL-001 review20261110-2; TEST-MCP-FED-BACKFILL-001.</remarks>
-    private static HistoricalAuditRow[] ToObservations(IReadOnlyList<FederationAuditRecord> records) =>
+    internal static HistoricalAuditRow[] ToObservations(IReadOnlyList<FederationAuditRecord> records, string expectedTodoId = "TODO-7") =>
         [.. records.Select(record =>
         {
             using var envelope = JsonDocument.Parse(record.Payload);
@@ -205,7 +216,7 @@ public sealed class Phase3HistoricalAuditPreparationTests
             var key = root.GetProperty("originalKey").GetString()!;
             var fields = root.GetProperty("fields");
             var payload = fields.GetProperty(table == TodoTable ? "SnapshotJson" : "CurrentSnapshotJson").GetString()!;
-            Assert.Equal("TODO-7", record.EntityId);
+            Assert.Equal(expectedTodoId, record.EntityId);
             Assert.Equal("updated", record.Action);
             Assert.Equal(table == TodoTable ? "legacy-cli" : "legacy-operator", record.Actor);
             return new HistoricalAuditRow(record.OriginNodeId, table, key, payload, FederationAuditRecord.HashPayload(payload));

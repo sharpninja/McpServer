@@ -53,9 +53,13 @@ public sealed class FederationAuditDispatcher(
             if (selected.Count != missing.Count || selected.Any(key => !offered.ContainsKey(key)))
                 throw new FederationHistoryException("remote_unavailable");
 
-            foreach (var record in batch.Where(record => selected.Contains(FederationAuditRecordKey.FromRecord(record))))
+            // 2026-12-16: FR-MCP-184 ac-AuditBackfillVerified; TR-MCP-FEDERATION-011; TEST-MCP-232.
+            // The authenticated inventory proves a matching durable receipt for every offered key it did not request.
+            foreach (var record in batch)
             {
-                var receipt = await transport.DeliverAsync(record, cancellationToken).ConfigureAwait(false);
+                var receipt = selected.Contains(FederationAuditRecordKey.FromRecord(record))
+                    ? await transport.DeliverAsync(record, cancellationToken).ConfigureAwait(false)
+                    : new FederationAuditReceipt(record.OriginNodeId, record.RecordId, record.PayloadHash);
                 await ledger.AcknowledgeAsync(record, receipt, cancellationToken).ConfigureAwait(false);
             }
         }

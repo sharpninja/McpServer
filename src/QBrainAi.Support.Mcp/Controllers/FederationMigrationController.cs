@@ -54,19 +54,22 @@ public sealed class FederationMigrationController(
         }
     }
 
-    /// <summary>Runs an approved seed operation for an enrolled project on its isolated target.</summary>
-    /// <param name="operation">Run, resume, verify, status or abort.</param>
+    /// <summary>Runs an approved migration operation on its isolated target or reads join cutover readiness.</summary>
+    /// <param name="operation">Run, resume, verify, status, abort or the read-only join cutover readiness check.</param>
     /// <param name="request">Attempt identifiers and approved source and manifest fingerprints.</param>
     /// <param name="cancellationToken">Cancels the operation and closes its provider connections.</param>
     /// <returns>Scoped durable execution evidence or a stable refusal.</returns>
     /// <remarks>2026-12-08: FR-MCP-187 ac-ResumeAfterBatchCommit, ac-FailedVerifyCannotCutover,
-    /// ac-SeedPhaseRejectsJoin; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    /// ac-SeedPhaseRejectsJoin; TR-MCP-FEDERATION-014; TEST-MCP-235.
+    /// 2026-12-16: FR-MCP-187 ac-JoinCutoverRequiresReviewedMain and FR-MCP-184 ac-AuditBackfillVerified.
+    /// The cutover operation verifies prerequisites without switching the provider.</remarks>
     [HttpPost("{operation}")]
     public async Task<IActionResult> ExecuteAsync(
         string operation, FederationMigrationExecutionRequest request, CancellationToken cancellationToken)
     {
         if (request.Mode is not ("seed" or "join") ||
-            operation is not ("run" or "resume" or "verify" or "status" or "abort"))
+            operation is not ("run" or "resume" or "verify" or "status" or "abort" or "cutover") ||
+            (operation == "cutover" && request.Mode != "join"))
             return StatusCode(StatusCodes.Status501NotImplemented, new { error = "unsupported_capability" });
 
         var project = projects.Find(workspace.WorkspacePath);

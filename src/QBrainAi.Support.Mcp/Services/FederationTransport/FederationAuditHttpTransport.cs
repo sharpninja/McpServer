@@ -77,6 +77,12 @@ internal sealed class FederationAuditHttpTransport(HttpClient pinnedClient,
             cancellationToken).ConfigureAwait(false);
         if (result is not { ContractVersion: 1, Missing: not null } || result.HubEpoch != epoch)
             throw new FederationHistoryException("remote_unavailable");
+
+        // 2026-12-16: FR-MCP-184 ac-AuditBackfillVerified; TR-MCP-FEDERATION-011; TEST-MCP-232.
+        // A record-only inventory from a previous hub version cannot establish durable receipt parity.
+        if (!result.ReceiptsVerified)
+            throw new FederationHistoryException("unsupported_capability");
+
         return result.Missing;
     }
 

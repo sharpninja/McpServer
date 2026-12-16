@@ -285,7 +285,28 @@ public sealed partial class FederationAuditLedger(IServiceScopeFactory scopes)
                 row.RequestId == originNodeId)
             .Select(row => row.FederationOperationId).ToArrayAsync(cancellationToken).ConfigureAwait(false);
         var localIds = authored.ToHashSet(StringComparer.Ordinal);
-        var localRecords = records.Where(record => localIds.Contains(record.RecordId.ToString("N")));
+        // 2026-12-16: FR-MCP-184 ac-AuditBackfillVerified; TR-MCP-FEDERATION-011; TEST-MCP-232.
+        // Only explicitly queued historical records join the audit transport, including when it restores an older hub.
+        var historical = await (from prepared in rows
+                                join marker in rows on prepared.FederationOperationId equals marker.FederationOperationId
+                                where prepared.SourceType == HistoricalSource && prepared.WorkspaceId == workspaceId &&
+                                    prepared.RequestId == originNodeId && marker.SourceType == HistoricalDeliverySource &&
+                                    marker.WorkspaceId == workspaceId && marker.RequestId == originNodeId
+                                select new { Record = prepared, MarkerKey = marker.AuditId, Hash = marker.MetadataJson })
+            .ToArrayAsync(cancellationToken).ConfigureAwait(false);
+        var historicalRecords = new List<FederationAuditRecord>(historical.Length);
+        foreach (var entry in historical)
+        {
+            var record = ReadRecord(entry.Record);
+            if (record.ProjectId != projectId || record.OriginNodeId != originNodeId ||
+                entry.MarkerKey != Key("hd", record) || entry.Hash != record.PayloadHash)
+                throw new FederationHistoryException("audit_id_conflict");
+
+            historicalRecords.Add(record);
+        }
+
+        var localRecords = records.Where(record => localIds.Contains(record.RecordId.ToString("N")))
+            .Concat(historicalRecords).OrderBy(record => record.OriginSequence);
         if (includeAcknowledged)
             return localRecords.ToArray();
 
@@ -303,31 +324,44 @@ public sealed partial class FederationAuditLedger(IServiceScopeFactory scopes)
         IReadOnlyList<FederationAuditRecordKey> offered, CancellationToken cancellationToken)
     {
         var workspaceId = projectId.ToString("D");
-        var keys = offered.Select(record => $"{KeyPrefix}r:{originNodeId}:{record.RecordId:N}").ToArray();
+        // 2026-12-16: FR-MCP-184 ac-AuditBackfillVerified; TR-MCP-FEDERATION-011; TEST-MCP-232.
+        // A restored record without its receiving receipt is eligible for an exact, idempotent resend.
+        var recordKeys = offered.ToDictionary(key => $"{KeyPrefix}r:{originNodeId}:{key.RecordId:N}", StringComparer.Ordinal);
+        var receiptKeys = offered.ToDictionary(key => $"{KeyPrefix}i:{originNodeId}:{key.RecordId:N}", StringComparer.Ordinal);
+        var keys = recordKeys.Keys.Concat(receiptKeys.Keys).ToArray();
         await using var scope = scopes.CreateAsyncScope();
         var rows = await Control(scope).DataAuditLogs.AsNoTracking().IgnoreQueryFilters()
             .Where(row => keys.Contains(row.AuditId)).ToArrayAsync(cancellationToken).ConfigureAwait(false);
-        var known = new Dictionary<Guid, string>();
+        var known = new HashSet<Guid>();
+        var acknowledged = new HashSet<Guid>();
         foreach (var row in rows)
         {
-            if (row.SourceType != RecordSource || row.WorkspaceId != workspaceId)
+            if (row.WorkspaceId != workspaceId || row.RequestId != originNodeId)
+                throw new FederationHistoryException("audit_id_conflict");
+
+            if (receiptKeys.TryGetValue(row.AuditId, out var receipt))
+            {
+                if (row.SourceType != HubReceiptSource || row.MetadataJson != receipt.PayloadHash ||
+                    row.FederationOperationId != receipt.RecordId.ToString("N") || row.OccurredAtUtc == default)
+                    throw new FederationHistoryException("audit_id_conflict");
+
+                acknowledged.Add(receipt.RecordId);
+                continue;
+            }
+
+            if (row.SourceType != RecordSource || !recordKeys.TryGetValue(row.AuditId, out var identity))
                 throw new FederationHistoryException("audit_id_conflict");
 
             var record = ReadRecord(row);
-            if (record.ProjectId != projectId || !string.Equals(record.OriginNodeId, originNodeId, StringComparison.Ordinal) ||
-                row.AuditId != Key("r", record) || !known.TryAdd(record.RecordId, record.PayloadHash))
+            if (record.ProjectId != projectId || record.OriginNodeId != originNodeId ||
+                record.RecordId != identity.RecordId || record.PayloadHash != identity.PayloadHash ||
+                FederationAuditRecord.HashPayload(record.Payload) != identity.PayloadHash)
                 throw new FederationHistoryException("audit_id_conflict");
+
+            known.Add(record.RecordId);
         }
 
-        var missing = new List<FederationAuditRecordKey>();
-        foreach (var identity in offered)
-        {
-            if (!known.TryGetValue(identity.RecordId, out var retained))
-                missing.Add(identity);
-            else if (!string.Equals(retained, identity.PayloadHash, StringComparison.Ordinal))
-                throw new FederationHistoryException("audit_id_conflict");
-        }
-        return missing;
+        return offered.Where(key => !known.Contains(key.RecordId) || !acknowledged.Contains(key.RecordId)).ToArray();
     }
 
     /// <summary>Persists a verified receipt without altering or pruning the origin record.</summary>

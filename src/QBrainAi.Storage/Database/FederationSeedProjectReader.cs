@@ -24,6 +24,12 @@ internal sealed class FederationSeedProjectReader
         FederationAuditLedger ledger, CancellationToken cancellationToken) =>
         FederationSeedHistoricalAudit.PrepareAsync(_source, _manifest, ledger, cancellationToken);
 
+    /// <summary>Rereads prepared history against the authorized frozen source without appending to the ledger.</summary>
+    /// <remarks>2026-12-16: FR-MCP-184 ac-AuditBackfillVerified; TR-MCP-FEDERATION-011; TEST-MCP-232.</remarks>
+    internal Task<FederationHistoricalAuditPreparation> VerifyHistoricalAuditAsync(
+        FederationAuditLedger ledger, CancellationToken cancellationToken) =>
+        FederationSeedHistoricalAudit.PrepareAsync(_source, _manifest, ledger, cancellationToken, verifyOnly: true);
+
     private readonly FederationFrozenMigrationSource _source;
     private readonly FederationMigrationManifest _manifest;
     private readonly FederationMigrationIdentityMap _aliases;

@@ -10,7 +10,18 @@ namespace QBrainAi.Support.Mcp.DatabaseMaintenance;
 /// <summary>Receipts for the independently verified migration branch, before any merge or routing change.</summary>
 /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
 internal sealed record FederationJoinExecutionReceipt(Guid ProjectId, Guid MigrationId, string SourceFingerprint,
-    string ManifestHash, string Branch, string SeedHead, string ImportedHead, string? ReviewedMain = null);
+    string ManifestHash, string Branch, string SeedHead, string ImportedHead, string? ReviewedMain = null)
+{
+    /// <summary>Current hub audit evidence, supplied only after a successful cutover readiness check.</summary>
+    /// <remarks>2026-12-16: FR-MCP-184 ac-AuditBackfillVerified and FR-MCP-187 ac-JoinCutoverRequiresReviewedMain;
+    /// TR-MCP-FEDERATION-011/014; TEST-MCP-232/235.</remarks>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FederationJoinCutoverAudit? CutoverReadiness { get; init; }
+}
+
+/// <summary>The epoch and exact audit roster independently confirmed on the authorized hub.</summary>
+/// <remarks>2026-12-16: FR-MCP-184 ac-AuditBackfillVerified, TR-MCP-FEDERATION-011 and TEST-MCP-232.</remarks>
+internal sealed record FederationJoinCutoverAudit(Guid HubEpoch, long TodoRows, long GenericRows, string ReceiptHash);
 
 internal static partial class FederationMigrationAdministration
 {
@@ -22,7 +33,7 @@ internal static partial class FederationMigrationAdministration
         FederationAuditLedger? ledger, FederationJoinIntegration? integration, string actor, CancellationToken cancellationToken)
     {
         var options = configuration.GetSection(FederationOptions.SectionName).Get<FederationOptions>();
-        if (operation is not ("run" or "resume" or "verify") || options is not { Enabled: true } ||
+        if (operation is not ("run" or "resume" or "verify" or "cutover") || options is not { Enabled: true } ||
             string.IsNullOrWhiteSpace(options.HubGatewayOrigin))
             throw new InvalidOperationException("unsupported_capability");
 
@@ -33,7 +44,8 @@ internal static partial class FederationMigrationAdministration
             throw new InvalidOperationException("invalid_migration_scope");
         if (ledger is null)
             throw new InvalidOperationException("migration_audit_store_unavailable");
-        if (operation != "verify" && integration is null)
+        var verifyOnly = operation is "verify" or "cutover";
+        if (!verifyOnly && integration is null)
             throw new InvalidOperationException("migration_control_store_unavailable");
 
         var main = project.ForBranch("main");
@@ -73,8 +85,19 @@ internal static partial class FederationMigrationAdministration
                     var native = (MySqlConnection)destination.Database.GetDbConnection();
                     var identity = FederationSeedAttemptIdentity.FromManifest(manifest) with { ManifestHash = approved.ManifestHash };
                     string head;
-                    if (operation == "verify")
+                    var historicalOrigin = manifest.SourceOriginNodeId ?? throw new InvalidOperationException("invalid_migration_scope");
+                    var hasHistory = manifest.Tables.Any(table => table.Policy.Disposition == FederationMigrationDisposition.Audit &&
+                        table.Table.ProjectRows > 0);
+                    if (hasHistory && !string.Equals(historicalOrigin, main.NodeId, StringComparison.Ordinal))
+                        throw new InvalidOperationException("unauthorized_project");
+
+                    if (verifyOnly)
                     {
+                        var imported = await FederationDetachedRefTransfer.ScalarAsync(native,
+                            "SELECT hash FROM dolt_branches WHERE name = @branch", token, ("@branch", branch)).ConfigureAwait(false);
+                        if (imported is null)
+                            throw new InvalidOperationException("migration_verification_failed");
+
                         await FederationDetachedRefTransfer.ScalarAsync(native, "CALL DOLT_CHECKOUT(@branch)", token,
                             ("@branch", branch)).ConfigureAwait(false);
                         head = await FederationJoinExecutor.VerifyAsync(native, branch, baseline.SeedHead, identity, reader,
@@ -89,13 +112,28 @@ internal static partial class FederationMigrationAdministration
                             audit => FederationJoinReviewAudit.AppendAsync(ledger, main, approved, actor, audit), token).ConfigureAwait(false);
                     }
                     await VerifyBackupAsync(registration.BackupPath, registration.BackupFingerprint, token).ConfigureAwait(false);
-                    var reviewedMain = operation == "verify"
+                    if (!verifyOnly && hasHistory)
+                    {
+                        var history = await reader.PrepareHistoricalAuditAsync(ledger, token).ConfigureAwait(false);
+                        await ledger.QueueHistoricalDeliveryAsync(main.ProjectId, historicalOrigin, identity.MigrationId,
+                            history.RecordKeys, token).ConfigureAwait(false);
+                    }
+
+                    var reviewedMain = verifyOnly
                         ? await FederationJoinReviewedMain.ReadAsync(isolated, baseline, head, token).ConfigureAwait(false)
                         : null;
-                    return new FederationJoinExecutionReceipt(identity.ProjectId, identity.MigrationId, identity.SourceFingerprint,
+                    var receipt = new FederationJoinExecutionReceipt(identity.ProjectId, identity.MigrationId, identity.SourceFingerprint,
                         identity.ManifestHash, branch, baseline.SeedHead, head, reviewedMain);
+                    if (operation != "cutover")
+                        return receipt;
+
+                    if (reviewedMain is null)
+                        throw new InvalidOperationException("migration_verification_failed");
+
+                    var cutover = await VerifyJoinCutoverAuditAsync(reader, ledger, main, control, baseline, token).ConfigureAwait(false);
+                    return receipt with { CutoverReadiness = cutover };
                 }, cancellationToken).ConfigureAwait(false);
-            if (operation == "verify")
+            if (verifyOnly)
                 return import;
 
             var delivered = await integration!.CompleteAsync(isolated, import, baseline, actor,
@@ -112,6 +150,28 @@ internal static partial class FederationMigrationAdministration
         {
             root.Delete(recursive: true);
         }
+    }
+
+    /// <summary>Proves the exact frozen source's audit roster has durable hub receipts at the reviewed publication epoch.</summary>
+    /// <remarks>2026-12-16: FR-MCP-184 ac-AuditBackfillVerified, FR-MCP-187 ac-JoinCutoverRequiresReviewedMain;
+    /// TR-MCP-FEDERATION-011/014; TEST-MCP-232/235. Readiness makes no provider routing change.</remarks>
+    private static async Task<FederationJoinCutoverAudit> VerifyJoinCutoverAuditAsync(FederationSeedProjectReader reader,
+        FederationAuditLedger ledger, FederationProjectRoute main, FederationNodeControlClient control,
+        FederationJoinBase baseline, CancellationToken cancellationToken)
+    {
+        var audit = await reader.VerifyHistoricalAuditAsync(ledger, cancellationToken).ConfigureAwait(false);
+        var transport = control.CreateAuditTransport(main, baseline.HubEpoch);
+        foreach (var batch in audit.RecordKeys.Chunk(FederationAuditRecordKey.MaxBatchSize))
+        {
+            var missing = await transport.RequestMissingAsync(main.ProjectId, batch, cancellationToken).ConfigureAwait(false);
+            if (missing.Count > 0)
+                throw new InvalidOperationException("migration_verification_failed");
+        }
+
+        if (await control.ReadJoinBaseAsync(main, cancellationToken).ConfigureAwait(false) != baseline)
+            throw new InvalidOperationException("migration_verification_failed");
+
+        return new(baseline.HubEpoch, audit.TodoRows, audit.GenericRows, audit.ReceiptHash);
     }
 
     /// <summary>Resolves the separately registered migration target through the same checks for execution and background recovery.</summary>

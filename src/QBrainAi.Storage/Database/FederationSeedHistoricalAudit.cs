@@ -15,7 +15,12 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 /// <remarks>2026-12-08: FR-MCP-AUDIT-001, FR-MCP-FED-BACKFILL-001 review20261110-2;
 /// TR-MCP-AUDIT-004, TR-MCP-FED-BACKFILL-001; TEST-MCP-FED-BACKFILL-001.</remarks>
 internal sealed record FederationHistoricalAuditPreparation(
-    long TodoRows, long GenericRows, long Prepared, long AlreadyPrepared, string ReceiptHash);
+    long TodoRows, long GenericRows, long Prepared, long AlreadyPrepared, string ReceiptHash)
+{
+    /// <summary>Exact source-matched keys eligible for migration audit delivery or verification.</summary>
+    /// <remarks>2026-12-16: FR-MCP-184 ac-AuditBackfillVerified; TR-MCP-FEDERATION-011; TEST-MCP-232.</remarks>
+    internal ImmutableArray<FederationAuditRecordKey> RecordKeys { get; init; } = [];
+}
 
 /// <summary>Prepares the approved legacy audit records on the same read transaction as the seed.</summary>
 /// <remarks>2026-12-08: FR-MCP-AUDIT-001, FR-MCP-FED-BACKFILL-001 review20261110-2;
@@ -26,11 +31,12 @@ internal static class FederationSeedHistoricalAudit
     internal const string TodoTable = "TodoAuditHistory";
     internal const string GenericTable = "DataAuditLogs";
 
-    /// <summary>Verifies source typed equality, then appends and rereads immutable historical records.</summary>
-    /// <remarks>2026-12-08: FR-MCP-FED-BACKFILL-001 review20261110-2 and review20261110-3; TEST-MCP-FED-BACKFILL-001.</remarks>
+    /// <summary>Verifies source typed equality, then optionally prepares and rereads immutable historical records.</summary>
+    /// <remarks>2026-12-08: FR-MCP-FED-BACKFILL-001 review20261110-2 and review20261110-3; TEST-MCP-FED-BACKFILL-001.
+    /// 2026-12-16: FR-MCP-184 ac-AuditBackfillVerified and TEST-MCP-232. Read-only verification requires every exact historical record.</remarks>
     internal static async Task<FederationHistoricalAuditPreparation> PrepareAsync(
         FederationFrozenMigrationSource source, FederationMigrationManifest manifest, FederationAuditLedger ledger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool verifyOnly = false)
     {
         var origin = manifest.SourceOriginNodeId ?? throw new InvalidOperationException("invalid_migration_scope");
         var plans = manifest.Tables.Where(table => table.Policy.Disposition == FederationMigrationDisposition.Audit)
@@ -79,17 +85,20 @@ internal static class FederationSeedHistoricalAudit
         var receipts = new List<string>(expected.Count);
         foreach (var record in expected.Values.OrderBy(record => record.OccurredUtc).ThenBy(record => record.RecordId))
         {
-            var (receipt, alreadyPrepared) = await ledger.PrepareHistoricalAsync(record, cancellationToken).ConfigureAwait(false);
-            if (receipt != new FederationAuditReceipt(origin, record.RecordId, record.PayloadHash))
-                throw new InvalidOperationException("migration_verification_failed");
+            if (!verifyOnly)
+            {
+                var (receipt, alreadyPrepared) = await ledger.PrepareHistoricalAsync(record, cancellationToken).ConfigureAwait(false);
+                if (receipt != new FederationAuditReceipt(origin, record.RecordId, record.PayloadHash))
+                    throw new InvalidOperationException("migration_verification_failed");
 
-            if (alreadyPrepared)
-                recognized++;
-            else
-                prepared++;
+                if (alreadyPrepared)
+                    recognized++;
+                else
+                    prepared++;
+            }
 
             receipts.Add(FederationMigrationRowDigest.HashRow("seed-historical-audit-receipt-v1",
-                [receipt.OriginNodeId, receipt.RecordId.ToString("D"), receipt.PayloadHash]));
+                [origin, record.RecordId.ToString("D"), record.PayloadHash]));
         }
 
         if (expected.Count > 0)
@@ -101,7 +110,12 @@ internal static class FederationSeedHistoricalAudit
                 throw new InvalidOperationException("migration_verification_failed");
         }
 
-        return new(todoRows, genericRows, prepared, recognized, FederationMigrationRowDigest.HashTable(receipts));
+        return new(todoRows, genericRows, prepared, verifyOnly ? expected.Count : recognized,
+            FederationMigrationRowDigest.HashTable(receipts))
+        {
+            RecordKeys = expected.Values.OrderBy(record => record.RecordId)
+                .Select(FederationAuditRecordKey.FromRecord).ToImmutableArray(),
+        };
     }
 
     /// <summary>Derives one immutable identity from the original origin, project, table and key.</summary>

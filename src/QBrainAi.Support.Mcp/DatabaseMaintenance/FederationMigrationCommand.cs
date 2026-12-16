@@ -13,8 +13,8 @@ namespace QBrainAi.Support.Mcp.DatabaseMaintenance;
 internal static class FederationMigrationCommand
 {
     internal const string Usage =
-        "database migrate <plan|dry-run|run|resume|verify|status|abort> --project-id <id> --workspace <path> --source <name> --migration-id <id> [--mode seed]"
-        + " (join supports plan, dry-run, run, resume and verify with optional --review-file <path>. Operations after plan require --manifest-hash <sha256> --source-fingerprint <sha256>)"
+        "database migrate <plan|dry-run|run|resume|verify|status|abort|cutover> --project-id <id> --workspace <path> --source <name> --migration-id <id> [--mode seed]"
+        + " (join supports plan, dry-run, run, resume, verify and read-only cutover readiness with optional --review-file <path>. Operations after plan require --manifest-hash <sha256> --source-fingerprint <sha256>)"
         + "\n   or database migrate <export-project|export-todos> --project-id <id> --workspace <path> --output-directory <new directory>";
 
     /// <summary>A parsed local migration command with only operator-facing references.</summary>
@@ -44,7 +44,7 @@ internal static class FederationMigrationCommand
         if (arguments.Length < 2 || arguments[0] != "database" || arguments[1] != "migrate")
             return false;
 
-        if (arguments.Length < 3 || arguments[2] is not ("plan" or "dry-run" or "run" or "resume" or "verify" or "status" or "abort" or "export-project" or "export-todos"))
+        if (arguments.Length < 3 || arguments[2] is not ("plan" or "dry-run" or "run" or "resume" or "verify" or "status" or "abort" or "cutover" or "export-project" or "export-todos"))
         {
             error = "unsupported_capability";
             return true;
@@ -139,8 +139,10 @@ internal static class FederationMigrationCommand
     internal static async Task<int> RunAsync(
         Invocation invocation, IConfiguration configuration, string? instanceName, CancellationToken cancellationToken)
     {
-        if (invocation.Request is { } request && request.Mode != "seed" &&
-            (request.Mode != "join" || invocation.Operation is not ("plan" or "dry-run" or "run" or "resume" or "verify")))
+        // 2026-12-16: FR-MCP-187 ac-JoinCutoverRequiresReviewedMain; TR-MCP-FEDERATION-014; TEST-MCP-235.
+        if (invocation.Request is { } request &&
+            (request.Mode == "seed" ? invocation.Operation == "cutover" :
+                request.Mode != "join" || invocation.Operation is not ("plan" or "dry-run" or "run" or "resume" or "verify" or "cutover")))
         {
             Console.Error.WriteLine("unsupported_capability");
             return 2;
