@@ -1,6 +1,4 @@
 using System.Data.Common;
-using System.Security.Cryptography;
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 
 namespace QBrainAi.Support.Mcp.Storage.Database;
@@ -65,14 +63,8 @@ public sealed class FederationLocalHistoryService(
             if (!priorHistory.Contains(restoredHead))
                 return null;
 
-            var request = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
-            {
-                scope = route.Scope,
-                hubEpoch,
-                restoredHead,
-                candidate = prior,
-            }));
-            return new(route.Scope, prior, new Guid(request.AsSpan(0, 16)), route.OwnerSubjectId)
+            var request = FederationPublicationIntent.CreateRecoveryRequestId(route.Scope, hubEpoch, restoredHead, prior);
+            return new(route.Scope, prior, request, route.OwnerSubjectId)
             {
                 RecoveryEpoch = hubEpoch,
                 RecoveryExpectedHead = restoredHead,

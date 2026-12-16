@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+
 namespace QBrainAi.Support.Mcp.Storage.Database;
 
 /// <summary>Identifies one branch-owned commit eligible for guarded delivery.</summary>
@@ -15,6 +18,21 @@ public sealed record FederationPublicationIntent(FederationBranchScope Scope, st
     /// <summary>Identifies the exact restored public head used for the native ancestry proof.</summary>
     /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
     internal string? RecoveryExpectedHead { get; init; }
+
+    /// <summary>Derives the immutable request for one node's recovered head and current restored target.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+    /// Both peers calculate the same identifier over the exact project, node, branch, epoch and native heads.</remarks>
+    internal static Guid CreateRecoveryRequestId(FederationBranchScope scope, Guid hubEpoch, string restoredHead, string candidate)
+    {
+        var request = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            scope,
+            hubEpoch,
+            restoredHead,
+            candidate,
+        }));
+        return new Guid(request.AsSpan(0, 16));
+    }
 }
 
 /// <summary>Identifies a durable acknowledgement issued for the exact delivered commit.</summary>

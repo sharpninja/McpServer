@@ -47,6 +47,19 @@ internal static class FederationPublicationEndpoint
             request = await store.ReadPreparedPublicationAsync(node.NodeId, proposed.ProjectId, proposed.Branch, proposed.RequestId,
                 proposed.CandidateHead, cancellationToken).ConfigureAwait(false) ??
                 request with { ExpectedPublishedHead = target.Head, HubEpoch = target.HubEpoch };
+            if (proposed.Recovery is { } recovery)
+            {
+                if (recovery.HubEpoch == Guid.Empty || !FederationHistorySql.IsHash(recovery.ExpectedHead) ||
+                    FederationPublicationIntent.CreateRecoveryRequestId(
+                        new(proposed.ProjectId, node.NodeId, proposed.Branch), recovery.HubEpoch,
+                        recovery.ExpectedHead, proposed.CandidateHead) != proposed.RequestId)
+                    return Failure("invalid_request", request);
+                if (recovery.HubEpoch != request.HubEpoch)
+                    return Failure("hub_epoch_changed", request);
+                if (recovery.ExpectedHead != request.ExpectedPublishedHead)
+                    return Failure("head_changed", request);
+            }
+
             if (request.HubEpoch != target.HubEpoch)
                 return Failure("hub_epoch_changed", request);
 
@@ -199,7 +212,12 @@ internal static class FederationPublicationEndpoint
 
 /// <summary>Identifies the exact unpublished native commit before allocating remote transport work.</summary>
 /// <remarks>2026-12-11: TASK-FEDPH5-003, TR-MCP-FEDERATION-005/008 and TEST-MCP-226/229.</remarks>
-internal sealed record FederationPublicationProposal(Guid ProjectId, string Branch, Guid RequestId, string CandidateHead);
+internal sealed record FederationPublicationProposal(Guid ProjectId, string Branch, Guid RequestId, string CandidateHead,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FederationRestoredPublicationTarget? Recovery = null);
+
+/// <summary>Carries the exact restored public target proved by the node before attempting recovery.</summary>
+/// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
+internal sealed record FederationRestoredPublicationTarget(Guid HubEpoch, string ExpectedHead);
 
 /// <summary>Returns the immutable wire command, an authorized selector or the original published receipt.</summary>
 /// <remarks>2026-12-11: TASK-FEDPH5-003, TR-MCP-FEDERATION-005/008 and TEST-MCP-226/229.</remarks>

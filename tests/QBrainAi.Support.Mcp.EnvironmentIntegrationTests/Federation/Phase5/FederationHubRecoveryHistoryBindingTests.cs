@@ -78,13 +78,27 @@ public sealed partial class FederationHubIdentityBindingTests
             var nodeBefore = await ReadHeadAsync(nodeCatalog, "main", cancellationToken);
 
             var publisher = await IssueAsync(hub, $"fed.project.{Atlas:D}.publish", secret, cancellationToken);
-            using var prepare = new HttpRequestMessage(HttpMethod.Post, "/qbrainai/federation/publication/prepare")
+            var proposal = new FederationPublicationProposal(Atlas, "main", recovered.RequestId, recovered.Head,
+                new(epoch, baseHead));
+            var branch = new FederationBranchScope(Atlas, Node, "main");
+            var staleProposal = proposal with
             {
-                Content = JsonContent.Create(new FederationPublicationProposal(Atlas, "main", recovered.RequestId, recovered.Head),
-                    FederationPublicationJsonContext.Default.FederationPublicationProposal),
+                RequestId = FederationPublicationIntent.CreateRecoveryRequestId(branch, oldEpoch, baseHead, knownHead),
+                Recovery = new(oldEpoch, baseHead),
             };
-            prepare.Headers.Authorization = new AuthenticationHeaderValue("Bearer", publisher);
-            using var prepared = await hub.SendAsync(prepare, cancellationToken);
+            var wrongTarget = proposal with
+            {
+                RequestId = FederationPublicationIntent.CreateRecoveryRequestId(branch, epoch, divergedHead, knownHead),
+                Recovery = new(epoch, divergedHead),
+            };
+            using var stale = await PrepareAsync(hub, publisher, staleProposal, cancellationToken);
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+            using var wrongHead = await PrepareAsync(hub, publisher, wrongTarget, cancellationToken);
+            Assert.Equal(HttpStatusCode.Conflict, wrongHead.StatusCode);
+            using var wrongCandidate = await PrepareAsync(hub, publisher, proposal with { CandidateHead = unpublishedHead }, cancellationToken);
+            Assert.Equal(HttpStatusCode.BadRequest, wrongCandidate.StatusCode);
+            Assert.Equal(before, await ReadHeadAsync(publicCatalog, "main", cancellationToken));
+            using var prepared = await PrepareAsync(hub, publisher, proposal, cancellationToken);
             Assert.Equal(HttpStatusCode.OK, prepared.StatusCode);
             var accepted = Assert.IsType<FederationPreparedPublication>(await prepared.Content.ReadFromJsonAsync(
                 FederationPublicationJsonContext.Default.FederationPreparedPublication, cancellationToken));
@@ -114,6 +128,19 @@ public sealed partial class FederationHubIdentityBindingTests
                 firstId.ToString("D"), recovered.RequestId.ToString("D"),
                 ancestors.Where(head => head == knownHead || head == baseHead).Select(Label).Order(StringComparer.Ordinal).ToArray(),
                 divergent?.Head, sameEpochCandidate));
+        }
+
+        /// <summary>Sends an exact recovery proposal through the authenticated publication endpoint.</summary>
+        /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
+        private static async Task<HttpResponseMessage> PrepareAsync(HttpClient hub, string publisher,
+            FederationPublicationProposal proposal, CancellationToken cancellationToken)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/qbrainai/federation/publication/prepare")
+            {
+                Content = JsonContent.Create(proposal, FederationPublicationJsonContext.Default.FederationPublicationProposal),
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", publisher);
+            return await hub.SendAsync(request, cancellationToken);
         }
 
         /// <summary>Opens the retained project history services over the same node observation database on each restart.</summary>

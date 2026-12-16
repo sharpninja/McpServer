@@ -20,7 +20,10 @@ internal sealed class FederationNodePublicationTransport(FederationProjectRoute 
         if (intent.Scope != route.Scope || intent.RequestId == Guid.Empty || !FederationHistorySql.IsHash(intent.Head))
             throw new FederationHistoryException("invalid_request");
 
-        var proposal = new FederationPublicationProposal(route.ProjectId, route.Branch, intent.RequestId, intent.Head);
+        var recovery = intent.RecoveryEpoch is { } recoveryEpoch && intent.RecoveryExpectedHead is { } recoveryHead
+            ? new FederationRestoredPublicationTarget(recoveryEpoch, recoveryHead)
+            : null;
+        var proposal = new FederationPublicationProposal(route.ProjectId, route.Branch, intent.RequestId, intent.Head, recovery);
         var grant = await control.IssuePublishGrantAsync(route, cancellationToken).ConfigureAwait(false);
         var prepared = await control.PreparePublicationAsync(proposal, grant, cancellationToken).ConfigureAwait(false);
         var command = prepared.Command;
