@@ -98,7 +98,8 @@ internal static class FederationHistorySql
 
     /// <summary>Rejects every native structural difference between the exact revisions.</summary>
     /// <remarks>2026-12-11: FR-MCP-186 ac-UnsupportedSchemaRejected, TR-MCP-FEDERATION-013, TEST-MCP-234.</remarks>
-    private static async Task RequireUnchangedSchemaAsync(DbConnection connection, string from, string to,
+    /// <remarks>2026-12-15: TASK-FEDPH6-001, FR-MCP-178 ac-ThreeWriterCleanConvergence and TEST-MCP-226. Reuse the guard for private incoming candidates.</remarks>
+    internal static async Task RequireUnchangedSchemaAsync(DbConnection connection, string from, string to,
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
@@ -164,11 +165,29 @@ internal static class FederationHistorySql
             var trailer = FederationCommitTrailer.Read(rows.GetString(3));
             if (trailer is not null && trailer.BelongsTo(scope) &&
                 string.Equals(trailer.Parent, rows.GetString(1), StringComparison.Ordinal))
-                intents.Add(new(scope, rows.GetString(0), trailer.RequestId, rows.GetString(2)));
+                intents.Add(new(scope, rows.GetString(0), trailer.RequestId, rows.GetString(2))
+                {
+                    IncomingIntegration = trailer.IncomingIntegration,
+                });
         }
 
         intents.Reverse();
         return intents;
+    }
+
+    /// <summary>Reads the exact native commits reachable from a validated local integration head.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-001, FR-MCP-178 ac-ThreeWriterCleanConvergence and TEST-MCP-226.</remarks>
+    internal static async Task<IReadOnlySet<string>> ReadReachableCommitsAsync(DbConnection connection,
+        string head, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT commit_hash FROM DOLT_LOG(@head)";
+        Parameter(command, "@head", head);
+        await using var rows = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        var reachable = new HashSet<string>(StringComparer.Ordinal);
+        while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
+            reachable.Add(rows.GetString(0));
+        return reachable;
     }
 
     /// <summary>Reads branch history in Dolt's order without writing metadata or disclosing internal trailers.</summary>

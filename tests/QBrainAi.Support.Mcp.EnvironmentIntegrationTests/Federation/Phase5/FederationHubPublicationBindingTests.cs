@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -41,6 +42,8 @@ public sealed partial class FederationHubIdentityBindingTests
     [InlineData(nameof(PublicationCase.LostAcknowledgment))]
     [InlineData(nameof(Control.ControlCase.UnreservedOfflineId))]
     [InlineData("StructuralChange")]
+    [InlineData("SenderReconciledSchema")]
+    [InlineData("SenderReconciledSchemaChangedStoredValue")]
     [InlineData("Preparation")]
     [InlineData(nameof(Polling.PollingCase.RepeatedRead))]
     [InlineData(nameof(Polling.PollingCase.DelayedReport))]
@@ -67,18 +70,22 @@ public sealed partial class FederationHubIdentityBindingTests
     /// <summary>Runs the same publication contract with either pre-staged SQL or the pinned native upload boundary.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-HubDraftDoesNotBlockRemote, TR-MCP-FEDERATION-005 and TEST-MCP-226.</remarks>
     internal static async Task RunPublicationAcceptanceAsync(string publicationCase, bool nativeUpload,
-        bool ordinaryUpload = false, string controlProviderKey = "sqlite")
+        bool ordinaryUpload = false, string controlProviderKey = "sqlite", bool ordinaryReceive = false)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var directory = Directory.CreateTempSubdirectory("phase5-native-accept-");
         try
         {
             using var dolt = new LocalProjectDoltFixture(directory.FullName);
-            await dolt.PrepareAsync(cancellationToken, Atlas, schema: FederationProjectRoute.SeedRecoverySchema);
+            // 2026-12-16: FR-MCP-186 ac-OldSchemaUnpublishedCommitMergesAfterUpgrade and TEST-MCP-234.
+            var schemaCatchUp = publicationCase == "AuthorizedSchemaCatchUp";
+            await dolt.PrepareAsync(cancellationToken, Atlas, schema: FederationProjectRoute.SeedRecoverySchema,
+                seedOldSchema: schemaCatchUp);
             var provisional = publicationCase == nameof(Control.ControlCase.UnreservedOfflineId);
             var (publicConnection, uploadConnection, expectedHead, candidateHead) =
                 await StageNativeCandidateAsync(dolt.ProjectConnection, directory.FullName, cancellationToken,
-                    makeCandidate: !provisional && !ordinaryUpload);
+                    makeCandidate: !provisional && !ordinaryUpload &&
+                        publicationCase is not ("SenderReconciledSchema" or "SenderReconciledSchemaChangedStoredValue"));
             await using var identityDatabases = new OwnedSqlServerDatabases();
 
             await using var control = await Phase5ControlDatabaseFixture.CreateAsync(
@@ -94,16 +101,120 @@ public sealed partial class FederationHubIdentityBindingTests
             var mergeA = await RestorePublicationFixtureAsync(dolt.ProjectConnection, directory.FullName, "project_merge_a", cancellationToken);
             var mergeB = await RestorePublicationFixtureAsync(dolt.ProjectConnection, directory.FullName, "project_merge_b", cancellationToken);
             var peer = await RestorePublicationFixtureAsync(dolt.ProjectConnection, directory.FullName, "project_peer", cancellationToken);
-            await RunPublicationFixtureSqlAsync(alternative, "UPDATE TodoItems SET Note='second writer' WHERE Id='T1'", cancellationToken);
-            await RunPublicationFixtureSqlAsync(alternative,
-                "CALL DOLT_COMMIT('-am', 'second node candidate', '--author', 'Peer <peer@example.invalid>')", cancellationToken);
+            var workerReview = publicationCase == "ReviewWorker";
+            if (!workerReview)
+            {
+                var alternativeEdit = schemaCatchUp ? "UPDATE TodoItems SET Priority='high' WHERE Id='T1'" :
+                    "UPDATE TodoItems SET Note='second writer' WHERE Id='T1'";
+                await RunPublicationFixtureSqlAsync(alternative, alternativeEdit, cancellationToken);
+                await RunPublicationFixtureSqlAsync(alternative,
+                    "CALL DOLT_COMMIT('-am', 'second node candidate', '--author', 'Peer <peer@example.invalid>')", cancellationToken);
+            }
+
             var alternativeHead = await ReadHeadAsync(alternative, "main", cancellationToken);
+            var mixedSchema = publicationCase is "SenderReconciledSchema" or "SenderReconciledSchemaChangedStoredValue";
+            if (mixedSchema)
+            {
+                await RunPublicationFixtureSqlAsync(publicConnection, "ALTER TABLE TodoItems ADD COLUMN TargetValue INT NULL",
+                    cancellationToken);
+                await RunPublicationFixtureSqlAsync(publicConnection,
+                    "UPDATE TodoItems SET TargetValue=47, Title='public typed schema' WHERE Id='T1'", cancellationToken);
+                await RunPublicationFixtureSqlAsync(publicConnection, "CALL DOLT_COMMIT('-Am', 'fixture public schema release')",
+                    cancellationToken);
+                expectedHead = await ReadHeadAsync(publicConnection, "main", cancellationToken);
+                await TransferPublicationFixtureAsync(publicConnection, uploadConnection, "mixed-public", merge: false,
+                    directory.FullName, cancellationToken);
+                await TransferPublicationFixtureAsync(alternative, uploadConnection, "mixed-source", merge: true,
+                    directory.FullName, cancellationToken, beforeCommit: publicationCase == "SenderReconciledSchemaChangedStoredValue"
+                        ? "UPDATE TodoItems SET TargetValue=91 WHERE Id='T1'" : null);
+                candidateHead = await ReadHeadAsync(uploadConnection, "main", cancellationToken);
+                var parents = await RunPublicationFixtureSqlAsync(uploadConnection,
+                    "SELECT GROUP_CONCAT(parent_hash ORDER BY parent_index) FROM dolt_commit_ancestors " +
+                    "WHERE commit_hash = DOLT_HASHOF('HEAD')", cancellationToken);
+                Assert.Equal(expectedHead + "," + alternativeHead, parents);
+                Assert.Equal(publicationCase == "SenderReconciledSchema" ? 47 : 91,
+                    Convert.ToInt32(await RunPublicationFixtureSqlAsync(uploadConnection,
+                        "SELECT TargetValue FROM TodoItems WHERE Id='T1'", cancellationToken)));
+            }
+
+            var retainReviews = workerReview || publicationCase == "ReviewPins";
+            var receiverBase = expectedHead;
+            var receiverMigration = schemaCatchUp ? "20261204221312_Schema2" : "20261215_RequiredReceiverValue";
+            const string receiverSchema = "2";
+            string? receiverSchemaHead = null;
+            // 2026-12-15: TASK-FEDPH6-003, FR-MCP-181 ac-IncompatibleSchemaDoesNotApply, TEST-MCP-229.
+            if (publicationCase == "RequireReceiverSchema" || schemaCatchUp)
+            {
+                if (schemaCatchUp)
+                    await RunPublicationFixtureSqlAsync(publicConnection,
+                        "ALTER TABLE TodoItems ADD COLUMN Note VARCHAR(4096) COLLATE utf8mb4_0900_bin NULL", cancellationToken);
+                await RunPublicationFixtureSqlAsync(publicConnection,
+                    "ALTER TABLE TodoItems ADD COLUMN ReceiverValue INT NOT NULL DEFAULT 0", cancellationToken);
+                await RunPublicationFixtureSqlAsync(publicConnection, "CREATE TABLE IF NOT EXISTS __EFMigrationsHistory " +
+                    "(MigrationId VARCHAR(150) PRIMARY KEY, ProductVersion VARCHAR(32) NOT NULL)", cancellationToken);
+                await RunPublicationFixtureSqlAsync(publicConnection,
+                    $"INSERT INTO __EFMigrationsHistory VALUES ('{receiverMigration}', '10.0.0')", cancellationToken);
+                await RunPublicationFixtureSqlAsync(publicConnection,
+                    "CALL DOLT_COMMIT('-Am', 'required receiver schema release')", cancellationToken);
+                receiverSchemaHead = await ReadHeadAsync(publicConnection, "main", cancellationToken);
+                await RunPublicationFixtureSqlAsync(publicConnection,
+                    $"CALL DOLT_BRANCH('maintenance/schema-{receiverSchema}')", cancellationToken);
+            }
+
+            if (schemaCatchUp)
+                expectedHead = Assert.IsType<string>(receiverSchemaHead);
+            else if (ordinaryReceive || workerReview)
+            {
+                if (receiverSchemaHead is not null)
+                    await RunPublicationFixtureSqlAsync(publicConnection,
+                        "UPDATE TodoItems SET ReceiverValue=47 WHERE Id='T1'", cancellationToken);
+                await RunPublicationFixtureSqlAsync(publicConnection,
+                    "UPDATE TodoItems SET Title='published for receiver' WHERE Id='T1'", cancellationToken);
+                await RunPublicationFixtureSqlAsync(publicConnection,
+                    "CALL DOLT_COMMIT('-am', 'public fixture change', '--author', 'Hub <hub@example.invalid>')", cancellationToken);
+                expectedHead = await ReadHeadAsync(publicConnection, "main", cancellationToken);
+                Assert.NotEqual(receiverBase, expectedHead);
+            }
+            var otherDirectory = workerReview ? directory.CreateSubdirectory("unrelated-project") : null;
+            using var otherProject = otherDirectory is null ? null : new LocalProjectDoltFixture(otherDirectory.FullName);
+            var otherProjectId = Guid.NewGuid();
+            var featureRequest = Guid.NewGuid();
+            var otherRequest = Guid.NewGuid();
+            var otherScope = $"fed.project.{otherProjectId:D}.publish";
+            (string Public, string Candidate, string Base, string Head)? other = null;
+            string? featureCandidate = null;
+            string? featureBase = null;
+            string? featureHead = null;
+            if (otherProject is not null)
+            {
+                await otherProject.PrepareAsync(cancellationToken, otherProjectId, schema: FederationProjectRoute.SeedRecoverySchema);
+                other = await StageNativeCandidateAsync(otherProject.ProjectConnection, otherDirectory!.FullName,
+                    cancellationToken, makeCandidate: true);
+                featureCandidate = await RestorePublicationFixtureAsync(dolt.ProjectConnection, directory.FullName,
+                    "project_feature_candidate", cancellationToken);
+                await RunPublicationFixtureSqlAsync(publicConnection, "CALL DOLT_BRANCH('feature', 'HEAD~1')", cancellationToken);
+                featureBase = await ReadHeadAsync(publicConnection, "feature", cancellationToken);
+                Assert.Equal(receiverBase, featureBase);
+                await RunPublicationFixtureSqlAsync(featureCandidate, "UPDATE TodoItems SET Note='feature change' WHERE Id='T1'", cancellationToken);
+                await RunPublicationFixtureSqlAsync(featureCandidate, "CALL DOLT_COMMIT('-Am', 'feature publication')", cancellationToken);
+                featureHead = await ReadHeadAsync(featureCandidate, "main", cancellationToken);
+            }
+
             using var authority = nativeUpload ? CreateFixtureAuthority() : null;
             using var certificate = CreateCertificate(authority);
             await using var native = authority is null ? null :
                 await NativeCandidateUpload.StartAsync(directory, publicConnection, uploadConnection, certificate, authority, cancellationToken);
             var inspection = native is null ? uploadConnection : await RestorePublicationFixtureAsync(dolt.ProjectConnection,
                 directory.FullName, "project_inspection", cancellationToken);
+            if (native is not null && mixedSchema)
+            {
+                // 2026-12-13: TEST-MCP-229 uses the same pre-upload public baseline for both fixture slots.
+                await TransferPublicationFixtureAsync(publicConnection, inspection, "mixed-inspection", merge: false,
+                    directory.FullName, cancellationToken);
+                await TransferPublicationFixtureAsync(publicConnection, peer, "mixed-foreign", merge: false,
+                    directory.FullName, cancellationToken);
+            }
+
             var privateOrigin = native?.Grpc ?? "http://127.0.0.1:1";
             var objectOrigin = native?.Objects ?? privateOrigin;
             var hubOptions = new FederationOptions
@@ -115,6 +226,8 @@ public sealed partial class FederationHubIdentityBindingTests
                 HubPublicRepositories = [new()
                 {
                     ProjectId = Atlas, ConnectionName = "public", WireRepositoryPath = "atlas/public",
+                    SchemaRelease = receiverSchemaHead is null
+                        ? null : new() { Version = receiverSchema, Head = receiverSchemaHead, MigrationId = receiverMigration },
                     PrivateRemoteGrpcOrigin = privateOrigin, PrivateRemoteObjectOrigin = objectOrigin,
                     PrivateRemoteCredentialName = "owned",
                 }],
@@ -135,6 +248,32 @@ public sealed partial class FederationHubIdentityBindingTests
                     ProjectId = Atlas, NodeId = secondNode, OwnerSubjectId = secondOwner, SchemaVersion = FederationProjectRoute.SeedRecoverySchema,
                 }],
             };
+            if (retainReviews)
+            {
+                hubOptions.HubReviewIngressRepositories.Add(hubOptions.HubUploadRepositories[0]);
+                hubOptions.HubUploadRepositories.RemoveAt(0);
+            }
+
+            if (otherProject is not null)
+            {
+                hubOptions.HubPublicRepositories.Add(new()
+                {
+                    ProjectId = otherProjectId, ConnectionName = "other_public", WireRepositoryPath = "other/public",
+                    PrivateRemoteGrpcOrigin = privateOrigin, PrivateRemoteObjectOrigin = objectOrigin,
+                    PrivateRemoteCredentialName = "owned",
+                });
+                hubOptions.HubUploadRepositories.Add(UploadRepository(secondNode, featureRequest, "feature_candidate", privateOrigin));
+                var otherUpload = UploadRepository(secondNode, otherRequest, "other_candidate", privateOrigin);
+                otherUpload.ProjectId = otherProjectId;
+                otherUpload.WireRepositoryPath = "other/candidate";
+                hubOptions.HubUploadRepositories.Add(otherUpload);
+                hubOptions.HubMemberships.Add(new()
+                {
+                    ProjectId = otherProjectId, NodeId = secondNode, OwnerSubjectId = secondOwner,
+                    SchemaVersion = FederationProjectRoute.SeedRecoverySchema,
+                });
+            }
+
             var publishScope = $"fed.project.{Atlas:D}.publish";
             var readScope = $"fed.project.{Atlas:D}.read";
             var controlScope = $"fed.project.{Atlas:D}.control";
@@ -153,7 +292,7 @@ public sealed partial class FederationHubIdentityBindingTests
                     NodeId = secondNode,
                     OwnerSubjectId = secondOwner,
                     SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(alternativeSecret))),
-                    AllowedScopes = [publishScope],
+                    AllowedScopes = workerReview ? [publishScope, otherScope] : ordinaryReceive ? [publishScope, readScope, controlScope] : [publishScope],
                 }],
             };
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -164,6 +303,9 @@ public sealed partial class FederationHubIdentityBindingTests
                 ["ConnectionStrings:alternative"] = alternative,
                 ["ConnectionStrings:mergea"] = mergeA,
                 ["ConnectionStrings:mergeb"] = mergeB,
+                ["ConnectionStrings:feature_candidate"] = featureCandidate,
+                ["ConnectionStrings:other_public"] = other?.Public,
+                ["ConnectionStrings:other_candidate"] = other?.Candidate,
                 ["Mcp:Federation:BackendCredentials:owned"] = native?.Credential ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
             }).Build();
             var repositories = new FederationHubPublicRepositories(hubOptions, configuration, runtime);
@@ -174,8 +316,29 @@ public sealed partial class FederationHubIdentityBindingTests
             await enrollment.EnrollAsync(secondNode,
                 new(Guid.NewGuid(), Atlas, secondNode, secondOwner, "main", FederationProjectRoute.SeedRecoverySchema),
                 (_, _, ct) => enrollment.ReadOrInitializeTargetAsync(Atlas, "main", expectedHead, ct), cancellationToken);
+            if (otherProject is not null)
+            {
+                await enrollment.EnrollAsync(secondNode,
+                    new(Guid.NewGuid(), Atlas, secondNode, secondOwner, "feature", FederationProjectRoute.SeedRecoverySchema),
+                    (_, _, ct) => enrollment.ReadOrInitializeTargetAsync(Atlas, "feature", featureBase!, ct), cancellationToken);
+                await enrollment.EnrollAsync(secondNode,
+                    new(Guid.NewGuid(), otherProjectId, secondNode, secondOwner, "main", FederationProjectRoute.SeedRecoverySchema),
+                    (_, _, ct) => enrollment.ReadOrInitializeTargetAsync(otherProjectId, "main", other?.Base ?? throw new InvalidOperationException("Unrelated project fixture was not staged."), ct), cancellationToken);
+            }
+
             var stores = new FederationIdentityStores(identityOptions, hubOptions,
                 identityDatabases.ConfigurationConnection, identityDatabases.OperationalConnection);
+            var synchronizationTrace = new System.Collections.Concurrent.ConcurrentDictionary<(string Operation, int Status), int>();
+            string DescribeHubWork(FederationSyncWork? current)
+            {
+                var work = current is null ? "no subscription observed" :
+                    $"target={current.PublishedHead} workerEpoch={current.WorkerEpoch} outcome={current.Outcome} accepted={current.AcceptedHead}";
+                var calls = synchronizationTrace.OrderBy(pair => pair.Key.Operation, StringComparer.Ordinal)
+                    .ThenBy(pair => pair.Key.Status)
+                    .Select(pair => $"{pair.Key.Operation}/{pair.Key.Status}={pair.Value}");
+                return $"{work}, calls=[{string.Join(", ", calls)}]";
+            }
+
             var preparationSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             async Task<WebApplication> StartHubAsync(FederationHubPublicRepositories publicRepositories,
                 FederationHubEnrollmentStore controlStore, IConfiguration hubConfiguration)
@@ -207,6 +370,16 @@ public sealed partial class FederationHubIdentityBindingTests
                 builder.Services.AddSingleton(services => new FederationBranchEditLeaseStore(
                     services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, Path.Combine(directory.FullName, "federation-branch-gates")));
 
+                if (retainReviews)
+                {
+                    var receiptFile = Path.Combine(directory.FullName, "protected-review.db");
+                    builder.Services.AddDbContext<QBrainAi.Support.Mcp.Storage.McpDbContext>(
+                        options => options.UseSqlite($"Data Source={receiptFile};Pooling=False"));
+                    builder.Services.AddSingleton(services => new FederationHubReviewReceiptStore(
+                        services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System,
+                        Path.Combine(directory.FullName, "protected-review-retention")));
+                }
+
                 var host = builder.Build();
                 try
                 {
@@ -219,12 +392,47 @@ public sealed partial class FederationHubIdentityBindingTests
                             await next(context);
                         });
                     }
+                    if (ordinaryReceive || workerReview || publicationCase == nameof(Polling.PollingCase.RepeatedRead))
+                    {
+                        host.Use(async (context, next) =>
+                        {
+                            var path = context.Request.Path.Value ?? "";
+                            var operation = path switch
+                            {
+                                "/connect/token" => "grant",
+                                "/qbrainai/federation/control/poll" => "poll",
+                                "/qbrainai/federation/control/claim" => "claim",
+                                "/qbrainai/federation/control/report" => "report",
+                                FederationReviewRetentionEndpoint.PrepareRoute => "review-prepare",
+                                FederationReviewRetentionEndpoint.RetainRoute => "review-retain",
+                                _ when context.Request.ContentType?.StartsWith("application/grpc", StringComparison.Ordinal) is true => "native-grpc",
+                                _ => null,
+                            };
+                            if (operation is null)
+                            {
+                                await next(context);
+                                return;
+                            }
+
+                            synchronizationTrace.AddOrUpdate((operation, 0), 1, static (_, count) => count + 1);
+                            await next(context);
+                            synchronizationTrace.AddOrUpdate((operation, context.Response.StatusCode), 1, static (_, count) => count + 1);
+                        });
+                    }
+
                     host.UseIdentityServer();
                     if (native is not null)
                         FederationNativeRemoteGateway.Map(host);
                     FederationPublicationEndpoint.Map(host);
                     FederationHumanIdEndpoint.Map(host);
                     FederationSyncEndpoint.Map(host);
+                    if (retainReviews)
+                    {
+                        FederationReviewRetentionEndpoint.Map(host);
+                        await using var scope = host.Services.CreateAsyncScope();
+                        await scope.ServiceProvider.GetRequiredService<QBrainAi.Support.Mcp.Storage.McpDbContext>()
+                            .Database.EnsureCreatedAsync(cancellationToken);
+                    }
                     await stores.InitializeAsync(host.Services, cancellationToken);
                     await host.StartAsync(cancellationToken);
                     return host;
@@ -249,6 +457,23 @@ public sealed partial class FederationHubIdentityBindingTests
                 return;
             }
 
+            if (native is not null && publicationCase == "ReviewPins")
+            {
+                var routes = app.Services.GetRequiredService<FederationNativeRemoteCatalog>();
+                Assert.Equal("unauthorized_project",
+                    Assert.Throws<FederationHistoryException>(() => routes.ResolveUpload(Atlas, Node, RequestA)).Code);
+                Assert.Equal(RequestA, routes.ResolveReviewIngress(Atlas, Node).Upload?.RequestId);
+                Assert.Equal("unauthorized_project",
+                    Assert.Throws<FederationHistoryException>(() => routes.ResolveReviewIngress(Atlas, secondNode)).Code);
+                await RunPublicationFixtureSqlAsync(alternative, "UPDATE TodoItems SET Title='incoming review' WHERE Id='T1'", cancellationToken);
+                await RunPublicationFixtureSqlAsync(alternative, "CALL DOLT_COMMIT('-Am', 'incoming review')", cancellationToken);
+                await native.VerifyReviewPinTransportAsync(client, secret, uploadConnection, alternative, expectedHead, candidateHead,
+                    Path.Combine(directory.FullName, "protected-review-retention"), cancellationToken);
+                Assert.Equal(expectedHead, await ReadHeadAsync(publicConnection, "main", cancellationToken));
+                Assert.Equal(expectedHead, await ReadHeadAsync(dolt.ProjectConnection, "main", cancellationToken));
+                return;
+            }
+
             if (native is not null && ordinaryUpload)
             {
                 var route = new FederationProjectRoute(Atlas, Node, Owner, directory.FullName,
@@ -264,6 +489,196 @@ public sealed partial class FederationHubIdentityBindingTests
                 Assert.Equal(expectedHead, await ReadHeadAsync(dolt.ProjectConnection, "main", cancellationToken));
                 Assert.Equal("hub draft", await RunPublicationFixtureSqlAsync(dolt.ProjectConnection,
                     "SELECT Title FROM TodoItems WHERE Id='T1'", cancellationToken));
+                return;
+            }
+
+            if (native is not null && workerReview)
+            {
+                var route = new FederationProjectRoute(Atlas, Node, Owner, directory.FullName,
+                    FederationProjectRoute.SeedRecoverySchema, "main", uploadConnection, "AA");
+                var readRemote = native.Remote with { Endpoint = new Uri(native.Origin, "atlas/public") };
+                var latest = expectedHead;
+                async Task<string> AdvanceHubAsync(CancellationToken token)
+                {
+                    var staged = other ?? throw new InvalidOperationException("Unrelated project fixture was not staged.");
+                    await VerifyUnrelatedPublicationAsync(client, enrollment, secondNode, alternativeSecret, publicConnection,
+                        uploadConnection, staged.Public, expectedHead, candidateHead,
+                        new(Atlas, "feature", featureRequest, featureHead!, featureBase!, target.HubEpoch),
+                        new(otherProjectId, "main", otherRequest, staged.Head, staged.Base, target.HubEpoch), token);
+
+                    var basis = directory.CreateSubdirectory("next-review-base");
+                    await using (var source = new MySqlConnection(publicConnection))
+                    {
+                        await source.OpenAsync(token);
+                        await using var transfer = new FederationDetachedRefTransfer(source, basis, ownsSnapshot: false);
+                        await transfer.PushAsync(source, "main", token);
+                    }
+
+                    await using (var alternativeCatalog = new MySqlConnection(alternative))
+                    {
+                        await alternativeCatalog.OpenAsync(token);
+                        await using var transfer = new FederationDetachedRefTransfer(alternativeCatalog, basis, ownsSnapshot: false);
+                        await transfer.FetchAsync("main", expectedHead, token);
+                        await FederationDetachedRefTransfer.ScalarAsync(alternativeCatalog,
+                            "CALL DOLT_MERGE('--ff-only', @head)", token, ("@head", expectedHead));
+                    }
+
+                    await RunPublicationFixtureSqlAsync(alternative, "UPDATE TodoItems SET Title='new incoming' WHERE Id='T1'", token);
+                    await RunPublicationFixtureSqlAsync(alternative, "CALL DOLT_COMMIT('-am', 'advance reviewed incoming')", token);
+                    latest = await ReadHeadAsync(alternative, "main", token);
+                    var allowed = await IssueAsync(client, publishScope, alternativeSecret, token, RequestB, "fed.node." + secondNode);
+                    using var accepted = await SubmitPublicationAsync(client, allowed,
+                        new(Atlas, "main", RequestB, latest, expectedHead, target.HubEpoch), token);
+                    Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+                    var next = Assert.Single((await enrollment.PollAsync(Atlas, "main", Node, Owner, token)).Subscriptions);
+                    Assert.Equal(latest, next.PublishedHead);
+                    await native.MirrorPublicHeadAsync(publicConnection, token);
+                    return latest;
+                }
+
+                FederationSyncWork? latestReviewWork = null;
+                var archived = await FederationLocalExecutionBindingTests.VerifyPhase6ReviewOriginAsync(route, uploadConnection, readRemote,
+                    certificate.GetCertHashString(HashAlgorithmName.SHA256), secret, async token =>
+                    {
+                        var work = Assert.Single((await enrollment.PollAsync(Atlas, "main", Node, Owner, token)).Subscriptions);
+                        latestReviewWork = work;
+                        Assert.Equal(expectedHead, work.PublishedHead);
+                        Assert.Null(work.AcceptedHead);
+                        return work.Outcome == "needs_review";
+                    }, AdvanceHubAsync, () => DescribeHubWork(latestReviewWork));
+                Assert.Equal((receiverBase, candidateHead, expectedHead),
+                    (archived.BaseHead, archived.LocalHead, archived.IncomingHead));
+                Assert.Equal(candidateHead, await ReadHeadAsync(uploadConnection, "main", cancellationToken));
+                Assert.Equal(latest, await ReadHeadAsync(publicConnection, "main", cancellationToken));
+                Assert.Equal(receiverBase, await ReadHeadAsync(dolt.ProjectConnection, "main", cancellationToken));
+                var cell = Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<FederationReviewRow>>(archived.ConflictRows));
+                Assert.Equal("node candidate", cell.Local!["Title"].GetString());
+                Assert.Equal("published for receiver", cell.Incoming!["Title"].GetString());
+
+                await using var scope = app.Services.CreateAsyncScope();
+                var hubDatabase = scope.ServiceProvider.GetRequiredService<QBrainAi.Support.Mcp.Storage.McpDbContext>();
+                var retained = await hubDatabase.DataAuditLogs.IgnoreQueryFilters()
+                    .SingleAsync(row => row.SourceType == "FederationRetainedReview", cancellationToken);
+                Assert.Equal(archived.Id.ToString("D"), retained.RequestId);
+                using var metadata = JsonDocument.Parse(retained.MetadataJson!);
+                Assert.Equal(archived.HubReceiptId!.Value,
+                    metadata.RootElement.GetProperty("Receipt").GetProperty("ReceiptId").GetGuid());
+                Assert.True(Directory.Exists(metadata.RootElement.GetProperty("ArchivePath").GetString()));
+                return;
+            }
+
+            if (native is not null && ordinaryReceive)
+            {
+                Assert.Equal(receiverBase, await ReadHeadAsync(peer, "main", cancellationToken));
+                var receivingRoute = new FederationProjectRoute(Atlas, secondNode, secondOwner, directory.FullName,
+                    FederationProjectRoute.SeedRecoverySchema, "main", peer, "BB");
+                var readRemote = native.Remote with { Endpoint = new Uri(native.Origin, "atlas/public") };
+                var pending = await enrollment.PollAsync(Atlas, "main", secondNode, secondOwner, cancellationToken);
+                Assert.Equal(expectedHead, Assert.Single(pending.Subscriptions).PublishedHead);
+
+                var readGrant = await IssueAsync(client, readScope, alternativeSecret, cancellationToken,
+                    clientId: "fed.node." + secondNode);
+                var readback = await FederationInitialCloneService.CloneIncomingAsync("main",
+                    directory.CreateSubdirectory("verify-receiver-source"), readRemote,
+                    _ => ValueTask.FromResult<string?>(readGrant), cancellationToken);
+                await using (var nativeReader = new FederationPinnedCloneBindingTests.FixtureProcess(
+                    readRemote.ExecutablePath, readback.FullName, "sql", "-r", "csv", "-q",
+                    "SELECT HASHOF('HEAD') AS head"))
+                {
+                    nativeReader.Input.Close();
+                    var observed = await nativeReader.ReadOutputAsync(cancellationToken);
+                    Assert.Equal(0, await nativeReader.WaitAsync(cancellationToken));
+                    Assert.Equal(new[] { "head", expectedHead },
+                        observed.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                }
+
+                if (schemaCatchUp)
+                {
+                    var release = Assert.IsType<string>(receiverSchemaHead);
+                    await VerifyAuthorizedSchemaCatchUpAsync(receivingRoute, peer, publicConnection, readRemote,
+                        certificate.GetCertHashString(HashAlgorithmName.SHA256), alternativeSecret, receiverBase, release,
+                        receiverMigration, pending.HubEpoch, directory.FullName, cancellationToken);
+                    Assert.Equal(release, await ReadHeadAsync(publicConnection, "main", cancellationToken));
+                    return;
+                }
+
+                if (receiverSchemaHead is not null)
+                {
+                    var originalTitle = await RunPublicationFixtureSqlAsync(peer,
+                        "SELECT Title FROM TodoItems WHERE Id='T1'", cancellationToken);
+                    await FederationLocalExecutionBindingTests.VerifyPhase6RequiredSchemaAsync(receivingRoute, peer, readRemote,
+                        certificate.GetCertHashString(HashAlgorithmName.SHA256), alternativeSecret,
+                        receiverBase, expectedHead, receiverSchema, receiverSchemaHead, pending.HubEpoch, async token =>
+                        {
+                            var work = Assert.Single((await enrollment.PollAsync(Atlas, "main", secondNode, secondOwner, token)).Subscriptions);
+                            Assert.Equal(expectedHead, work.PublishedHead);
+                            Assert.Null(work.AcceptedHead);
+                            return work.Outcome == "incompatible_schema";
+                        }, (requestId, token) => enrollment.RequestSyncAsync(
+                            new(Atlas, "main", pending.HubEpoch, requestId), secondNode, secondOwner, token));
+                    Assert.Equal(receiverBase, await ReadHeadAsync(peer, "main", cancellationToken));
+                    Assert.Equal(originalTitle, await RunPublicationFixtureSqlAsync(peer,
+                        "SELECT Title FROM TodoItems WHERE Id='T1'", cancellationToken));
+                    Assert.Equal(0L, Convert.ToInt64(await RunPublicationFixtureSqlAsync(peer,
+                        "SELECT COUNT(*) FROM information_schema.columns WHERE TABLE_SCHEMA = DATABASE() " +
+                        "AND TABLE_NAME = 'TodoItems' AND COLUMN_NAME = 'ReceiverValue'", cancellationToken)));
+                    Assert.Equal(expectedHead, await ReadHeadAsync(publicConnection, "main", cancellationToken));
+                    Assert.Equal(47, Convert.ToInt32(await RunPublicationFixtureSqlAsync(publicConnection,
+                        "SELECT ReceiverValue FROM TodoItems WHERE Id='T1'", cancellationToken)));
+                    return;
+                }
+
+                if (publicationCase == "DirtyReceiver")
+                {
+                    // 2026-12-15: FR-MCP-181 ac-DirtyBranchDefersApply, TR-MCP-FEDERATION-008 and TEST-MCP-229.
+                    await RunPublicationFixtureSqlAsync(peer, "UPDATE TodoItems SET Title='draft' WHERE Id='T1'", cancellationToken);
+                    FederationSyncWork? lastDirtyWork = null;
+                    await FederationLocalExecutionBindingTests.VerifyPhase6DirtyReceiveAsync(receivingRoute, peer, readRemote,
+                        certificate.GetCertHashString(HashAlgorithmName.SHA256), alternativeSecret, receiverBase, expectedHead,
+                        async token =>
+                        {
+                            var work = Assert.Single((await enrollment.PollAsync(Atlas, "main", secondNode, secondOwner, token)).Subscriptions);
+                            Assert.Equal(expectedHead, work.PublishedHead);
+                            Assert.Null(work.AcceptedHead);
+                            return work.Outcome == "waiting_local_work";
+                        },
+                        async token =>
+                        {
+                            Assert.Equal(receiverBase, await ReadHeadAsync(peer, "main", token));
+                            Assert.Equal("draft", await RunPublicationFixtureSqlAsync(peer,
+                                "SELECT Title FROM TodoItems WHERE Id='T1'", token));
+                            // The disposable owner explicitly chooses to restore its draft to the committed value.
+                            await RunPublicationFixtureSqlAsync(peer, "CALL DOLT_RESET('--hard', 'HEAD')", token);
+                        },
+                        async token =>
+                        {
+                            var work = (await enrollment.PollAsync(Atlas, "main", secondNode, secondOwner, token)).Subscriptions;
+                            lastDirtyWork = work.SingleOrDefault();
+                            return work.Count == 0;
+                        },
+                        () => DescribeHubWork(lastDirtyWork));
+                    Assert.Equal(expectedHead, await ReadHeadAsync(peer, "main", cancellationToken));
+                    Assert.Equal("published for receiver", await RunPublicationFixtureSqlAsync(peer,
+                        "SELECT Title FROM TodoItems WHERE Id='T1'", cancellationToken));
+                    Assert.Equal(expectedHead, await ReadHeadAsync(publicConnection, "main", cancellationToken));
+                    return;
+                }
+
+                FederationSyncWork? latestHubWork = null;
+                await FederationLocalExecutionBindingTests.VerifyPhase6IncomingOriginAsync(receivingRoute, peer, readRemote,
+                    certificate.GetCertHashString(HashAlgorithmName.SHA256), alternativeSecret, expectedHead,
+                    async token =>
+                    {
+                        var pendingReadback = await enrollment.PollAsync(Atlas, "main", secondNode, secondOwner, token);
+                        latestHubWork = pendingReadback.Subscriptions.SingleOrDefault();
+                        return pendingReadback.Subscriptions.Count == 0;
+                    },
+                    () => DescribeHubWork(latestHubWork));
+                Assert.Equal(expectedHead, await ReadHeadAsync(peer, "main", cancellationToken));
+                Assert.Equal("published for receiver", await RunPublicationFixtureSqlAsync(peer,
+                    "SELECT Title FROM TodoItems WHERE Id='T1'", cancellationToken));
+                Assert.Equal(expectedHead, await ReadHeadAsync(publicConnection, "main", cancellationToken));
+                Assert.Equal(receiverBase, await ReadHeadAsync(dolt.ProjectConnection, "main", cancellationToken));
                 return;
             }
 
@@ -318,13 +733,24 @@ public sealed partial class FederationHubIdentityBindingTests
                                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                                 deadline.CancelAfter(TimeSpan.FromSeconds(15));
                                 Polling.PollState state;
-                                do
+                                try
                                 {
-                                    state = await pollingProbe.ReadAsync();
-                                    if (state.ReceiptId != Guid.Empty)
-                                        break;
-                                    await Task.Delay(TimeSpan.FromMilliseconds(50), deadline.Token);
-                                } while (true);
+                                    do
+                                    {
+                                        state = await pollingProbe.ReadAsync();
+                                        if (state.ReceiptId != Guid.Empty)
+                                            break;
+                                        await Task.Delay(TimeSpan.FromMilliseconds(50), deadline.Token);
+                                    } while (true);
+                                }
+                                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                                {
+                                    var work = Assert.Single((await enrollment.PollAsync(Atlas, "main", Node, Owner,
+                                        cancellationToken)).Subscriptions);
+                                    var local = await ReadHeadAsync(uploadConnection, "main", cancellationToken);
+                                    Assert.Fail($"No worker receipt with native local head {local}: {DescribeHubWork(work)}");
+                                    throw;
+                                }
                                 var row = Assert.Single(state.Rows, item => item.Key == Polling.Target);
                                 Assert.Equal((5L, 7L, 7L, "A1"), (row.WorkerEpoch, row.DesiredGeneration,
                                     row.ReportedGeneration, row.AcceptedHead));
@@ -413,6 +839,16 @@ public sealed partial class FederationHubIdentityBindingTests
                 return;
             }
 
+            if (mixedSchema)
+            {
+                var publicationRequest = new FederationPublicationRequest(Atlas, "main", RequestA,
+                    candidateHead, expectedHead, target.HubEpoch);
+                await VerifySenderReconciledSchemaAsync(() => CreateClient(new Uri(GetAddress(app)), certificate),
+                    provider, publicConnection, dolt.ProjectConnection, alternativeHead, publicationRequest, secret,
+                    publicationCase == "SenderReconciledSchema", cancellationToken);
+                return;
+            }
+
             if (publicationCase == "StructuralChange")
             {
                 await RunPublicationFixtureSqlAsync(uploadConnection,
@@ -455,6 +891,61 @@ public sealed partial class FederationHubIdentityBindingTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    /// <summary>Checks the published exact merge and durable replay, or the unchanged public ref after a forged row.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-003, FR-MCP-181 ac-CompatibleSchemaDifferenceDoesNotBlockSync,
+    /// TR-MCP-FEDERATION-008 and TEST-MCP-229. Parent hashes and stored values are read through native SQL.</remarks>
+    private static async Task VerifySenderReconciledSchemaAsync(Func<HttpClient> reconnect, McpDatabaseProviderOptions provider,
+        string published, string working, string sourceHead, FederationPublicationRequest publication, string secret,
+        bool shouldAccept, CancellationToken cancellationToken)
+    {
+        using var client = reconnect();
+        var scope = $"fed.project.{Atlas:D}.publish";
+        var writer = await IssueAsync(client, scope, secret, cancellationToken);
+        using var reply = await SubmitPublicationAsync(client, writer, publication, cancellationToken);
+        var freshStore = new FederationHubEnrollmentStore(provider, TimeProvider.System);
+        var expectedPublic = shouldAccept ? publication.CandidateHead : publication.ExpectedPublishedHead;
+        Assert.Equal("hub draft", await RunPublicationFixtureSqlAsync(working,
+            "SELECT Title FROM TodoItems WHERE Id='T1'", cancellationToken));
+        Assert.Equal(expectedPublic, await ReadHeadAsync(published, "main", cancellationToken));
+        if (!shouldAccept)
+        {
+            Assert.Equal(HttpStatusCode.Conflict, reply.StatusCode);
+            var error = Assert.IsType<FederationEnrollmentError>(await reply.Content.ReadFromJsonAsync(
+                FederationEnrollmentJsonContext.Default.FederationEnrollmentError, cancellationToken));
+            Assert.Equal("incompatible_schema", error.Code);
+            Assert.Null(await freshStore.ReadPublicationReceiptAsync(Node, publication, cancellationToken));
+            Assert.Equal(47, Convert.ToInt32(await RunPublicationFixtureSqlAsync(published,
+                "SELECT TargetValue FROM TodoItems WHERE Id='T1'", cancellationToken)));
+            return;
+        }
+
+        var detail = reply.IsSuccessStatusCode ? "" : await reply.Content.ReadAsStringAsync(cancellationToken);
+        Assert.True(reply.StatusCode == HttpStatusCode.OK, $"Publication returned {reply.StatusCode}: {detail}");
+        var receiptType = FederationPublicationJsonContext.Default.FederationHubPublicationReceipt;
+        var receipt = Assert.IsType<FederationHubPublicationReceipt>(
+            await reply.Content.ReadFromJsonAsync(receiptType, cancellationToken));
+        Assert.Equal((publication.RequestId, publication.HubEpoch, publication.CandidateHead, 1L),
+            (receipt.RequestId, receipt.HubEpoch, receipt.PublishedHead, receipt.PublishedGeneration));
+        Assert.NotEqual(Guid.Empty, receipt.ReceiptId);
+        Assert.Equal(receipt, await freshStore.ReadPublicationReceiptAsync(Node, publication, cancellationToken));
+        using var retryClient = reconnect();
+        var retryToken = await IssueAsync(retryClient, scope, secret, cancellationToken);
+        using var replay = await SubmitPublicationAsync(retryClient, retryToken, publication, cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Equal(receipt, await replay.Content.ReadFromJsonAsync(receiptType, cancellationToken));
+        Assert.Equal(publication.CandidateHead, await ReadHeadAsync(published, "main", cancellationToken));
+        var parents = await RunPublicationFixtureSqlAsync(published,
+            "SELECT GROUP_CONCAT(parent_hash ORDER BY parent_index) FROM dolt_commit_ancestors " +
+            "WHERE commit_hash = DOLT_HASHOF('HEAD')", cancellationToken);
+        Assert.Equal(publication.ExpectedPublishedHead + "," + sourceHead, parents);
+        Assert.Equal("public typed schema", await RunPublicationFixtureSqlAsync(published,
+            "SELECT Title FROM TodoItems WHERE Id='T1'", cancellationToken));
+        Assert.Equal("second writer", await RunPublicationFixtureSqlAsync(published,
+            "SELECT Note FROM TodoItems WHERE Id='T1'", cancellationToken));
+        Assert.Equal(47, Convert.ToInt32(await RunPublicationFixtureSqlAsync(published,
+            "SELECT TargetValue FROM TodoItems WHERE Id='T1'", cancellationToken)));
     }
 
     /// <summary>Observes the exact authenticated preparation and independently reads the physical and durable public refs.</summary>
@@ -508,6 +999,32 @@ public sealed partial class FederationHubIdentityBindingTests
 
         private string Label(string hash) => hash == competitor.ExpectedPublishedHead ? "C0" :
             hash == competitor.CandidateHead ? "B1" : hash == candidate ? "A1" : hash;
+    }
+
+    /// <summary>Publishes two disjoint targets and rereads the blocked review's refs and subscription after each receipt.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-UnrelatedPublicationContinues;
+    /// TR-MCP-FEDERATION-007 and TEST-MCP-228. The ordinary worker already opened the review.</remarks>
+    private static async Task VerifyUnrelatedPublicationAsync(HttpClient client, FederationHubEnrollmentStore enrollment,
+        string publisher, string secret, string atlasPublic, string atlasLocal, string otherPublic,
+        string blockedPublicHead, string blockedLocalHead, FederationPublicationRequest feature,
+        FederationPublicationRequest other, CancellationToken cancellationToken)
+    {
+        foreach (var (publication, catalog) in new[] { (feature, atlasPublic), (other, otherPublic) })
+        {
+            var token = await IssueAsync(client, $"fed.project.{publication.ProjectId:D}.publish", secret, cancellationToken,
+                publication.RequestId, "fed.node." + publisher, publication.ProjectId);
+            using var response = await SubmitPublicationAsync(client, token, publication, cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var durable = await enrollment.ReadPublicationReceiptAsync(publisher, publication, cancellationToken);
+            Assert.NotNull(durable);
+            Assert.Equal(publication.CandidateHead, await ReadHeadAsync(catalog, publication.Branch, cancellationToken));
+            Assert.Equal(blockedPublicHead, await ReadHeadAsync(atlasPublic, "main", cancellationToken));
+            Assert.Equal(blockedLocalHead, await ReadHeadAsync(atlasLocal, "main", cancellationToken));
+            var held = Assert.Single((await enrollment.PollAsync(Atlas, "main", Node, Owner, cancellationToken)).Subscriptions);
+            Assert.Equal("needs_review", held.Outcome);
+            Assert.Equal(blockedPublicHead, held.PublishedHead);
+            Assert.Null(held.AcceptedHead);
+        }
     }
 
     /// <summary>Registers one distinct, loopback-only candidate owned by a fixture node and request.</summary>
@@ -585,7 +1102,7 @@ public sealed partial class FederationHubIdentityBindingTests
 
     /// <summary>Transfers native objects between temporary test catalogs through a new detached file remote.</summary>
     private static async Task TransferPublicationFixtureAsync(string source, string receiver, string alias, bool merge,
-        string directory, CancellationToken cancellationToken)
+        string directory, CancellationToken cancellationToken, string? beforeCommit = null)
     {
         var path = Directory.CreateDirectory(Path.Combine(directory, alias));
         var uri = new Uri(path.FullName).AbsoluteUri;
@@ -598,9 +1115,17 @@ public sealed partial class FederationHubIdentityBindingTests
             {
                 await RunPublicationFixtureSqlAsync(receiver, $"CALL DOLT_FETCH('{alias}', 'main')", cancellationToken);
                 var mergeCommand = merge
-                    ? $"CALL DOLT_MERGE('--no-ff', '-m', 'merge two node histories', '{alias}/main')"
+                    ? beforeCommit is null
+                        ? $"CALL DOLT_MERGE('--no-ff', '-m', 'merge two node histories', '{alias}/main')"
+                        : $"CALL DOLT_MERGE('--no-ff', '--no-commit', '{alias}/main')"
                     : $"CALL DOLT_MERGE('--ff-only', '{alias}/main')";
                 await RunPublicationFixtureSqlAsync(receiver, mergeCommand, cancellationToken);
+                if (beforeCommit is not null)
+                {
+                    await RunPublicationFixtureSqlAsync(receiver, beforeCommit, cancellationToken);
+                    await RunPublicationFixtureSqlAsync(receiver, "CALL DOLT_COMMIT('-Am', 'fixture altered merge')",
+                        cancellationToken);
+                }
             }
             finally
             {

@@ -10,7 +10,13 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 /// <summary>Stores the last verified public head observed on this host for an exact project branch.</summary>
 /// <remarks>2026-12-08: TASK-FEDPH4-001, FR-MCP-175 ac-VersionCommitTriggersSync,
 /// TR-MCP-FEDERATION-002/010 and TEST-MCP-223. Observations never acknowledge or change a remote ref.</remarks>
-public sealed record FederationPublishedObservation(string Head, DateTimeOffset ObservedUtc);
+public sealed record FederationPublishedObservation(string Head, DateTimeOffset ObservedUtc)
+{
+    /// <summary>Gets the authenticated hub epoch when provided by the control observation.</summary>
+    /// <remarks>2026-12-15: FR-MCP-179 ac-HubRestoreFromOlderBackup, FR-MCP-181 ac-IncompatibleSchemaDoesNotApply,
+    /// TR-MCP-FEDERATION-006/008, TEST-MCP-227/229.</remarks>
+    public Guid? HubEpoch { get; init; }
+}
 
 /// <summary>Keeps independent public head observations outside versioned project history.</summary>
 /// <remarks>2026-12-08: TR-MCP-FEDERATION-010, TEST-MCP-231. A local receipt ordinal orders observations
@@ -26,11 +32,17 @@ public sealed class FederationPublishedObservationStore(IServiceScopeFactory sco
         await using var scope = scopes.CreateAsyncScope();
         var prefix = KeyPrefix(branch);
         var receipt = await ReadLatestAsync(OpenControl(scope), prefix, cancellationToken).ConfigureAwait(false);
-        return receipt?.FederationOperationId is { } head ? new(head, receipt.OccurredAtUtc) : null;
+        return receipt?.FederationOperationId is { } head
+            ? new(head, receipt.OccurredAtUtc)
+            {
+                HubEpoch = receipt.MetadataJson is { } json ? JsonSerializer.Deserialize<Guid?>(json) : null,
+            }
+            : null;
     }
 
     /// <summary>Appends the current trusted observation while the caller holds the branch gate.</summary>
-    internal async Task RecordAsync(FederationBranchScope branch, string head, CancellationToken cancellationToken)
+    internal async Task RecordAsync(FederationBranchScope branch, string head, CancellationToken cancellationToken,
+        Guid? hubEpoch = null)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = OpenControl(scope);
@@ -49,6 +61,7 @@ public sealed class FederationPublishedObservationStore(IServiceScopeFactory sco
             SourceType = Source,
             CorrelationId = branch.NodeId,
             FederationOperationId = head,
+            MetadataJson = hubEpoch is not null ? JsonSerializer.Serialize(hubEpoch) : null,
             OccurredAtUtc = clock.GetUtcNow(),
         });
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);

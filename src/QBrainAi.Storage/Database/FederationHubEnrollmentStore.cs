@@ -9,7 +9,8 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 /// <remarks>2026-12-11: FR-MCP-176 ac-DifferentHostPathsSameProject and ac-UnauthorizedProjectDenied,
 /// FR-MCP-179 ac-PollReadDoesNotAcknowledge, TR-MCP-FEDERATION-003/006/010, TEST-MCP-224/227.
 /// This store uses the host control database and accepts node identity only from the authenticated caller boundary.</remarks>
-public sealed partial class FederationHubEnrollmentStore(McpDatabaseProviderOptions provider, TimeProvider clock)
+public sealed partial class FederationHubEnrollmentStore(McpDatabaseProviderOptions provider, TimeProvider clock,
+    FederationBranchEditLeaseStore? maintenanceGates = null)
 {
     /// <summary>Persists the owner and schema binding approved during operator provisioning.</summary>
     /// <param name="projectId">Approved logical project.</param>
@@ -72,6 +73,25 @@ public sealed partial class FederationHubEnrollmentStore(McpDatabaseProviderOpti
         return membership is not null && string.Equals(membership.OwnerSubjectId, ownerSubjectId, StringComparison.Ordinal);
     }
 
+    /// <summary>Lists every enrolled node and its bound owner for the contract's exact current hub epoch.</summary>
+    /// <remarks>2026-12-15: TASK-FEDPH6-003, FR-MCP-186 ac-ContractBlockedUntilLocalBranchesAttested,
+    /// TR-MCP-FEDERATION-013 and TEST-MCP-234. Multiple subscribed branches count as one enrollment.</remarks>
+    internal async Task<Dictionary<string, string>> ReadContractEnrollmentsAsync(Guid projectId, Guid hubEpoch,
+        CancellationToken cancellationToken)
+    {
+        await using var db = FederationHubControlDbContext.Open(provider);
+        var epoch = hubEpoch.ToString("D");
+        if (await ReadSyncEpochAsync(db, cancellationToken).ConfigureAwait(false) != epoch)
+            throw new FederationHistoryException("hub_epoch_changed");
+
+        var project = projectId.ToString("D");
+        return await db.Set<FederationHubMembership>().AsNoTracking()
+            .Where(member => member.ProjectId == project &&
+                db.Set<FederationSyncSubscription>().Any(subscription => subscription.MembershipKey == member.Key))
+            .ToDictionaryAsync(member => member.NodeId, member => member.OwnerSubjectId, StringComparer.Ordinal, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     /// <summary>Creates the enrollment receipt and initial subscription after verifying membership and public state.</summary>
     /// <param name="authenticatedNodeId">Node derived from the validated enrollment token.</param>
     /// <param name="request">Requested immutable enrollment identity.</param>
@@ -97,6 +117,9 @@ public sealed partial class FederationHubEnrollmentStore(McpDatabaseProviderOpti
             !string.Equals(authenticatedNodeId, request.NodeId, StringComparison.Ordinal))
             throw new FederationHistoryException("unauthorized_project");
 
+        // 2026-12-15: FR-MCP-186 ac-ContractBlockedUntilLocalBranchesAttested and TEST-MCP-234.
+        await using var maintenance = maintenanceGates is null ? null :
+            await maintenanceGates.EnterHubContractCoordinatorAsync(request.ProjectId, cancellationToken).ConfigureAwait(false);
         var membershipKey = Fingerprint(request.ProjectId.ToString("D"), authenticatedNodeId);
         var subscriptionKey = Fingerprint(membershipKey, request.Branch);
         var receiptKey = Fingerprint(authenticatedNodeId, request.RequestId.ToString("D"));

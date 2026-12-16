@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using QBrainAi.Support.Mcp.DatabaseMaintenance;
 using QBrainAi.Support.Mcp.Identity;
 using QBrainAi.Support.Mcp.Options;
 using QBrainAi.Support.Mcp.Storage.Database;
@@ -49,6 +50,23 @@ internal sealed class FederationNodeControlClient : IDisposable
     /// <summary>Obtains a limited-duration control grant using the host's credential provider.</summary>
     internal Task<string> IssueControlGrantAsync(FederationProjectRoute route, CancellationToken cancellationToken) =>
         IssueGrantAsync(route, "control", cancellationToken);
+
+    /// <summary>Clones the authorized public subscription branch into a separate operation-owned directory.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-001, FR-MCP-178 ac-ThreeWriterCleanConvergence,
+    /// TR-MCP-FEDERATION-005 and TEST-MCP-226. Uses the project-scoped native read grant and the configured pin policy.</remarks>
+    internal async Task<FederationIncomingStage> OpenIncomingAsync(FederationProjectRoute route, DirectoryInfo privateParent,
+        CancellationToken cancellationToken)
+    {
+        var configured = GetNativeConfiguration(route.ProjectId);
+        if (!Uri.TryCreate(configured["Endpoint"], UriKind.Absolute, out var endpoint))
+            throw new FederationHistoryException("remote_unavailable");
+
+        var remote = new FederationNativeCloneRemote(endpoint, configured["ExecutablePath"] ?? "",
+            configured["ExecutableSha256"] ?? "", configured["TransportPolicyPath"] ?? "");
+        var cloned = await FederationInitialCloneService.CloneIncomingAsync(route.Branch, privateParent, remote,
+            async token => await IssueGrantAsync(route, "read", token).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        return await FederationIncomingStage.OpenAsync(remote, cloned, route.Branch, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <summary>Creates an audit transport using the same pinned hub origin and independent audit grant.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-005, FR-MCP-184 ac-AuditReachesHub/ac-AuditRetryIdempotent,
@@ -96,6 +114,31 @@ internal sealed class FederationNodeControlClient : IDisposable
         PostAsync("/qbrainai/federation/control/poll", token,
             JsonContent.Create(new FederationSyncPollRequest(project, null), FederationSyncJsonContext.Default.FederationSyncPollRequest),
             FederationSyncJsonContext.Default.FederationSyncPoll, cancellationToken);
+
+    /// <summary>Reports an already prepared local operator attestation using the same scoped control transport as poll.</summary>
+    /// <remarks>2026-12-15: FR-MCP-186 ac-ContractBlockedUntilLocalBranchesAttested, TR-MCP-FEDERATION-013
+    /// and TEST-MCP-234. The grant transports evidence and cannot invoke a local operator operation.</remarks>
+    internal async Task<FederationContractEvidenceReceipt> ReportContractEvidenceAsync(FederationProjectRoute route,
+        FederationMaintenanceAttestation attestation, CancellationToken cancellationToken)
+    {
+        var token = await IssueControlGrantAsync(route, cancellationToken).ConfigureAwait(false);
+        var poll = await PollAsync(route.ProjectId, token, cancellationToken).ConfigureAwait(false);
+        if (poll is not { ContractVersion: 1 } || poll.HubEpoch == Guid.Empty || poll.HubEpoch != attestation.Request.HubEpoch)
+            throw new FederationHistoryException("remote_unavailable");
+
+        var evidence = new FederationContractEvidence(poll.HubEpoch, attestation);
+        var receipt = await PostAsync("/qbrainai/federation/control/maintenance-report", token,
+            JsonContent.Create(evidence, FederationContractEvidenceJsonContext.Default.FederationContractEvidence),
+            FederationContractEvidenceJsonContext.Default.FederationContractEvidenceReceipt, cancellationToken).ConfigureAwait(false);
+        var request = attestation.Request;
+        if (receipt.ProjectId != route.ProjectId || receipt.HubEpoch != poll.HubEpoch ||
+            receipt.MaintenanceEpoch != request.MaintenanceEpoch || receipt.RequestId != request.RequestId ||
+            receipt.InventoryFingerprint != request.InventoryFingerprint ||
+            receipt.State is not ("fenced" or "completed" or "aborted"))
+            throw new FederationHistoryException("maintenance_not_ready");
+
+        return receipt;
+    }
 
     /// <summary>Fences each reconnect and acknowledges only a locally observed target.</summary>
     internal Task<FederationSyncOperationReceipt> SendCommandAsync(string operation, FederationSyncCommand command, string token,
@@ -146,6 +189,11 @@ internal sealed class FederationNodeControlClient : IDisposable
             configured["ExecutableSha256"] ?? "", configured["TransportPolicyPath"] ?? "");
     }
 
+    /// <summary>Checks whether an authenticated source is configured for this subscription's incoming history.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-001, TEST-MCP-226. Projects without a native read source retain local operation.</remarks>
+    internal bool HasIncomingTransport(Guid project) =>
+        HasPublicationTransport(project) && Uri.TryCreate(GetNativeConfiguration(project)["Endpoint"], UriKind.Absolute, out _);
+
     /// <summary>Checks whether native publication is configured for this project on this node.</summary>
     internal bool HasPublicationTransport(Guid project) =>
         _client is not null && !string.IsNullOrWhiteSpace(GetNativeConfiguration(project)["ExecutablePath"]);
@@ -167,6 +215,61 @@ internal sealed class FederationNodeControlClient : IDisposable
         PostAsync("/qbrainai/federation/publication/accept", token,
             JsonContent.Create(request, FederationPublicationJsonContext.Default.FederationPublicationRequest),
             FederationPublicationJsonContext.Default.FederationHubPublicationReceipt, cancellationToken);
+
+    /// <summary>Transfers exact review pins and verifies the hub receipt over the authenticated control connection.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview,
+    /// TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
+    internal async Task<FederationRetainedReviewReceipt> RetainReviewAsync(FederationProjectRoute route,
+        FederationArchivedConflict review, string archive, CancellationToken cancellationToken)
+    {
+        var command = new FederationReviewRetentionRequest(route.ProjectId, route.Branch, review.Id,
+            review.BaseHead, review.LocalHead, review.IncomingHead, review.CandidateHead);
+        var type = FederationReviewRetentionJsonContext.Default.FederationReviewRetentionRequest;
+        var controlToken = await IssueControlGrantAsync(route, cancellationToken).ConfigureAwait(false);
+        var ingress = await PostAsync(FederationReviewRetentionEndpoint.PrepareRoute, controlToken,
+            JsonContent.Create(command, type), FederationReviewRetentionJsonContext.Default.FederationReviewIngress,
+            cancellationToken).ConfigureAwait(false);
+        if (ingress.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(ingress.WirePath))
+            throw new FederationHistoryException("remote_unavailable");
+
+        await FederationInitialCloneService.PushArchivedReviewAsync(archive, review, ResolveUpload(route.ProjectId, ingress.WirePath),
+            async token => await IssuePublishGrantAsync(route, token, ingress.RequestId).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
+        controlToken = await IssueControlGrantAsync(route, cancellationToken).ConfigureAwait(false);
+        var receipt = await PostAsync(FederationReviewRetentionEndpoint.RetainRoute, controlToken,
+            JsonContent.Create(command, type), FederationReviewRetentionJsonContext.Default.FederationRetainedReviewReceipt,
+            cancellationToken).ConfigureAwait(false);
+
+        var binding = new FederationReviewReceiptBinding(route.ProjectId, route.NodeId, route.Branch, review.Id,
+            review.BaseHead, review.LocalHead, review.IncomingHead, review.CandidateHead);
+        if (receipt.ReceiptId == Guid.Empty || receipt.Binding != binding)
+            throw new FederationHistoryException("remote_unavailable");
+        return receipt;
+    }
+
+    /// <summary>Reads the exact published head from the authoritative hub subscription for an unresolved local review.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-StaleReviewRejected, TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
+    internal async Task<string> ReadReviewIncomingHeadAsync(FederationProjectRoute route, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var token = await IssueControlGrantAsync(route, cancellationToken).ConfigureAwait(false);
+            var poll = await PostAsync("/qbrainai/federation/control/poll", token,
+                JsonContent.Create(new FederationSyncPollRequest(route.ProjectId, route.Branch),
+                    FederationSyncJsonContext.Default.FederationSyncPollRequest),
+                FederationSyncJsonContext.Default.FederationSyncPoll, cancellationToken).ConfigureAwait(false);
+            if (poll is not { ContractVersion: 1 } || poll.HubEpoch == Guid.Empty ||
+                poll.Subscriptions is not [var work] || work.ProjectId != route.ProjectId ||
+                work.Branch != route.Branch || !FederationHistorySql.IsHash(work.PublishedHead))
+                throw new FederationHistoryException("remote_unavailable");
+            return work.PublishedHead;
+        }
+        catch (Exception error) when (error is HttpRequestException or JsonException or IOException ||
+            error is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            throw new FederationHistoryException("remote_unavailable");
+        }
+    }
 
     /// <summary>Reads the same pinned native distribution setup used by the initial clone.</summary>
     private IConfigurationSection GetNativeConfiguration(Guid project) =>

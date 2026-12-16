@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 
 namespace QBrainAi.Support.Mcp.Storage.Database;
@@ -272,7 +273,23 @@ internal sealed record FederationSyncPoll(Guid HubEpoch, IReadOnlyList<Federatio
 /// <remarks>2026-12-11: TR-MCP-FEDERATION-006, TEST-MCP-227.</remarks>
 internal sealed record FederationSyncWork(Guid ProjectId, string Branch, string PublishedHead, long PublishedGeneration,
     long DesiredGeneration, long ReportedGeneration, long WorkerEpoch, string? AcceptedHead, string? Outcome,
-    string? ErrorCode, DateTimeOffset RequestedUtc, DateTimeOffset? LastSeenUtc);
+    string? ErrorCode, DateTimeOffset RequestedUtc, DateTimeOffset? LastSeenUtc)
+{
+    /// <summary>Verified hub maintenance provenance for the exact published target, when available.</summary>
+    /// <remarks>2026-12-13: FR-MCP-181 ac-IncompatibleSchemaDoesNotApply and TEST-MCP-229.</remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FederationSchemaRelease? SchemaRelease { get; init; }
+}
+
+/// <summary>Binds a trusted schema release to one project, subscription branch, target and hub epoch.</summary>
+/// <remarks>2026-12-13: TASK-FEDPH6-003, FR-MCP-181 ac-IncompatibleSchemaDoesNotApply, TEST-MCP-229.</remarks>
+internal sealed record FederationSchemaRelease(Guid ProjectId, string Branch, Guid HubEpoch, string Target,
+    string Version, string Commit, string MigrationId)
+{
+    /// <summary>Exact protected native ref for the announced version.</summary>
+    [JsonIgnore]
+    public string Ref => FederationBranchLifecycleService.SchemaMaintenanceRefPrefix + Version;
+}
 
 /// <summary>Carries the exact request UUID, epoch, worker and observed generation at the control boundary.</summary>
 /// <remarks>2026-12-11: FR-MCP-179/181, TR-MCP-FEDERATION-006/008, TEST-MCP-227/229.</remarks>

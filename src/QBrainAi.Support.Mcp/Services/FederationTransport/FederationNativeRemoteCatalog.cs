@@ -21,6 +21,7 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
     internal const string ObjectPathPrefix = "/single_symmetric_key_sealed_request/";
     private readonly Dictionary<string, Backend> _repositories = new(StringComparer.Ordinal);
     private readonly Dictionary<UploadKey, Backend> _uploads = [];
+    private readonly Dictionary<(Guid ProjectId, string NodeId), Backend> _reviewIngress = [];
     private readonly MemoryCache _issued = new(new MemoryCacheOptions { SizeLimit = 16_384 });
     private readonly HttpClient _objectClient = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
     private readonly string _publicOrigin;
@@ -53,6 +54,25 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
                     throw new InvalidOperationException("A publication request can have only one native upload repository.");
                 _uploads.Add(key, AddRepository(upload, configuration, key));
             }
+
+            foreach (var review in options.HubReviewIngressRepositories)
+            {
+                var owner = (review.ProjectId, review.NodeId);
+                var grant = new UploadKey(review.ProjectId, review.NodeId, review.RequestId);
+                if (review.RequestId == Guid.Empty || _uploads.ContainsKey(grant) || _reviewIngress.ContainsKey(owner) ||
+                    string.IsNullOrWhiteSpace(review.ConnectionName) ||
+                    review.UploadArchiveDirectory is not { } source || !Path.IsPathFullyQualified(source) ||
+                    !options.HubMemberships.Any(membership => membership.ProjectId == review.ProjectId &&
+                        string.Equals(membership.NodeId, review.NodeId, StringComparison.Ordinal)) ||
+                    !_repositories.Values.Any(route => route.ProjectId == review.ProjectId && route.Upload is null) ||
+                    options.HubUploadRepositories.Any(upload => string.Equals(upload.ConnectionName, review.ConnectionName,
+                        StringComparison.OrdinalIgnoreCase)) ||
+                    options.HubPublicRepositories.Any(repository => string.Equals(repository.ConnectionName, review.ConnectionName,
+                        StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("A native review slot requires a separate repository and an exact enrolled project, node and grant.");
+
+                _reviewIngress.Add(owner, AddRepository(review, configuration, grant));
+            }
         }
         catch
         {
@@ -84,6 +104,11 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
     /// <summary>Resolves the isolated upload repository bound to this admitted publication request.</summary>
     internal Backend ResolveUpload(Guid projectId, string nodeId, Guid requestId) =>
         _uploads.TryGetValue(new(projectId, nodeId, requestId), out var backend) ? backend : throw Denied();
+
+    /// <summary>Resolves only the dedicated private review slot for the enrolled project and node.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180, TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
+    internal Backend ResolveReviewIngress(Guid projectId, string nodeId) =>
+        _reviewIngress.TryGetValue((projectId, nodeId), out var backend) ? backend : throw Denied();
 
     /// <summary>Resolves every supplied repository selector and rejects missing, conflicting or unknown values.</summary>
     internal Backend Resolve(IMessage request)

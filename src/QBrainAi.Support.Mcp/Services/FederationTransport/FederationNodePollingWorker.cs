@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using QBrainAi.Support.Mcp.DatabaseMaintenance;
 using QBrainAi.Support.Mcp.Storage.Database;
 
 namespace QBrainAi.Support.Mcp.Services;
@@ -10,7 +11,9 @@ namespace QBrainAi.Support.Mcp.Services;
 /// TR-MCP-FEDERATION-006/008, TEST-MCP-227/229. Incoming application owns its native branch integration.</remarks>
 internal sealed partial class FederationNodePollingWorker(FederationProjectCatalog projects, FederationNodeControlClient control,
     FederationLocalHistoryService history, FederationNodePollCadence cadence, FederationAuditDispatcher audit,
-    FederationPublicationRecovery publication, ILogger<FederationNodePollingWorker> logger)
+    FederationPublicationRecovery publication, FederationNodeIncomingIntegration incoming,
+    FederationReviewControlStore reviews, ILogger<FederationNodePollingWorker> logger,
+    FederationMaintenanceReadiness? maintenance = null)
     : BackgroundService
 {
     private readonly Dictionary<FederationBranchScope, WorkerFence> _fences = [];
@@ -23,7 +26,10 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
             var transient = false;
             foreach (var project in projects.LocalRoutes)
             {
+                transient |= await ObserveReviewsAsync(project, stoppingToken).ConfigureAwait(false);
+                transient |= await CatchUpProjectSchemaAsync(project, stoppingToken).ConfigureAwait(false);
                 transient |= await PollProjectAsync(project, stoppingToken).ConfigureAwait(false);
+                transient |= await ReportContractFenceAsync(project, stoppingToken).ConfigureAwait(false);
                 transient |= await DispatchAuditAsync(project, stoppingToken).ConfigureAwait(false);
                 if (control.HasPublicationTransport(project.ProjectId))
                     transient |= await DispatchPublicationAsync(project, stoppingToken).ConfigureAwait(false);
@@ -34,6 +40,46 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
         } while (!stoppingToken.IsCancellationRequested);
     }
 
+    /// <summary>Refreshes the hub's knowledge of an already operator-fenced project during normal polling.</summary>
+    /// <remarks>2026-12-15: FR-MCP-186 ac-ContractBlockedUntilLocalBranchesAttested and TEST-MCP-234.</remarks>
+    private async Task<bool> ReportContractFenceAsync(FederationProjectRoute project, CancellationToken cancellationToken)
+    {
+        if (maintenance is null)
+            return false;
+        try
+        {
+            await maintenance.ReportActiveContractAsync(project, (receipt, token) =>
+                control.ReportContractEvidenceAsync(project, receipt, token), cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+        catch (FederationHistoryException error)
+        {
+            LogPollFailure(logger, project.ProjectId, error.Code);
+            return error.Code is "remote_unavailable" or "identity_unavailable";
+        }
+        catch (Exception error) when (IsTransientTransportError(error, cancellationToken))
+        {
+            LogPollFailure(logger, project.ProjectId, "remote_unavailable");
+            return true;
+        }
+    }
+
+    /// <summary>Observes local open reviews independently of pending hub subscriptions and connectivity.</summary>
+    /// <remarks>2026-12-13: FR-MCP-180 ac-ReviewAgeVisible and TEST-MCP-228.</remarks>
+    private async Task<bool> ObserveReviewsAsync(FederationProjectRoute project, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await reviews.ObserveProjectAsync(project, cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+        catch (Exception error) when (IsTransientTransportError(error, cancellationToken))
+        {
+            LogPollFailure(logger, project.ProjectId, "remote_unavailable");
+            return true;
+        }
+    }
+
     /// <summary>Delivers durable audit events independently of versioned synchronization or a local commit.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-005, FR-MCP-184 ac-AuditReachesHub/ac-AuditRetryIdempotent, TEST-MCP-232.</remarks>
     private async Task<bool> DispatchAuditAsync(FederationProjectRoute project, CancellationToken cancellationToken)
@@ -41,6 +87,12 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
         try
         {
             await audit.DispatchAsync(project, control.CreateAuditTransport(project), cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+        // 2026-12-15: FR-MCP-186 ac-ContractBlockedUntilLocalBranchesAttested, TEST-MCP-234.
+        catch (FederationBranchEditException error) when (error.Code == "maintenance_not_ready")
+        {
+            LogAuditFailure(logger, project.ProjectId, error.Code);
             return false;
         }
         catch (FederationHistoryException exception)
@@ -86,6 +138,11 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
                 transient |= exception.Code is "remote_unavailable" or "identity_unavailable";
                 LogPublicationFailure(logger, project.ProjectId, branch, exception.Code);
             }
+            // 2026-12-15: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade, TEST-MCP-234.
+            catch (FederationBranchEditException error) when (error.Code == "maintenance_not_ready")
+            {
+                LogPublicationFailure(logger, project.ProjectId, branch, error.Code);
+            }
             catch (Exception error) when (IsTransientTransportError(error, cancellationToken))
             {
                 transient = true;
@@ -110,14 +167,41 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
             var poll = await control.PollAsync(project.ProjectId, token, cancellationToken).ConfigureAwait(false);
             if (poll is not { ContractVersion: 1 } || poll.HubEpoch == Guid.Empty)
                 throw new FederationHistoryException("remote_unavailable");
+            // Reject malformed work before processing any branch in the snapshot.
+            if (poll.Subscriptions.Any(work => work.ProjectId != project.ProjectId ||
+                !FederationBranchLifecycleService.IsOrdinaryBranch(work.Branch) || !FederationHistorySql.IsHash(work.PublishedHead)))
+                throw new FederationHistoryException("remote_unavailable");
+
+            var transient = false;
             foreach (var work in poll.Subscriptions)
             {
-                if (work.ProjectId != project.ProjectId || !FederationBranchLifecycleService.IsOrdinaryBranch(work.Branch) ||
-                    !FederationHistorySql.IsHash(work.PublishedHead))
-                    throw new FederationHistoryException("remote_unavailable");
-                await ProcessAsync(project.ForBranch(work.Branch), work, poll.HubEpoch, token, cancellationToken).ConfigureAwait(false);
+                var route = project.ForBranch(work.Branch);
+                try
+                {
+                    await ProcessAsync(route, work, poll.HubEpoch, token, cancellationToken).ConfigureAwait(false);
+                }
+                // 2026-12-15: FR-MCP-186 ac-ContractBlockedUntilLocalBranchesAttested, TEST-MCP-234.
+                catch (FederationBranchEditException error) when (error.Code == "maintenance_not_ready")
+                {
+                    LogPollFailure(logger, project.ProjectId, error.Code);
+                }
+                catch (FederationHistoryException error) when (error.Code != "hub_epoch_changed")
+                {
+                    _fences.Remove(route.Scope);
+                    var retryable = error.Code is "remote_unavailable" or "identity_unavailable";
+                    transient |= retryable;
+                    if (error.Code == "stale_worker_epoch")
+                        cadence.Wake();
+                    LogPollFailure(logger, project.ProjectId, retryable ? "remote_unavailable" : "poll_rejected");
+                }
+                catch (Exception error) when (IsTransientTransportError(error, cancellationToken))
+                {
+                    _fences.Remove(route.Scope);
+                    transient = true;
+                    LogPollFailure(logger, project.ProjectId, "remote_unavailable");
+                }
             }
-            return false;
+            return transient;
         }
         catch (FederationHistoryException exception)
         {
@@ -136,14 +220,15 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
         }
     }
 
-    /// <summary>Claims a current worker fence before reporting the exact head already committed on this node.</summary>
+    /// <summary>Claims a worker fence and reports an independently observed outcome for the current subscription.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-001, TEST-MCP-226/228/237. Unpublished merge heads are eligible for the publication worker.</remarks>
     private async Task ProcessAsync(FederationProjectRoute route, FederationSyncWork work, Guid epoch, string token,
         CancellationToken cancellationToken)
     {
         var status = await history.StatusAsync(route, cancellationToken).ConfigureAwait(false);
-        if (status.Published?.Head != work.PublishedHead)
-            await history.ObservePublishedHeadAsync(route, work.PublishedHead, cancellationToken).ConfigureAwait(false);
-        if (status.Local.Head != work.PublishedHead)
+        if (status.Published?.Head != work.PublishedHead || status.Published?.HubEpoch != epoch)
+            await history.ObservePublishedHeadAsync(route, work.PublishedHead, epoch, cancellationToken).ConfigureAwait(false);
+        if (status.Local.Head != work.PublishedHead && !control.HasIncomingTransport(route.ProjectId))
             return;
 
         if (!_fences.TryGetValue(route.Scope, out var fence) || fence.HubEpoch != epoch || fence.Epoch != work.WorkerEpoch)
@@ -157,14 +242,99 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
             _fences[route.Scope] = fence;
         }
 
+        var (outcome, acceptedHead) = await AssessOrIntegrateAsync(route, work, epoch, cancellationToken)
+            .ConfigureAwait(false);
+        if (outcome is null)
+            return;
+
         var report = new FederationSyncCommand(route.ProjectId, route.Branch, epoch, Guid.NewGuid(), fence.Epoch,
-            work.DesiredGeneration, status.Local.Head, "accepted");
+            work.DesiredGeneration, acceptedHead, outcome);
         var receipt = await control.SendCommandAsync("report", report, token, cancellationToken).ConfigureAwait(false);
         if (receipt is not { ContractVersion: 1 } || receipt.RequestId != report.RequestId ||
             receipt.ReceiptId == Guid.Empty || receipt.HubEpoch != epoch || receipt.WorkerEpoch != fence.Epoch ||
             receipt.ObservedGeneration != report.ObservedGeneration || receipt.AcceptedHead != report.AcceptedHead ||
             receipt.Outcome != report.Outcome)
             throw new FederationHistoryException("remote_unavailable");
+    }
+
+    /// <summary>Reports a clean known head or a blocked result without claiming an unpublished merge is synchronized.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-001, FR-MCP-178 ac-ThreeWriterCleanConvergence,
+    /// FR-MCP-180 ac-CleanMergeCanFailDomainValidation, FR-MCP-189 ac-IncomingMergeCannotRaceAdmittedEdit and TEST-MCP-226/228/237.</remarks>
+    private async Task<(string? Outcome, string? AcceptedHead)> AssessOrIntegrateAsync(FederationProjectRoute route,
+        FederationSyncWork work, Guid epoch, CancellationToken cancellationToken)
+    {
+        var desiredHead = work.PublishedHead;
+        var (captured, blocked) = await history.CaptureIncomingAsync(route, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (blocked)
+                return await DeferForLocalWorkAsync(route, desiredHead, cancellationToken).ConfigureAwait(false);
+            if (captured.Head == desiredHead)
+            {
+                await reviews.ClearWaitingAsync(route.Scope, cancellationToken).ConfigureAwait(false);
+                return ("accepted", captured.Head);
+            }
+            if (!control.HasIncomingTransport(route.ProjectId))
+                return (null, null);
+
+            var (applied, review) = await incoming.IntegrateAsync(route, captured, desiredHead, cancellationToken,
+                epoch, work.SchemaRelease, work.DesiredGeneration).ConfigureAwait(false);
+            if (applied is null && review is null)
+            {
+                var (_, stillBlocked) = await history.CaptureIncomingAsync(route, cancellationToken).ConfigureAwait(false);
+                return stillBlocked
+                    ? await DeferForLocalWorkAsync(route, desiredHead, cancellationToken).ConfigureAwait(false)
+                    : (null, null);
+            }
+
+            await reviews.ClearWaitingAsync(route.Scope, cancellationToken).ConfigureAwait(false);
+            if (review is not null)
+                return ("needs_review", null);
+            return applied?.Head == desiredHead ? ("accepted", applied.Head) : (null, null);
+        }
+        catch (FederationHistoryException exception) when (exception.Code == "incompatible_schema")
+        {
+            await reviews.ClearWaitingAsync(route.Scope, cancellationToken).ConfigureAwait(false);
+            LogPollFailure(logger, route.ProjectId, exception.Code);
+            return (exception.Code, null);
+        }
+        catch (FederationHistoryException error) when (error.Code == "waiting_local_work")
+        {
+            return await DeferForLocalWorkAsync(route, desiredHead, cancellationToken).ConfigureAwait(false);
+        }
+        catch (FederationHistoryException error) when (error.Code is "dependency_cycle" or "needs_review" or "head_changed")
+        {
+            // Pending local rejection evidence is private. Only hub-retained reviews qualify for a needs_review report.
+            if (error.Code == "dependency_cycle")
+                LogPollFailure(logger, route.ProjectId, error.Code);
+            return (null, null);
+        }
+    }
+
+    /// <summary>Preserves the owning branch and records the local inbox state after the exact distant target is verified.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-003, FR-MCP-181 ac-DirtyBranchDefersApply,
+    /// TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
+    private async Task<(string Outcome, string? AcceptedHead)> DeferForLocalWorkAsync(FederationProjectRoute route,
+        string desiredHead, CancellationToken cancellationToken)
+    {
+        if (control.HasIncomingTransport(route.ProjectId) &&
+            !await reviews.HasWaitingTargetAsync(route.Scope, desiredHead, cancellationToken).ConfigureAwait(false))
+        {
+            try
+            {
+                await incoming.VerifyWaitingTargetAsync(route, desiredHead, cancellationToken).ConfigureAwait(false);
+            }
+            catch (FederationHistoryException error) when (error.Code == "remote_unavailable")
+            {
+                // Report the observed local block. The absent verified target will be fetched on a later poll.
+                LogPollFailure(logger, route.ProjectId, error.Code);
+                return ("waiting_local_work", null);
+            }
+
+            await reviews.RecordWaitingAsync(route.Scope, desiredHead, cancellationToken).ConfigureAwait(false);
+        }
+
+        return ("waiting_local_work", null);
     }
 
     /// <summary>Discards locally held fences for a project so its next successful connection obtains a fresh claim.</summary>

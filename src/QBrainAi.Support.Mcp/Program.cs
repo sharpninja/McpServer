@@ -1025,6 +1025,9 @@ if (app.Services.GetService<FederationNativeRemoteCatalog>() is not null)
     FederationNativeRemoteGateway.Map(app);
     FederationPublicationEndpoint.Map(app);
     FederationSyncEndpoint.Map(app);
+    // 2026-12-13: FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview, TEST-MCP-228.
+    if (app.Services.GetService<FederationHubReviewReceiptStore>() is not null)
+        FederationReviewRetentionEndpoint.Map(app);
     FederationAuditEndpoint.Map(app);
     FederationHumanIdEndpoint.Map(app);
 }

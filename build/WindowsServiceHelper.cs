@@ -19,7 +19,8 @@ static partial class WindowsServiceHelper
 {
     private static readonly string[] PreservePatterns = ["appsettings.yaml"];
     private static readonly string[] PreserveDirectories = ["logs", "tools"];
-    private static readonly string[] LegacyDataDirectories = ["mcp-data", "templates", "tools", "logs"];
+    // 2026-12-15: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade, TEST-MCP-234. Preserve the active durable federation fence across a binary swap.
+    private static readonly string[] LegacyDataDirectories = ["mcp-data", "templates", "tools", "logs", "federation-branch-gates"];
     private static readonly string[] LegacyDataGlobs = ["*.db", "*.db-shm", "*.db-wal"];
 
     /// <summary>Asserts that the current process is running elevated (Administrator).</summary>

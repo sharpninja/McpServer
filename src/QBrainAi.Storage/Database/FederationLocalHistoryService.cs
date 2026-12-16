@@ -31,6 +31,15 @@ public sealed class FederationLocalHistoryService(
                     pending.Add(intent);
             }
 
+            // 2026-12-13: TASK-FEDPH6-001, TEST-MCP-226. A guarded publication of the
+            // integration commit carries both histories. Keep older intents and receipts for audit/recovery,
+            // but do not let a diverged predecessor block publishing its validated descendant.
+            var integrated = authored.LastOrDefault(intent => intent.IncomingIntegration);
+            if (integrated is not null && pending.Count > 0)
+            {
+                var covered = await FederationHistorySql.ReadReachableCommitsAsync(connection, integrated.Head, token).ConfigureAwait(false);
+                pending.RemoveAll(intent => intent.Head != integrated.Head && covered.Contains(intent.Head));
+            }
             return pending;
         }, cancellationToken);
 
@@ -45,14 +54,21 @@ public sealed class FederationLocalHistoryService(
 
     /// <summary>Records the exact public head from a trusted control observation on the selected branch.</summary>
     /// <remarks>2026-12-08: TR-MCP-FEDERATION-010, TEST-MCP-231. A local commit never calls this operation.</remarks>
-    public async Task ObservePublishedHeadAsync(
-        FederationProjectRoute route, string head, CancellationToken cancellationToken)
+    public Task ObservePublishedHeadAsync(
+        FederationProjectRoute route, string head, CancellationToken cancellationToken) =>
+        ObservePublishedHeadAsync(route, head, null, cancellationToken);
+
+    /// <summary>Records the verified public branch head and its current authenticated hub epoch.</summary>
+    /// <remarks>2026-12-15: FR-MCP-179 ac-HubRestoreFromOlderBackup and FR-MCP-181 ac-IncompatibleSchemaDoesNotApply,
+    /// TR-MCP-FEDERATION-006/008, TEST-MCP-227/229.</remarks>
+    internal async Task ObservePublishedHeadAsync(
+        FederationProjectRoute route, string head, Guid? hubEpoch, CancellationToken cancellationToken)
     {
-        if (!FederationHistorySql.IsHash(head))
+        if (!FederationHistorySql.IsHash(head) || hubEpoch == Guid.Empty)
             throw new FederationHistoryException("invalid_request");
 
         await using var gate = await leases.EnterAsync(route.Scope, cancellationToken).ConfigureAwait(false);
-        await observations.RecordAsync(route.Scope, head, cancellationToken).ConfigureAwait(false);
+        await observations.RecordAsync(route.Scope, head, cancellationToken, hubEpoch).ConfigureAwait(false);
     }
 
     /// <summary>Reads safe row changes between two allowed revisions in the selected project.</summary>
@@ -98,19 +114,26 @@ public sealed class FederationLocalHistoryService(
     /// <summary>Observes a dirty or leased branch without implicitly committing, staging or transferring it.</summary>
     /// <remarks>2026-12-08: FR-MCP-175 ac-HubRequestDoesNotCommitDraft and TEST-MCP-223.
     /// A desired commit can be observed before its objects are fetched.</remarks>
-    public Task<string> AssessIncomingAsync(
+    public async Task<string> AssessIncomingAsync(
         FederationProjectRoute route, string desiredHead, CancellationToken cancellationToken)
     {
         if (!FederationHistorySql.IsHash(desiredHead))
             throw new FederationHistoryException("invalid_request");
 
-        return InspectAsync(route, async (_, connection, token) =>
+        var (_, blocked) = await CaptureIncomingAsync(route, cancellationToken).ConfigureAwait(false);
+        return blocked ? "waiting_local_work" : "ready";
+    }
+
+    /// <summary>Captures the exact owner roots and current edit admission under one gate observation.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-001, FR-MCP-189 ac-IncomingMergeCannotRaceAdmittedEdit, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+    internal Task<(FederationHistoryState State, bool Blocked)> CaptureIncomingAsync(
+        FederationProjectRoute route, CancellationToken cancellationToken) =>
+        InspectAsync(route, async (_, connection, token) =>
         {
             var state = await FederationHistorySql.ReadStateAsync(connection, token).ConfigureAwait(false);
             var lease = await leases.ReadAsync(route.Scope, token).ConfigureAwait(false);
-            return state.Dirty || lease?.ExpiresUtc > clock.GetUtcNow() ? "waiting_local_work" : "ready";
+            return (state, state.Dirty || lease?.ExpiresUtc > clock.GetUtcNow());
         }, cancellationToken);
-    }
 
     /// <summary>Creates one commit after token and preview validation or returns the exact retained attempt.</summary>
     public Task<FederationLocalCommitResult> CommitAsync(

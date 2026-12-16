@@ -186,6 +186,10 @@
           "type": "boolean",
           "description": "Exclude live QuadBrain Ollama inference cases from MigrationIntegrationTests"
         },
+        "FederationMaintenanceRequestFile": {
+          "type": "string",
+          "description": "Operator-attested federation replacement request file"
+        },
         "FirstInstance": {
           "type": "string",
           "description": "First MCP instance name"

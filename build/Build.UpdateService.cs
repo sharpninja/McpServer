@@ -35,6 +35,9 @@ partial class Build
     [Parameter("Path to pre-built publish output (used with --skip-build)")]
     readonly string PublishSource = string.Empty;
 
+    [Parameter("Operator-attested federation replacement request file")]
+    readonly string FederationMaintenanceRequestFile = string.Empty;
+
     /// <summary>
     /// FR-MCP-SERVICEUPDATE-001: update the MCP Windows or Linux service while preserving live configuration and file data.
     /// Requires elevation (Administrator). Invoke via: sudo --chdir . pwsh -NoProfile -ExecutionPolicy Bypass -File ./build.ps1 UpdateService
@@ -156,6 +159,9 @@ partial class Build
             var stagedConfigPath = WindowsServiceHelper.EnsureBaselineConfiguration(stageDir, baselineConfigPath);
             Log.Information("  Staged baseline configuration: {Path}", stagedConfigPath);
 
+            using var maintenance = FederationDeploymentMaintenance.Begin(installPath,
+                Path.Combine(stageDir, mainExeName), Port, FederationMaintenanceRequestFile);
+
             // Step 3: Stop only after the complete stage passes validation
             Log.Information(">> 2/{Total}  Stopping service '{ServiceName}' ...", 9, serviceName);
             WindowsServiceHelper.StopService(serviceName, serviceProcessName);
@@ -204,6 +210,8 @@ partial class Build
                 throw new InvalidOperationException($"Health check failed: {health.Error}");
 
             // Step 9: Workspace health
+            maintenance.Complete();
+
             Log.Information(">> 8/{Total}  Verifying workspace health checks from deployed config ...", 9);
             var wsHealth = WindowsServiceHelper.CheckWorkspaceHealth(installPath, Port);
 
@@ -280,6 +288,8 @@ partial class Build
                 .SetOutput(stage));
         }
 
+        using var maintenance = FederationDeploymentMaintenance.Begin(InstallPath,
+            Path.Combine(stage, platform.ExecutableName), Port, FederationMaintenanceRequestFile);
         var helper = new LinuxServiceHelper(LinuxServiceHelper.RunCommand);
         var receipt = helper.Update(new(ServiceName, Path.GetFullPath(InstallPath), stage,
                 Path.GetFullPath(LinuxBackupRoot), platform.RuntimeIdentifier, "/run/lock/mcpserver-update"),
@@ -294,6 +304,7 @@ partial class Build
                 WindowsServiceHelper.RequireHealthyWorkspaces(WindowsServiceHelper.CheckWorkspaceHealth(InstallPath, Port));
                 WindowsServiceHelper.WriteDeploymentManifest(InstallPath, ServiceName, platform.ExecutableName, Port, "update");
             });
+        maintenance.Complete();
         Log.Information("Linux update verified. Service: {Service}; PID: {Pid}; archive: {Archive}; SHA256: {Hash}",
             ServiceName, receipt.MainPid, receipt.ArchivePath, receipt.ArchiveSha256);
         if (!SkipBuild) Directory.Delete(stage, true);

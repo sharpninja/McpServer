@@ -305,7 +305,9 @@ public sealed partial class FederationLocalExecutionBindingTests
     }
 
     /// <summary>Starts the ordinary node host with its pinned control connection and an owned native catalog.</summary>
-    /// <remarks>2026-12-11: TASK-FEDPH5-004, FR-MCP-179 and FR-MCP-181 ac-OldWorkerEpochCannotReportSuccess, TEST-MCP-227/229.</remarks>
+    /// <remarks>2026-12-11: TASK-FEDPH5-004, FR-MCP-179 and FR-MCP-181 ac-OldWorkerEpochCannotReportSuccess, TEST-MCP-227/229.
+    /// 2026-12-15: FR-MCP-179 ac-AckOldGenerationPreservesNewRequest, FR-MCP-181 ac-DirtyBranchDefersApply,
+    /// TEST-MCP-227/229. A read-only polling fixture does not create an edit lease. The active-owner gate has its own native test.</remarks>
     internal static async Task WithPhase5PollingNodeAsync(FederationProjectRoute route, string nativeConnection,
         string hubOrigin, string pin, string secret, Func<Func<Guid, Task<(long Generation, Guid ReceiptId)>>, Task> verify)
     {
@@ -319,8 +321,8 @@ public sealed partial class FederationLocalExecutionBindingTests
             ["Mcp:Federation:HubGatewayCertificateSha256"] = pin,
             [$"Mcp:Federation:NodeCredentials:{route.NodeId}"] = secret,
         };
-        await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", issuer: new LocalTokenIssuer(),
-            settings: settings, externalProject: nativeConnection);
+        await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", editingSession: null,
+            issuer: new LocalTokenIssuer(), settings: settings, externalProject: nativeConnection);
         await node.PrepareAsync();
         await verify(requestId => node.RequestImmediateSyncAsync(route, requestId));
     }

@@ -26,12 +26,93 @@ public sealed class FederationHistoryController(
         WithProjectAsync(projectId, branch, null, async route =>
         {
             var state = await history.StatusAsync(route, cancellationToken).ConfigureAwait(false);
+            // 2026-12-13: FR-MCP-180 ac-ReviewAgeVisible, TR-MCP-FEDERATION-007 and TEST-MCP-228.
+            var reviewStore = HttpContext.RequestServices.GetRequiredService<FederationReviewControlStore>();
+            var reviews = await reviewStore.ReadOpenAgesAsync(route.Scope, cancellationToken).ConfigureAwait(false);
+            // 2026-12-13: FR-MCP-181 ac-DirtyBranchDefersApply, TR-MCP-FEDERATION-008 and TEST-MCP-229.
+            var waiting = await reviewStore.ReadWaitingAgeAsync(route.Scope, cancellationToken).ConfigureAwait(false);
+            // 2026-12-13: FR-MCP-181 ac-IncompatibleSchemaDoesNotApply, TEST-MCP-229.
+            var requiredSchema = await reviewStore.ReadRequiredSchemaAsync(route.Scope, state.Local.Head,
+                state.Published?.Head, state.Published?.HubEpoch, cancellationToken).ConfigureAwait(false);
             return Ok(new
             {
                 contractVersion = 1, projectId, branch = route.Branch, localHead = state.Local.Head,
                 state.Local.WorkingSet, state.Local.Dirty, publishedHead = state.Published?.Head,
-                observedUtc = state.Published?.ObservedUtc, stale = IsStale(state.Published?.ObservedUtc, clock.GetUtcNow()),
+                hubEpoch = state.Published?.HubEpoch, observedUtc = state.Published?.ObservedUtc, stale = IsStale(state.Published?.ObservedUtc, clock.GetUtcNow()),
+                waitingLocalWorkAgeSeconds = waiting?.AgeSeconds,
+                waitingLocalWorkSeverity = waiting?.Severity,
+                incomingTarget = waiting is null ? requiredSchema?.Target : state.Published?.Head,
+                requiredSchemaVersion = requiredSchema?.Version, requiredSchemaCommit = requiredSchema?.Commit,
+                reviewCount = reviews.Count, oldestReviewAgeSeconds = reviews.Count == 0 ? (int?)null : reviews[0].AgeSeconds,
+                reviews = reviews.Select(review => new { reviewId = review.Id, review.Severity, review.AgeSeconds }),
             });
+        });
+
+    /// <summary>Lists durable conflict reviews for the authorized local project and selected branch.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-ReviewAgeVisible,
+    /// TR-MCP-FEDERATION-007/010 and TEST-MCP-228.</remarks>
+    [HttpGet("conflicts")]
+    public Task<IActionResult> ConflictsAsync(Guid projectId, [FromQuery] string? branch, CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, branch, null, async route =>
+        {
+            var reviewStore = HttpContext.RequestServices.GetRequiredService<FederationReviewControlStore>();
+            var reviews = await reviewStore.ReadReviewsAsync(route.Scope, null, cancellationToken).ConfigureAwait(false);
+            return Ok(new { contractVersion = 1, projectId, branch = route.Branch, items = reviews });
+        });
+
+    /// <summary>Reads the exact archived alternatives for one independently authorized branch review.</summary>
+    /// <remarks>2026-12-13: FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview, TEST-MCP-228.</remarks>
+    [HttpGet("conflicts/{reviewId:guid}")]
+    public Task<IActionResult> ConflictAsync(Guid projectId, Guid reviewId, [FromQuery] string? branch,
+        CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, branch, null, async route =>
+        {
+            var reviewStore = HttpContext.RequestServices.GetRequiredService<FederationReviewControlStore>();
+            var reviews = await reviewStore.ReadReviewsAsync(route.Scope, reviewId, cancellationToken).ConfigureAwait(false);
+            return reviews.SingleOrDefault() is { } review
+                ? Ok(new { contractVersion = 1, review })
+                : Failure("not_found", projectId, route.Branch, null);
+        });
+
+    /// <summary>Previews the retained alternatives against the current local and authoritative incoming heads.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-StaleReviewRejected, TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
+    [HttpGet("conflicts/{reviewId:guid}/preview")]
+    public Task<IActionResult> ReviewPreviewAsync(Guid projectId, Guid reviewId, [FromQuery] string? branch,
+        CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, branch, null, async route =>
+        {
+            var store = HttpContext.RequestServices.GetRequiredService<FederationReviewControlStore>();
+            var review = (await store.ReadReviewsAsync(route.Scope, reviewId, cancellationToken).ConfigureAwait(false))
+                .SingleOrDefault() ?? throw new FederationHistoryException("not_found");
+            var local = await history.StatusAsync(route, cancellationToken).ConfigureAwait(false);
+            var control = HttpContext.RequestServices.GetService<FederationNodeControlClient>()
+                ?? throw new FederationHistoryException("remote_unavailable");
+            var incoming = await control.ReadReviewIncomingHeadAsync(route, cancellationToken).ConfigureAwait(false);
+            if (review.LocalHead != local.Local.Head || review.IncomingHead != incoming)
+                return Failure("stale_review", projectId, route.Branch, null);
+            if (local.Local.Dirty)
+                return Failure("waiting_local_work", projectId, route.Branch, null);
+            return Ok(new { contractVersion = 1, review, workingSet = local.Local.WorkingSet });
+        });
+
+    /// <summary>Resolves a head-bound row conflict through the authenticated branch editor and guarded native merge.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-StaleReviewRejected, TR-MCP-FEDERATION-007/010 and TEST-MCP-228.</remarks>
+    [HttpPost("conflicts/{reviewId:guid}/resolve")]
+    public Task<IActionResult> ResolveReviewAsync(Guid projectId, Guid reviewId, [FromQuery] string? branch,
+        FederationReviewResolveRequest request, CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, branch, request.RequestId, async route =>
+        {
+            if (CurrentActor() is not { } actor)
+                return Failure("invalid_token", projectId, route.Branch, request.RequestId);
+            if (!FederationProjectAuthorization.HasPublishScope(projectId, User))
+                return Failure("unauthorized_project", projectId, route.Branch, request.RequestId);
+            if (FederationProjectRequest.Current?.Token is not { } token)
+                return Failure("lease_lost", projectId, route.Branch, request.RequestId);
+            var resolution = HttpContext.RequestServices.GetService<FederationReviewResolution>()
+                ?? throw new FederationHistoryException("remote_unavailable");
+            var result = await resolution.ResolveAsync(route, reviewId, token, actor, request, cancellationToken).ConfigureAwait(false);
+            return StatusCode(result.AlreadyApplied ? StatusCodes.Status200OK : StatusCodes.Status201Created,
+                new { contractVersion = 1, projectId, branch = route.Branch, reviewId, result.CommitHash, result.PublicationState });
         });
 
     /// <summary>Reads the selected branch changes between exact revisions.</summary>
@@ -84,7 +165,9 @@ public sealed class FederationHistoryController(
         });
 
     /// <summary>Requests an explicit synchronization of the selected authorized branch.</summary>
-    /// <remarks>2026-12-11: TASK-FEDPH5-004, FR-MCP-179 ac-AckOldGenerationPreservesNewRequest, TR-MCP-FEDERATION-006 and TEST-MCP-227.</remarks>
+    /// <remarks>2026-12-11: TASK-FEDPH5-004, FR-MCP-179 ac-AckOldGenerationPreservesNewRequest, TR-MCP-FEDERATION-006 and TEST-MCP-227.
+    /// 2026-12-15: TASK-FEDPH6-003, FR-MCP-181 ac-IncompatibleSchemaDoesNotApply and TEST-MCP-229.
+    /// A replay returns a proved incompatibility only for the generation assigned to that demand.</remarks>
     [HttpPost("branches/{branch}/sync")]
     public Task<IActionResult> RequestSyncAsync(Guid projectId, string branch, FederationImmediateSyncRequest request,
         CancellationToken cancellationToken) =>
@@ -101,6 +184,19 @@ public sealed class FederationHistoryController(
                 return Failure("remote_unavailable", projectId, route.Branch, request.RequestId);
 
             var receipt = await control.RequestSyncAsync(route, request.RequestId, cancellationToken).ConfigureAwait(false);
+            if (receipt.ObservedGeneration is { } generation)
+            {
+                var reviewStore = services.GetRequiredService<FederationReviewControlStore>();
+                var refusal = await reviewStore.ReadIncompatibleSyncAsync(route.Scope, receipt.HubEpoch, generation, cancellationToken)
+                    .ConfigureAwait(false);
+                if (refusal is not null)
+                    return Failure("incompatible_schema", projectId, route.Branch, request.RequestId, new
+                    {
+                        receipt.ReceiptId, receipt.HubEpoch, desiredGeneration = generation, incomingTarget = refusal.Target,
+                        requiredSchemaVersion = refusal.Release?.Version, requiredSchemaCommit = refusal.Release?.Commit,
+                    });
+            }
+
             cadence.Wake();
             return Ok(new
             {
@@ -212,7 +308,7 @@ public sealed class FederationHistoryController(
     }
 
     /// <summary>Maps stable errors without exposing SQL, credentials or the rejected content.</summary>
-    private ObjectResult Failure(string code, Guid projectId, string? branch, Guid? requestId)
+    private ObjectResult Failure(string code, Guid projectId, string? branch, Guid? requestId, object? details = null)
     {
         var status = code switch
         {
@@ -228,7 +324,7 @@ public sealed class FederationHistoryController(
         return StatusCode(status, new
         {
             contractVersion = 1, code, message = "The federation history operation could not complete.",
-            requestId, projectId, branch, retryable = status == StatusCodes.Status503ServiceUnavailable, details = (object?)null,
+            requestId, projectId, branch, retryable = status == StatusCodes.Status503ServiceUnavailable, details,
         });
     }
 }

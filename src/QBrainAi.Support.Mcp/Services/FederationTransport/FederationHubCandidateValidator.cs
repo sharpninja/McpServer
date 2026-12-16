@@ -7,6 +7,7 @@ using QBrainAi.Support.Mcp.Options;
 using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Storage.Entities;
+using static QBrainAi.Support.Mcp.Services.FederationDetachedRefTransfer;
 
 namespace QBrainAi.Support.Mcp.Services;
 
@@ -78,7 +79,7 @@ internal sealed class FederationHubCandidateValidator(FederationHubPublicReposit
         if (local.Dirty)
             throw new FederationHistoryException("remote_unavailable");
 
-        await using var transfer = new CandidateImport(inspection, root, ownsSnapshot: false);
+        await using var transfer = new FederationDetachedRefTransfer(inspection, root, ownsSnapshot: false);
         await transfer.FetchAsync(CandidateBranch, candidate, cancellationToken).ConfigureAwait(false);
         if (local.Head != candidate)
             await ScalarAsync(inspection, "CALL DOLT_MERGE('--ff-only', @candidate)", cancellationToken,
@@ -89,12 +90,12 @@ internal sealed class FederationHubCandidateValidator(FederationHubPublicReposit
     /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-HubDraftDoesNotBlockRemote,
     /// FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy, TR-MCP-FEDERATION-005/012, TEST-MCP-226/233.
     /// The target is a new, hub-owned directory. Neither SQL-served repository is accessible through this file remote.</remarks>
-    internal async Task<CandidateImport> ImportAsync(MySqlConnection publicConnection, FederationNativeRemoteCatalog.Backend upload,
+    internal async Task<FederationDetachedRefTransfer> ImportAsync(MySqlConnection publicConnection, FederationNativeRemoteCatalog.Backend upload,
         FederationPublicationRequest request, CancellationToken cancellationToken)
     {
         var key = upload.Upload ?? throw new FederationHistoryException("unauthorized_project");
         var source = repositories.ResolveCandidate(key);
-        var transfer = new CandidateImport(publicConnection, Directory.CreateTempSubdirectory("qbrain-publication-"));
+        var transfer = new FederationDetachedRefTransfer(publicConnection, Directory.CreateTempSubdirectory("qbrain-publication-"));
         try
         {
             var candidateCatalog = new MySqlConnectionStringBuilder(source.ConnectionString) { Pooling = false };
@@ -118,76 +119,6 @@ internal sealed class FederationHubCandidateValidator(FederationHubPublicReposit
         }
     }
 
-    /// <summary>Keeps the exact imported native tracking ref alive until the guarded public move finishes.</summary>
-    /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit, TEST-MCP-229.</remarks>
-    internal sealed class CandidateImport(MySqlConnection publicConnection, DirectoryInfo snapshot, bool ownsSnapshot = true) : IAsyncDisposable
-    {
-        private readonly string _alias = "fed-publish-" + Guid.NewGuid().ToString("N");
-        private readonly string _remoteUrl = new Uri(snapshot.FullName).AbsoluteUri;
-        private bool _publicAttached;
-
-        /// <summary>Writes one ref without force from the isolated candidate catalog to the detached directory.</summary>
-        internal async Task PushAsync(MySqlConnection candidate, string branch, CancellationToken cancellationToken)
-        {
-            await AttachAsync(candidate, cancellationToken).ConfigureAwait(false);
-            try
-            {
-                await RunAsync(candidate, "CALL DOLT_PUSH(@remote, @branch)", cancellationToken,
-                    ("@branch", branch)).ConfigureAwait(false);
-            }
-            finally
-            {
-                await RemoveAsync(candidate).ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>Imports that ref into native tracking state and verifies the exact committed object identity.</summary>
-        internal async Task FetchAsync(string branch, string candidateHead, CancellationToken cancellationToken)
-        {
-            await AttachAsync(publicConnection, cancellationToken).ConfigureAwait(false);
-            _publicAttached = true;
-            await RunAsync(publicConnection, "CALL DOLT_FETCH(@remote, @branch)", cancellationToken,
-                ("@branch", branch)).ConfigureAwait(false);
-            var imported = await ScalarAsync(publicConnection, "SELECT DOLT_HASHOF(@ref)", cancellationToken,
-                ("@ref", _alias + "/" + branch)).ConfigureAwait(false);
-            if (!string.Equals(candidateHead, imported as string, StringComparison.Ordinal))
-                throw new FederationHistoryException("head_changed");
-        }
-
-        /// <summary>Retires the temporary tracking ref and removes only the directory created for this operation.</summary>
-        public async ValueTask DisposeAsync()
-        {
-            try
-            {
-                if (_publicAttached)
-                    await RemoveAsync(publicConnection).ConfigureAwait(false);
-            }
-            finally
-            {
-                if (ownsSnapshot)
-                    snapshot.Delete(recursive: true);
-            }
-        }
-
-        /// <summary>Registers the freshly created hub-only native remote with the provided SQL session.</summary>
-        private Task AttachAsync(MySqlConnection connection, CancellationToken cancellationToken) =>
-            RunAsync(connection, "CALL DOLT_REMOTE('add', @remote, @url)", cancellationToken, ("@url", _remoteUrl));
-
-        /// <summary>Removes only the remote created for the current import.</summary>
-        private Task RemoveAsync(MySqlConnection connection) =>
-            RunAsync(connection, "CALL DOLT_REMOTE('remove', @remote)", CancellationToken.None);
-
-        /// <summary>Runs a private Dolt procedure and checks its native status column.</summary>
-        private async Task RunAsync(MySqlConnection connection, string sql, CancellationToken cancellationToken,
-            params (string Name, string Value)[] arguments)
-        {
-            var result = await ScalarAsync(connection, sql, cancellationToken, [("@remote", _alias), .. arguments])
-                .ConfigureAwait(false);
-            if (result is null || Convert.ToInt64(result, CultureInfo.InvariantCulture) != 0)
-                throw new FederationHistoryException("remote_unavailable");
-        }
-    }
-
     /// <summary>Rechecks the clean public working set before Dolt applies a fast-forward-only merge.</summary>
     internal async Task AdvanceAsync(MySqlConnection connection, FederationPublicationRequest request,
         CancellationToken cancellationToken)
@@ -207,11 +138,11 @@ internal sealed class FederationHubCandidateValidator(FederationHubPublicReposit
         FederationPublicationRequest request, CancellationToken cancellationToken)
     {
         var tables = database.Model.GetRelationalModel().Tables.Select(table => table.Name).ToHashSet(StringComparer.Ordinal);
-        var revisions = new List<(string Parent, string Head)>();
+        var revisions = new List<(string Parent, string Head, int ParentIndex)>();
         await using (var command = connection.CreateCommand())
         {
             command.CommandText = """
-                SELECT log.commit_hash, ancestor.parent_hash, log.committer, log.email, log.message
+                SELECT log.commit_hash, ancestor.parent_hash, log.committer, log.email, log.message, ancestor.parent_index
                 FROM DOLT_LOG(@range) AS log
                 LEFT JOIN dolt_commit_ancestors AS ancestor ON ancestor.commit_hash = log.commit_hash
                 """;
@@ -227,17 +158,56 @@ internal sealed class FederationHubCandidateValidator(FederationHubPublicReposit
                     if (!string.Equals(value, sanitizer.SanitizeString(value), StringComparison.Ordinal))
                         throw new FederationHistoryException("secret_detected");
                 }
-                revisions.Add((reader.GetString(1), reader.GetString(0)));
+                revisions.Add((reader.GetString(1), reader.GetString(0), reader.GetInt32(5)));
             }
         }
 
         if (!revisions.Any(revision => revision.Head == request.CandidateHead))
             throw new FederationHistoryException("remote_unavailable");
+        var terminalParents = revisions.Where(revision => revision.Head == request.CandidateHead)
+            .OrderBy(revision => revision.ParentIndex).ToArray();
         foreach (var revision in revisions)
         {
+            // 2026-12-13: FR-MCP-181 ac-CompatibleSchemaDifferenceDoesNotBlockSync, TEST-MCP-229.
+            // The primary edge and the raw source lineage scan the stored values and commit metadata.
+            // For this one cross-schema edge, verify the exact three-way result without interpreting old rows as new DDL.
+            if (revision.Head == request.CandidateHead && revision.ParentIndex == 1 &&
+                terminalParents.Length == 2 && terminalParents[0].ParentIndex == 0 &&
+                terminalParents[0].Parent == request.ExpectedPublishedHead &&
+                await FederationMixedSchemaProof.HasSchemaDifferenceAsync(connection,
+                    request.ExpectedPublishedHead, revision.Parent, cancellationToken).ConfigureAwait(false))
+            {
+                await VerifyMixedSchemaMergeAsync(connection, request, revision.Parent, tables, cancellationToken)
+                    .ConfigureAwait(false);
+                continue;
+            }
+
             await FederationHistorySql.ReadChangesAsync(connection, revision.Parent, revision.Head, tables,
                 sanitizer.SanitizeString, cancellationToken, verifySchema: true).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Proves the exact terminal merge against the pinned public and source parent commits.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-003, FR-MCP-181 ac-CompatibleSchemaDifferenceDoesNotBlockSync,
+    /// TR-MCP-FEDERATION-008 and TEST-MCP-229. Each accepted raw source edge remains subject to the ordinary publication policy.</remarks>
+    private static async Task VerifyMixedSchemaMergeAsync(MySqlConnection connection, FederationPublicationRequest request,
+        string source, IReadOnlySet<string> tables, CancellationToken cancellationToken)
+    {
+        var destination = request.ExpectedPublishedHead;
+        var result = request.CandidateHead;
+        if (await FederationMixedSchemaProof.HasSchemaDifferenceAsync(connection, destination, result, cancellationToken)
+                .ConfigureAwait(false))
+            throw new FederationHistoryException("incompatible_schema");
+
+        var baseline = await ScalarAsync(connection, "SELECT DOLT_MERGE_BASE(@destination, @source)", cancellationToken,
+            ("@destination", destination), ("@source", source)).ConfigureAwait(false) as string;
+        if (!FederationHistorySql.IsHash(baseline) || baseline == destination || baseline == source)
+            throw new FederationHistoryException("incompatible_schema");
+
+        var projections = await FederationMixedSchemaProof.CaptureAsync(connection, baseline!, destination, source,
+            cancellationToken, new(result, tables)).ConfigureAwait(false);
+        await FederationMixedSchemaProof.VerifyResultAsync(connection, destination, result, projections, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>Requires a reservation for newly introduced human TODO IDs while retaining legacy identities already published.</summary>
@@ -302,7 +272,9 @@ internal sealed class FederationHubCandidateValidator(FederationHubPublicReposit
     }
 
     /// <summary>Validates the committed TODO graph at the exact candidate working root.</summary>
-    private static async Task VerifyDependenciesAsync(McpDbContext database, CancellationToken cancellationToken)
+    /// <remarks>2026-12-13: TASK-FEDPH6-001, FR-MCP-180 ac-CleanMergeCanFailDomainValidation,
+    /// TR-MCP-FEDERATION-007 and TEST-MCP-228. The node uses the same graph validation before owner apply.</remarks>
+    internal static async Task VerifyDependenciesAsync(McpDbContext database, CancellationToken cancellationToken)
     {
         var edges = await database.TodoItemListItems.IgnoreQueryFilters().AsNoTracking()
             .Where(row => row.ListType == "DependsOn").ToListAsync(cancellationToken).ConfigureAwait(false);
@@ -329,16 +301,5 @@ internal sealed class FederationHubCandidateValidator(FederationHubPublicReposit
                     throw new FederationHistoryException("dependency_cycle");
             }
         }
-    }
-
-    /// <summary>Runs a parameterized native query against the configuration-bound database.</summary>
-    private static async Task<object?> ScalarAsync(MySqlConnection connection, string sql, CancellationToken cancellationToken,
-        params (string Name, string Value)[] parameters)
-    {
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        foreach (var parameter in parameters)
-            command.Parameters.AddWithValue(parameter.Name, parameter.Value);
-        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
     }
 }

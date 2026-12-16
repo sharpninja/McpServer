@@ -10,10 +10,12 @@ namespace QBrainAi.Support.Mcp.Services;
 /// FR-MCP-178 ac-HubDraftDoesNotBlockRemote and FR-MCP-185 ac-SqlPortUnreachableAcrossLink,
 /// TR-MCP-FEDERATION-003/005/012, TEST-MCP-224/226/233.
 /// The hub accepts named loopback connections. Network callers supply a project ID and branch.</remarks>
-internal sealed class FederationHubPublicRepositories
+internal sealed partial class FederationHubPublicRepositories
 {
     private readonly Dictionary<Guid, string> _connections = [];
+    private readonly Dictionary<Guid, (string Version, string Head, string Migration)> _schemaReleases = [];
     private readonly Dictionary<FederationNativeRemoteCatalog.UploadKey, Candidate> _candidates = [];
+    private readonly Dictionary<FederationNativeRemoteCatalog.UploadKey, Candidate> _reviewIngress = [];
     private readonly FederationHubMembershipOptions[] _memberships;
 
     /// <summary>Validates separation of public repositories from each other, working copies and control storage.</summary>
@@ -53,10 +55,35 @@ internal sealed class FederationHubPublicRepositories
 
             if (!_connections.TryAdd(repository.ProjectId, connection.ConnectionString))
                 throw new InvalidOperationException("A logical project can have only one Federation public repository.");
+
+            if (repository.SchemaRelease is { } release)
+            {
+                if (!FederationSchemaReleaseProof.IsIdentity(release.Version, release.Head, release.MigrationId))
+                    throw new InvalidOperationException("The designated project schema release requires a valid version, native hash and migration ID.");
+
+                _schemaReleases.Add(repository.ProjectId, (release.Version, release.Head, release.MigrationId));
+            }
         }
 
         var archives = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-        foreach (var upload in federation.HubUploadRepositories)
+        RegisterPrivateCatalogs(federation.HubUploadRepositories, _candidates, configuration, catalogs, archives);
+        RegisterPrivateCatalogs(federation.HubReviewIngressRepositories, _reviewIngress, configuration, catalogs, archives);
+
+        _memberships = federation.HubMemberships.ToArray();
+        if (_memberships.Any(membership => !_connections.ContainsKey(membership.ProjectId) ||
+            string.IsNullOrWhiteSpace(membership.NodeId) || string.IsNullOrWhiteSpace(membership.OwnerSubjectId) ||
+            string.IsNullOrWhiteSpace(membership.SchemaVersion)))
+            throw new InvalidOperationException("A Federation hub membership requires a registered project, node, owner and schema.");
+    }
+
+    /// <summary>Registers operation-specific private catalogs without allowing physical aliases across roles.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview,
+    /// TR-MCP-FEDERATION-007 and TEST-MCP-228. Review inspection is separate from publication and live catalogs.</remarks>
+    private static void RegisterPrivateCatalogs(IEnumerable<FederationHubUploadRepositoryOptions> repositories,
+        Dictionary<FederationNativeRemoteCatalog.UploadKey, Candidate> resolved, IConfiguration configuration,
+        HashSet<(uint Port, string Catalog)> catalogs, HashSet<string> archives)
+    {
+        foreach (var upload in repositories)
         {
             if (string.IsNullOrEmpty(upload.ConnectionName))
                 continue;
@@ -82,15 +109,9 @@ internal sealed class FederationHubPublicRepositories
             }
 
             var key = new FederationNativeRemoteCatalog.UploadKey(upload.ProjectId, upload.NodeId, upload.RequestId);
-            if (!_candidates.TryAdd(key, new(connection.ConnectionString, archive)))
-                throw new InvalidOperationException("A publication request can only have one isolated upload catalog.");
+            if (!resolved.TryAdd(key, new(connection.ConnectionString, archive)))
+                throw new InvalidOperationException("A Federation private operation can only have one isolated upload catalog.");
         }
-
-        _memberships = federation.HubMemberships.ToArray();
-        if (_memberships.Any(membership => !_connections.ContainsKey(membership.ProjectId) ||
-            string.IsNullOrWhiteSpace(membership.NodeId) || string.IsNullOrWhiteSpace(membership.OwnerSubjectId) ||
-            string.IsNullOrWhiteSpace(membership.SchemaVersion)))
-            throw new InvalidOperationException("A Federation hub membership requires a registered project, node, owner and schema.");
     }
 
     /// <summary>Persists the configured operator approvals before accepting node requests.</summary>
@@ -153,6 +174,32 @@ internal sealed class FederationHubPublicRepositories
         return string.Equals(common as string, target, StringComparison.Ordinal);
     }
 
+    /// <summary>Reads maintenance provenance for the exact authenticated work item without changing any ref.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-003, FR-MCP-181 ac-IncompatibleSchemaDoesNotApply and TEST-MCP-229.</remarks>
+    internal async Task<FederationSchemaRelease?> ReadSchemaReleaseAsync(FederationSyncWork work, Guid epoch,
+        CancellationToken cancellationToken)
+    {
+        if (!_schemaReleases.TryGetValue(work.ProjectId, out var approved))
+            return null;
+
+        var release = new FederationSchemaRelease(work.ProjectId, work.Branch, epoch, work.PublishedHead,
+            approved.Version, approved.Head, approved.Migration);
+        await using var connection = CreatePublicConnection(work.ProjectId, work.Branch);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name, hash FROM dolt_branches WHERE name = @ref";
+        command.Parameters.AddWithValue("@ref", release.Ref);
+        await using (var refs = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (!await refs.ReadAsync(cancellationToken).ConfigureAwait(false) ||
+                refs.GetString(0) != release.Ref || refs.GetString(1) != release.Commit)
+                return null;
+        }
+
+        return await FederationSchemaReleaseProof.MatchesTargetAsync(connection, release, cancellationToken)
+            .ConfigureAwait(false) ? release : null;
+    }
+
     /// <summary>Opens a new branch-bound SQL connection using the public publisher's private credentials.</summary>
     internal MySqlConnection CreatePublicConnection(Guid projectId, string branch)
     {
@@ -169,6 +216,13 @@ internal sealed class FederationHubPublicRepositories
     /// <summary>Gets only the registered inspection SQL connection for this request.</summary>
     internal Candidate ResolveCandidate(FederationNativeRemoteCatalog.UploadKey key) =>
         _candidates.TryGetValue(key, out var candidate) ? candidate : throw new FederationHistoryException("remote_unavailable");
+
+    /// <summary>Gets the private inspection coordinates matching the native review ingress grant.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview,
+    /// TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
+    internal Candidate ResolveReviewIngress(FederationNativeRemoteCatalog.UploadKey key) =>
+        _reviewIngress.TryGetValue(key, out var candidate) && candidate.UploadArchiveDirectory is not null
+            ? candidate : throw new FederationHistoryException("remote_unavailable");
 
     /// <summary>Physical inspection coordinates controlled by the hub operator.</summary>
     internal sealed record Candidate(string ConnectionString, string? UploadArchiveDirectory);

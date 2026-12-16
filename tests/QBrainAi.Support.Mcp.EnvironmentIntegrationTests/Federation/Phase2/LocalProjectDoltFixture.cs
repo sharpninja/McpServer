@@ -37,7 +37,8 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
     /// <summary>Seeds a committed TODO and an independent remote with the same head.</summary>
     /// <remarks>2026-12-08: TASK-FEDPH4-001, TEST-MCP-232. Supports the promoted-session schema for a disposable secret fixture.</remarks>
     internal async Task PrepareAsync(
-        CancellationToken cancellationToken, Guid? projectId = null, string title = "old", string schema = "phase1")
+        CancellationToken cancellationToken, Guid? projectId = null, string title = "old", string schema = "phase1",
+        bool seedOldSchema = false)
     {
         _binary = await ResolveBinaryAsync(cancellationToken);
         await StartAsync(cancellationToken);
@@ -65,6 +66,16 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
         }
 
         using var source = Open(ProjectDatabase);
+        // 2026-12-16: FR-MCP-186 ac-FeatureBranchSchemaCatchUp and TEST-MCP-234.
+        if (seedOldSchema)
+        {
+            FederationDoltContractStore.Execute(source, "ALTER TABLE TodoItems DROP COLUMN Note");
+            FederationDoltContractStore.Execute(source,
+                "CREATE TABLE __EFMigrationsHistory (MigrationId VARCHAR(150) PRIMARY KEY, ProductVersion VARCHAR(32) NOT NULL)");
+            FederationDoltContractStore.Execute(source,
+                "INSERT INTO __EFMigrationsHistory VALUES ('20261204220949_Schema1','10.0.0')");
+        }
+
         FederationDoltContractStore.Execute(
             source, "CALL DOLT_COMMIT('-Am', 'Phase 2 working copy', '--author', 'Fixture <fixture@example.invalid>')");
         _baseline = Head(source);

@@ -74,6 +74,11 @@ public sealed class FederationOptions
     /// FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy, TR-MCP-FEDERATION-005/012, TEST-MCP-226/233.</remarks>
     public List<FederationHubUploadRepositoryOptions> HubUploadRepositories { get; set; } = [];
 
+    /// <summary>Isolated native ingress slots for private review transfer, selected by enrolled project and node.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180, TR-MCP-FEDERATION-007 and TEST-MCP-228.
+    /// A slot's request ID binds its short-lived native grant. Only a separate retained archive can back a review receipt.</remarks>
+    public List<FederationHubUploadRepositoryOptions> HubReviewIngressRepositories { get; set; } = [];
+
 
     /// <summary>Canonical public HTTPS origin used by the native Dolt gateway and its object URLs.</summary>
     /// <remarks>2026-12-11: FR-MCP-185 ac-ForeignProjectCloneDenied and ac-UnknownCertificatePinRejected,
@@ -134,6 +139,25 @@ public sealed class FederationHubPublicRepositoryOptions : FederationHubNativeRe
 {
     /// <summary>Named local connection for the hub's public repository.</summary>
     public string ConnectionName { get; set; } = "";
+
+    /// <summary>The Hub maintenance release designated for this project's public history.</summary>
+    /// <remarks>2026-12-13: FR-MCP-181 ac-IncompatibleSchemaDoesNotApply and FR-MCP-186 ac-OldSchemaUnpublishedCommitMergesAfterUpgrade.
+    /// The immutable native ref and migration record must independently match before this value is advertised.</remarks>
+    public FederationSchemaReleaseOptions? SchemaRelease { get; set; }
+}
+
+/// <summary>Pins a hub-approved version, native commit and project migration identity.</summary>
+/// <remarks>2026-12-13: TASK-FEDPH6-003, TEST-MCP-229/234. Only hub-local project configuration provides this approval.</remarks>
+public sealed class FederationSchemaReleaseOptions
+{
+    /// <summary>Version suffix of the reserved maintenance/schema branch.</summary>
+    public string Version { get; set; } = "";
+
+    /// <summary>Immutable native commit that introduced this release.</summary>
+    public string Head { get; set; } = "";
+
+    /// <summary>Project migration recorded in the exact schema commit.</summary>
+    public string MigrationId { get; set; } = "";
 }
 
 /// <summary>Registers a physically isolated candidate repository for one approved publication request.</summary>

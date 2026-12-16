@@ -26,6 +26,7 @@ using Microsoft.Extensions.Logging;
 using MySqlConnector;
 using QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
 using QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase2;
+using QBrainAi.Support.Mcp.DatabaseMaintenance;
 using QBrainAi.Support.Mcp.Identity;
 using QBrainAi.Support.Mcp.Options;
 using QBrainAi.Support.Mcp.Services;
@@ -80,6 +81,7 @@ public sealed partial class FederationHubIdentityBindingTests
         await FederationHubControlDbContext.EnsureReadyAsync(runtime, cancellationToken);
 
         var projectScope = $"fed.project.{Atlas:D}.enroll";
+        var controlScope = $"fed.project.{Atlas:D}.control";
         var readScope = $"fed.project.{Atlas:D}.read";
         var auditScope = $"fed.project.{Atlas:D}.audit";
         var publishScope = $"fed.project.{Atlas:D}.publish";
@@ -109,7 +111,7 @@ public sealed partial class FederationHubIdentityBindingTests
                 NodeId = Node,
                 OwnerSubjectId = Owner,
                 SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret))),
-                AllowedScopes = [projectScope, readScope, publishScope, auditScope],
+                AllowedScopes = [projectScope, readScope, publishScope, auditScope, controlScope],
             }, new()
             {
                 NodeId = "node-b",
@@ -200,6 +202,7 @@ public sealed partial class FederationHubIdentityBindingTests
         stores.AddTo(identityBuilder);
         builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(options));
         builder.Services.AddSingleton(enrollment);
+        builder.Services.AddSingleton<FederationHubContractReadiness>();
         builder.Services.AddSingleton(repositories);
         builder.Services.AddScoped<FederationReferenceTokenAdmission>();
         var gateDirectory = Path.Combine(Path.GetTempPath(), "fed-hub-identity-gates-" + Guid.NewGuid().ToString("N"));
@@ -211,6 +214,7 @@ public sealed partial class FederationHubIdentityBindingTests
             await using var app = builder.Build();
             app.UseIdentityServer();
             FederationEnrollmentEndpoint.Map(app);
+            FederationSyncEndpoint.Map(app);
             FederationAuditEndpoint.Map(app);
             FederationHumanIdEndpoint.Map(app);
             FederationNativeRemoteGateway.Map(app);
@@ -350,7 +354,27 @@ public sealed partial class FederationHubIdentityBindingTests
             Assert.Equal(3, uploadWitness.CallCount);
             Assert.Equal(1, Volatile.Read(ref objectWrites));
 
+            var contractToken = await IssueAsync(client, controlScope, secret, cancellationToken);
+            var hubEpoch = await enrollment.GetCurrentHubEpochAsync(cancellationToken);
+            var inventory = new FederationMaintenanceInventory(Atlas, Node, "2.0.0", "schema1",
+                [new("feature/search", publicHead, publicHead, publicHead, publicHead, [])], "");
+            var fingerprint = FederationMaintenanceReadiness.InventoryFingerprint(inventory.ProjectId, inventory.NodeId,
+                inventory.BinaryVersion, inventory.SchemaVersion, inventory.Branches);
+            inventory = inventory with { Fingerprint = fingerprint };
+            var target = new FederationMaintenanceRequest(Atlas, Guid.NewGuid(), Guid.NewGuid(), "contract",
+                "2.0.0", "schema2", publicHead, fingerprint, HubEpoch: hubEpoch, ContractMigrationId: "20261215000100_Test");
+            var evidence = new FederationContractEvidence(hubEpoch, new(target, inventory, Owner, DateTimeOffset.UtcNow));
+            using var wrongScope = await SendContractEvidenceAsync(client, token, evidence, cancellationToken);
+            Assert.Equal(HttpStatusCode.Forbidden, wrongScope.StatusCode);
+            using var reportedFence = await SendContractEvidenceAsync(client, contractToken, evidence, cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, reportedFence.StatusCode);
+            Assert.Equal(new FederationContractEvidenceReceipt(Atlas, hubEpoch, target.MaintenanceEpoch, target.RequestId, fingerprint),
+                await reportedFence.Content.ReadFromJsonAsync(FederationContractEvidenceJsonContext.Default.FederationContractEvidenceReceipt,
+                    cancellationToken));
+
             await RevokeAsync(app.Services, cancellationToken);
+            using var revokedFence = await SendContractEvidenceAsync(client, contractToken, evidence, cancellationToken);
+            Assert.Equal(HttpStatusCode.Unauthorized, revokedFence.StatusCode);
             await stores.InitializeAsync(app.Services, cancellationToken);
             await AssertDenialAsync(client, token, request, HttpStatusCode.Unauthorized, "invalid_token", cancellationToken);
             await AssertRpcDenialAsync(() => rpc.RootAsync(allowed, native, cancellationToken: cancellationToken).ResponseAsync,
@@ -374,6 +398,17 @@ public sealed partial class FederationHubIdentityBindingTests
             if (Directory.Exists(gateDirectory))
                 Directory.Delete(gateDirectory, recursive: true);
         }
+    }
+
+    /// <summary>Sends the bounded contract evidence through the same reference-grant admission as the node worker.</summary>
+    /// <remarks>2026-12-15: FR-MCP-186 ac-ContractBlockedUntilLocalBranchesAttested and TEST-MCP-234.</remarks>
+    private static async Task<HttpResponseMessage> SendContractEvidenceAsync(HttpClient client, string token,
+        FederationContractEvidence evidence, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/qbrainai/federation/control/maintenance-report");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Content = JsonContent.Create(evidence, FederationContractEvidenceJsonContext.Default.FederationContractEvidence);
+        return await client.SendAsync(request, cancellationToken);
     }
 
     /// <summary>Independently counts commits in an owned native fixture while audit is delivered.</summary>
@@ -531,8 +566,9 @@ public sealed partial class FederationHubIdentityBindingTests
     }
 
     /// <summary>Creates an ephemeral HTTPS and signing certificate for the owned loopback listener.</summary>
-    /// <remarks>2026-12-11: TASK-FEDPH5-002, TEST-MCP-233. The native lane supplies its issuing authority.</remarks>
-    private static X509Certificate2 CreateCertificate(X509Certificate2? issuer = null)
+    /// <remarks>2026-12-11: TASK-FEDPH5-002, TEST-MCP-233. The native lane supplies its issuing authority.
+    /// 2026-12-15: FR-MCP-189 ac-IncomingMergeCannotRaceAdmittedEdit and TEST-MCP-237 reuse the owned listener certificate.</remarks>
+    internal static X509Certificate2 CreateCertificate(X509Certificate2? issuer = null)
     {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest("CN=Federation enrollment fixture", key,
@@ -576,11 +612,11 @@ public sealed partial class FederationHubIdentityBindingTests
 
     /// <summary>Obtains a real short-lived client-credentials token without returning it to test output.</summary>
     private static async Task<string> IssueAsync(HttpClient client, string scope, string secret, CancellationToken cancellationToken,
-        Guid? publicationRequest = null, string clientId = ClientId)
+        Guid? publicationRequest = null, string clientId = ClientId, Guid? project = null)
     {
         var form = new Dictionary<string, string> { ["grant_type"] = "client_credentials", ["scope"] = scope };
         if (publicationRequest is { } requestId)
-            form[FederationUploadTokenRequestValidator.Parameter] = FederationUploadTokenRequestValidator.Binding(Atlas, requestId);
+            form[FederationUploadTokenRequestValidator.Parameter] = FederationUploadTokenRequestValidator.Binding(project ?? Atlas, requestId);
         using var request = new HttpRequestMessage(HttpMethod.Post, "connect/token") { Content = new FormUrlEncodedContent(form) };
         request.Headers.Authorization = new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(clientId + ":" + secret)));
         using var response = await client.SendAsync(request, cancellationToken);

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -72,6 +73,100 @@ public sealed partial class FederationHubIdentityBindingTests
         internal ICandidateUploadProbe Observe(HttpClient client, string secret, string published, string foreign, string initial,
             string candidate, CancellationToken cancellationToken) =>
             new NativeCandidateProbe(this, client, secret, published, foreign, initial, candidate, cancellationToken);
+
+        /// <summary>Transfers and seals a real divergent candidate without exposing private refs through publication.</summary>
+        /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview, TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
+        internal async Task VerifyReviewPinTransportAsync(HttpClient client, string secret, string fixture, string incomingCatalog,
+            string baseHead, string localHead, string retention, CancellationToken cancellationToken)
+        {
+            var route = new FederationProjectRoute(Atlas, Node, Owner, Directory,
+                FederationProjectRoute.SeedRecoverySchema, "main", fixture);
+            var detached = System.IO.Directory.CreateDirectory(Path.Combine(Directory, "review-archive"));
+            var ownerArchive = System.IO.Directory.CreateDirectory(Path.Combine(Directory, "owner-archive"));
+            await ExportFixtureAsync(fixture, ownerArchive.FullName, cancellationToken);
+            var incomingHead = await ReadHeadAsync(incomingCatalog, "main", cancellationToken);
+            var review = await FederationIncomingCandidateBuilder.ArchiveConflictAsync(route, incomingCatalog, ownerArchive,
+                localHead, incomingHead, detached, cancellationToken);
+            Assert.Equal(baseHead, review.BaseHead);
+            Assert.Equal(4, review.ReadPins().Select(pin => pin.Head).Distinct(StringComparer.Ordinal).Count());
+
+            var command = new FederationReviewRetentionRequest(Atlas, "main", review.Id, baseHead, localHead,
+                incomingHead, review.CandidateHead);
+            var control = await IssueAsync(client, $"fed.project.{Atlas:D}.control", secret, cancellationToken);
+            using var unauthorized = await SendReviewControlAsync(client, control, FederationReviewRetentionEndpoint.PrepareRoute,
+                command with { ProjectId = Guid.NewGuid() }, cancellationToken);
+            Assert.Equal(HttpStatusCode.Forbidden, unauthorized.StatusCode);
+            using var prepared = await SendReviewControlAsync(client, control, FederationReviewRetentionEndpoint.PrepareRoute,
+                command, cancellationToken);
+            var ingress = await prepared.Content.ReadFromJsonAsync(FederationReviewRetentionJsonContext.Default.FederationReviewIngress,
+                cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, prepared.StatusCode);
+            Assert.Equal(new FederationReviewIngress("atlas/upload", RequestA), ingress);
+
+            var denied = await IssueAsync(client, $"fed.project.{Atlas:D}.publish", secret, cancellationToken, RequestB);
+            await Assert.ThrowsAsync<FederationHistoryException>(() => FederationInitialCloneService.PushArchivedReviewAsync(
+                detached.FullName, review, Remote, _ => ValueTask.FromResult<string?>(denied), cancellationToken));
+
+            var token = await IssueAsync(client, $"fed.project.{Atlas:D}.publish", secret, cancellationToken, RequestA);
+            await FederationInitialCloneService.PushArchivedReviewAsync(detached.FullName, review, Remote,
+                _ => ValueTask.FromResult<string?>(token), cancellationToken);
+            await AssertNativeReviewRefsAsync(Archive, "review-ingress-inspection", review, cancellationToken);
+
+            using var retained = await SendReviewControlAsync(client, control, FederationReviewRetentionEndpoint.RetainRoute,
+                command, cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, retained.StatusCode);
+            var type = FederationReviewRetentionJsonContext.Default.FederationRetainedReviewReceipt;
+            var receipt = Assert.IsType<FederationRetainedReviewReceipt>(await retained.Content.ReadFromJsonAsync(type, cancellationToken));
+            Assert.NotEqual(Guid.Empty, receipt.ReceiptId);
+            Assert.Equal(new FederationReviewReceiptBinding(Atlas, Node, "main", review.Id, baseHead, localHead,
+                incomingHead, review.CandidateHead), receipt.Binding);
+            using var replay = await SendReviewControlAsync(client, control, FederationReviewRetentionEndpoint.RetainRoute,
+                command, cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+            Assert.Equal(receipt, await replay.Content.ReadFromJsonAsync(type, cancellationToken));
+            using var changed = await SendReviewControlAsync(client, control, FederationReviewRetentionEndpoint.RetainRoute,
+                command with { LocalHead = incomingHead }, cancellationToken);
+            Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
+            Assert.Equal("request_id_conflict", (await changed.Content.ReadFromJsonAsync(
+                FederationEnrollmentJsonContext.Default.FederationEnrollmentError, cancellationToken))?.Code);
+
+            var operation = Assert.Single(new DirectoryInfo(Path.Combine(retention, Atlas.ToString("N"))).EnumerateDirectories());
+            var archive = Assert.Single(operation.EnumerateDirectories());
+            await AssertNativeReviewRefsAsync(archive.FullName, "review-retained-inspection", review, cancellationToken);
+        }
+
+        /// <summary>Posts the review command over the fixture's pinned connection.</summary>
+        private static async Task<HttpResponseMessage> SendReviewControlAsync(HttpClient client, string token, string path,
+            FederationReviewRetentionRequest command, CancellationToken cancellationToken)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path)
+            {
+                Content = JsonContent.Create(command, FederationReviewRetentionJsonContext.Default.FederationReviewRetentionRequest),
+            };
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+            return await client.SendAsync(request, cancellationToken);
+        }
+
+        /// <summary>Reads exact archive refs through a fresh native client repository.</summary>
+        private async Task AssertNativeReviewRefsAsync(string archivePath, string inspectionName, FederationArchivedConflict review,
+            CancellationToken cancellationToken)
+        {
+            var observation = Path.Combine(Directory, inspectionName);
+            await CloneArchiveAsync(Remote.ExecutablePath, Directory, archivePath, observation, cancellationToken);
+            await using var sql = new FixtureProcess(Remote.ExecutablePath, observation, "sql", "-r", "csv", "-q",
+                "SELECT name,hash FROM dolt_remote_branches ORDER BY name");
+            sql.Input.Close();
+            var rows = (await sql.ReadOutputAsync(cancellationToken))
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            Assert.Equal(0, await sql.WaitAsync(cancellationToken));
+            Assert.Equal(review.ReadPins().Select(pin => "remotes/origin/" + pin.Branch + "," + pin.Head).Order(StringComparer.Ordinal),
+                rows.Where(row => row.StartsWith("remotes/origin/review/", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+        }
+
+        /// <summary>Mirrors the fixture's newly accepted SQL ref into its owned native public transport store.</summary>
+        /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-StaleReviewRejected and TEST-MCP-228.</remarks>
+        internal Task MirrorPublicHeadAsync(string published, CancellationToken cancellationToken) =>
+            ExportFixtureAsync(published, Path.Combine(Directory, "native-backend", "atlas-public"), cancellationToken);
 
         /// <summary>Exports exactly committed main to a new detached Dolt store.</summary>
         private static async Task ExportFixtureAsync(string from, string destination, CancellationToken cancellationToken)

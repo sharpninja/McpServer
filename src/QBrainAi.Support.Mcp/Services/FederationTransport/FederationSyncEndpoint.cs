@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using QBrainAi.Support.Mcp.DatabaseMaintenance;
 using QBrainAi.Support.Mcp.Identity;
 using QBrainAi.Support.Mcp.Storage.Database;
 
@@ -20,11 +21,52 @@ internal static class FederationSyncEndpoint
         app.MapPost(path + "claim", ClaimAsync).WithMetadata(new FederationNodeEndpoint());
         app.MapPost(path + "request", RequestSyncAsync).WithMetadata(new FederationNodeEndpoint());
         app.MapPost(path + "report", ReportAsync).WithMetadata(new FederationNodeEndpoint());
+        if (app.Services.GetService<FederationHubContractReadiness>() is not null)
+            app.MapPost(path + "maintenance-report", ReportMaintenanceAsync).WithMetadata(new FederationNodeEndpoint());
+    }
+
+    /// <summary>Accepts exact contract evidence from the authenticated project's node identity.</summary>
+    /// <remarks>2026-12-15: FR-MCP-186 ac-ContractBlockedUntilLocalBranchesAttested and TEST-MCP-234.
+    /// This node action records an operator-held fence. It cannot create or release the node fence.</remarks>
+    private static async Task<IResult> ReportMaintenanceAsync(HttpContext context, FederationReferenceTokenAdmission admission,
+        FederationHubContractReadiness readiness)
+    {
+        FederationMaintenanceRequest? request = null;
+        var token = context.RequestAborted;
+        try
+        {
+            var node = await admission.AuthenticateAsync(context).ConfigureAwait(false);
+            if (!context.Request.HasJsonContentType())
+                return Failure("invalid_request", null, null, null);
+
+            var evidence = await context.Request.ReadFromJsonAsync(
+                FederationContractEvidenceJsonContext.Default.FederationContractEvidence, token).ConfigureAwait(false);
+            if (evidence?.Attestation?.Request is not { } supplied || supplied.ProjectId == Guid.Empty)
+                return Failure("invalid_request", null, null, null);
+            request = supplied;
+            if (!FederationProjectAuthorization.HasControlScope(request.ProjectId, node.Principal))
+                return Failure("unauthorized_project", request.RequestId, request.ProjectId, null);
+
+            var receipt = await readiness.RecordAsync(evidence, node.NodeId, node.OwnerSubjectId, token).ConfigureAwait(false);
+            return Results.Json(receipt, FederationContractEvidenceJsonContext.Default.FederationContractEvidenceReceipt);
+        }
+        catch (FederationHistoryException error)
+        {
+            return Failure(error.Code, request?.RequestId, request?.ProjectId, null);
+        }
+        catch (Exception error) when (error is JsonException or BadHttpRequestException)
+        {
+            return Failure("invalid_request", null, null, null);
+        }
+        catch (Exception error) when (error is DbException or DbUpdateException or TimeoutException or IOException)
+        {
+            return Failure("remote_unavailable", request?.RequestId, request?.ProjectId, null);
+        }
     }
 
     /// <summary>Returns only the authenticated node's pending work for the requested project.</summary>
     private static async Task<IResult> PollAsync(HttpContext context, FederationReferenceTokenAdmission admission,
-        FederationHubEnrollmentStore store)
+        FederationHubEnrollmentStore store, FederationHubPublicRepositories repositories)
     {
         FederationSyncPollRequest? request = null;
         var cancellationToken = context.RequestAborted;
@@ -43,7 +85,15 @@ internal static class FederationSyncEndpoint
 
             var work = await store.PollAsync(request.ProjectId, request.Branch, node.NodeId, node.OwnerSubjectId, cancellationToken)
                 .ConfigureAwait(false);
-            return Results.Json(work, FederationSyncJsonContext.Default.FederationSyncPoll);
+            // 2026-12-13: FR-MCP-181 ac-IncompatibleSchemaDoesNotApply, TEST-MCP-229.
+            var subscriptions = new List<FederationSyncWork>(work.Subscriptions.Count);
+            foreach (var subscription in work.Subscriptions)
+            {
+                var release = await repositories.ReadSchemaReleaseAsync(subscription, work.HubEpoch, cancellationToken)
+                    .ConfigureAwait(false);
+                subscriptions.Add(subscription with { SchemaRelease = release });
+            }
+            return Results.Json(work with { Subscriptions = subscriptions }, FederationSyncJsonContext.Default.FederationSyncPoll);
         }
         catch (FederationHistoryException error)
         {

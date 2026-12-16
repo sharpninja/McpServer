@@ -10,13 +10,21 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 public sealed partial class FederationBranchLifecycleService(
     FederationBranchEditLeaseStore leases, FederationBranchSelection selections, FederationLocalHistoryService history)
 {
+    /// <summary>Identifies the native schema ref namespace reserved for hub maintenance.</summary>
+    /// <remarks>2026-12-15: TASK-FEDPH6-003, FR-MCP-186 ac-OldSchemaUnpublishedCommitMergesAfterUpgrade and
+    /// ac-FeatureBranchSchemaCatchUp, TR-MCP-FEDERATION-013 and TEST-MCP-234.</remarks>
+    internal const string SchemaMaintenanceRefPrefix = "maintenance/schema-";
+
     /// <summary>Identifies an ordinary branch and keeps protected protocol refs out of the user surface.</summary>
+    /// <remarks>2026-12-15: FR-MCP-186 ac-FeatureBranchSchemaCatchUp, TR-MCP-FEDERATION-013 and TEST-MCP-234.
+    /// Ordinary branch and publication actions cannot select the hub-authored schema refs.</remarks>
     public static bool IsOrdinaryBranch(string? branch) =>
         branch is { Length: > 0 and <= 120 } && !branch.EndsWith('/') &&
         !branch.Contains("..", StringComparison.Ordinal) && !branch.Contains("//", StringComparison.Ordinal) &&
         !branch.StartsWith("integration/", StringComparison.OrdinalIgnoreCase) &&
         !branch.StartsWith("review/", StringComparison.OrdinalIgnoreCase) &&
         !branch.StartsWith("upload/", StringComparison.OrdinalIgnoreCase) &&
+        !branch.StartsWith(SchemaMaintenanceRefPrefix, StringComparison.OrdinalIgnoreCase) &&
         branch.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.' or '/') &&
         char.IsAsciiLetterOrDigit(branch[0]);
 
@@ -54,6 +62,45 @@ public sealed partial class FederationBranchLifecycleService(
         }
 
         return names;
+    }
+
+    /// <summary>Reads all local native branch roots under the same ordered gates used for ordinary edits and merges.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-003, FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade and
+    /// ac-ContractBlockedUntilLocalBranchesAttested, TR-MCP-FEDERATION-013 and TEST-MCP-234.
+    /// Unpublished branches are inventoried from the owning store. Compare the branch set after acquiring all gates.</remarks>
+    internal static Task<IReadOnlyList<FederationArchiveBranch>> InspectMaintenanceInventoryAsync(
+        FederationProjectRoute project, FederationBranchEditLeaseStore leases, CancellationToken cancellationToken) =>
+        WithMaintenanceInventoryAsync(project, leases, static (branches, _) => Task.FromResult(branches), cancellationToken);
+
+    /// <summary>Runs a readiness decision while the exact observed branches are held under their owner gates.</summary>
+    /// <remarks>2026-12-15: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade and
+    /// ac-ContractBlockedUntilLocalBranchesAttested, TR-MCP-FEDERATION-013 and TEST-MCP-234.</remarks>
+    internal static async Task<TResult> WithMaintenanceInventoryAsync<TResult>(
+        FederationProjectRoute project, FederationBranchEditLeaseStore leases,
+        Func<IReadOnlyList<FederationArchiveBranch>, CancellationToken, Task<TResult>> observe,
+        CancellationToken cancellationToken)
+    {
+        var gates = new Stack<FileStream>();
+        try
+        {
+            var discovered = await FederationRecoveryDoltArchive.InspectAsync(project, cancellationToken).ConfigureAwait(false);
+            foreach (var branch in discovered)
+                gates.Push(await leases.EnterInventoryAsync(project.ForBranch(branch.Branch).Scope, cancellationToken).ConfigureAwait(false));
+
+            var captured = await FederationRecoveryDoltArchive.InspectAsync(project, cancellationToken).ConfigureAwait(false);
+            if (!discovered.Select(branch => branch.Branch).SequenceEqual(captured.Select(branch => branch.Branch), StringComparer.Ordinal))
+                throw new FederationHistoryException("maintenance_not_ready");
+            return await observe(captured, cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException error) when (error.Message is "migration_source_changed" or "migration_verification_failed")
+        {
+            throw new FederationHistoryException("maintenance_not_ready");
+        }
+        finally
+        {
+            while (gates.TryPop(out var gate))
+                await gate.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     /// <summary>Creates a branch from an exact reviewed source head without copying its working draft.</summary>

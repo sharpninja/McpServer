@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using MySqlConnector;
 using QBrainAi.Support.Mcp.DatabaseMaintenance;
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage.Database;
@@ -24,7 +25,9 @@ public sealed class FederationPinnedCloneBindingTests
     private const string SeedSha = "7D499B9D245ED71DA51583027F91EF167EE80C89ED6AF10E02558889B78BAAE8";
 
     /// <summary>Clones the committed seed and refuses an unapproved pin before creating a repository.</summary>
-    /// <remarks>2026-12-11: TEST-MCP-224/233, TR-MCP-NUKE-019 AC-7: The pinned CLI case uses an integration fixture.</remarks>
+    /// <remarks>2026-12-11: TEST-MCP-224/233, TR-MCP-NUKE-019 AC-7: The pinned CLI case uses an integration fixture.
+    /// 2026-12-15: TASK-FEDPH6-001, FR-MCP-178 ac-ThreeWriterCleanConvergence and TEST-MCP-226: opens the independent
+    /// incoming SQL stage with the same fixture, and proves that closing it leaves the enrolled clone intact.</remarks>
     [Fact]
     [Trait("Category", "Integration")]
     public async Task ApprovedNativeClientClonesThroughTheCurrentUserBroker()
@@ -116,6 +119,21 @@ public sealed class FederationPinnedCloneBindingTests
                 rows.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
             Assert.True(Directory.Exists(Path.Combine(targetPath, ".dolt")));
 
+            var stagingDirectory = root.CreateSubdirectory("incoming");
+            var stagedClone = await FederationInitialCloneService.CloneIncomingAsync("main", stagingDirectory, remote,
+                _ => ValueTask.FromResult<string?>(reference), ct);
+            Assert.Equal(stagingDirectory.FullName, stagedClone.Parent?.FullName);
+            await using (var stage = await FederationIncomingStage.OpenAsync(remote, stagedClone, "main", ct))
+            {
+                var selector = new MySqlConnectionStringBuilder(stage.ConnectionString);
+                selector.Database += "/main";
+                await using var candidate = new MySqlConnection(selector.ConnectionString);
+                await candidate.OpenAsync(ct);
+                Assert.Equal("main", await FederationDetachedRefTransfer.ScalarAsync(candidate, "SELECT ACTIVE_BRANCH()", ct));
+                Assert.Equal("main", await FederationDetachedRefTransfer.ScalarAsync(candidate, "SELECT val FROM fixture WHERE id=3", ct));
+            }
+
+            Assert.True(Directory.Exists(Path.Combine(targetPath, ".dolt")));
             var refusedPath = root.CreateSubdirectory("refused").FullName;
             var rejectedPin = Convert.ToBase64String(SHA256.HashData("Rejected pin"u8));
             await WritePolicyAsync(policy, origin, ca, rejectedPin, helper, pwsh, ct);
@@ -150,6 +168,45 @@ public sealed class FederationPinnedCloneBindingTests
     [Trait("Category", "Integration")]
     public Task OrdinaryNodePublishesACommittedCandidateAndRetainsItsReceipt() =>
         FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("HubDraft", nativeUpload: true, ordinaryUpload: true);
+
+    /// <summary>Publishes only a compatible mixed-schema merge with verified stored effects.</summary>
+    /// <remarks>2026-12-15: FR-MCP-181 ac-CompatibleSchemaDifferenceDoesNotBlockSync, TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
+    [Theory]
+    [InlineData("SenderReconciledSchema")]
+    [InlineData("SenderReconciledSchemaChangedStoredValue")]
+    [Trait("Category", "Integration")]
+    public Task PinnedMixedSchemaUploadVerifiesExactEffectsBeforePublication(string scenario) =>
+        FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync(scenario, nativeUpload: true);
+
+    /// <summary>Checks the detached fetch and durable warning for an owner with an outstanding draft.</summary>
+    /// <remarks>2026-12-15: FR-MCP-181 ac-DirtyBranchDefersApply, TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task DirtyReceiverFetchesExactTargetAndWarnsWithoutApplying() =>
+        FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("DirtyReceiver", nativeUpload: true, ordinaryReceive: true);
+
+    /// <summary>Checks the pinned required schema diagnostic and preserved old branch on incompatible data.</summary>
+    /// <remarks>2026-12-15: FR-MCP-181 ac-IncompatibleSchemaDoesNotApply, TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task OlderReceiverReportsRequiredSchemaWithoutApplying() =>
+        FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("RequireReceiverSchema", nativeUpload: true,
+            ordinaryReceive: true);
+
+    /// <summary>Transfers the four reserved review refs over pinned authenticated native transport.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180, TR-MCP-FEDERATION-007 and TEST-MCP-228.
+    /// Uses an isolated fixture upload slot to check the wire transfer and independent readback of exact refs.</remarks>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task ProtectedNativeTransportRetainsEveryPrivateReviewRef() =>
+        FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("ReviewPins", nativeUpload: true);
+
+    /// <summary>Exercises the ordinary node conflict path with a pinned hub and a same-cell native divergence.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview, TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task OrdinaryNodeReportsConflictAfterBothPrivateArchivesAreDurable() =>
+        FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("ReviewWorker", nativeUpload: true);
 
     /// <summary>Returns the exact retained native client and backend whose hashes were reviewed in the transport gate.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-003, TR-MCP-FEDERATION-005/012 and TEST-MCP-226/233.</remarks>

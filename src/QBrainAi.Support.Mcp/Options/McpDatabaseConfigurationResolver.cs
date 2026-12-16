@@ -54,9 +54,13 @@ internal static class McpDatabaseConfigurationResolver
         // 2026-12-08: FR-MCP-175 ac-VersionCommitTriggersSync and FR-MCP-184 ac-CommitPreviewBlocksSecret.
         services.AddSingleton<FederationCommitIntentStore>();
         services.AddSingleton<FederationPublishedObservationStore>();
+        // 2026-12-13: FR-MCP-180 ac-ReviewAgeVisible, TR-MCP-FEDERATION-007 and TEST-MCP-228.
+        services.AddSingleton<FederationReviewControlStore>();
         // 2026-12-08: TASK-FEDPH4-002, FR-MCP-177, FR-MCP-183, TEST-MCP-225/231.
         services.AddSingleton<FederationBranchSelection>();
         services.AddSingleton<FederationBranchLifecycleService>();
+        // 2026-12-13: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade and ac-ContractBlockedUntilLocalBranchesAttested, TEST-MCP-234.
+        services.AddSingleton<QBrainAi.Support.Mcp.DatabaseMaintenance.FederationMaintenanceReadiness>();
         services.AddSingleton(provider => new FederationLocalHistoryService(
             provider.GetRequiredService<FederationBranchEditLeaseStore>(),
             provider.GetRequiredService<FederationCommitIntentStore>(),
@@ -75,6 +79,15 @@ internal static class McpDatabaseConfigurationResolver
             {
                 services.AddSingleton<FederationNodePollCadence>();
                 services.AddSingleton(_ => new FederationNodeControlClient(federation, configuration));
+                // 2026-12-13: TASK-FEDPH6-001, TR-MCP-FEDERATION-005/007/016 and TEST-MCP-226/228/237.
+                services.AddSingleton<FederationIncomingOwnerApply>();
+                // 2026-12-13: FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview, TEST-MCP-228.
+                var localReviewRoot = McpInstanceResolver.ResolveDataPath(configuration, instanceName, "federation-local-reviews");
+                services.AddSingleton(provider => new FederationNodeIncomingIntegration(
+                    provider.GetRequiredService<FederationNodeControlClient>(),
+                    provider.GetRequiredService<FederationIncomingOwnerApply>(),
+                    provider.GetRequiredService<FederationReviewControlStore>(), localReviewRoot));
+                services.AddSingleton<FederationReviewResolution>();
                 services.AddHostedService<FederationNodePollingWorker>();
             }
         }
@@ -103,6 +116,7 @@ internal static class McpDatabaseConfigurationResolver
         {
             services.AddSingleton(new FederationHubPublicRepositories(federation, configuration, runtimeOptions));
             services.AddSingleton<FederationHubEnrollmentStore>();
+            services.AddSingleton<QBrainAi.Support.Mcp.DatabaseMaintenance.FederationHubContractReadiness>();
             services.AddSingleton<FederationHubRecovery>();
             services.AddScoped<Identity.FederationReferenceTokenAdmission>();
             if (!string.IsNullOrWhiteSpace(federation.HubGatewayOrigin))
@@ -110,6 +124,13 @@ internal static class McpDatabaseConfigurationResolver
                 services.AddSingleton(new FederationNativeRemoteCatalog(federation, configuration));
                 services.AddGrpc();
                 services.AddSingleton<FederationHubCandidateValidator>();
+                // 2026-12-13: FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview, TEST-MCP-228.
+                if (federation.HubReviewIngressRepositories.Count > 0)
+                {
+                    var reviewRoot = McpInstanceResolver.ResolveDataPath(configuration, instanceName, "federation-review-retention");
+                    services.AddSingleton(provider => new FederationHubReviewReceiptStore(
+                        provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<TimeProvider>(), reviewRoot));
+                }
             }
         }
         services.AddSingleton(runtimeOptions);

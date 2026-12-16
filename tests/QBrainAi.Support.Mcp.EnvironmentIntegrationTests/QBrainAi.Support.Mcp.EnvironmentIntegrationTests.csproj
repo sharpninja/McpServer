@@ -442,6 +442,19 @@
     <!-- 2026-12-11: TASK-FEDPH5-005, TR-MCP-AUDIT-004. Link the prevalidated audit and reservation cases. -->
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase5/FederationControlTableContract.cs"
              Link="Shared/Federation/Phase5/FederationControlTableContract.cs" />
+    <!-- 2026-12-15: TASK-FEDPH6-001, TEST-MCP-226/228/237. Link the prevalidated incoming integration assertions. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationMergeReviewContract.cs"
+             Link="Shared/Federation/Phase6/FederationMergeReviewContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationSchemaContractAssertions.cs"
+             Link="Shared/Federation/Phase6/FederationSchemaContractAssertions.cs" />
+    <!-- 2026-12-15: TASK-FEDPH6-002, FR-MCP-180 and TEST-MCP-228. Reuse the mock-gated assertions for native bindings. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationConflictReviewContract.cs"
+             Link="Shared/Federation/Phase6/FederationConflictReviewContract.cs" />
+    <!-- 2026-12-15: TASK-FEDPH6-003, FR-MCP-181/186, TR-MCP-FEDERATION-008/013 and TEST-MCP-229/234. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationDirtyWorkingSetTests.cs"
+             Link="Shared/Federation/Phase6/FederationDirtyWorkingSetTests.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationWorkerGateContract.cs"
+             Link="Shared/Federation/Phase6/FederationWorkerGateContract.cs" />
     <!-- 2026-12-08: FR-MCP-187 ac-DoltTodoExportPreservesNewWrites; TR-MCP-FEDERATION-014; TEST-MCP-235. -->
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase3/TodoRecoveryExportContract.cs"
              Link="Shared/Federation/Phase3/TodoRecoveryExportContract.cs" />

@@ -140,8 +140,86 @@ public sealed class FederationBranchEditLeaseStore(IServiceScopeFactory scopes, 
             throw new FederationBranchEditException("branch_busy");
     }
 
-    /// <summary>Acquires the owning host's exclusive file handle for an exact project branch.</summary>
+/// <summary>Enters an ordinary branch gate and refuses writes while project maintenance is active.</summary>
+    /// <remarks>2026-12-15: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade and
+    /// ac-ContractBlockedUntilLocalBranchesAttested, TR-MCP-FEDERATION-013 and TEST-MCP-234.
+    /// Check the persistent fence after obtaining the branch gate so maintenance can drain prior admissions.</remarks>
     internal async Task<FileStream> EnterAsync(FederationBranchScope branch, CancellationToken cancellationToken)
+    {
+        var gate = await EnterInventoryAsync(branch, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (ReadMaintenanceFence(branch) is not null)
+                throw new FederationBranchEditException("maintenance_not_ready");
+
+            return gate;
+        }
+        catch
+        {
+            await gate.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>Serializes maintenance fence creation and release for a project on this owning host.</summary>
+    /// <remarks>2026-12-15: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade and
+    /// ac-ContractBlockedUntilLocalBranchesAttested. The reservation scope is outside normal branch grammar.</remarks>
+    internal Task<FileStream> EnterMaintenanceCoordinatorAsync(FederationBranchScope project, CancellationToken cancellationToken) =>
+        EnterInventoryAsync(project with { Branch = "maintenance/" }, cancellationToken);
+
+    /// <summary>Serializes a hub's schema change and membership admission for one logical project.</summary>
+    /// <remarks>2026-12-15: FR-MCP-186 ac-ContractBlockedUntilLocalBranchesAttested and TEST-MCP-234.</remarks>
+    internal Task<FileStream> EnterHubContractCoordinatorAsync(Guid project, CancellationToken cancellationToken) =>
+        EnterMaintenanceCoordinatorAsync(new(project, "/hub", "maintenance/"), cancellationToken);
+
+    /// <summary>Reads the durable maintenance binding, or returns null when the host has no active fence.</summary>
+    /// <remarks>2026-12-15: FR-MCP-186 ac-ContractBlockedUntilLocalBranchesAttested.
+    /// An unreadable active fence is a failed admission. An empty or partially written fence also remains active.</remarks>
+    internal string? ReadMaintenanceFence(FederationBranchScope project)
+    {
+        try
+        {
+            using var file = new FileStream(MaintenancePath(project), FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(file);
+            return reader.ReadToEnd();
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Persists the exact maintenance binding while the caller owns the coordinator and inventory gates.</summary>
+    /// <remarks>2026-12-15: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade and
+    /// ac-ContractBlockedUntilLocalBranchesAttested. The fence survives shutdown and cannot replace an active attempt.</remarks>
+    internal void WriteMaintenanceFence(FederationBranchScope project, string binding)
+    {
+        using var file = new FileStream(MaintenancePath(project), FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+        file.Write(Encoding.UTF8.GetBytes(binding));
+        file.Flush(flushToDisk: true);
+    }
+
+    /// <summary>Releases the exact maintenance binding after the authorized operation reports a verified outcome.</summary>
+    /// <remarks>2026-12-15: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade and
+    /// ac-ContractBlockedUntilLocalBranchesAttested. The caller holds the project maintenance coordinator.</remarks>
+    internal void ReleaseMaintenanceFence(FederationBranchScope project, string binding)
+    {
+        if (ReadMaintenanceFence(project) != binding)
+            throw new FederationBranchEditException("maintenance_not_ready");
+
+        File.Delete(MaintenancePath(project));
+    }
+
+    /// <summary>Identifies the durable fence in the owning project's existing branch control directory.</summary>
+    /// <remarks>2026-12-15: FR-MCP-186 ac-ContractBlockedUntilLocalBranchesAttested.</remarks>
+    private string MaintenancePath(FederationBranchScope project) =>
+        Path.Combine(controlDirectory, KeyPrefix(project with { Branch = "maintenance/" })[3..^1] + ".fence");
+
+    /// <summary>Acquires the owning host's exclusive handle for exact inventory observation or branch admission.</summary>
+    /// <remarks>2026-12-15: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade and
+    /// ac-ContractBlockedUntilLocalBranchesAttested. Inventory observation may occur during a maintenance fence.</remarks>
+    internal async Task<FileStream> EnterInventoryAsync(FederationBranchScope branch, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(controlDirectory);
         var path = Path.Combine(controlDirectory, KeyPrefix(branch)[3..^1] + ".lock");

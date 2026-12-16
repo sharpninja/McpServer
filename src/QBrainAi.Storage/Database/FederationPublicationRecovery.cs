@@ -2,7 +2,12 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 
 /// <summary>Identifies one branch-owned commit eligible for guarded delivery.</summary>
 /// <remarks>2026-12-08: FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart, TR-MCP-FEDERATION-002 and TEST-MCP-223.</remarks>
-public sealed record FederationPublicationIntent(FederationBranchScope Scope, string Head, Guid RequestId, string Actor);
+public sealed record FederationPublicationIntent(FederationBranchScope Scope, string Head, Guid RequestId, string Actor)
+{
+    /// <summary>Indicates that this intent came from a validated, authored integration commit.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-001, TEST-MCP-226. Derived from native history at recovery time.</remarks>
+    internal bool IncomingIntegration { get; init; }
+}
 
 /// <summary>Identifies a durable acknowledgement issued for the exact delivered commit.</summary>
 /// <remarks>2026-12-08: FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart and TEST-MCP-223.</remarks>

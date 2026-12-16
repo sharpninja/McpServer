@@ -363,7 +363,9 @@ public sealed class Phase3SeedPlanningServiceTests
     }
 
     /// <summary>Starts normal HTTP routing with local fixture JWT discovery and an isolated control database.</summary>
-    private sealed class SeedPlanningHost(Dictionary<string, string?> settings, SymmetricSecurityKey key)
+    /// <remarks>2026-12-15: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade. Reuse for hosted maintenance JWT validation.
+    /// </remarks>
+    internal sealed class SeedPlanningHost(Dictionary<string, string?> settings, SymmetricSecurityKey key)
         : WebApplicationFactory<McpApiEntryPoint>
     {
         internal const string Authority = "https://fixture-identity.invalid";

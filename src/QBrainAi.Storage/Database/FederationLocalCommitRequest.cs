@@ -34,6 +34,11 @@ internal sealed record FederationCommitTrailer(
 {
     private const string Prefix = "\n\nMCP-Federation: ";
 
+    /// <summary>Identifies owner-generated integration commits in recovered native history.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-001, TEST-MCP-226. Older commit trailers omit this optional flag.</remarks>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncomingIntegration { get; init; }
+
     /// <summary>Creates a trailer from the trusted scope and the complete immutable request tuple.</summary>
     internal static FederationCommitTrailer Create(
         FederationBranchScope scope, FederationBranchEditToken token, FederationLocalCommitRequest request)
@@ -51,6 +56,18 @@ internal sealed record FederationCommitTrailer(
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new { kind = "merge", scope, token.SessionId, actor, request });
         return new(scope.ProjectId, scope.NodeId, scope.Branch, request.RequestId,
             request.ExpectedTargetHead, Convert.ToHexString(SHA256.HashData(bytes)));
+    }
+
+    /// <summary>Binds an automatic integration commit to its owner route and both immutable parents for publication recovery.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-001, FR-MCP-178 ac-ThreeWriterCleanConvergence, TR-MCP-FEDERATION-005 and TEST-MCP-226.</remarks>
+    internal static FederationCommitTrailer CreateIncoming(FederationBranchScope scope, string localHead, string incomingHead)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { kind = "incoming", scope, localHead, incomingHead });
+        var hash = SHA256.HashData(bytes);
+        return new(scope.ProjectId, scope.NodeId, scope.Branch, new Guid(hash.AsSpan(0, 16)), localHead, Convert.ToHexString(hash))
+        {
+            IncomingIntegration = true,
+        };
     }
 
     /// <summary>Formats one trailing metadata record. The user message cannot supply reserved trailer text.</summary>
