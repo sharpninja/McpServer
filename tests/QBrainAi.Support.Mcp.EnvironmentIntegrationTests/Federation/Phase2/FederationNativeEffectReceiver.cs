@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage.Database;
@@ -20,9 +22,32 @@ public sealed partial class FederationLocalExecutionBindingTests
             issuer: new LocalTokenIssuer(), effects: dependencies, settings: settings, externalProject: receiverConnection);
         await receiver.PrepareAsync();
 
-        await verify(requestId => receiver.RequestImmediateSyncAsync(route, requestId));
+        await receiver.VerifyEffectDeliveryAsync(verify, route);
         Assert.Empty(dependencies.GitHub.ReceivedCalls());
         Assert.Equal(0, dependencies.ApplyCalls);
         Assert.Equal(0, receiver.LegacyOutboundInvocations);
+    }
+
+    private sealed partial class NativeLocalExecutionProbe
+    {
+        /// <summary>Wakes the normal worker after the fixture is ready and captures safe state if its receipt does not arrive.</summary>
+        /// <remarks>2026-12-16: FR-MCP-188 ac-ImportDoesNotSendExternalAction and ac-RetryDoesNotRepeatEffect,
+        /// TR-MCP-FEDERATION-015, TEST-MCP-236. Reuses the production poll cadence and fixture diagnostics.</remarks>
+        internal async Task VerifyEffectDeliveryAsync(Func<Func<Guid, Task<(long Generation, Guid ReceiptId)>>, Task> verify,
+            FederationProjectRoute route)
+        {
+            using var diagnostics = new PublicationWorkerDiagnostics();
+            Host.Services.GetRequiredService<ILoggerFactory>().AddProvider(diagnostics);
+            Host.Services.GetRequiredService<FederationNodePollCadence>().Wake();
+            try
+            {
+                await verify(requestId => RequestImmediateSyncAsync(route, requestId));
+            }
+            catch (TimeoutException exception)
+            {
+                var state = await DescribeWorkerAsync(diagnostics, () => exception.Message);
+                throw new TimeoutException(state, exception);
+            }
+        }
     }
 }

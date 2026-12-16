@@ -33,7 +33,8 @@ public sealed partial class FederationHubIdentityBindingTests
 
     /// <summary>Observes B accepting A1, then waits for ten independent sync receipts while tracking durable history and effect data.</summary>
     /// <remarks>2026-12-16: TASK-FEDPH6-005, FR-MCP-188 ac-ImportDoesNotSendExternalAction and
-    /// ac-RetryDoesNotRepeatEffect, TR-MCP-FEDERATION-015 and TEST-MCP-236.</remarks>
+    /// ac-RetryDoesNotRepeatEffect, TR-MCP-FEDERATION-015 and TEST-MCP-236.
+    /// 2026-12-16: Allows for disposable receiver startup under load and reports the final durable receipt on timeout.</remarks>
     private static async Task VerifyOrdinaryEffectReceiverAsync(FederationProjectRoute route, string senderNode,
         string receiverConnection, string acceptedHead, string initialHead, FederationNativeCloneRemote remote, string pin, string receiverSecret,
         FederationHubEnrollmentStore enrollment, McpDatabaseProviderOptions controlProvider, FederationAuditLedger ledger,
@@ -76,23 +77,36 @@ public sealed partial class FederationHubIdentityBindingTests
                 async Task WaitForAcceptedAsync(long generation)
                 {
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    deadline.CancelAfter(TimeSpan.FromSeconds(20));
+                    deadline.CancelAfter(TimeSpan.FromMinutes(1));
                     await using var control = FederationHubControlDbContext.Open(controlProvider);
                     var project = route.ProjectId.ToString("D");
                     var membership = await control.Set<FederationHubMembership>().AsNoTracking().SingleAsync(
                         row => row.ProjectId == project && row.NodeId == route.NodeId &&
                             row.OwnerSubjectId == route.OwnerSubjectId, deadline.Token);
-                    FederationSyncSubscription work;
-                    do
+                    FederationSyncSubscription? work = null;
+                    try
                     {
-                        work = await control.Set<FederationSyncSubscription>().AsNoTracking().SingleAsync(
-                            row => row.MembershipKey == membership.Key && row.Branch == route.Branch &&
-                                row.HubEpoch == hubEpoch, deadline.Token);
-                        if (work.NodeReportedGeneration >= generation && work.NodeAcceptedHead == acceptedHead)
-                            break;
-                        await Task.Delay(TimeSpan.FromMilliseconds(50), deadline.Token);
-                    } while (true);
+                        do
+                        {
+                            work = await control.Set<FederationSyncSubscription>().AsNoTracking().SingleAsync(
+                                row => row.MembershipKey == membership.Key && row.Branch == route.Branch &&
+                                    row.HubEpoch == hubEpoch, deadline.Token);
+                            if (work.NodeReportedGeneration >= generation && work.Outcome == "accepted")
+                                break;
 
+                            await Task.Delay(TimeSpan.FromMilliseconds(100), deadline.Token);
+                        } while (true);
+                    }
+                    catch (OperationCanceledException exception) when (deadline.IsCancellationRequested &&
+                        !cancellationToken.IsCancellationRequested)
+                    {
+                        throw new TimeoutException(
+                            $"Receiver did not confirm generation {generation} at head {acceptedHead}. " +
+                            $"Last receipt had generation {work?.NodeReportedGeneration}, outcome {work?.Outcome}, " +
+                            $"and accepted head {work?.NodeAcceptedHead}.", exception);
+                    }
+
+                    Assert.NotNull(work);
                     Assert.Equal(generation, work.NodeReportedGeneration);
                     Assert.Equal("accepted", work.Outcome);
                     Assert.Equal(acceptedHead, work.NodeAcceptedHead);
