@@ -109,7 +109,8 @@ public sealed partial class FederationHubIdentityBindingTests
             using var dolt = new LocalProjectDoltFixture(directory.FullName);
             // 2026-12-16: FR-MCP-186 ac-OldSchemaUnpublishedCommitMergesAfterUpgrade and TEST-MCP-234.
             var schemaCatchUp = publicationCase == "AuthorizedSchemaCatchUp";
-            var automaticUpload = publicationCase == "AutomaticOrdinaryUpload";
+            var automaticJoin = publicationCase == "AutomaticReviewedJoin";
+            var automaticUpload = automaticJoin || publicationCase == "AutomaticOrdinaryUpload";
             await dolt.PrepareAsync(cancellationToken, Atlas, schema: FederationProjectRoute.SeedRecoverySchema,
                 seedOldSchema: schemaCatchUp);
             var provisional = publicationCase == nameof(Control.ControlCase.UnreservedOfflineId);
@@ -586,6 +587,44 @@ public sealed partial class FederationHubIdentityBindingTests
                 return;
             }
             // 2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor, TR-MCP-FEDERATION-014 and TEST-MCP-235.
+            if (automaticJoin)
+            {
+                Assert.NotNull(native);
+                NativeBackendFixture? refreshedReader = null;
+                WebApplication? reopenedHub = null;
+                try
+                {
+                    await VerifyAuthenticatedJoinAsync(directory, native.Remote with { Endpoint = new Uri(native.Origin, "atlas/public") },
+                        certificate.GetCertHashString(HashAlgorithmName.SHA256), secret, uploadConnection, publicConnection,
+                        expectedHead, enrollment, async () =>
+                        {
+                            await native.MirrorPublicHeadAsync(publicConnection, cancellationToken);
+                            // This disposable read server caches its first opened detached store. Production reads the hub's authorized public store.
+                            await app.StopAsync(cancellationToken);
+                            refreshedReader = await NativeBackendFixture.StartAsync(FederationPinnedCloneBindingTests.GetPinnedUploadInputs().Backend,
+                                Path.Combine(directory.FullName, "native-backend"), native.Origin, cancellationToken);
+                            var readRoute = Assert.Single(hubOptions.HubPublicRepositories, item => item.ProjectId == Atlas);
+                            readRoute.PrivateRemoteGrpcOrigin = refreshedReader.Grpc;
+                            readRoute.PrivateRemoteObjectOrigin = refreshedReader.Objects;
+                            readRoute.PrivateRemoteCredentialName = "refreshed-join-read";
+                            var refreshedConfiguration = new ConfigurationBuilder().AddConfiguration(configuration)
+                                .AddInMemoryCollection(new Dictionary<string, string?>
+                                {
+                                    ["Mcp:Federation:BackendCredentials:refreshed-join-read"] = refreshedReader.Credential,
+                                }).Build();
+                            reopenedHub = await StartHubAsync(new(hubOptions, refreshedConfiguration, runtime), enrollment, refreshedConfiguration);
+                        }, cancellationToken);
+                }
+                finally
+                {
+                    if (reopenedHub is not null)
+                        await reopenedHub.DisposeAsync();
+                    if (refreshedReader is not null)
+                        await refreshedReader.DisposeAsync();
+                }
+                return;
+            }
+
             if (automaticUpload)
             {
                 Assert.NotNull(native);
