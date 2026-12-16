@@ -217,7 +217,9 @@ public sealed class MigrationJoinNativePlanningTests
                     await Assert.ThrowsAsync<IOException>(() =>
                         integration.CompleteAsync(isolatedRoute, imported, baseline, "owner", transport, token));
                     Assert.Null(await FederationJoinReviewedMain.ReadAsync(isolatedRoute, baseline, head, token));
-                    var accepted = await integration.CompleteAsync(isolatedRoute, imported, baseline, "owner", transport, token);
+                    var accepted = Assert.IsType<FederationPublicationReceipt>(
+                        await integration.RecoverPendingAsync(isolatedRoute, transport, token));
+                    Assert.Null(await integration.RecoverPendingAsync(isolatedRoute, transport, token));
                     Assert.Equal(accepted, await integration.CompleteAsync(isolatedRoute, imported,
                         baseline with { PublishedHead = accepted.Head }, "owner", transport, token));
                     Assert.Equal(accepted.Head, await FederationJoinReviewedMain.ReadAsync(isolatedRoute,

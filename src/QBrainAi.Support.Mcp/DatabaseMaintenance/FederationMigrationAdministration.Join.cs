@@ -44,12 +44,8 @@ internal static partial class FederationMigrationAdministration
         var initial = await InspectAsync(registration, main, cancellationToken).ConfigureAwait(false);
         using var control = new FederationNodeControlClient(options, configuration);
         var baseline = await control.ReadJoinBaseAsync(main, cancellationToken).ConfigureAwait(false);
-        var target = configuration.GetSection($"{FederationOptions.SectionName}:Migration:Targets:{project.ProjectId:D}");
-        var settings = configuration.GetConnectionString(Require(target, "ConnectionName"));
-        if (string.IsNullOrWhiteSpace(settings))
-            throw new InvalidOperationException("migration_target_unavailable");
-
-        var isolated = project.ForIsolatedSeed(new MySqlConnectionStringBuilder(settings) { Pooling = false }.ConnectionString);
+        var isolated = ReadIsolatedJoinTarget(project, configuration)
+            ?? throw new InvalidOperationException("migration_target_unavailable");
         var branch = $"migration/{tag}/{request.MigrationId:D}";
         var root = Directory.CreateTempSubdirectory("qbrain-migration-import-");
         try
@@ -116,6 +112,16 @@ internal static partial class FederationMigrationAdministration
         {
             root.Delete(recursive: true);
         }
+    }
+
+    /// <summary>Resolves the separately registered migration target through the same checks for execution and background recovery.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-JoinCutoverRequiresReviewedMain; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    internal static FederationProjectRoute? ReadIsolatedJoinTarget(FederationProjectRoute project, IConfiguration configuration)
+    {
+        var name = configuration[$"{FederationOptions.SectionName}:Migration:Targets:{project.ProjectId:D}:ConnectionName"];
+        var settings = string.IsNullOrWhiteSpace(name) ? null : configuration.GetConnectionString(name);
+        return string.IsNullOrWhiteSpace(settings) ? null :
+            project.ForIsolatedSeed(new MySqlConnectionStringBuilder(settings) { Pooling = false }.ConnectionString);
     }
 
     /// <summary>Imports the authenticated main into an empty target or verifies preserved ancestry before switching to J1 staging.</summary>

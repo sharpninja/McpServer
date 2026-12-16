@@ -13,7 +13,7 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
     FederationLocalHistoryService history, FederationNodePollCadence cadence, FederationAuditDispatcher audit,
     FederationPublicationRecovery publication, FederationNodeIncomingIntegration incoming,
     FederationReviewControlStore reviews, ILogger<FederationNodePollingWorker> logger,
-    FederationMaintenanceReadiness? maintenance = null)
+    FederationMaintenanceReadiness? maintenance = null, FederationJoinIntegration? migrations = null, IConfiguration? configuration = null)
     : BackgroundService
 {
     private readonly Dictionary<FederationBranchScope, WorkerFence> _fences = [];
@@ -33,7 +33,10 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
                 transient |= await ReportContractFenceAsync(project, stoppingToken).ConfigureAwait(false);
                 transient |= await DispatchAuditAsync(project, stoppingToken).ConfigureAwait(false);
                 if (control.HasPublicationTransport(project.ProjectId))
+                {
+                    transient |= await RecoverMigrationPublicationAsync(project, stoppingToken).ConfigureAwait(false);
                     transient |= await DispatchPublicationAsync(project, stoppingToken).ConfigureAwait(false);
+                }
             }
 
             var delay = cadence.NextDelay(transient, Random.Shared.NextDouble());
@@ -104,6 +107,40 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
         catch (Exception error) when (IsTransientTransportError(error, cancellationToken))
         {
             LogAuditFailure(logger, project.ProjectId, "remote_unavailable");
+            return true;
+        }
+    }
+
+    /// <summary>Retries the exact reviewed merge from a separately registered migration catalog.</summary>
+    /// <remarks>2026-12-16: FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit and FR-MCP-187 ac-JoinCutoverRequiresReviewedMain;
+    /// TR-MCP-FEDERATION-008/014; TEST-MCP-229/235. Do not route migration data through the currently selected workspace provider.</remarks>
+    private async Task<bool> RecoverMigrationPublicationAsync(FederationProjectRoute project, CancellationToken cancellationToken)
+    {
+        if (migrations is null || configuration is null)
+            return false;
+
+        try
+        {
+            var isolated = FederationMigrationAdministration.ReadIsolatedJoinTarget(project, configuration);
+            if (isolated is not null)
+                await migrations.RecoverPendingAsync(isolated, new FederationNodePublicationTransport(isolated, control),
+                    cancellationToken).ConfigureAwait(false);
+
+            return false;
+        }
+        catch (FederationHistoryException exception)
+        {
+            LogPublicationFailure(logger, project.ProjectId, "main", exception.Code);
+            return exception.Code is "remote_unavailable" or "identity_unavailable";
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        {
+            LogPublicationFailure(logger, project.ProjectId, "main", "migration_target_unavailable");
+            return false;
+        }
+        catch (Exception exception) when (IsTransientTransportError(exception, cancellationToken))
+        {
+            LogPublicationFailure(logger, project.ProjectId, "main", "remote_unavailable");
             return true;
         }
     }
