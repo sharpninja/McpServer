@@ -879,6 +879,10 @@ public sealed partial class FederationLocalExecutionBindingTests
         /// <summary>Gets the production dispatcher backed by the permanent local ledger.</summary>
         internal FederationAuditDispatcher AuditDispatcher => Host.Services.GetRequiredService<FederationAuditDispatcher>();
 
+        /// <summary>Reads outbound attempts made through the legacy shared operation transport.</summary>
+        /// <remarks>2026-12-16: TASK-FEDPH6-005, FR-MCP-188 and TEST-MCP-236.</remarks>
+        internal int LegacyOutboundInvocations => _upstream.Count;
+
         /// <summary>Calls the ordinary node API as the owner of this exact branch.</summary>
         /// <remarks>2026-12-11: TASK-FEDPH5-004, TR-MCP-FEDERATION-006 and TEST-MCP-227.</remarks>
         internal async Task<(long Generation, Guid ReceiptId)> RequestImmediateSyncAsync(FederationProjectRoute route, Guid requestId)
@@ -1054,6 +1058,7 @@ public sealed partial class FederationLocalExecutionBindingTests
                 {
                     services.AddSingleton<IKeyServerManifestService>(effects);
                     services.AddSingleton<IFederationOperationApplyService>(effects);
+                    services.AddSingleton<IGitHubCliService>(effects.GitHub);
                 }
             });
         }

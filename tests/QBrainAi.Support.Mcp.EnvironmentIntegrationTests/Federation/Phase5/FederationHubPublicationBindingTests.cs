@@ -82,9 +82,10 @@ public sealed partial class FederationHubIdentityBindingTests
             await dolt.PrepareAsync(cancellationToken, Atlas, schema: FederationProjectRoute.SeedRecoverySchema,
                 seedOldSchema: schemaCatchUp);
             var provisional = publicationCase == nameof(Control.ControlCase.UnreservedOfflineId);
+            var effectIsolation = publicationCase == "EffectIsolation";
             var (publicConnection, uploadConnection, expectedHead, candidateHead) =
                 await StageNativeCandidateAsync(dolt.ProjectConnection, directory.FullName, cancellationToken,
-                    makeCandidate: !provisional && !ordinaryUpload &&
+                    makeCandidate: !provisional && !ordinaryUpload && !effectIsolation &&
                         publicationCase is not ("SenderReconciledSchema" or "SenderReconciledSchemaChangedStoredValue"));
             await using var identityDatabases = new OwnedSqlServerDatabases();
 
@@ -175,6 +176,8 @@ public sealed partial class FederationHubIdentityBindingTests
                 expectedHead = await ReadHeadAsync(publicConnection, "main", cancellationToken);
                 Assert.NotEqual(receiverBase, expectedHead);
             }
+            if (effectIsolation)
+                expectedHead = await WritePublishedEffectFixtureAsync(publicConnection, cancellationToken);
             var otherDirectory = workerReview ? directory.CreateSubdirectory("unrelated-project") : null;
             using var otherProject = otherDirectory is null ? null : new LocalProjectDoltFixture(otherDirectory.FullName);
             var otherProjectId = Guid.NewGuid();
@@ -277,6 +280,7 @@ public sealed partial class FederationHubIdentityBindingTests
             var publishScope = $"fed.project.{Atlas:D}.publish";
             var readScope = $"fed.project.{Atlas:D}.read";
             var controlScope = $"fed.project.{Atlas:D}.control";
+            var auditScope = $"fed.project.{Atlas:D}.audit";
             var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             var alternativeSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             var identityOptions = new IdentityServerOptions
@@ -292,7 +296,8 @@ public sealed partial class FederationHubIdentityBindingTests
                     NodeId = secondNode,
                     OwnerSubjectId = secondOwner,
                     SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(alternativeSecret))),
-                    AllowedScopes = workerReview ? [publishScope, otherScope] : ordinaryReceive ? [publishScope, readScope, controlScope] : [publishScope],
+                    AllowedScopes = workerReview ? [publishScope, otherScope] : effectIsolation ? [publishScope, auditScope] :
+                        ordinaryReceive ? [publishScope, readScope, controlScope] : [publishScope],
                 }],
             };
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -370,11 +375,19 @@ public sealed partial class FederationHubIdentityBindingTests
                 builder.Services.AddSingleton(services => new FederationBranchEditLeaseStore(
                     services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, Path.Combine(directory.FullName, "federation-branch-gates")));
 
-                if (retainReviews)
+                if (retainReviews || effectIsolation)
                 {
-                    var receiptFile = Path.Combine(directory.FullName, "protected-review.db");
+                    var receiptFile = Path.Combine(directory.FullName, retainReviews ? "protected-review.db" : "effect-control.db");
                     builder.Services.AddDbContext<QBrainAi.Support.Mcp.Storage.McpDbContext>(
                         options => options.UseSqlite($"Data Source={receiptFile};Pooling=False"));
+                }
+                if (effectIsolation)
+                {
+                    builder.Services.AddSingleton<FederationAuditLedger>();
+                    builder.Services.AddSingleton(TimeProvider.System);
+                }
+                if (retainReviews)
+                {
                     builder.Services.AddSingleton(services => new FederationHubReviewReceiptStore(
                         services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System,
                         Path.Combine(directory.FullName, "protected-review-retention")));
@@ -427,8 +440,11 @@ public sealed partial class FederationHubIdentityBindingTests
                     FederationHumanIdEndpoint.Map(host);
                     FederationSyncEndpoint.Map(host);
                     if (retainReviews)
-                    {
                         FederationReviewRetentionEndpoint.Map(host);
+                    if (effectIsolation)
+                        FederationAuditEndpoint.Map(host);
+                    if (retainReviews || effectIsolation)
+                    {
                         await using var scope = host.Services.CreateAsyncScope();
                         await scope.ServiceProvider.GetRequiredService<QBrainAi.Support.Mcp.Storage.McpDbContext>()
                             .Database.EnsureCreatedAsync(cancellationToken);
@@ -446,6 +462,20 @@ public sealed partial class FederationHubIdentityBindingTests
 
             await using var app = await StartHubAsync(repositories, enrollment, configuration);
             using var client = CreateClient(new Uri(GetAddress(app)), certificate);
+            if (effectIsolation)
+            {
+                Assert.NotNull(native);
+                var route = new FederationProjectRoute(Atlas, Node, Owner, directory.FullName,
+                    FederationProjectRoute.SeedRecoverySchema, "main", uploadConnection, "AA");
+                var remote = native.Remote with { Endpoint = new Uri(native.Origin, "atlas/public") };
+                var senderAuditToken = await IssueAsync(client, auditScope, alternativeSecret, cancellationToken,
+                    clientId: "fed.node." + secondNode);
+                var ledger = app.Services.GetRequiredService<FederationAuditLedger>();
+                await VerifyOrdinaryEffectReceiverAsync(route, secondNode, uploadConnection, expectedHead, receiverBase, remote,
+                    certificate.GetCertHashString(HashAlgorithmName.SHA256), secret, enrollment, provider, ledger, client, senderAuditToken,
+                    cancellationToken);
+                return;
+            }
             if (publicationCase == "Preparation")
             {
                 var firstWriter = await IssueAsync(client, publishScope, secret, cancellationToken);

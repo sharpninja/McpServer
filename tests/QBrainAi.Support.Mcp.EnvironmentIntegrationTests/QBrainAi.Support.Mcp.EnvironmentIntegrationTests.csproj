@@ -455,6 +455,11 @@
              Link="Shared/Federation/Phase6/FederationDirtyWorkingSetTests.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationWorkerGateContract.cs"
              Link="Shared/Federation/Phase6/FederationWorkerGateContract.cs" />
+    <!-- 2026-12-16: TASK-FEDPH6-005, FR-MCP-188 ac-ImportedOperationalRowsRemainInert and TEST-MCP-236. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationEffectAuditContract.cs"
+             Link="Shared/Federation/Phase6/FederationEffectAuditContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationEffectHistoryContract.cs"
+             Link="Shared/Federation/Phase6/FederationEffectHistoryContract.cs" />
     <!-- 2026-12-08: FR-MCP-187 ac-DoltTodoExportPreservesNewWrites; TR-MCP-FEDERATION-014; TEST-MCP-235. -->
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase3/TodoRecoveryExportContract.cs"
              Link="Shared/Federation/Phase3/TodoRecoveryExportContract.cs" />

@@ -1,9 +1,11 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase2;
+using QBrainAi.Support.Mcp.Tests.Federation.Phase6;
 using QBrainAi.TransactionSecurity.Models;
 using QBrainAi.TransactionSecurity.Services;
 
@@ -21,6 +23,27 @@ public sealed partial class FederationLocalExecutionBindingTests
         await using var hub = new NativeLocalExecutionProbe("HUB", "Hub", effects: dependencies);
         await hub.PrepareAsync();
         await FederationDataBoundaryContract.AssertInertImportAsync(new NativeEffectProbe(hub, dependencies));
+    }
+
+    /// <summary>Checks the Phase 6 audit payload and entity identity against the real hub ledger and dispatch boundary.</summary>
+    /// <remarks>2026-12-16: TASK-FEDPH6-005, FR-MCP-188 ac-ImportedOperationalRowsRemainInert,
+    /// TR-MCP-FEDERATION-015 and TEST-MCP-236. The Phase 2 replay and restart checks also apply to this fixture.</remarks>
+    [Fact]
+    public async Task Phase6ImportedOperationalRowsRemainInert()
+    {
+        var dependencies = new ObservedEffectDependencies();
+        await using var hub = new NativeLocalExecutionProbe("HUB", "Hub", effects: dependencies);
+        await hub.PrepareAsync();
+        var probe = new NativeEffectProbe(hub, dependencies);
+        await FederationEffectAuditContract.VerifyAuditContractAsync(async input =>
+        {
+            var stored = await probe.ImportAuditRecordAsync(input.Id, input.CommandName, input.Receipt);
+            using var body = JsonDocument.Parse(stored.Payload);
+            var commandName = Assert.IsType<string>(body.RootElement.GetProperty("commandName").GetString());
+            var receipt = Assert.IsType<string>(body.RootElement.GetProperty("receipt").GetString());
+            Assert.Equal(commandName, stored.Action);
+            return ([new(stored.EntityId, commandName, receipt)], dependencies.ApplyCalls);
+        });
     }
 
     /// <summary>Runs actual project, control and audit transactions while the real QuadBrain coordinator is degraded.</summary>
@@ -43,9 +66,19 @@ public sealed partial class FederationLocalExecutionBindingTests
         /// <inheritdoc />
         public async Task<ImportReadback> ImportHistoricalEvidenceAsync(string commandName, string receipt)
         {
+            var stored = await ImportAuditRecordAsync("historical-receipt-1", commandName, receipt);
+            using var body = JsonDocument.Parse(stored.Payload);
+            return new ImportReadback(body.RootElement.GetProperty("commandName").GetString(),
+                body.RootElement.GetProperty("receipt").GetString(), dependencies.ApplyCalls);
+        }
+
+        /// <summary>Delivers an operational receipt twice and checks storage and dispatch independently after reopening the hub.</summary>
+        /// <remarks>2026-12-16: TASK-FEDPH6-005, FR-MCP-188 ac-ImportedOperationalRowsRemainInert, TEST-MCP-236.</remarks>
+        internal async Task<FederationAuditRecord> ImportAuditRecordAsync(string entityId, string commandName, string receipt)
+        {
             var payload = JsonSerializer.Serialize(new { commandName, receipt });
             var record = new FederationAuditRecord(node.Route.NodeId, Guid.NewGuid(), node.Route.ProjectId,
-                "historical-effect", "historical-receipt-1", 1L, DateTimeOffset.UtcNow,
+                "historical-effect", entityId, 1L, DateTimeOffset.UtcNow,
                 "fixture-origin", commandName, 1, FederationAuditRecord.HashPayload(payload), payload);
             var workingRoot = node.WorkingRoot;
             await node.AuditLedger.ReceiveAsync(record, CancellationToken);
@@ -62,9 +95,7 @@ public sealed partial class FederationLocalExecutionBindingTests
             Assert.Equal(0, await node.AuditDispatcher.DispatchAsync(node.Route, transport, CancellationToken));
             Assert.Equal(0, transport.Requests);
             Assert.Equal(workingRoot, node.WorkingRoot);
-            using var body = JsonDocument.Parse(stored.Payload);
-            return new ImportReadback(body.RootElement.GetProperty("commandName").GetString(),
-                body.RootElement.GetProperty("receipt").GetString(), dependencies.ApplyCalls);
+            return stored;
         }
 
         /// <inheritdoc />
@@ -120,6 +151,10 @@ public sealed partial class FederationLocalExecutionBindingTests
 
         internal int KeyserverCalls => Volatile.Read(ref _keyserverCalls);
         internal int ApplyCalls => Volatile.Read(ref _applyCalls);
+
+        /// <summary>Records invocations at the actual GitHub dependency boundary without sending requests.</summary>
+        /// <remarks>2026-12-16: TASK-FEDPH6-005, FR-MCP-188 ac-ImportDoesNotSendExternalAction and TEST-MCP-236.</remarks>
+        internal IGitHubCliService GitHub { get; } = Substitute.For<IGitHubCliService>();
 
         /// <inheritdoc />
         public Task<TransactionManifestSignResponse> SignManifestAsync(
