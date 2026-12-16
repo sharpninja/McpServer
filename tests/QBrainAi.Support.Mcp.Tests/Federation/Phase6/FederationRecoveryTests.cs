@@ -1,3 +1,5 @@
+using static QBrainAi.Support.Mcp.Tests.Federation.Phase6.FederationRecoveryIndexContract;
+
 namespace QBrainAi.Support.Mcp.Tests.Federation.Phase6;
 
 /// <summary>Checks durable history and published receipts across replays and recovery.</summary>
@@ -62,19 +64,9 @@ public sealed class FederationRecoveryTests
                 return;
 
             case "cache":
-                var indexed = await probe.RebuildAfterAcceptanceAsync(new IndexInput("C0", "A1", "old", "new")).ConfigureAwait(true);
-                Assert.Equal("A1", indexed.AcceptedHead);
-                Assert.Equal("A1", indexed.RebuiltHead);
-                Assert.All(indexed.QueriesDuringRebuild, read =>
-                {
-                    Assert.Equal("A1", read.RequestedHead);
-                    if (read.Value is not null)
-                    {
-                        Assert.Equal("new", read.Value);
-                    }
-                });
-                Assert.NotEmpty(indexed.QueriesDuringRebuild);
-                Assert.Equal(new IndexedRead("A1", "new"), indexed.ReadAfterRebuild);
+                var indexInput = new IndexInput("C0", "A1", "old", "new");
+                var indexed = await probe.RebuildAfterAcceptanceAsync(indexInput).ConfigureAwait(true);
+                FederationRecoveryIndexContract.Verify(indexInput, indexed);
                 return;
 
             default:
@@ -101,13 +93,6 @@ public sealed class FederationRecoveryTests
     private sealed record RestoreObservation(string OriginalEpoch, string CurrentEpoch, int StaleReportStatus, string StaleReportDiagnostic,
         string NodeHead, int NodeResets, bool AncestryVerified, string RecoveredHead, IReadOnlyList<string> RetainedAuditIds,
         IReadOnlyList<string> HubAuditIds, IReadOnlyList<string> DurableSteps);
-
-    private sealed record IndexInput(string PreviousHead, string AcceptedHead, string PreviousValue, string AcceptedValue);
-
-    private sealed record IndexedRead(string RequestedHead, string? Value);
-
-    private sealed record IndexObservation(string AcceptedHead, string RebuiltHead, IReadOnlyList<IndexedRead> QueriesDuringRebuild,
-        IndexedRead ReadAfterRebuild);
 
     /// <summary>Supplies independently specified recovery observations and injects a single incorrect outcome.</summary>
     private sealed class ScriptedRecovery(string? fault = null) : IRecoveryProbe

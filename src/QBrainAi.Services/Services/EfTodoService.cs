@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Data;
 using System.Text.Json;
 using QBrainAi.Cqrs.Search;
 using QBrainAi.Support.Mcp.Ingestion;
@@ -50,6 +52,9 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
     private readonly string? _fixedWorkspacePath;
     private readonly FederationProjectRoute? _project;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly Lock _keywordIndexLock = new();
+    private string? _keywordIndexRevision;
+    private ConcurrentDictionary<string, string>? _keywordIndex;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="EfTodoService"/> class.
@@ -229,6 +234,12 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
         await using var scope = CreateScope();
         var ctx = scope.Context;
 
+        await using var branchRead = _project is not null && !string.IsNullOrWhiteSpace(request.Keyword)
+            ? await ctx.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false)
+            : null;
+        var revision = branchRead is null ? null :
+            await ReadKeywordIndexRevisionAsync(ctx, cancellationToken).ConfigureAwait(false);
+
         // Push row-level filters to SQL so an id/section/priority/done query does not
         // materialize the whole workspace. Keyword search, flattening, and priority-rank
         // ordering remain client-side (ApplyFilters below) over the reduced set.
@@ -261,7 +272,7 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
             .ThenBy(i => PriorityRank(i.Priority))
             .ThenBy(i => i.Id, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var filtered = ApplyFilters(ordered, request);
+        var filtered = ApplyFilters(ordered, request, GetBranchKeywordIndex(revision));
         return new TodoQueryResult(filtered, filtered.Count);
     }
 
@@ -1836,7 +1847,44 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
             or InvalidOperationException
             or DbUpdateException;
 
-    private static List<TodoFlatItem> ApplyFilters(List<TodoFlatItem> items, TodoQueryRequest request)
+    /// <summary>Returns the cache generation for a clean accepted head in the current read snapshot.</summary>
+    /// <remarks>2026-12-16: FR-MCP-184 ac-AcceptedHeadRebuildsBranchIndex, TR-MCP-FEDERATION-011
+    /// and TEST-MCP-232. Read native revision and row data in the same transaction. A working
+    /// draft remains queryable but cannot contribute text to the committed revision's index.</remarks>
+    private static Task<string> ReadKeywordIndexRevisionAsync(McpDbContext context, CancellationToken cancellationToken) =>
+        context.Database.SqlQueryRaw<string>("""
+            SELECT CASE WHEN DOLT_HASHOF_DB('HEAD') = DOLT_HASHOF_DB('WORKING')
+                         AND DOLT_HASHOF_DB('HEAD') = DOLT_HASHOF_DB('STAGED')
+                        THEN DOLT_HASHOF('HEAD') ELSE '' END AS Value
+            """).SingleAsync(cancellationToken);
+
+    /// <summary>Gets the keyword index for a clean revision of this instance's enrolled branch.</summary>
+    /// <remarks>2026-12-16: FR-MCP-184 ac-AcceptedHeadRebuildsBranchIndex, TEST-MCP-232.
+    /// The TODO resolver already keeps a separate service for each node, project and branch.
+    /// Keep one revision per service. In-flight readers retain their own revision's dictionary.</remarks>
+    private ConcurrentDictionary<string, string>? GetBranchKeywordIndex(string? revision)
+    {
+        if (string.IsNullOrEmpty(revision))
+            return null;
+
+        lock (_keywordIndexLock)
+        {
+            if (_keywordIndexRevision != revision)
+            {
+                _keywordIndexRevision = revision;
+                _keywordIndex = new(StringComparer.Ordinal);
+            }
+
+            return _keywordIndex;
+        }
+    }
+
+
+    /// <summary>Applies query filters and evaluates the existing Boolean search syntax against derived text.</summary>
+    /// <remarks>2026-12-16: FR-MCP-184 ac-AcceptedHeadRebuildsBranchIndex, TEST-MCP-232.
+    /// An absent index uses the currently read text, including any authored draft.</remarks>
+    private static List<TodoFlatItem> ApplyFilters(List<TodoFlatItem> items, TodoQueryRequest request,
+        ConcurrentDictionary<string, string>? keywordIndex)
     {
         IEnumerable<TodoFlatItem> filtered = items;
 
@@ -1855,7 +1903,8 @@ internal sealed class EfTodoService : ITodoService, ITodoStore, ITodoCompensatio
         if (!string.IsNullOrWhiteSpace(request.Keyword))
         {
             var matcher = BooleanSearchParser.Parse(request.Keyword);
-            filtered = filtered.Where(i => matcher(BuildKeywordSearchText(i)));
+            filtered = filtered.Where(item => matcher(keywordIndex?.GetOrAdd(item.Id,
+                static (_, value) => BuildKeywordSearchText(value), item) ?? BuildKeywordSearchText(item)));
         }
 
         return filtered.ToList();
