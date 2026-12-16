@@ -15,6 +15,11 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase6;
 /// <summary>Exercises the owner-side apply boundary with the real branch fence and disposable Dolt history.</summary>
 /// <remarks>2026-12-13: TASK-FEDPH6-001, FR-MCP-189 ac-IncomingMergeCannotRaceAdmittedEdit,
 /// TR-MCP-FEDERATION-016 and TEST-MCP-237. The complete worker scenario has separate contract coverage.</remarks>
+/// <remarks>2026-12-16: TASK-FEDPH6-006, FR-MCP-180 ac-SameCellConflictNeedsReview,
+/// FR-MCP-181 ac-DirtyBranchDefersApply, TR-MCP-FEDERATION-007, TR-MCP-FEDERATION-008,
+/// TEST-MCP-228 and TEST-MCP-229. Serialize catalog creation and removal with other native Dolt tests
+/// so readers of the shared fixture do not observe transient catalog state.</remarks>
+[Collection(DoltNativeCatalogCollection.Name)]
 [Trait("Category", "Integration")]
 [Trait("Category", "FederationProviders")]
 public sealed partial class FederationIncomingOwnerApplyTests
