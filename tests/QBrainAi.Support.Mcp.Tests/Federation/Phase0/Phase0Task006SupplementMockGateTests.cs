@@ -260,7 +260,8 @@ public sealed class Phase0Task006SupplementMockGateTests
     }
 
     /// <summary>Scripted external observation source with independent counters and one precisely targeted corruption.</summary>
-    private sealed class Probe(string name, bool reverse, int wrongBoundary = -2, string wrongPath = "", string mutation = "") : IPhase0Task006SupplementProbe
+    /// <remarks>2026-12-16. FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor, ac-MigrationJoinDivergentRowRequiresReview and ac-JoinCutoverRequiresReviewedMain, TR-MCP-FEDERATION-014 and TEST-MCP-235. Reused by the Phase 6 mock gate.</remarks>
+    internal sealed class Probe(string name, bool reverse, int wrongBoundary = -2, string wrongPath = "", string mutation = "") : IPhase0Task006SupplementProbe
     {
         /// <summary>Gets actual ordered seam interactions.</summary>
         internal List<string> Calls { get; } = [];
