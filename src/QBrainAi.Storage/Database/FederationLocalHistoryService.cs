@@ -43,6 +43,34 @@ public sealed class FederationLocalHistoryService(
             return pending;
         }, cancellationToken);
 
+    /// <summary>Selects the exact previously published head when verified native ancestry permits recovery.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006/008 and TEST-MCP-227.
+    /// A newer unpublished local head remains local. Use a stable request for the same epoch, branch and expected target.</remarks>
+    internal Task<FederationPublicationIntent?> FindRestoredPublicationAsync(FederationProjectRoute route, string restoredHead,
+        Guid hubEpoch, CancellationToken cancellationToken) =>
+        InspectAsync<FederationPublicationIntent?>(route, async (_, connection, token) =>
+        {
+            var prior = await observations.ReadPreviousEpochHeadAsync(route.Scope, hubEpoch, token).ConfigureAwait(false);
+            if (prior is null || !FederationHistorySql.IsHash(prior) || prior == restoredHead)
+                return null;
+
+            var state = await FederationHistorySql.ReadStateAsync(connection, token).ConfigureAwait(false);
+            var localHistory = await FederationHistorySql.ReadReachableCommitsAsync(connection, state.Head, token).ConfigureAwait(false);
+            if (!localHistory.Contains(prior))
+                return null;
+
+            var priorHistory = await FederationHistorySql.ReadReachableCommitsAsync(connection, prior, token).ConfigureAwait(false);
+            if (!priorHistory.Contains(restoredHead))
+                return null;
+
+            var request = FederationPublicationIntent.CreateRecoveryRequestId(route.Scope, hubEpoch, restoredHead, prior);
+            return new(route.Scope, prior, request, route.OwnerSubjectId)
+            {
+                RecoveryEpoch = hubEpoch,
+                RecoveryExpectedHead = restoredHead,
+            };
+        }, cancellationToken);
+
     /// <summary>Reads the native head and working state for one verified branch.</summary>
     public Task<FederationBranchHistoryStatus> StatusAsync(FederationProjectRoute route, CancellationToken cancellationToken) =>
         InspectAsync(route, async (_, connection, token) =>

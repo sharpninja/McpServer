@@ -268,9 +268,11 @@ public sealed partial class FederationAuditLedger(IServiceScopeFactory scopes)
         return rows.Select(row => ReadRecord(row)).OrderBy(record => record.OriginSequence).ToArray();
     }
 
-    /// <summary>Reads durable origin events awaiting an independently persisted receiver acknowledgement.</summary>
+    /// <summary>Reads durable origin events, optionally including receipts issued before a hub restore.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006/008, TEST-MCP-227.
+    /// Keep the local authorship requirement for both normal dispatch and recovery.</remarks>
     internal async Task<IReadOnlyList<FederationAuditRecord>> ReadOutboxAsync(
-        Guid projectId, string originNodeId, CancellationToken cancellationToken)
+        Guid projectId, string originNodeId, CancellationToken cancellationToken, bool includeAcknowledged = false)
     {
         var records = await ReadAsync(projectId, originNodeId, cancellationToken).ConfigureAwait(false);
         await using var scope = scopes.CreateAsyncScope();
@@ -283,12 +285,49 @@ public sealed partial class FederationAuditLedger(IServiceScopeFactory scopes)
                 row.RequestId == originNodeId)
             .Select(row => row.FederationOperationId).ToArrayAsync(cancellationToken).ConfigureAwait(false);
         var localIds = authored.ToHashSet(StringComparer.Ordinal);
+        var localRecords = records.Where(record => localIds.Contains(record.RecordId.ToString("N")));
+        if (includeAcknowledged)
+            return localRecords.ToArray();
+
         var delivered = await rows
             .Where(row => row.SourceType == ReceiptSource && row.WorkspaceId == workspaceId && row.AuditId.StartsWith(prefix))
             .Select(row => row.AuditId).ToArrayAsync(cancellationToken).ConfigureAwait(false);
         var receipts = delivered.ToHashSet(StringComparer.Ordinal);
-        return records.Where(record => localIds.Contains(record.RecordId.ToString("N")) &&
-            !receipts.Contains(Key("a", record))).ToArray();
+        return localRecords.Where(record => !receipts.Contains(Key("a", record))).ToArray();
+    }
+
+    /// <summary>Identifies absent audit records and rejects reuse of a retained identity with a different hash.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006/008 and TEST-MCP-227.
+    /// Compare durable record identities and hashes without changing either ledger or generating receipts.</remarks>
+    internal async Task<IReadOnlyList<FederationAuditRecordKey>> FindMissingRecordsAsync(Guid projectId, string originNodeId,
+        IReadOnlyList<FederationAuditRecordKey> offered, CancellationToken cancellationToken)
+    {
+        var workspaceId = projectId.ToString("D");
+        var keys = offered.Select(record => $"{KeyPrefix}r:{originNodeId}:{record.RecordId:N}").ToArray();
+        await using var scope = scopes.CreateAsyncScope();
+        var rows = await Control(scope).DataAuditLogs.AsNoTracking().IgnoreQueryFilters()
+            .Where(row => keys.Contains(row.AuditId)).ToArrayAsync(cancellationToken).ConfigureAwait(false);
+        var known = new Dictionary<Guid, string>();
+        foreach (var row in rows)
+        {
+            if (row.SourceType != RecordSource || row.WorkspaceId != workspaceId)
+                throw new FederationHistoryException("audit_id_conflict");
+
+            var record = ReadRecord(row);
+            if (record.ProjectId != projectId || !string.Equals(record.OriginNodeId, originNodeId, StringComparison.Ordinal) ||
+                row.AuditId != Key("r", record) || !known.TryAdd(record.RecordId, record.PayloadHash))
+                throw new FederationHistoryException("audit_id_conflict");
+        }
+
+        var missing = new List<FederationAuditRecordKey>();
+        foreach (var identity in offered)
+        {
+            if (!known.TryGetValue(identity.RecordId, out var retained))
+                missing.Add(identity);
+            else if (!string.Equals(retained, identity.PayloadHash, StringComparison.Ordinal))
+                throw new FederationHistoryException("audit_id_conflict");
+        }
+        return missing;
     }
 
     /// <summary>Persists a verified receipt without altering or pruning the origin record.</summary>

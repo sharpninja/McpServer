@@ -17,6 +17,7 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
     : BackgroundService
 {
     private readonly Dictionary<FederationBranchScope, WorkerFence> _fences = [];
+    private readonly Dictionary<Guid, Guid> _reconciledAuditEpochs = [];
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -201,6 +202,7 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
                     LogPollFailure(logger, project.ProjectId, "remote_unavailable");
                 }
             }
+            transient |= await ReconcileAuditEpochAsync(project, poll.HubEpoch, cancellationToken).ConfigureAwait(false);
             return transient;
         }
         catch (FederationHistoryException exception)
@@ -220,6 +222,35 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
         }
     }
 
+    /// <summary>Compares the permanent audit ledger once per connected epoch and resumes safely after restart.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006/008 and TEST-MCP-227.
+    /// An incomplete recovery leaves the epoch eligible for retry. Ordinary audit dispatch runs independently.</remarks>
+    private async Task<bool> ReconcileAuditEpochAsync(FederationProjectRoute project, Guid epoch, CancellationToken cancellationToken)
+    {
+        if (_reconciledAuditEpochs.TryGetValue(project.ProjectId, out var reconciled) && reconciled == epoch)
+            return false;
+
+        try
+        {
+            var transport = control.CreateAuditTransport(project, epoch);
+            await audit.ReconcileRestoredLedgerAsync(project, transport,
+                (offered, token) => transport.RequestMissingAsync(project.ProjectId, offered, token), cancellationToken)
+                .ConfigureAwait(false);
+            _reconciledAuditEpochs[project.ProjectId] = epoch;
+            return false;
+        }
+        catch (FederationHistoryException error)
+        {
+            LogAuditFailure(logger, project.ProjectId, error.Code);
+            return error.Code is "remote_unavailable" or "identity_unavailable" or "hub_epoch_changed";
+        }
+        catch (Exception error) when (IsTransientTransportError(error, cancellationToken))
+        {
+            LogAuditFailure(logger, project.ProjectId, "remote_unavailable");
+            return true;
+        }
+    }
+
     /// <summary>Claims a worker fence and reports an independently observed outcome for the current subscription.</summary>
     /// <remarks>2026-12-13: TASK-FEDPH6-001, TEST-MCP-226/228/237. Unpublished merge heads are eligible for the publication worker.</remarks>
     private async Task ProcessAsync(FederationProjectRoute route, FederationSyncWork work, Guid epoch, string token,
@@ -228,6 +259,26 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
         var status = await history.StatusAsync(route, cancellationToken).ConfigureAwait(false);
         if (status.Published?.Head != work.PublishedHead || status.Published?.HubEpoch != epoch)
             await history.ObservePublishedHeadAsync(route, work.PublishedHead, epoch, cancellationToken).ConfigureAwait(false);
+        // 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+        // Recover the previously advertised head before assessing an incoming move against the older backup.
+        // Publication returns the durable hub receipt and never changes the retained node ref.
+        if (status.Local.Head != work.PublishedHead && control.HasPublicationTransport(route.ProjectId) &&
+            await history.FindRestoredPublicationAsync(route, work.PublishedHead, epoch, cancellationToken).ConfigureAwait(false)
+                is { } recovery)
+        {
+            try
+            {
+                await new FederationNodePublicationTransport(route, control).PublishAsync(recovery, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (FederationHistoryException error) when (error.Code == "head_changed")
+            {
+                // Another writer advanced the restored target since this poll. Re-read before retrying.
+            }
+            cadence.Wake();
+            return;
+        }
+
         if (status.Local.Head != work.PublishedHead && !control.HasIncomingTransport(route.ProjectId))
             return;
 

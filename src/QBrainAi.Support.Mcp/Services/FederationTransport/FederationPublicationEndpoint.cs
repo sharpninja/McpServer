@@ -47,6 +47,19 @@ internal static class FederationPublicationEndpoint
             request = await store.ReadPreparedPublicationAsync(node.NodeId, proposed.ProjectId, proposed.Branch, proposed.RequestId,
                 proposed.CandidateHead, cancellationToken).ConfigureAwait(false) ??
                 request with { ExpectedPublishedHead = target.Head, HubEpoch = target.HubEpoch };
+            if (proposed.Recovery is { } recovery)
+            {
+                if (recovery.HubEpoch == Guid.Empty || !FederationHistorySql.IsHash(recovery.ExpectedHead) ||
+                    FederationPublicationIntent.CreateRecoveryRequestId(
+                        new(proposed.ProjectId, node.NodeId, proposed.Branch), recovery.HubEpoch,
+                        recovery.ExpectedHead, proposed.CandidateHead) != proposed.RequestId)
+                    return Failure("invalid_request", request);
+                if (recovery.HubEpoch != request.HubEpoch)
+                    return Failure("hub_epoch_changed", request);
+                if (recovery.ExpectedHead != request.ExpectedPublishedHead)
+                    return Failure("head_changed", request);
+            }
+
             if (request.HubEpoch != target.HubEpoch)
                 return Failure("hub_epoch_changed", request);
 
@@ -57,9 +70,22 @@ internal static class FederationPublicationEndpoint
             if (request.CandidateHead == target.Head || request.ExpectedPublishedHead != target.Head)
                 return Failure("head_changed", request);
 
-            var upload = nativeRoutes.ResolveUpload(request.ProjectId, node.NodeId, request.RequestId);
+            if (proposed.Recovery is null || nativeRoutes.TryResolveUpload(request.ProjectId, node.NodeId, request.RequestId, out _))
+            {
+                var configured = nativeRoutes.ResolveUpload(request.ProjectId, node.NodeId, request.RequestId);
+                await store.PreparePublicationAsync(node.NodeId, request, target, cancellationToken, admitRefMove: false)
+                    .ConfigureAwait(false);
+                return Results.Json(new FederationPreparedPublication(request, configured.Path, null),
+                    FederationPublicationJsonContext.Default.FederationPreparedPublication);
+            }
+
+            var key = new FederationNativeRemoteCatalog.UploadKey(request.ProjectId, node.NodeId, request.RequestId);
+            await using var uploadGate = await gates.EnterAsync(key.Scope, cancellationToken).ConfigureAwait(false);
             await store.PreparePublicationAsync(node.NodeId, request, target, cancellationToken, admitRefMove: false)
                 .ConfigureAwait(false);
+            var upload = nativeRoutes.RegisterRecoveryUpload(node.NodeId, request);
+            await repositories.PrepareRecoveryCandidateAsync(upload, request, cancellationToken).ConfigureAwait(false);
+            upload.MarkRecoveryReady();
             return Results.Json(new FederationPreparedPublication(request, upload.Path, null),
                 FederationPublicationJsonContext.Default.FederationPreparedPublication);
         }
@@ -117,13 +143,23 @@ internal static class FederationPublicationEndpoint
             if (target.Head != request.ExpectedPublishedHead)
                 return Failure("head_changed", request);
 
-            var upload = nativeRoutes.ResolveUpload(request.ProjectId, node.NodeId, request.RequestId);
-            var uploadKey = upload.Upload ?? throw new FederationHistoryException("unauthorized_project");
-            await using var uploadGate = await gates.EnterAsync(uploadKey.Scope, cancellationToken).ConfigureAwait(false);
-            await validator.VerifyAsync(uploadKey, request, node, cancellationToken).ConfigureAwait(false);
+            var key = new FederationNativeRemoteCatalog.UploadKey(request.ProjectId, node.NodeId, request.RequestId);
+            await using var uploadGate = await gates.EnterAsync(key.Scope, cancellationToken).ConfigureAwait(false);
+            if (!nativeRoutes.TryResolveUpload(request.ProjectId, node.NodeId, request.RequestId, out var upload))
+            {
+                if (FederationPublicationIntent.CreateRecoveryRequestId(new(request.ProjectId, node.NodeId, request.Branch),
+                        request.HubEpoch, request.ExpectedPublishedHead, request.CandidateHead) != request.RequestId ||
+                    !await store.HasActiveRecoveryUploadAsync(node.NodeId, request, cancellationToken).ConfigureAwait(false))
+                    return Failure("unauthorized_project", request);
+
+                upload = nativeRoutes.RegisterRecoveryUpload(node.NodeId, request);
+            }
+
+            var source = upload!.Recovery is null ? repositories.ResolveCandidate(key) : repositories.ResolveRecoveryCandidate(upload);
+            await validator.VerifyAsync(source, request, node, cancellationToken).ConfigureAwait(false);
             await using var publicBranch = repositories.CreatePublicConnection(request.ProjectId, request.Branch);
             await publicBranch.OpenAsync(cancellationToken).ConfigureAwait(false);
-            await using var importedCandidate = await validator.ImportAsync(publicBranch, upload, request, cancellationToken).ConfigureAwait(false);
+            await using var importedCandidate = await validator.ImportAsync(publicBranch, source, request, cancellationToken).ConfigureAwait(false);
             await store.PreparePublicationAsync(node.NodeId, request, target, cancellationToken).ConfigureAwait(false);
 
             var currentNode = await admission.AuthenticateAsync(context).ConfigureAwait(false);
@@ -198,8 +234,15 @@ internal static class FederationPublicationEndpoint
 }
 
 /// <summary>Identifies the exact unpublished native commit before allocating remote transport work.</summary>
-/// <remarks>2026-12-11: TASK-FEDPH5-003, TR-MCP-FEDERATION-005/008 and TEST-MCP-226/229.</remarks>
-internal sealed record FederationPublicationProposal(Guid ProjectId, string Branch, Guid RequestId, string CandidateHead);
+/// <remarks>2026-12-11: TASK-FEDPH5-003, TR-MCP-FEDERATION-005/008 and TEST-MCP-226/229.
+/// 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006 and TEST-MCP-227.
+/// Bind a recovery proposal to the exact restored epoch and head.</remarks>
+internal sealed record FederationPublicationProposal(Guid ProjectId, string Branch, Guid RequestId, string CandidateHead,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FederationRestoredPublicationTarget? Recovery = null);
+
+/// <summary>Carries the exact restored public target proved by the node before attempting recovery.</summary>
+/// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
+internal sealed record FederationRestoredPublicationTarget(Guid HubEpoch, string ExpectedHead);
 
 /// <summary>Returns the immutable wire command, an authorized selector or the original published receipt.</summary>
 /// <remarks>2026-12-11: TASK-FEDPH5-003, TR-MCP-FEDERATION-005/008 and TEST-MCP-226/229.</remarks>

@@ -15,20 +15,20 @@ namespace QBrainAi.Support.Mcp.Services;
 /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-ConcurrentPublishPreservesBothHistories,
 /// FR-MCP-184 ac-CloneOmitsSecrets and FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy,
 /// TR-MCP-FEDERATION-005/011/012, TEST-MCP-226/232/233.</remarks>
-internal sealed class FederationHubCandidateValidator(FederationHubPublicRepositories repositories,
-    FederationHubEnrollmentStore enrollment,
+internal sealed class FederationHubCandidateValidator(FederationHubEnrollmentStore enrollment,
     ISessionLogSanitizer sanitizer, IOptions<SessionLogSanitizationOptions> sanitization)
 {
     private const string CandidateBranch = "main";
 
     /// <summary>Validates ancestry, physical schema, constraints and project invariants before public object import.</summary>
-    internal async Task VerifyAsync(FederationNativeRemoteCatalog.UploadKey key, FederationPublicationRequest request,
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006 and TEST-MCP-227.
+    /// Apply the same validation to regular uploads and automatically allocated recovery archives.</remarks>
+    internal async Task VerifyAsync(FederationHubPublicRepositories.Candidate source, FederationPublicationRequest request,
         FederationAuthenticatedNode node, CancellationToken cancellationToken)
     {
         if (!sanitization.Value.Enabled)
             throw new FederationHistoryException("unsupported_capability");
 
-        var source = repositories.ResolveCandidate(key);
         var route = new FederationProjectRoute(request.ProjectId, node.NodeId, node.OwnerSubjectId, AppContext.BaseDirectory,
             FederationProjectRoute.SeedRecoverySchema, CandidateBranch, source.ConnectionString);
         await using var database = route.CreateUntrackedContext();
@@ -89,12 +89,12 @@ internal sealed class FederationHubCandidateValidator(FederationHubPublicReposit
     /// <summary>Transfers only the validated candidate's committed main through a private detached native remote.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-HubDraftDoesNotBlockRemote,
     /// FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy, TR-MCP-FEDERATION-005/012, TEST-MCP-226/233.
-    /// The target is a new, hub-owned directory. Neither SQL-served repository is accessible through this file remote.</remarks>
-    internal async Task<FederationDetachedRefTransfer> ImportAsync(MySqlConnection publicConnection, FederationNativeRemoteCatalog.Backend upload,
+    /// The target is a new, hub-owned directory. Neither SQL-served repository is accessible through this file remote.
+    /// 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006 and TEST-MCP-227.
+    /// Import from the authorized detached recovery archive using the same committed-main transfer as regular publication.</remarks>
+    internal async Task<FederationDetachedRefTransfer> ImportAsync(MySqlConnection publicConnection, FederationHubPublicRepositories.Candidate source,
         FederationPublicationRequest request, CancellationToken cancellationToken)
     {
-        var key = upload.Upload ?? throw new FederationHistoryException("unauthorized_project");
-        var source = repositories.ResolveCandidate(key);
         var transfer = new FederationDetachedRefTransfer(publicConnection, Directory.CreateTempSubdirectory("qbrain-publication-"));
         try
         {

@@ -67,10 +67,40 @@ public sealed partial class FederationHubIdentityBindingTests
         }
     }
 
+    /// <summary>Replays the exact lost publication acknowledgement after restarting the disposable hub.</summary>
+    /// <remarks>2026-12-16: TASK-FEDPH6-004, FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit,
+    /// TR-MCP-FEDERATION-008 and TEST-MCP-229. The original and restarted hosts use the same durable stores.</remarks>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task RecoveryReplaysLostAcknowledgmentAfterHubRestart() =>
+        RunPublicationAcceptanceAsync(nameof(PublicationCase.LostAcknowledgment), nativeUpload: false, restartAfterLostAck: true);
+
+    /// <summary>Recovers missing permanent audit records from the originating node after an older hub restore.</summary>
+    /// <remarks>2026-12-16: TASK-FEDPH6-004, FR-MCP-179 ac-HubRestoreFromOlderBackup,
+    /// TR-MCP-FEDERATION-006/008 and TEST-MCP-227. Reuse the native restore's durable epoch and public-ref assertions.</remarks>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task OlderHubRestoreRequestsExactMissingAuditRecords() =>
+        RunPublicationAcceptanceAsync(nameof(Polling.PollingCase.Restore), nativeUpload: false, reconcileRestoreAudit: true);
+
+    /// <summary>Republishes only verified prior history while preserving the node's unpublished descendant.</summary>
+    /// <remarks>2026-12-16: TASK-FEDPH6-004, FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+    /// Provisions an exact private upload slot in the disposable fixture to exercise guarded acceptance.</remarks>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task OlderHubRestoreRepublishesOnlyPreviouslyAcceptedHistory() =>
+        RunPublicationAcceptanceAsync(nameof(Polling.PollingCase.Restore), nativeUpload: false, verifyRestoreHistory: true);
+
     /// <summary>Runs the same publication contract with either pre-staged SQL or the pinned native upload boundary.</summary>
-    /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-HubDraftDoesNotBlockRemote, TR-MCP-FEDERATION-005 and TEST-MCP-226.</remarks>
+    /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-HubDraftDoesNotBlockRemote, TR-MCP-FEDERATION-005 and TEST-MCP-226.
+    /// 2026-12-16: TASK-FEDPH6-004, FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit, TEST-MCP-229. Enable
+    /// the hub restart in the recovery case while preserving the other publication cases' fixture lifecycle.
+    /// 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227. Bind ledger recovery to the same epoch rotation
+    /// and let the ordinary worker deliver through native remotesapi when given the pinned recovery fixture.</remarks>
     internal static async Task RunPublicationAcceptanceAsync(string publicationCase, bool nativeUpload,
-        bool ordinaryUpload = false, string controlProviderKey = "sqlite", bool ordinaryReceive = false)
+        bool ordinaryUpload = false, string controlProviderKey = "sqlite", bool ordinaryReceive = false,
+        bool restartAfterLostAck = false, bool reconcileRestoreAudit = false, bool verifyRestoreHistory = false,
+        string? recoveryBackend = null, bool verifyRecoveryReview = false)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var directory = Directory.CreateTempSubdirectory("phase5-native-accept-");
@@ -138,7 +168,7 @@ public sealed partial class FederationHubIdentityBindingTests
                         "SELECT TargetValue FROM TodoItems WHERE Id='T1'", cancellationToken)));
             }
 
-            var retainReviews = workerReview || publicationCase == "ReviewPins";
+            var retainReviews = workerReview || verifyRecoveryReview || publicationCase == "ReviewPins";
             var receiverBase = expectedHead;
             var receiverMigration = schemaCatchUp ? "20261204221312_Schema2" : "20261215_RequiredReceiverValue";
             const string receiverSchema = "2";
@@ -207,6 +237,8 @@ public sealed partial class FederationHubIdentityBindingTests
             using var certificate = CreateCertificate(authority);
             await using var native = authority is null ? null :
                 await NativeCandidateUpload.StartAsync(directory, publicConnection, uploadConnection, certificate, authority, cancellationToken);
+            await using var nativeRecovery = recoveryBackend is null ? null : await NativeBackendFixture.StartAsync(
+                recoveryBackend, directory.CreateSubdirectory("automatic-recovery").FullName, native!.Origin, cancellationToken);
             var inspection = native is null ? uploadConnection : await RestorePublicationFixtureAsync(dolt.ProjectConnection,
                 directory.FullName, "project_inspection", cancellationToken);
             if (native is not null && mixedSchema)
@@ -253,6 +285,8 @@ public sealed partial class FederationHubIdentityBindingTests
             };
             if (retainReviews)
             {
+                if (verifyRecoveryReview)
+                    hubOptions.HubUploadRepositories[0].NodeId = secondNode;
                 hubOptions.HubReviewIngressRepositories.Add(hubOptions.HubUploadRepositories[0]);
                 hubOptions.HubUploadRepositories.RemoveAt(0);
             }
@@ -290,14 +324,17 @@ public sealed partial class FederationHubIdentityBindingTests
                     NodeId = Node,
                     OwnerSubjectId = Owner,
                     SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret))),
-                    AllowedScopes = [publishScope, readScope, controlScope],
+                    AllowedScopes = reconcileRestoreAudit
+                        ? [publishScope, readScope, controlScope, auditScope]
+                        : [publishScope, readScope, controlScope],
                 }, new()
                 {
                     NodeId = secondNode,
                     OwnerSubjectId = secondOwner,
                     SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(alternativeSecret))),
-                    AllowedScopes = workerReview ? [publishScope, otherScope] : effectIsolation ? [publishScope, auditScope] :
-                        ordinaryReceive ? [publishScope, readScope, controlScope] : [publishScope],
+                    AllowedScopes = workerReview ? [publishScope, otherScope] :
+                        effectIsolation ? [publishScope, auditScope] :
+                        ordinaryReceive || recoveryBackend is not null ? [publishScope, readScope, controlScope] : [publishScope],
                 }],
             };
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -345,8 +382,16 @@ public sealed partial class FederationHubIdentityBindingTests
             }
 
             var preparationSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var recoveryWriteInterrupted = 0;
+            string? recoveryHeadAtFailure = null;
+            long recoveryGenerationAtFailure = 0;
+            var hubAuditFile = Path.Combine(directory.FullName, "hub-audit-original.db");
+            var restoredAuditFile = Path.Combine(directory.FullName, "hub-audit-restored.db");
+
+            // 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+            // Run the same authenticated endpoint against each hub's independently owned audit store.
             async Task<WebApplication> StartHubAsync(FederationHubPublicRepositories publicRepositories,
-                FederationHubEnrollmentStore controlStore, IConfiguration hubConfiguration)
+                FederationHubEnrollmentStore controlStore, IConfiguration hubConfiguration, string? auditFile = null)
             {
                 var builder = WebApplication.CreateSlimBuilder();
                 builder.Logging.ClearProviders();
@@ -374,6 +419,14 @@ public sealed partial class FederationHubIdentityBindingTests
                 builder.Services.AddScoped<FederationReferenceTokenAdmission>();
                 builder.Services.AddSingleton(services => new FederationBranchEditLeaseStore(
                     services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, Path.Combine(directory.FullName, "federation-branch-gates")));
+
+                if (auditFile is not null)
+                {
+                    builder.Services.AddDbContext<QBrainAi.Support.Mcp.Storage.McpDbContext>(
+                        options => options.UseSqlite(CreateRecoveryAuditConnection(auditFile)));
+                    builder.Services.AddSingleton<FederationAuditLedger>();
+                    builder.Services.AddSingleton(TimeProvider.System);
+                }
 
                 if (retainReviews || effectIsolation)
                 {
@@ -405,7 +458,7 @@ public sealed partial class FederationHubIdentityBindingTests
                             await next(context);
                         });
                     }
-                    if (ordinaryReceive || workerReview || publicationCase == nameof(Polling.PollingCase.RepeatedRead))
+                    if (ordinaryReceive || workerReview || recoveryBackend is not null || publicationCase == nameof(Polling.PollingCase.RepeatedRead))
                     {
                         host.Use(async (context, next) =>
                         {
@@ -418,7 +471,12 @@ public sealed partial class FederationHubIdentityBindingTests
                                 "/qbrainai/federation/control/report" => "report",
                                 FederationReviewRetentionEndpoint.PrepareRoute => "review-prepare",
                                 FederationReviewRetentionEndpoint.RetainRoute => "review-retain",
-                                _ when context.Request.ContentType?.StartsWith("application/grpc", StringComparison.Ordinal) is true => "native-grpc",
+                                "/qbrainai/federation/publication/prepare" => "publication-prepare",
+                                "/qbrainai/federation/publication/accept" => "publication-accept",
+                                _ when path.StartsWith(FederationNativeRemoteCatalog.ObjectPathPrefix, StringComparison.Ordinal) =>
+                                    "native-object-" + context.Request.Method,
+                                _ when context.Request.ContentType?.StartsWith("application/grpc", StringComparison.Ordinal) is true =>
+                                    "native-grpc-" + path[(path.LastIndexOf('/') + 1)..],
                                 _ => null,
                             };
                             if (operation is null)
@@ -428,8 +486,26 @@ public sealed partial class FederationHubIdentityBindingTests
                             }
 
                             synchronizationTrace.AddOrUpdate((operation, 0), 1, static (_, count) => count + 1);
+                            if (recoveryBackend is not null && operation == "native-object-PUT" &&
+                                Interlocked.CompareExchange(ref recoveryWriteInterrupted, 1, 0) == 0)
+                            {
+                                // 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+                                // Refuse one native write and record the independently observed public state before retry.
+                                recoveryHeadAtFailure = await publicRepositories.ReadHeadAsync(Atlas, "main", cancellationToken);
+                                var targetAtFailure = await controlStore.ReadOrInitializeTargetAsync(Atlas, "main",
+                                    recoveryHeadAtFailure, cancellationToken);
+                                recoveryGenerationAtFailure = targetAtFailure.Generation;
+                                context.Response.StatusCode = 503;
+                                synchronizationTrace.AddOrUpdate((operation, 503), 1, static (_, count) => count + 1);
+                                return;
+                            }
                             await next(context);
-                            synchronizationTrace.AddOrUpdate((operation, context.Response.StatusCode), 1, static (_, count) => count + 1);
+                            var trailers = context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpResponseTrailersFeature>()?.Trailers;
+                            var grpcStatus = trailers?["grpc-status"].ToString();
+                            if (string.IsNullOrEmpty(grpcStatus))
+                                grpcStatus = context.Response.Headers["grpc-status"].ToString();
+                            var status = int.TryParse(grpcStatus, out var grpc) ? 600 + grpc : context.Response.StatusCode;
+                            synchronizationTrace.AddOrUpdate((operation, status), 1, static (_, count) => count + 1);
                         });
                     }
 
@@ -449,6 +525,14 @@ public sealed partial class FederationHubIdentityBindingTests
                         await scope.ServiceProvider.GetRequiredService<QBrainAi.Support.Mcp.Storage.McpDbContext>()
                             .Database.EnsureCreatedAsync(cancellationToken);
                     }
+                    if (auditFile is not null)
+                    {
+                        FederationAuditEndpoint.Map(host);
+                        await using var scope = host.Services.CreateAsyncScope();
+                        await scope.ServiceProvider.GetRequiredService<QBrainAi.Support.Mcp.Storage.McpDbContext>()
+                            .Database.EnsureCreatedAsync(cancellationToken);
+                    }
+
                     await stores.InitializeAsync(host.Services, cancellationToken);
                     await host.StartAsync(cancellationToken);
                     return host;
@@ -460,7 +544,8 @@ public sealed partial class FederationHubIdentityBindingTests
                 }
             }
 
-            await using var app = await StartHubAsync(repositories, enrollment, configuration);
+            await using var app = await StartHubAsync(repositories, enrollment, configuration,
+                reconcileRestoreAudit ? hubAuditFile : null);
             using var client = CreateClient(new Uri(GetAddress(app)), certificate);
             if (effectIsolation)
             {
@@ -712,7 +797,7 @@ public sealed partial class FederationHubIdentityBindingTests
                 return;
             }
 
-            if (native is not null)
+            if (native is not null && recoveryBackend is null)
             {
                 await AssertCandidateUploadAsync(native.Observe(client, secret, publicConnection, peer, expectedHead,
                     candidateHead, cancellationToken));
@@ -808,8 +893,25 @@ public sealed partial class FederationHubIdentityBindingTests
                     return;
                 }
 
+                var historyRecovery = verifyRestoreHistory
+                    ? await RecoveryHistoryFixture.PrepareAsync(uploadConnection, directory.FullName, expectedHead,
+                        candidateHead, alternativeHead, Polling.InitialEpoch, cancellationToken)
+                    : null;
+                var recoveryArchiveRoot = Path.Combine(directory.FullName, "automatic-recovery");
+                var recoveryInspectionRoot = Path.Combine(directory.FullName, "recovery-inspection");
+                using var recoveryInspection = historyRecovery is null ? null :
+                    new LocalProjectDoltFixture(Directory.CreateDirectory(recoveryInspectionRoot).FullName);
+                if (recoveryInspection is not null)
+                    await recoveryInspection.PrepareAsync(cancellationToken, Atlas, schema: FederationProjectRoute.SeedRecoverySchema);
+
+                await using var auditRecovery = reconcileRestoreAudit
+                    ? await RecoveryAuditFixture.PrepareAsync(client, app.Services.GetRequiredService<FederationAuditLedger>(),
+                        secret, directory.FullName, hubAuditFile, restoredAuditFile, uploadConnection, target.HubEpoch,
+                        cancellationToken)
+                    : null;
                 WebApplication? reopened = null;
                 HttpClient? restoredClient = null;
+                FederationHubEnrollmentStore? restoredStore = null;
                 var catalog = new MySqlConnectionStringBuilder(publicConnection) { Database = "project_restored" };
                 IConfiguration CreateRestoredConfiguration(McpDatabaseProviderOptions restored) =>
                     new ConfigurationBuilder().AddConfiguration(configuration)
@@ -842,14 +944,107 @@ public sealed partial class FederationHubIdentityBindingTests
                     {
                         var restoredConfiguration = CreateRestoredConfiguration(restored);
                         var restoredRuntime = McpDatabaseConfigurationResolver.ResolveRuntimeOptions(restoredConfiguration, null);
-                        var restoredEnrollment = new FederationHubEnrollmentStore(restoredRuntime.ProviderOptions, TimeProvider.System);
-                        reopened = await StartHubAsync(new(hubOptions, restoredConfiguration, restoredRuntime), restoredEnrollment, restoredConfiguration);
+                        restoredStore = new FederationHubEnrollmentStore(restoredRuntime.ProviderOptions, TimeProvider.System);
+                        if (historyRecovery is not null)
+                        {
+                            hubOptions.HubRecoveryRepositories.Add(new()
+                            {
+                                ProjectId = Atlas,
+                                WireRepositoryPath = "atlas/recovery",
+                                PrivateRemoteGrpcOrigin = nativeRecovery?.Grpc ?? privateOrigin,
+                                PrivateRemoteObjectOrigin = nativeRecovery?.Objects ?? objectOrigin,
+                                PrivateRemoteCredentialName = nativeRecovery is null ? "owned" : "recovery-owned",
+                                InspectionConnectionName = "recovery_inspection",
+                                ArchiveRoot = recoveryArchiveRoot,
+                            });
+                            restoredConfiguration = new ConfigurationBuilder().AddConfiguration(restoredConfiguration)
+                                .AddInMemoryCollection(new Dictionary<string, string?>
+                                {
+                                    ["ConnectionStrings:recovery_inspection"] = recoveryInspection!.ProjectConnection,
+                                    ["Mcp:Federation:BackendCredentials:recovery-owned"] = nativeRecovery?.Credential,
+                                }).Build();
+                        }
+                        reopened = await StartHubAsync(new(hubOptions, restoredConfiguration, restoredRuntime), restoredStore,
+                            restoredConfiguration, reconcileRestoreAudit ? restoredAuditFile : null);
                         restoredClient = CreateClient(new Uri(GetAddress(reopened)), certificate);
                         return restoredClient;
                     });
                 try
                 {
                     await Polling.AssertScenarioAsync(scenario, pollingProbe);
+                    if (historyRecovery is not null)
+                    {
+                        Assert.NotNull(restoredClient);
+                        Assert.NotNull(restoredStore);
+                        if (recoveryBackend is null)
+                            await historyRecovery.VerifyAsync(restoredClient, restoredStore, catalog.ConnectionString, secret,
+                                alternativeSecret, recoveryArchiveRoot, cancellationToken);
+                        else
+                        {
+                            try
+                            {
+                                var pin = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+                                await historyRecovery.VerifyWorkerAsync(restoredStore, catalog.ConnectionString, native!.Remote,
+                                    pin, secret, recoveryArchiveRoot, cancellationToken);
+                                Assert.Equal(expectedHead, recoveryHeadAtFailure);
+                                Assert.Equal(40L, recoveryGenerationAtFailure);
+                                await native.MirrorPublicHeadAsync(catalog.ConnectionString, cancellationToken);
+
+                                var incomingRoute = new FederationProjectRoute(Atlas, secondNode, secondOwner, directory.FullName,
+                                    FederationProjectRoute.SeedRecoverySchema, "main", peer, "BB");
+                                Assert.Equal(expectedHead, await ReadHeadAsync(peer, "main", cancellationToken));
+                                var pending = await restoredStore.PollAsync(Atlas, "main", secondNode, secondOwner, cancellationToken);
+                                var originalWork = Assert.Single(pending.Subscriptions);
+                                Assert.Equal((candidateHead, 41L), (originalWork.PublishedHead, originalWork.DesiredGeneration));
+                                var readRemote = native.Remote with { Endpoint = new Uri(native.Origin, "atlas/public") };
+                                FederationSyncWork? latest = originalWork;
+                                async Task<FederationSyncWork?> ReadPeerWorkAsync(CancellationToken token)
+                                {
+                                    var work = await restoredStore.PollAsync(Atlas, "main", secondNode, secondOwner, token);
+                                    latest = work.Subscriptions.SingleOrDefault();
+                                    return latest;
+                                }
+
+                                if (verifyRecoveryReview)
+                                {
+                                    await RunPublicationFixtureSqlAsync(peer,
+                                        "UPDATE TodoItems SET Title='retained peer change' WHERE Id='T1'", cancellationToken);
+                                    await RunPublicationFixtureSqlAsync(peer,
+                                        "CALL DOLT_COMMIT('-Am', 'retained peer change')", cancellationToken);
+                                    var competingHead = await ReadHeadAsync(peer, "main", cancellationToken);
+                                    var review = await FederationLocalExecutionBindingTests.VerifyPhase6ReviewOriginAsync(
+                                        incomingRoute, peer, readRemote, pin, alternativeSecret, async token =>
+                                            (await ReadPeerWorkAsync(token))?.Outcome == "needs_review",
+                                        advanceHub: null, () => DescribeHubWork(latest));
+                                    Assert.Equal((expectedHead, competingHead, candidateHead),
+                                        (review.BaseHead, review.LocalHead, review.IncomingHead));
+                                    Assert.Equal(competingHead, await ReadHeadAsync(peer, "main", cancellationToken));
+                                    Assert.Equal(candidateHead, await ReadHeadAsync(catalog.ConnectionString, "main", cancellationToken));
+                                }
+                                else
+                                {
+                                    await FederationLocalExecutionBindingTests.VerifyPhase6IncomingOriginAsync(incomingRoute, peer, readRemote,
+                                        pin, alternativeSecret, candidateHead, async token => await ReadPeerWorkAsync(token) is null,
+                                        () => DescribeHubWork(latest));
+                                    Assert.Equal(candidateHead, await ReadHeadAsync(peer, "main", cancellationToken));
+                                }
+                            }
+                            finally
+                            {
+                                TestContext.Current.TestOutputHelper?.WriteLine(DescribeHubWork(null));
+                            }
+                        }
+                    }
+
+                    if (auditRecovery is not null)
+                    {
+                        Assert.NotNull(reopened);
+                        Assert.NotNull(restoredClient);
+                        Assert.NotNull(restoredStore);
+                        await auditRecovery.VerifyAsync(restoredClient,
+                            reopened.Services.GetRequiredService<FederationAuditLedger>(),
+                            await restoredStore.GetCurrentHubEpochAsync(cancellationToken), cancellationToken);
+                    }
                 }
                 finally
                 {
@@ -903,13 +1098,36 @@ public sealed partial class FederationHubIdentityBindingTests
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
             Assert.Equal(expectedHead, await ReadHeadAsync(publicConnection, "main", cancellationToken));
 
-            using var probe = new NativePublicationProbe(() => CreateClient(new Uri(GetAddress(app)), certificate),
-                enrollment, new(Atlas, target.HubEpoch, publicConnection, dolt.ProjectConnection, peer, expectedHead),
-                new(Node, ClientId, secret, uploadConnection, mergeA, candidateHead),
-                new(secondNode, "fed.node." + secondNode, alternativeSecret, alternative, mergeB, alternativeHead),
-                directory.FullName, cancellationToken);
-            await probe.ReconnectAsync();
-            await AssertAcceptanceAsync(Enum.Parse<PublicationCase>(publicationCase), probe);
+            WebApplication? restartedHub = null;
+            var currentStore = enrollment;
+
+            // 2026-12-16: FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit and TEST-MCP-229.
+            // Rebuild host, repository and control-store instances over the retained durable data.
+            async Task RestartHubAsync()
+            {
+                await app.StopAsync(cancellationToken);
+                currentStore = new FederationHubEnrollmentStore(provider, TimeProvider.System);
+                restartedHub = await StartHubAsync(new(hubOptions, configuration, runtime), currentStore, configuration);
+            }
+
+            try
+            {
+                using var probe = new NativePublicationProbe(
+                    () => CreateClient(new Uri(GetAddress(restartedHub ?? app)), certificate),
+                    () => currentStore, new(Atlas, target.HubEpoch, publicConnection, dolt.ProjectConnection, peer, expectedHead),
+                    new(Node, ClientId, secret, uploadConnection, mergeA, candidateHead),
+                    new(secondNode, "fed.node." + secondNode, alternativeSecret, alternative, mergeB, alternativeHead),
+                    directory.FullName, cancellationToken, restartAfterLostAck ? RestartHubAsync : null);
+                await probe.ReconnectAsync();
+                await AssertAcceptanceAsync(Enum.Parse<PublicationCase>(publicationCase), probe);
+                if (restartAfterLostAck)
+                    Assert.NotNull(restartedHub);
+            }
+            finally
+            {
+                if (restartedHub is not null)
+                    await restartedHub.DisposeAsync();
+            }
             if (native is not null)
                 Assert.Equal(candidateHead, await ReadHeadAsync(inspection, "main", cancellationToken));
 
@@ -1178,10 +1396,11 @@ public sealed partial class FederationHubIdentityBindingTests
 
     /// <summary>Binds the approved publication assertions to authenticated requests and independent native and control reads.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-ConcurrentPublishPreservesBothHistories,
-    /// FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit, TR-MCP-FEDERATION-005/008 and TEST-MCP-226/229.</remarks>
-    private sealed class NativePublicationProbe(Func<HttpClient> connect, FederationHubEnrollmentStore store,
+    /// FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit, TR-MCP-FEDERATION-005/008 and TEST-MCP-226/229.
+    /// 2026-12-16: TASK-FEDPH6-004, TEST-MCP-229. Reconnect through the replacement hub in recovery tests.</remarks>
+    private sealed class NativePublicationProbe(Func<HttpClient> connect, Func<FederationHubEnrollmentStore> store,
         PublicationFixture fixture, PublicationWriter a, PublicationWriter b, string directory,
-        CancellationToken cancellationToken) : IPublicationProbe, IDisposable
+        CancellationToken cancellationToken, Func<Task>? restartHub) : IPublicationProbe, IDisposable
     {
         private HttpClient? _client;
         private string? _tokenA;
@@ -1248,9 +1467,16 @@ public sealed partial class FederationHubIdentityBindingTests
         }
 
         /// <summary>Reopens TLS transport and obtains fresh independently scoped reference tokens for both writers.</summary>
+        /// <remarks>2026-12-16: FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit and TEST-MCP-229.
+        /// At the replay boundary, optionally stop the original hub and open a fresh host.</remarks>
         public async Task ReconnectAsync()
         {
-            _client?.Dispose();
+            if (_client is not null)
+            {
+                _client.Dispose();
+                if (restartHub is not null)
+                    await restartHub();
+            }
             _client = connect();
             var scope = $"fed.project.{fixture.Project:D}.publish";
             _tokenA = await IssueAsync(_client, scope, a.Secret, cancellationToken, clientId: a.ClientId);
@@ -1263,7 +1489,7 @@ public sealed partial class FederationHubIdentityBindingTests
             var request = requestId == RequestA ? new AcceptRequest(RequestA, "C0", "A1") :
                 requestId == RequestB ? new AcceptRequest(RequestB, "C0", "B1") :
                 new AcceptRequest(MergeRequest, _mergeParent!, "M1");
-            var receipt = await store.ReadPublicationReceiptAsync(Writer(requestId).Node, Resolve(request), cancellationToken);
+            var receipt = await store().ReadPublicationReceiptAsync(Writer(requestId).Node, Resolve(request), cancellationToken);
             return receipt is null ? null : ProjectReceipt(receipt);
         }
 

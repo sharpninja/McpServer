@@ -54,6 +54,28 @@ public sealed partial class FederationHubEnrollmentStore
         return request;
     }
 
+    /// <summary>Verifies that a native recovery upload still matches a prepared request in the active epoch.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+    /// This check protects native RPC and sealed object transfers, including URLs issued before a restore or replay.</remarks>
+    internal async Task<bool> HasActiveRecoveryUploadAsync(string nodeId, FederationPublicationRequest request,
+        CancellationToken cancellationToken)
+    {
+        await using var db = FederationHubControlDbContext.Open(provider);
+        var intent = await db.Set<FederationHubPublication>().FindAsync(
+            [PublicationKey(nodeId, request.RequestId)], cancellationToken).ConfigureAwait(false);
+        if (intent is null || intent.Generation is not null)
+            return false;
+
+        VerifyRequest(intent, nodeId, request);
+        var epoch = await ReadSyncEpochAsync(db, cancellationToken).ConfigureAwait(false);
+        if (epoch != intent.HubEpoch)
+            return false;
+
+        var branch = await db.Set<FederationHubPublishedBranch>().FindAsync([intent.BranchKey], cancellationToken)
+            .ConfigureAwait(false);
+        return branch?.Head == intent.ExpectedHead;
+    }
+
     /// <summary>Records the exact request and arms ref reconciliation only after candidate validation.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178, FR-MCP-181, TR-MCP-FEDERATION-005/008/010 and TEST-MCP-226/229.
     /// Both stages hold the public branch gate. Upload preparation cannot authorize a native ref move.</remarks>

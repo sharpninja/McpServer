@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections;
 using System.Net;
 using Dolt.Services.Remotesapi.V1Alpha1;
@@ -21,6 +22,8 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
     internal const string ObjectPathPrefix = "/single_symmetric_key_sealed_request/";
     private readonly Dictionary<string, Backend> _repositories = new(StringComparer.Ordinal);
     private readonly Dictionary<UploadKey, Backend> _uploads = [];
+    private readonly ConcurrentDictionary<string, Backend> _recoveryUploads = new(StringComparer.Ordinal);
+    private readonly Dictionary<Guid, (string Prefix, Uri Grpc, string Objects, string Credential)> _recoveryBackends = [];
     private readonly Dictionary<(Guid ProjectId, string NodeId), Backend> _reviewIngress = [];
     private readonly MemoryCache _issued = new(new MemoryCacheOptions { SizeLimit = 16_384 });
     private readonly HttpClient _objectClient = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
@@ -73,6 +76,22 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
 
                 _reviewIngress.Add(owner, AddRepository(review, configuration, grant));
             }
+
+            foreach (var recovery in options.HubRecoveryRepositories)
+            {
+                if (recovery.WireRepositoryPath.Split('/') is not [var organization, var prefix] ||
+                    !IsPathSegment(organization) || !IsPathSegment(prefix) || prefix.Length > 64 ||
+                    !_repositories.Values.Any(route => route.ProjectId == recovery.ProjectId && route.Upload is null) ||
+                    _repositories.Keys.Any(path => path.StartsWith(recovery.WireRepositoryPath + "-", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("A recovery backend requires a distinct private repository namespace for its project.");
+
+                var credential = configuration["Mcp:Federation:BackendCredentials:" + recovery.PrivateRemoteCredentialName];
+                if (string.IsNullOrWhiteSpace(credential) || credential.Any(char.IsWhiteSpace) ||
+                    !_recoveryBackends.TryAdd(recovery.ProjectId, (recovery.WireRepositoryPath,
+                        ReadOrigin(recovery.PrivateRemoteGrpcOrigin, privateBackend: true),
+                        ReadOrigin(recovery.PrivateRemoteObjectOrigin, privateBackend: true).GetLeftPart(UriPartial.Authority), credential)))
+                    throw new InvalidOperationException("A recovery backend requires one gateway-owned configuration per project.");
+            }
         }
         catch
         {
@@ -105,6 +124,42 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
     internal Backend ResolveUpload(Guid projectId, string nodeId, Guid requestId) =>
         _uploads.TryGetValue(new(projectId, nodeId, requestId), out var backend) ? backend : throw Denied();
 
+    /// <summary>Looks up an explicitly provisioned legacy upload without creating a recovery slot.</summary>
+    internal bool TryResolveUpload(Guid projectId, string nodeId, Guid requestId, out Backend? backend) =>
+        _uploads.TryGetValue(new(projectId, nodeId, requestId), out backend);
+
+    /// <summary>Registers an exact prepared recovery upload with the trusted project backend.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
+    internal Backend RegisterRecoveryUpload(string nodeId, FederationPublicationRequest request)
+    {
+        if (!_recoveryBackends.TryGetValue(request.ProjectId, out var configured))
+            throw new FederationHistoryException("remote_unavailable");
+
+        var prefix = configured.Prefix;
+        var selector = prefix + "-" + request.RequestId.ToString("N");
+        var key = new UploadKey(request.ProjectId, nodeId, request.RequestId);
+        if (_recoveryUploads.TryGetValue(selector, out var existing))
+            return VerifyRecoveryBinding(existing, key, request);
+
+        var backend = new Backend(request.ProjectId, selector, configured.Grpc, configured.Objects, configured.Credential, key)
+        {
+            Recovery = request,
+        };
+        if (_recoveryUploads.TryAdd(selector, backend))
+            return backend;
+
+        backend.Dispose();
+        return VerifyRecoveryBinding(_recoveryUploads[selector], key, request);
+    }
+
+    /// <summary>Returns a selector only when it matches its immutable prepared binding.</summary>
+    private static Backend VerifyRecoveryBinding(Backend backend, UploadKey key, FederationPublicationRequest request) =>
+        backend.Upload == key && backend.Recovery == request ? backend : throw Denied();
+
+    /// <summary>Resolves exact static and automatically allocated selectors with identical lookup semantics.</summary>
+    private bool TryResolvePath(string path, out Backend? backend) =>
+        _repositories.TryGetValue(path, out backend) || _recoveryUploads.TryGetValue(path, out backend);
+
     /// <summary>Resolves only the dedicated private review slot for the enrolled project and node.</summary>
     /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180, TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
     internal Backend ResolveReviewIngress(Guid projectId, string nodeId) =>
@@ -119,11 +174,11 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
         var token = descriptor.FindFieldByName("repo_token")?.Accessor.GetValue(request) as string;
         Backend? route = null;
         if (repo is not null && (!IsPathSegment(repo.Org) || !IsPathSegment(repo.RepoName) ||
-            !_repositories.TryGetValue(repo.Org + "/" + repo.RepoName, out route)))
+                !TryResolvePath(repo.Org + "/" + repo.RepoName, out route)))
             throw Denied();
         if (!string.IsNullOrEmpty(path))
         {
-            if (!_repositories.TryGetValue(path, out var fromPath) || (route is not null && route != fromPath))
+            if (!TryResolvePath(path, out var fromPath) || (route is not null && route != fromPath))
                 throw Denied();
             route = fromPath;
         }
@@ -259,6 +314,13 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
             publish = true;
         }
 
+        if (backend.Recovery is { } recovery &&
+            (!backend.IsRecoveryReady ||
+             !await enrollment.HasBranchMembershipAsync(backend.ProjectId, recovery.Branch, node.NodeId, node.OwnerSubjectId,
+                cancellationToken).ConfigureAwait(false) ||
+             !await enrollment.HasActiveRecoveryUploadAsync(node.NodeId, recovery, cancellationToken).ConfigureAwait(false)))
+            throw Denied();
+
         var scoped = publish ? FederationProjectAuthorization.HasPublishScope(backend.ProjectId, node.Principal) :
             FederationProjectAuthorization.HasReadScope(backend.ProjectId, node.Principal);
         if (!scoped || !await enrollment.HasMembershipAsync(backend.ProjectId, node.NodeId, node.OwnerSubjectId,
@@ -272,6 +334,8 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
         _issued.Dispose();
         _objectClient.Dispose();
         foreach (var repository in _repositories.Values)
+            repository.Dispose();
+        foreach (var repository in _recoveryUploads.Values)
             repository.Dispose();
     }
 
@@ -355,12 +419,24 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
     internal sealed class Backend(Guid projectId, string path, Uri grpcOrigin, string objectOrigin,
         string credential, UploadKey? upload) : IDisposable
     {
+        private bool _recoveryReady;
         private readonly GrpcChannel _channel = GrpcChannel.ForAddress(grpcOrigin,
             new GrpcChannelOptions { HttpHandler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false }, DisposeHttpClient = true });
 
         internal Guid ProjectId { get; } = projectId;
         internal string Path { get; } = path;
         internal UploadKey? Upload { get; } = upload;
+        /// <summary>Holds the immutable publication request for an automatically allocated recovery archive.</summary>
+        /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006 and TEST-MCP-227.</remarks>
+        internal FederationPublicationRequest? Recovery { get; init; }
+
+        /// <summary>Exposes the temporary selector only after its private archive and inspection catalog are ready.</summary>
+        /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
+        internal bool IsRecoveryReady => Volatile.Read(ref _recoveryReady);
+        /// <summary>Admits native recovery transport after the private repository is ready for inspection.</summary>
+        /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006 and TEST-MCP-227.</remarks>
+        internal void MarkRecoveryReady() => Volatile.Write(ref _recoveryReady, true);
+
         internal string ObjectOrigin { get; } = objectOrigin;
         internal string Credential { get; } = credential;
         internal ChunkStoreService.ChunkStoreServiceClient Rpc => new(_channel);

@@ -20,7 +20,10 @@ internal sealed class FederationNodePublicationTransport(FederationProjectRoute 
         if (intent.Scope != route.Scope || intent.RequestId == Guid.Empty || !FederationHistorySql.IsHash(intent.Head))
             throw new FederationHistoryException("invalid_request");
 
-        var proposal = new FederationPublicationProposal(route.ProjectId, route.Branch, intent.RequestId, intent.Head);
+        var recovery = intent.RecoveryEpoch is { } recoveryEpoch && intent.RecoveryExpectedHead is { } recoveryHead
+            ? new FederationRestoredPublicationTarget(recoveryEpoch, recoveryHead)
+            : null;
+        var proposal = new FederationPublicationProposal(route.ProjectId, route.Branch, intent.RequestId, intent.Head, recovery);
         var grant = await control.IssuePublishGrantAsync(route, cancellationToken).ConfigureAwait(false);
         var prepared = await control.PreparePublicationAsync(proposal, grant, cancellationToken).ConfigureAwait(false);
         var command = prepared.Command;
@@ -29,6 +32,13 @@ internal sealed class FederationNodePublicationTransport(FederationProjectRoute 
             command.CandidateHead != proposal.CandidateHead || !FederationHistorySql.IsHash(command.ExpectedPublishedHead) ||
             command.HubEpoch == Guid.Empty)
             throw new FederationHistoryException("remote_unavailable");
+
+        // 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+        // Restore publication is valid only against the epoch and head proved at selection.
+        if (intent.RecoveryEpoch is { } epoch && command.HubEpoch != epoch)
+            throw new FederationHistoryException("hub_epoch_changed");
+        if (intent.RecoveryExpectedHead is { } expected && command.ExpectedPublishedHead != expected)
+            throw new FederationHistoryException("head_changed");
 
         var receipt = prepared.Receipt;
         if (receipt is null)

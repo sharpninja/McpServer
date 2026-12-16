@@ -15,6 +15,41 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase5;
 
 public sealed partial class FederationHubIdentityBindingTests
 {
+    /// <summary>Runs an owned native remotesapi server over one physically separate archive root.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227. Tests keep the recovery backend
+    /// entirely separate from public or legacy upload paths. The backend credential travels over redirected standard input.</remarks>
+    private sealed class NativeBackendFixture(FixtureProcess process, string grpc, string objects, string credential) : IAsyncDisposable
+    {
+        internal FixtureProcess Process { get; } = process;
+        internal string Grpc { get; } = grpc;
+        internal string Objects { get; } = objects;
+        internal string Credential { get; } = credential;
+
+        /// <summary>Starts the pinned backend and resolves the exact private loopback endpoints it announced.</summary>
+        internal static async Task<NativeBackendFixture> StartAsync(string executable, string root, Uri publicOrigin,
+            CancellationToken cancellationToken)
+        {
+            var credential = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            var backend = new FixtureProcess(executable, root, root, publicOrigin.GetLeftPart(UriPartial.Authority));
+            try
+            {
+                await backend.Input.WriteLineAsync(credential);
+                await backend.Input.FlushAsync(cancellationToken);
+                using var descriptor = JsonDocument.Parse(await backend.ReadLineAsync(cancellationToken));
+                return new(backend, FederationPinnedCloneBindingTests.ReadPrivateOrigin(descriptor, "grpc"),
+                    FederationPinnedCloneBindingTests.ReadPrivateOrigin(descriptor, "object"), credential);
+            }
+            catch
+            {
+                await backend.DisposeAsync();
+                throw;
+            }
+        }
+
+        /// <inheritdoc />
+        public ValueTask DisposeAsync() => Process.DisposeAsync();
+    }
+
     /// <summary>Provides the approved native remotesapi backend behind the real hub gateway.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-HubDraftDoesNotBlockRemote,
     /// FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy, TR-MCP-FEDERATION-005/012, TEST-MCP-226/233.</remarks>
@@ -28,6 +63,8 @@ public sealed partial class FederationHubIdentityBindingTests
         internal string Credential { get; } = credential;
 
         /// <summary>Seeds isolated native stores and a committed node snapshot from the disposable SQL fixtures.</summary>
+        /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TEST-MCP-227. Legacy upload and automatic
+        /// recovery use separate process roots so archive-relative paths stay independent.</remarks>
         internal static async Task<NativeCandidateUpload> StartAsync(DirectoryInfo directory, string published, string candidate,
             X509Certificate2 certificate, X509Certificate2 authority, CancellationToken cancellationToken)
         {
@@ -44,23 +81,17 @@ public sealed partial class FederationHubIdentityBindingTests
             await CloneArchiveAsync(files.Dolt, directory.FullName, nodeArchive, source, cancellationToken);
             var port = ReserveLoopbackPort();
             var origin = new UriBuilder(Uri.UriSchemeHttps, "127.0.0.1", port).Uri;
-            var originText = origin.GetLeftPart(UriPartial.Authority);
-            var backendCredential = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            var backend = new FixtureProcess(files.Backend, directory.FullName, root.FullName, originText);
+            var backend = await NativeBackendFixture.StartAsync(files.Backend, root.FullName, origin, cancellationToken);
             try
             {
-                await backend.Input.WriteLineAsync(backendCredential);
-                await backend.Input.FlushAsync(cancellationToken);
-                using var descriptor = JsonDocument.Parse(await backend.ReadLineAsync(cancellationToken));
-                var grpc = FederationPinnedCloneBindingTests.ReadPrivateOrigin(descriptor, "grpc");
-                var objects = FederationPinnedCloneBindingTests.ReadPrivateOrigin(descriptor, "object");
                 var ca = Path.Combine(directory.FullName, "gateway-ca.pem");
                 await File.WriteAllTextAsync(ca, authority.ExportCertificatePem(), cancellationToken);
                 var policy = Path.Combine(directory.FullName, "native-transport.json");
                 var pin = Convert.ToBase64String(SHA256.HashData(certificate.PublicKey.ExportSubjectPublicKeyInfo()));
                 await FederationPinnedCloneBindingTests.WritePolicyAsync(policy, origin, ca, pin, files.Helper, files.Pwsh, cancellationToken);
                 var remote = new FederationNativeCloneRemote(new Uri(origin, "atlas/upload"), files.Dolt, files.ClientSha, policy);
-                return new(backend, directory.FullName, candidateArchive, source, origin, grpc, objects, backendCredential, remote);
+                return new(backend.Process, directory.FullName, candidateArchive, source, origin, backend.Grpc,
+                    backend.Objects, backend.Credential, remote);
             }
             catch
             {
