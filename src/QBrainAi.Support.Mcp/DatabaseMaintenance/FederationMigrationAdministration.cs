@@ -107,7 +107,9 @@ internal static partial class FederationMigrationAdministration
 
     /// <summary>Executes a scoped seed operation against the separately registered isolated Dolt target.</summary>
     /// <remarks>2026-12-08: FR-MCP-187 ac-ThreeSourceProviderRoundTrip, ac-ResumeAfterBatchCommit,
-    /// ac-FailedVerifyCannotCutover and ac-SeedPhaseRejectsJoin; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    /// ac-FailedVerifyCannotCutover and ac-SeedPhaseRejectsJoin; TR-MCP-FEDERATION-014; TEST-MCP-235.
+    /// 2026-12-16: FR-MCP-184 ac-AuditBackfillVerified; TR-MCP-FEDERATION-011; TEST-MCP-232.
+    /// A federated seed queues exact verified audit records for the existing authenticated retrying dispatcher.</remarks>
     internal static async Task<FederationSeedExecutionReceipt> ExecuteAsync(
         string operation, FederationMigrationExecutionRequest request, FederationProjectRoute project, IConfiguration configuration,
         FederationAuditLedger? ledger, CancellationToken cancellationToken)
@@ -136,6 +138,7 @@ internal static partial class FederationMigrationAdministration
         if (!string.Equals(registration.Input.SourceFingerprint, identity.SourceFingerprint, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("migration_source_changed");
 
+        var federationEnabled = configuration.GetValue<bool>($"{FederationOptions.SectionName}:Enabled");
         var result = await FederationSeedPlanningService.WithVerifiedProjectAsync(
             registration.Provider, isolated, registration.Input, registration.LegacyHistory, identity.ManifestHash,
             (manifest, reader, token) => operation == "verify"
@@ -145,7 +148,20 @@ internal static partial class FederationMigrationAdministration
                         throw new InvalidOperationException("migration_audit_store_unavailable");
                     await ledger.VerifyPreparationStoreAsync(registration.Provider, registration.BackupPath,
                         registration.BackupFingerprint, auditToken).ConfigureAwait(false);
-                    return await reader.PrepareHistoricalAuditAsync(ledger, auditToken).ConfigureAwait(false);
+                    var origin = manifest.SourceOriginNodeId ?? throw new InvalidOperationException("invalid_migration_scope");
+                    var audit = await reader.PrepareHistoricalAuditAsync(ledger, auditToken).ConfigureAwait(false);
+                    if (federationEnabled && audit.RecordKeys.Length > 0)
+                    {
+                        if (!string.Equals(origin, project.NodeId, StringComparison.Ordinal))
+                            throw new InvalidOperationException("unauthorized_project");
+
+                        await VerifyBackupAsync(registration.BackupPath, registration.BackupFingerprint, auditToken)
+                            .ConfigureAwait(false);
+                        await ledger.QueueHistoricalDeliveryAsync(project.ProjectId, origin, identity.MigrationId,
+                            audit.RecordKeys, auditToken).ConfigureAwait(false);
+                    }
+
+                    return audit;
                 })
                 : FederationSeedExecutor.CopyAsync(isolated, manifest, reader, operation == "resume", token),
             cancellationToken).ConfigureAwait(false);
