@@ -27,10 +27,7 @@ internal static class MigrationJoinContract
     {
         var row = new DivergentRow("T1", "A", "B");
         var pending = await probe.PlanDivergentJoinAsync(row).ConfigureAwait(true);
-        Assert.Equal(row, pending.Row);
-        Assert.True(pending.ReviewRequired);
-        Assert.True(pending.StorageCouldFastForward);
-        Assert.Null(pending.ImportedCommit);
+        VerifyPendingDivergence(row, pending);
         var decision = new RowDecision(choice, choice == "manual" ? "C" : null);
         var accepted = await probe.ResolveAndImportAsync(row, decision).ConfigureAwait(true);
         Assert.Equal(decision, accepted.RecordedDecision);
@@ -38,6 +35,16 @@ internal static class MigrationJoinContract
         Assert.Equal(title, accepted.ImportedTitle);
         Assert.Equal("B", accepted.FrozenSourceTitle);
         Assert.Equal(new[] { "decision-persisted", "join-committed" }, accepted.Steps);
+    }
+
+    /// <summary>Verifies that a divergent row with shared ancestry requires review before an import exists.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinDivergentRowRequiresReview; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    internal static void VerifyPendingDivergence(DivergentRow row, JoinPlan pending)
+    {
+        Assert.Equal(row, pending.Row);
+        Assert.True(pending.ReviewRequired);
+        Assert.True(pending.StorageCouldFastForward);
+        Assert.Null(pending.ImportedCommit);
     }
 
     /// <summary>Verifies the full original audit batch and its receipts without external dispatch.</summary>

@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -267,11 +268,27 @@ internal static class FederationSeedExecutor
         return tables;
     }
 
-    /// <summary>Reads raw target rows at the working set or one immutable seed commit.</summary>
+    /// <summary>Measures canonical target rows without constructing the hash from provider-specific values.</summary>
     /// <remarks>2026-12-08: FR-MCP-187 ac-ThreeSourceProviderRoundTrip and ac-FailedVerifyCannotCutover;
     /// TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinDivergentRowRequiresReview. Shares the canonical target read with join inventory.</remarks>
     private static async Task<FederationSeedTableVerification> MeasureTableAsync(
         MySqlConnection connection, FederationSeedProjectTable table, string? head, CancellationToken cancellationToken)
+    {
+        var hashes = new List<string>();
+        var projection = table.Plan.Table.Projection!;
+        await foreach (var values in ReadTargetRowsAsync(connection, table, head, cancellationToken).ConfigureAwait(false))
+            hashes.Add(FederationMigrationRowDigest.HashRow(projection.SchemaIdentity, values));
+
+        return new(table.Target.Name, hashes.Count, FederationMigrationRowDigest.HashTable(hashes));
+    }
+
+    /// <summary>Reads canonical target rows from the working set or one immutable Dolt commit.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinDivergentRowRequiresReview; TR-MCP-FEDERATION-014; TEST-MCP-235.
+    /// Uses the same projection and type conversion as seed verification.</remarks>
+    internal static async IAsyncEnumerable<object?[]> ReadTargetRowsAsync(
+        MySqlConnection connection, FederationSeedProjectTable table, string? head,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var projection = table.Plan.Table.Projection!;
         var columns = string.Join(", ", projection.Columns.Select(column =>
@@ -288,7 +305,6 @@ internal static class FederationSeedExecutor
         }
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        var hashes = new List<string>();
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             var values = new object?[projection.Columns.Length];
@@ -303,10 +319,8 @@ internal static class FederationSeedExecutor
                 throw new InvalidOperationException("migration_verification_failed", exception);
             }
 
-            hashes.Add(FederationMigrationRowDigest.HashRow(projection.SchemaIdentity, values));
+            yield return values;
         }
-
-        return new(table.Target.Name, hashes.Count, FederationMigrationRowDigest.HashTable(hashes));
     }
 
     /// <summary>Stages only authored tables and returns the resulting initial project commit.</summary>
