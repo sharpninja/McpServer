@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -64,7 +65,7 @@ public sealed class FederationMigrationController(
     public async Task<IActionResult> ExecuteAsync(
         string operation, FederationMigrationExecutionRequest request, CancellationToken cancellationToken)
     {
-        if (!string.Equals(request.Mode, "seed", StringComparison.Ordinal) ||
+        if (request.Mode is not ("seed" or "join") ||
             operation is not ("run" or "resume" or "verify" or "status" or "abort"))
             return StatusCode(StatusCodes.Status501NotImplemented, new { error = "unsupported_capability" });
 
@@ -75,13 +76,20 @@ public sealed class FederationMigrationController(
 
         try
         {
+            if (request.Mode == "join")
+                return Ok(await FederationMigrationAdministration.ExecuteJoinAsync(operation, request, project, configuration, ledger,
+                    User.FindFirstValue(ClaimTypes.NameIdentifier) ?? project.OwnerSubjectId, cancellationToken).ConfigureAwait(false));
+
             var result = await FederationMigrationAdministration.ExecuteAsync(operation, request, project, configuration, ledger, cancellationToken)
                 .ConfigureAwait(false);
             return Ok(result);
         }
         catch (Exception exception) when (exception is ArgumentException or DbException or IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
         {
-            return Conflict(new { error = FederationMigrationAdministration.GetFailureCode(exception) });
+            var code = FederationMigrationAdministration.GetFailureCode(exception);
+            return code == "unsupported_capability"
+                ? StatusCode(StatusCodes.Status501NotImplemented, new { error = code })
+                : Conflict(new { error = code });
         }
     }
 

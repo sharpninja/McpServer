@@ -14,7 +14,7 @@ internal static class FederationMigrationCommand
 {
     internal const string Usage =
         "database migrate <plan|dry-run|run|resume|verify|status|abort> --project-id <id> --workspace <path> --source <name> --migration-id <id> [--mode seed]"
-        + " (plan and dry-run also support --mode join, and operations after plan require --manifest-hash <sha256> --source-fingerprint <sha256>)"
+        + " (join supports plan, dry-run, run and resume with optional --review-file <path>. Operations after plan require --manifest-hash <sha256> --source-fingerprint <sha256>)"
         + "\n   or database migrate <export-project|export-todos> --project-id <id> --workspace <path> --output-directory <new directory>";
 
     /// <summary>A parsed local migration command with only operator-facing references.</summary>
@@ -25,7 +25,12 @@ internal static class FederationMigrationCommand
     /// <param name="Export">Recovery target for an export operation.</param>
     /// <remarks>2026-12-08: FR-MCP-187 ac-ResumeAfterBatchCommit; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
     internal sealed record Invocation(string Workspace, FederationMigrationPlanRequest? Request,
-        string Operation, FederationMigrationExecutionRequest? Execution, FederationRecoveryExportRequest? Export = null);
+        string Operation, FederationMigrationExecutionRequest? Execution, FederationRecoveryExportRequest? Export = null)
+    {
+        /// <summary>Path to the operator's explicit row decisions for a join.</summary>
+        /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinDivergentRowRequiresReview; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+        internal string? ReviewPath { get; init; }
+    }
 
     /// <summary>Claims the database migrate command family and validates the supported plan arguments.</summary>
     /// <param name="arguments">The original process arguments.</param>
@@ -49,7 +54,7 @@ internal static class FederationMigrationCommand
         for (var index = 3; index < arguments.Length; index += 2)
         {
             var option = arguments[index];
-            if (option is not ("--project-id" or "--workspace" or "--source" or "--migration-id" or "--mode" or "--manifest-hash" or "--source-fingerprint" or "--output-directory") ||
+            if (option is not ("--project-id" or "--workspace" or "--source" or "--migration-id" or "--mode" or "--manifest-hash" or "--source-fingerprint" or "--output-directory" or "--review-file") ||
                 index + 1 == arguments.Length || arguments[index + 1].StartsWith("--", StringComparison.Ordinal) ||
                 !values.TryAdd(option, arguments[index + 1]))
             {
@@ -91,7 +96,9 @@ internal static class FederationMigrationCommand
         var hasManifest = values.TryGetValue("--manifest-hash", out var manifest);
         var hasFingerprint = values.TryGetValue("--source-fingerprint", out var fingerprint);
         var isPlan = operation is "plan" or "dry-run";
-        if (isPlan ? hasManifest || hasFingerprint : !hasManifest || !hasFingerprint)
+        var reviewPath = values.GetValueOrDefault("--review-file");
+        if ((isPlan ? hasManifest || hasFingerprint : !hasManifest || !hasFingerprint) ||
+            (reviewPath is not null && (plan.Mode != "join" || string.IsNullOrWhiteSpace(reviewPath))))
         {
             error = Usage;
             return true;
@@ -99,8 +106,27 @@ internal static class FederationMigrationCommand
 
         var execution = isPlan ? null :
             new FederationMigrationExecutionRequest(migrationId, projectId, plan.Source, manifest!, fingerprint!, plan.Mode);
-        invocation = new(values["--workspace"], plan, operation, execution);
+        invocation = new(values["--workspace"], plan, operation, execution) { ReviewPath = reviewPath };
         return true;
+    }
+
+    /// <summary>Reads explicit semantic review decisions without putting their values on the command line.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinDivergentRowRequiresReview; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    private static async Task<FederationJoinDecision[]?> ReadReviewAsync(string? path, CancellationToken cancellationToken)
+    {
+        if (path is null)
+            return null;
+
+        await using var file = File.OpenRead(path);
+        try
+        {
+            return await JsonSerializer.DeserializeAsync<FederationJoinDecision[]>(file, JsonSerializerOptions.Web, cancellationToken)
+                .ConfigureAwait(false) ?? throw new InvalidOperationException("invalid_migration_review");
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidOperationException("invalid_migration_review", exception);
+        }
     }
 
     /// <summary>Executes a local administrative plan and writes its credential-free manifest to stdout.</summary>
@@ -114,7 +140,7 @@ internal static class FederationMigrationCommand
         Invocation invocation, IConfiguration configuration, string? instanceName, CancellationToken cancellationToken)
     {
         if (invocation.Request is { } request && request.Mode != "seed" &&
-            (request.Mode != "join" || invocation.Operation is not ("plan" or "dry-run")))
+            (request.Mode != "join" || invocation.Operation is not ("plan" or "dry-run" or "run" or "resume")))
         {
             Console.Error.WriteLine("unsupported_capability");
             return 2;
@@ -134,11 +160,12 @@ internal static class FederationMigrationCommand
             // 2026-12-08: FR-MCP-FED-BACKFILL-001 review20261110-2; TEST-MCP-FED-BACKFILL-001.
             // Resolve the same unversioned control store as the hosted route without running startup writers.
             var services = new ServiceCollection();
-            if (invocation.Operation == "verify" || invocation.Export is not null)
+            if (invocation.Operation == "verify" || invocation.Execution?.Mode == "join" || invocation.Export is not null)
                 services.AddConfiguredMcpDbContext(configuration, instanceName, isTestEnvironment: false);
             await using var dependencies = services.BuildServiceProvider();
             var ledger = dependencies.GetService<FederationAuditLedger>();
 
+            var decisions = await ReadReviewAsync(invocation.ReviewPath, cancellationToken).ConfigureAwait(false);
             object result;
             if (invocation.Export is { } export)
             {
@@ -148,14 +175,17 @@ internal static class FederationMigrationCommand
             }
             else if (invocation.Execution is { } execution)
             {
-                result = await FederationMigrationAdministration.ExecuteAsync(invocation.Operation, execution, route, configuration, ledger,
-                    cancellationToken).ConfigureAwait(false);
+                result = execution.Mode == "join"
+                    ? await FederationMigrationAdministration.ExecuteJoinAsync(invocation.Operation, execution with { JoinReview = decisions },
+                        route, configuration, ledger, "local-migration-command", cancellationToken).ConfigureAwait(false)
+                    : await FederationMigrationAdministration.ExecuteAsync(invocation.Operation, execution, route, configuration,
+                        ledger, cancellationToken).ConfigureAwait(false);
             }
             else
             {
                 var plan = invocation.Request!;
                 result = plan.Mode == "join"
-                    ? await FederationMigrationAdministration.PlanJoinAsync(plan, route, configuration, cancellationToken).ConfigureAwait(false)
+                    ? await FederationMigrationAdministration.PlanJoinAsync(plan with { JoinReview = decisions }, route, configuration, cancellationToken).ConfigureAwait(false)
                     : await FederationMigrationAdministration.PlanAsync(plan, route, configuration, cancellationToken).ConfigureAwait(false);
             }
             Console.WriteLine(JsonSerializer.Serialize(result, JsonSerializerOptions.Web));

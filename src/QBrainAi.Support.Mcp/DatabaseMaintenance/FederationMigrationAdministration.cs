@@ -32,17 +32,23 @@ public sealed record FederationMigrationPlanRequest(Guid MigrationId, Guid Proje
 /// <param name="Source">Configured frozen source reference.</param>
 /// <param name="ManifestHash">Hash of the reviewed manifest.</param>
 /// <param name="SourceFingerprint">Content fingerprint of the source bound into that manifest.</param>
-/// <param name="Mode">Seed mode for this phase.</param>
+/// <param name="Mode">Seed or authenticated join mode.</param>
 /// <remarks>2026-12-08: FR-MCP-187 ac-ChangedSnapshotRejected and ac-SeedPhaseRejectsJoin;
 /// TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
 public sealed record FederationMigrationExecutionRequest(
-    Guid MigrationId, Guid ProjectId, string Source, string ManifestHash, string SourceFingerprint, string Mode = "seed");
+    Guid MigrationId, Guid ProjectId, string Source, string ManifestHash, string SourceFingerprint, string Mode = "seed")
+{
+    /// <summary>Exact approved join decisions bound to the source and C0 row versions.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinDivergentRowRequiresReview; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<FederationJoinDecision>? JoinReview { get; init; }
+}
 
 /// <summary>Resolves approved migration inputs from local server configuration for CLI and REST administration.</summary>
 /// <remarks>2026-12-08: FR-MCP-187 ac-ChangedSnapshotRejected and ac-SeedPhaseRejectsJoin,
 /// FR-MCP-182 ac-LegacyCollisionPreservesReferences and ac-DifferentIdsSameTodoDetected;
 /// TR-MCP-FEDERATION-009/014 and TEST-MCP-230/235.</remarks>
-internal static class FederationMigrationAdministration
+internal static partial class FederationMigrationAdministration
 {
     /// <summary>Checks the transport request against the registered project and retained source backup.</summary>
     /// <param name="request">Invocation IDs and the configured source reference.</param>
@@ -357,7 +363,7 @@ internal static class FederationMigrationAdministration
                 or "migration_archive_verifier_unavailable" or "migration_control_store_unavailable"
                 or "migration_identity_store_unavailable" or "remote_unavailable" or "tls_peer_untrusted"
                 or "hub_epoch_changed" or "unauthorized_project" or "migration_review_changed"
-                or "invalid_migration_review" => exception.Message,
+                or "invalid_migration_review" or "needs_review" or "head_changed" => exception.Message,
             _ => "migration_source_invalid",
         };
     }

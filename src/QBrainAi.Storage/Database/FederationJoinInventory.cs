@@ -127,7 +127,7 @@ internal static class FederationJoinInventory
                         continue;
 
                     if (item.SelectedHash is not { } selectedHash)
-                        throw new InvalidOperationException("migration_review_required");
+                        throw new InvalidOperationException("needs_review");
 
                     expected[key] = selectedHash;
                     if (selectedHash == seedDigest)
@@ -157,7 +157,7 @@ internal static class FederationJoinInventory
     }
 
     /// <summary>Requires the native clone to contain the authorized published main and its exact seed ancestor.</summary>
-    private static async Task VerifySeedAsync(MySqlConnection connection, string publishedMain, string seedHead,
+    internal static async Task VerifySeedAsync(MySqlConnection connection, string publishedMain, string seedHead,
         CancellationToken cancellationToken)
     {
         if (!FederationHistorySql.IsHash(publishedMain) || !FederationHistorySql.IsHash(seedHead))

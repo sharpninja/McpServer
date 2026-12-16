@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using MySqlConnector;
 using QBrainAi.Support.Mcp.DatabaseMaintenance;
 using QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
@@ -29,6 +30,7 @@ public sealed class MigrationJoinNativePlanningTests
     {
         var cancellation = TestContext.Current.CancellationToken;
         using var fixture = new DoltNativeMigrationProbe();
+        using var isolatedFixture = new DoltNativeMigrationProbe();
         var directory = Directory.CreateTempSubdirectory("qbrain-phase6-join-");
         try
         {
@@ -127,26 +129,23 @@ public sealed class MigrationJoinNativePlanningTests
                     FederationMigrationJoinPlan.Create(sourcePlan, baseline, rows));
             }
             var branch = $"migration/LG/{legacy.Input.MigrationId:D}";
-            await using (var native = new MySqlConnection(fixture.ConnectionString))
-            {
-                await native.OpenAsync(cancellation);
-                await using var create = native.CreateCommand();
-                create.CommandText = "CALL DOLT_BRANCH(@branch, @seed)";
-                create.Parameters.AddWithValue("@branch", branch);
-                create.Parameters.AddWithValue("@seed", seedHead);
-                await create.ExecuteNonQueryAsync(cancellation);
-            }
-
-            var isolatedSettings = new MySqlConnectionStringBuilder(fixture.ConnectionString) { Pooling = false };
-            await using var isolated = new MySqlConnection(isolatedSettings.ConnectionString);
+            await using var published = new MySqlConnection(fixture.ConnectionString);
+            await published.OpenAsync(cancellation);
+            await using var isolated = new MySqlConnection(isolatedFixture.ConnectionString);
             await isolated.OpenAsync(cancellation);
-            await using (var select = isolated.CreateCommand())
-            {
-                select.CommandText = "CALL DOLT_CHECKOUT(@branch)";
-                select.Parameters.AddWithValue("@branch", branch);
-                await select.ExecuteNonQueryAsync(cancellation);
-            }
-            var reviewReceiptPath = Path.Combine(directory.FullName, "review-receipt.txt");
+            await FederationMigrationAdministration.PrepareJoinBranchAsync(isolated, published, directory, route.ProjectId,
+                branch, baseline, cancellation);
+
+            var controlPath = Path.Combine(directory.FullName, "control.sqlite");
+            var services = new ServiceCollection().AddSingleton<FederationAuditLedger>();
+            services.AddDbContext<McpDbContext>(options =>
+                options.UseSqlite(new SqliteConnectionStringBuilder { DataSource = controlPath, Pooling = false }.ConnectionString));
+            await using var control = services.BuildServiceProvider();
+            await using (var initialize = control.CreateAsyncScope())
+                await initialize.ServiceProvider.GetRequiredService<McpDbContext>().Database.EnsureCreatedAsync(cancellation);
+
+            var ledger = control.GetRequiredService<FederationAuditLedger>();
+            await ledger.VerifyPreparationStoreAsync(legacy.Provider, legacy.Path, legacy.Input.SourceFingerprint, cancellation);
             await FederationSeedPlanningService.WithVerifiedProjectAsync(legacy.Provider, route, legacy.Input, [],
                 sourcePlan.ManifestHash, async (manifest, reader, token) =>
                 {
@@ -155,19 +154,22 @@ public sealed class MigrationJoinNativePlanningTests
                     var approved = FederationMigrationJoinPlan.Create(manifest, baseline, preparation.Inventory);
                     Assert.Equal(manualResult.Plan.ManifestHash, approved.ManifestHash);
                     var identity = FederationSeedAttemptIdentity.FromManifest(manifest) with { ManifestHash = approved.ManifestHash };
-                    var receipt = $"review:{reviewId:D}:{approved.ManifestHash}";
+                    var interrupt = true;
                     async Task RecordAsync(CancellationToken recordToken)
                     {
-                        if (!File.Exists(reviewReceiptPath))
+                        await FederationJoinReviewAudit.AppendAsync(ledger, route, approved, "owner", recordToken);
+                        if (interrupt)
                         {
+                            interrupt = false;
                             Assert.Equal(seedHead, (await FederationHistorySql.ReadStateAsync(isolated, recordToken)).Head);
-                            await File.WriteAllTextAsync(reviewReceiptPath, receipt, recordToken);
                             throw new IOException("Interrupted after persisting the decision");
                         }
 
-                        Assert.Equal(receipt, await File.ReadAllTextAsync(reviewReceiptPath, recordToken));
+                        var record = Assert.Single(await ledger.ReadHistoricalAsync(route.ProjectId, route.NodeId, recordToken));
+                        Assert.Equal("join_review_recorded", record.Action);
+                        Assert.Contains(approved.ManifestHash, record.Payload, StringComparison.Ordinal);
+                        Assert.Contains(reviewId.ToString("D"), record.Payload, StringComparison.Ordinal);
                     }
-
                     await Assert.ThrowsAsync<IOException>(() => FederationJoinExecutor.ExecuteAsync(isolated, branch,
                         seedHead, identity, reader, preparation, RecordAsync, token));
                     Assert.Equal(seedHead, (await FederationHistorySql.ReadStateAsync(isolated, token)).Head);
