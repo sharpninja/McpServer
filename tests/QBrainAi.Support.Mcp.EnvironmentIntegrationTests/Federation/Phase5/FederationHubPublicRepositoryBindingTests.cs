@@ -100,6 +100,12 @@ public sealed class FederationHubPublicRepositoryBindingTests
             (_, _, token) => store.ReadOrInitializeTargetAsync(Atlas, publicBranch, expectedHead, token), cancellationToken);
         var target = await store.ReadOrInitializeTargetAsync(Atlas, publicBranch, expectedHead, cancellationToken);
         Assert.Equal(0, target.Generation);
+        // 2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor; TR-MCP-FEDERATION-014; TEST-MCP-235.
+        Assert.Equal(new FederationJoinBase(Atlas, publicBranch, target.HubEpoch, expectedHead, expectedHead),
+            await store.ReadJoinBaseAsync(Atlas, node, owner, cancellationToken));
+        var foreign = await Assert.ThrowsAsync<FederationHistoryException>(() =>
+            store.ReadJoinBaseAsync(Atlas, node, "foreign-owner", cancellationToken));
+        Assert.Equal("unauthorized_project", foreign.Code);
         var request = new FederationPublicationRequest(Atlas, publicBranch, Guid.NewGuid(),
             candidateHead, expectedHead, target.HubEpoch);
         await store.PreparePublicationAsync(node, request, target, cancellationToken);
@@ -114,6 +120,8 @@ public sealed class FederationHubPublicRepositoryBindingTests
         var reopened = new FederationHubEnrollmentStore(provider, TimeProvider.System);
         var repaired = await reopened.ReadOrInitializeTargetAsync(Atlas, publicBranch, observed, cancellationToken);
         Assert.Equal(new FederationHubPublishedTarget(target.HubEpoch, candidateHead, 1), repaired);
+        Assert.Equal(new FederationJoinBase(Atlas, publicBranch, target.HubEpoch, expectedHead, candidateHead),
+            await reopened.ReadJoinBaseAsync(Atlas, node, owner, cancellationToken));
         var receipt = Assert.IsType<FederationHubPublicationReceipt>(
             await reopened.ReadPublicationReceiptAsync(node, request, cancellationToken));
         Assert.Equal(request.RequestId, receipt.RequestId);

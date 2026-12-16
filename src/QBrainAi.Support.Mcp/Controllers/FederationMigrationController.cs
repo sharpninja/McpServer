@@ -27,7 +27,7 @@ public sealed class FederationMigrationController(
     [HttpPost("dry-run")]
     public async Task<IActionResult> PlanAsync(FederationMigrationPlanRequest request, CancellationToken cancellationToken)
     {
-        if (!string.Equals(request.Mode, "seed", StringComparison.Ordinal))
+        if (request.Mode is not ("seed" or "join"))
             return StatusCode(StatusCodes.Status501NotImplemented, new { error = "unsupported_capability" });
 
         var project = projects.Find(workspace.WorkspacePath);
@@ -37,13 +37,19 @@ public sealed class FederationMigrationController(
 
         try
         {
-            var plan = await FederationMigrationAdministration.PlanAsync(request, project, configuration, cancellationToken)
-                .ConfigureAwait(false);
-            return Ok(plan);
+            if (request.Mode == "join")
+                return Ok(await FederationMigrationAdministration.PlanJoinAsync(request, project, configuration, cancellationToken)
+                    .ConfigureAwait(false));
+
+            return Ok(await FederationMigrationAdministration.PlanAsync(request, project, configuration, cancellationToken)
+                .ConfigureAwait(false));
         }
         catch (Exception exception) when (exception is ArgumentException or DbException or IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
         {
-            return Conflict(new { error = FederationMigrationAdministration.GetFailureCode(exception) });
+            var code = FederationMigrationAdministration.GetFailureCode(exception);
+            return code == "unsupported_capability"
+                ? StatusCode(StatusCodes.Status501NotImplemented, new { error = code })
+                : Conflict(new { error = code });
         }
     }
 

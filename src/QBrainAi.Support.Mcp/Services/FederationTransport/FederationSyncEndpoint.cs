@@ -83,6 +83,9 @@ internal static class FederationSyncEndpoint
             if (!FederationProjectAuthorization.HasControlScope(request.ProjectId, node.Principal))
                 return Failure("unauthorized_project", null, request.ProjectId, request.Branch);
 
+            if (request.IncludeJoinBase && request.Branch != "main")
+                return Failure("invalid_request", null, request.ProjectId, request.Branch);
+
             var work = await store.PollAsync(request.ProjectId, request.Branch, node.NodeId, node.OwnerSubjectId, cancellationToken)
                 .ConfigureAwait(false);
             // 2026-12-13: FR-MCP-181 ac-IncompatibleSchemaDoesNotApply, TEST-MCP-229.
@@ -93,7 +96,14 @@ internal static class FederationSyncEndpoint
                     .ConfigureAwait(false);
                 subscriptions.Add(subscription with { SchemaRelease = release });
             }
-            return Results.Json(work with { Subscriptions = subscriptions }, FederationSyncJsonContext.Default.FederationSyncPoll);
+            var joinBase = request.IncludeJoinBase
+                ? await store.ReadJoinBaseAsync(request.ProjectId, node.NodeId, node.OwnerSubjectId, cancellationToken).ConfigureAwait(false)
+                : null;
+            if (joinBase is not null && joinBase.HubEpoch != work.HubEpoch)
+                return Failure("hub_epoch_changed", null, request.ProjectId, request.Branch);
+
+            return Results.Json(work with { Subscriptions = subscriptions, JoinBase = joinBase },
+                FederationSyncJsonContext.Default.FederationSyncPoll);
         }
         catch (FederationHistoryException error)
         {
@@ -201,7 +211,8 @@ internal static class FederationSyncEndpoint
 
 /// <summary>Scopes a read-only poll to an enrolled project and optional exact branch.</summary>
 /// <remarks>2026-12-11: FR-MCP-179 ac-PollReadDoesNotAcknowledge, TR-MCP-FEDERATION-006, TEST-MCP-227.</remarks>
-internal sealed record FederationSyncPollRequest(Guid ProjectId, string? Branch = null);
+internal sealed record FederationSyncPollRequest(Guid ProjectId, string? Branch = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IncludeJoinBase = false);
 
 /// <summary>Serializes the canonical authenticated control payloads.</summary>
 /// <remarks>2026-12-11: TASK-FEDPH5-004, FR-MCP-179/181 and TEST-MCP-227/229.</remarks>

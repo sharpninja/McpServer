@@ -29,6 +29,51 @@ public sealed partial class FederationHubEnrollmentStore
         return new(Guid.Parse(epoch), result);
     }
 
+    /// <summary>Returns the original published seed and the current main head for an authorized subscribed node.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor; TR-MCP-FEDERATION-014; TEST-MCP-235.
+    /// The generation-one receipt preserves the generation-zero head after regular publication advances main.</remarks>
+    internal async Task<FederationJoinBase> ReadJoinBaseAsync(Guid projectId, string node, string owner,
+        CancellationToken cancellationToken)
+    {
+        const string branch = "main";
+        await using var db = FederationHubControlDbContext.Open(provider);
+        var membership = await RequireSyncMembershipAsync(db, projectId, node, owner, cancellationToken).ConfigureAwait(false);
+        var epoch = await ReadSyncEpochAsync(db, cancellationToken).ConfigureAwait(false);
+        var subscriptionKey = Fingerprint(membership.Key, branch);
+        var subscription = await db.Set<FederationSyncSubscription>().AsNoTracking()
+            .SingleOrDefaultAsync(row => row.Key == subscriptionKey, cancellationToken).ConfigureAwait(false);
+        if (subscription is null)
+            throw new FederationHistoryException("unauthorized_project");
+        if (subscription.HubEpoch != epoch)
+            throw new FederationHistoryException("hub_epoch_changed");
+
+        var key = Fingerprint(projectId.ToString("D"), branch);
+        var target = await db.Set<FederationHubPublishedBranch>().AsNoTracking()
+            .SingleOrDefaultAsync(row => row.Key == key, cancellationToken).ConfigureAwait(false);
+        if (target is null || !FederationHistorySql.IsHash(target.Head) || target.Generation < 0 ||
+            target.Generation != subscription.PublishedGeneration ||
+            target.Head != subscription.PublishedHead)
+            throw new FederationHistoryException("remote_unavailable");
+
+        var seedHead = target.Head;
+        if (target.Generation > 0)
+        {
+            var origins = await db.Set<FederationHubPublication>().AsNoTracking()
+                .Where(row => row.BranchKey == key && row.Generation == 1)
+                .Select(row => row.ExpectedHead).Take(2).ToArrayAsync(cancellationToken).ConfigureAwait(false);
+            if (origins is not [var original] || !FederationHistorySql.IsHash(original))
+                throw new FederationHistoryException("remote_unavailable");
+
+            seedHead = original;
+        }
+
+        var currentEpoch = await db.Set<FederationHubEpoch>().Where(row => row.Id == 1)
+            .Select(row => row.Value).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        if (currentEpoch != epoch)
+            throw new FederationHistoryException("hub_epoch_changed");
+        return new(projectId, branch, Guid.Parse(epoch), seedHead, target.Head);
+    }
+
     /// <summary>Claims the next durable worker epoch on reconnect and returns the same fence for an exact retry.</summary>
     internal Task<FederationSyncOperationReceipt> ClaimWorkerAsync(FederationSyncCommand request, string node, string owner,
         CancellationToken cancellationToken) =>
@@ -267,7 +312,17 @@ public sealed partial class FederationHubEnrollmentStore
 
 /// <summary>Reports pending work and the authoritative namespace for ordering generations.</summary>
 /// <remarks>2026-12-11: FR-MCP-179 ac-PollReadDoesNotAcknowledge, TEST-MCP-227.</remarks>
-internal sealed record FederationSyncPoll(Guid HubEpoch, IReadOnlyList<FederationSyncWork> Subscriptions, int ContractVersion = 1);
+internal sealed record FederationSyncPoll(Guid HubEpoch, IReadOnlyList<FederationSyncWork> Subscriptions, int ContractVersion = 1)
+{
+    /// <summary>Exact join baseline returned only for an explicitly requested authenticated main observation.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FederationJoinBase? JoinBase { get; init; }
+}
+
+/// <summary>Binds an isolated seed and its current public descendant to one project, branch and hub epoch.</summary>
+/// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+internal sealed record FederationJoinBase(Guid ProjectId, string Branch, Guid HubEpoch, string SeedHead, string PublishedHead);
 
 /// <summary>Represents one enrolled branch's read-only work projection.</summary>
 /// <remarks>2026-12-11: TR-MCP-FEDERATION-006, TEST-MCP-227.</remarks>

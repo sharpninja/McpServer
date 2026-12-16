@@ -14,7 +14,7 @@ internal static class FederationMigrationCommand
 {
     internal const string Usage =
         "database migrate <plan|dry-run|run|resume|verify|status|abort> --project-id <id> --workspace <path> --source <name> --migration-id <id> [--mode seed]"
-        + " (operations after plan require --manifest-hash <sha256> --source-fingerprint <sha256>)"
+        + " (plan and dry-run also support --mode join, and operations after plan require --manifest-hash <sha256> --source-fingerprint <sha256>)"
         + "\n   or database migrate <export-project|export-todos> --project-id <id> --workspace <path> --output-directory <new directory>";
 
     /// <summary>A parsed local migration command with only operator-facing references.</summary>
@@ -113,7 +113,8 @@ internal static class FederationMigrationCommand
     internal static async Task<int> RunAsync(
         Invocation invocation, IConfiguration configuration, string? instanceName, CancellationToken cancellationToken)
     {
-        if (invocation.Request is { } request && !string.Equals(request.Mode, "seed", StringComparison.Ordinal))
+        if (invocation.Request is { } request && request.Mode != "seed" &&
+            (request.Mode != "join" || invocation.Operation is not ("plan" or "dry-run")))
         {
             Console.Error.WriteLine("unsupported_capability");
             return 2;
@@ -152,8 +153,10 @@ internal static class FederationMigrationCommand
             }
             else
             {
-                result = await FederationMigrationAdministration.PlanAsync(invocation.Request!, route, configuration, cancellationToken)
-                    .ConfigureAwait(false);
+                var plan = invocation.Request!;
+                result = plan.Mode == "join"
+                    ? await FederationMigrationAdministration.PlanJoinAsync(plan, route, configuration, cancellationToken).ConfigureAwait(false)
+                    : await FederationMigrationAdministration.PlanAsync(plan, route, configuration, cancellationToken).ConfigureAwait(false);
             }
             Console.WriteLine(JsonSerializer.Serialize(result, JsonSerializerOptions.Web));
             return 0;

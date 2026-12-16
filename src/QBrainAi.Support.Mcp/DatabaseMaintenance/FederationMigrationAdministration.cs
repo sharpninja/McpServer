@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Options;
+using MySqlConnector;
 using QBrainAi.Support.Mcp.Options;
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage;
@@ -47,9 +48,48 @@ internal static class FederationMigrationAdministration
         FederationMigrationPlanRequest request, FederationProjectRoute target, IConfiguration configuration,
         CancellationToken cancellationToken)
     {
-        var registration = await LoadSeedAsync(request, target, configuration, cancellationToken).ConfigureAwait(false);
+        ValidateScope(request, target);
+        var registration = await LoadFrozenSourceAsync(request, target, configuration, cancellationToken).ConfigureAwait(false);
         var result = await InspectAsync(registration, target, cancellationToken).ConfigureAwait(false);
         return result.Manifest;
+    }
+
+    /// <summary>Inventories a registered frozen source against an authorized clone without changing project routing.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor and ac-MigrationJoinDivergentRowRequiresReview;
+    /// TR-MCP-FEDERATION-014; TEST-MCP-235. The hub supplies the exact already-published seed anchor automatically.</remarks>
+    internal static async Task<FederationMigrationJoinPlan> PlanJoinAsync(FederationMigrationPlanRequest request,
+        FederationProjectRoute project, IConfiguration configuration, CancellationToken cancellationToken)
+    {
+        ValidateIdentity(request, project);
+        if (request.Mode != "join")
+            throw new InvalidOperationException("unsupported_capability");
+
+        var options = configuration.GetSection(FederationOptions.SectionName).Get<FederationOptions>();
+        if (options is not { Enabled: true } || string.IsNullOrWhiteSpace(options.HubGatewayOrigin))
+            throw new InvalidOperationException("unsupported_capability");
+
+        var main = project.ForBranch("main");
+        var registration = await LoadFrozenSourceAsync(request, main, configuration, cancellationToken).ConfigureAwait(false);
+        var source = await InspectAsync(registration, main, cancellationToken).ConfigureAwait(false);
+        using var control = new FederationNodeControlClient(options, configuration);
+        var baseline = await control.ReadJoinBaseAsync(main, cancellationToken).ConfigureAwait(false);
+        var root = Directory.CreateTempSubdirectory("qbrain-migration-join-");
+        try
+        {
+            await using var clone = await control.OpenIncomingAsync(main, root, cancellationToken).ConfigureAwait(false);
+            await using var connection = new MySqlConnection(clone.BranchConnectionString);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            var inventory = await FederationSeedPlanningService.WithVerifiedProjectAsync(registration.Provider, main,
+                registration.Input, registration.LegacyHistory, source.Manifest.ManifestHash,
+                (_, reader, token) => FederationJoinInventory.ReadAsync(connection, baseline.PublishedHead,
+                    baseline.SeedHead, reader, token), cancellationToken).ConfigureAwait(false);
+            await VerifyBackupAsync(registration.BackupPath, registration.BackupFingerprint, cancellationToken).ConfigureAwait(false);
+            return FederationMigrationJoinPlan.Create(source.Manifest, baseline, inventory);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
     }
 
     /// <summary>Executes a scoped seed operation against the separately registered isolated Dolt target.</summary>
@@ -79,7 +119,7 @@ internal static class FederationMigrationAdministration
         if (operation == "abort")
             return await FederationSeedExecutor.AbortAsync(isolated, identity, cancellationToken).ConfigureAwait(false);
 
-        var registration = await LoadSeedAsync(plan, project, configuration, cancellationToken).ConfigureAwait(false);
+        var registration = await LoadFrozenSourceAsync(plan, project, configuration, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(registration.Input.SourceFingerprint, identity.SourceFingerprint, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("migration_source_changed");
 
@@ -150,11 +190,10 @@ internal static class FederationMigrationAdministration
 
     /// <summary>Loads the designated frozen source and separately validates all registered peer snapshots.</summary>
     /// <remarks>2026-12-08: FR-MCP-182 ac-DifferentIdsSameTodoDetected; TR-MCP-FEDERATION-009; TEST-MCP-230.</remarks>
-    private static async Task<SeedRegistration> LoadSeedAsync(
+    private static async Task<SeedRegistration> LoadFrozenSourceAsync(
         FederationMigrationPlanRequest request, FederationProjectRoute target, IConfiguration configuration,
         CancellationToken cancellationToken)
     {
-        ValidateScope(request, target);
         ArgumentNullException.ThrowIfNull(configuration);
         var source = ResolveSource(configuration, request.Source, request.ProjectId);
         var aliases = source.GetSection("Aliases").GetChildren()
@@ -250,10 +289,17 @@ internal static class FederationMigrationAdministration
     /// <remarks>2026-12-08: FR-MCP-187 ac-SeedPhaseRejectsJoin; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
     private static void ValidateScope(FederationMigrationPlanRequest request, FederationProjectRoute project)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(project);
+        ValidateIdentity(request, project);
         if (!string.Equals(request.Mode, "seed", StringComparison.Ordinal))
             throw new InvalidOperationException("unsupported_capability");
+    }
+
+    /// <summary>Requires an exact authorized project and nonempty migration identifier in either migration mode.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    private static void ValidateIdentity(FederationMigrationPlanRequest request, FederationProjectRoute project)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(project);
         if (request.MigrationId == Guid.Empty || request.ProjectId != project.ProjectId)
             throw new InvalidOperationException("invalid_migration_scope");
     }
@@ -302,7 +348,8 @@ internal static class FederationMigrationAdministration
                 or "incompatible_schema" or "ambiguous_legacy_id" or "migration_audit_store_unavailable"
                 or "migration_audit_store_overlaps_source" or "audit_id_conflict" or "export_destination_exists"
                 or "migration_archive_verifier_unavailable" or "migration_control_store_unavailable"
-                or "migration_identity_store_unavailable" => exception.Message,
+                or "migration_identity_store_unavailable" or "remote_unavailable" or "tls_peer_untrusted"
+                or "hub_epoch_changed" or "unauthorized_project" => exception.Message,
             _ => "migration_source_invalid",
         };
     }

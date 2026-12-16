@@ -272,6 +272,31 @@ internal sealed class FederationNodeControlClient : IDisposable
         }
     }
 
+    /// <summary>Gets the exact published seed and main for a join over the existing authenticated control channel.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    internal async Task<FederationJoinBase> ReadJoinBaseAsync(FederationProjectRoute route, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var grant = await IssueControlGrantAsync(route, cancellationToken).ConfigureAwait(false);
+            var poll = await PostAsync("/qbrainai/federation/control/poll", grant,
+                JsonContent.Create(new FederationSyncPollRequest(route.ProjectId, "main", IncludeJoinBase: true),
+                    FederationSyncJsonContext.Default.FederationSyncPollRequest),
+                FederationSyncJsonContext.Default.FederationSyncPoll, cancellationToken).ConfigureAwait(false);
+            if (poll is not { ContractVersion: 1, JoinBase: { } baseline } || poll.HubEpoch == Guid.Empty ||
+                baseline.ProjectId != route.ProjectId || baseline.Branch != "main" || baseline.HubEpoch != poll.HubEpoch ||
+                !FederationHistorySql.IsHash(baseline.SeedHead) || !FederationHistorySql.IsHash(baseline.PublishedHead))
+                throw new FederationHistoryException("remote_unavailable");
+
+            return baseline;
+        }
+        catch (Exception error) when (error is HttpRequestException or JsonException or IOException ||
+            error is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            throw new FederationHistoryException("remote_unavailable");
+        }
+    }
+
     /// <summary>Reads the same pinned native distribution setup used by the initial clone.</summary>
     private IConfigurationSection GetNativeConfiguration(Guid project) =>
         _configuration.GetSection($"{FederationOptions.SectionName}:InitialClone:{project:D}");
