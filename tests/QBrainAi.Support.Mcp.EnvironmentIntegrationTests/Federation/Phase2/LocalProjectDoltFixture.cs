@@ -379,7 +379,7 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
         {
             try
             {
-                using var connection = Open();
+                using var connection = Open(connectionTimeout: 2);
                 Assert.Equal("2.7.4", FederationDoltContractStore.Scalar(connection, "SELECT DOLT_VERSION()"));
                 return;
             }
@@ -413,9 +413,9 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
     }
 
     /// <summary>Opens an independent native observer connection.</summary>
-    private MySqlConnection Open(string database = "")
+    private MySqlConnection Open(string database = "", uint connectionTimeout = 5)
     {
-        var connection = new MySqlConnection(ConnectionString(database));
+        var connection = new MySqlConnection(ConnectionString(database, connectionTimeout));
         try
         {
             connection.Open();
@@ -429,7 +429,9 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
     }
 
     /// <summary>Keeps test credentials and connection lifetime confined to the owned loopback server.</summary>
-    private string ConnectionString(string database) => new MySqlConnectionStringBuilder
+    /// <remarks>2026-12-16: TEST-MCP-223/225/226/227/234/235. Allow an established native fixture
+    /// the same five-second handshake window as the other isolated Dolt bindings under migration-suite load.</remarks>
+    private string ConnectionString(string database, uint connectionTimeout = 5) => new MySqlConnectionStringBuilder
     {
         Server = "127.0.0.1",
         Port = checked((uint)_port),
@@ -437,7 +439,7 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
         Database = database,
         Pooling = false,
         Pipelining = false,
-        ConnectionTimeout = 2,
+        ConnectionTimeout = connectionTimeout,
     }.ConnectionString;
 
     /// <summary>Reads main from the Dolt branch catalog.</summary>

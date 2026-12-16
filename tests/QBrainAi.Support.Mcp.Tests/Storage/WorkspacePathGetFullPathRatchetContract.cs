@@ -120,7 +120,8 @@ public abstract class WorkspacePathGetFullPathRatchetContractTests
         // 2026-12-11, TR-MCP-FED-PATH-001 and TEST-MCP-FED-PATH-001. Review both host-native calls.
         // FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy covers the separate upload archive.
         // FR-MCP-176 ac-CloneRefusesNonemptyTarget covers the physical clone target.
-        ["src/QBrainAi.Support.Mcp/Services/FederationHubPublicRepositories.cs"] = 1, // Resolve the configured physical archive directory.
+        // 2026-12-16, TR-MCP-FED-PATH-001 / TEST-MCP-FED-PATH-001, FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy: account for both configured host-native archive roots.
+        ["src/QBrainAi.Support.Mcp/Services/FederationHubPublicRepositories.cs"] = 2, // Resolve the recovery and upload archive directories.
         ["src/QBrainAi.Support.Mcp/Services/FederationInitialCloneService.cs"] = 1, // Resolve the authorized route as a native clone destination.
         ["src/QBrainAi.Support.Mcp/Services/GraphRagGlobalCorpusStartupSeeder.cs"] = 5,
         ["src/QBrainAi.Support.Mcp/Services/TransactionGatedRequirementsDocumentService.cs"] = 2,

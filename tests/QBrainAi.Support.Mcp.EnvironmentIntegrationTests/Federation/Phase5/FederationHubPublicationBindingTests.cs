@@ -397,6 +397,7 @@ public sealed partial class FederationHubIdentityBindingTests
             var stores = new FederationIdentityStores(identityOptions, hubOptions,
                 identityDatabases.ConfigurationConnection, identityDatabases.OperationalConnection);
             var synchronizationTrace = new System.Collections.Concurrent.ConcurrentDictionary<(string Operation, int Status), int>();
+            var reportErrors = new System.Collections.Concurrent.ConcurrentQueue<string>();
             string DescribeHubWork(FederationSyncWork? current)
             {
                 var work = current is null ? "no subscription observed" :
@@ -404,7 +405,7 @@ public sealed partial class FederationHubIdentityBindingTests
                 var calls = synchronizationTrace.OrderBy(pair => pair.Key.Operation, StringComparer.Ordinal)
                     .ThenBy(pair => pair.Key.Status)
                     .Select(pair => $"{pair.Key.Operation}/{pair.Key.Status}={pair.Value}");
-                return $"{work}, calls=[{string.Join(", ", calls)}]";
+                return $"{work}, report errors=[{string.Join(", ", reportErrors)}], calls=[{string.Join(", ", calls)}]";
             }
 
             var preparationSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -537,7 +538,39 @@ public sealed partial class FederationHubIdentityBindingTests
                                 synchronizationTrace.AddOrUpdate((operation, 503), 1, static (_, count) => count + 1);
                                 return;
                             }
-                            await next(context);
+                            if (operation == "report")
+                            {
+                                // 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+                                // Keep the public report error code in fixture evidence without logging the response body.
+                                var destination = context.Response.Body;
+                                await using var capture = new MemoryStream();
+                                context.Response.Body = capture;
+                                try
+                                {
+                                    await next(context);
+                                    if (context.Response.StatusCode == StatusCodes.Status409Conflict)
+                                    {
+                                        capture.Position = 0;
+                                        var failure = await JsonSerializer.DeserializeAsync(capture,
+                                            FederationEnrollmentJsonContext.Default.FederationEnrollmentError, context.RequestAborted);
+                                        if (failure?.Code is { Length: > 0 and <= 64 } code &&
+                                            code.All(character => char.IsAsciiLetterLower(character) || character == '_'))
+                                            reportErrors.Enqueue(code);
+                                    }
+
+                                    capture.Position = 0;
+                                    await capture.CopyToAsync(destination, context.RequestAborted);
+                                }
+                                finally
+                                {
+                                    context.Response.Body = destination;
+                                }
+                            }
+                            else
+                            {
+                                await next(context);
+                            }
+
                             var trailers = context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpResponseTrailersFeature>()?.Trailers;
                             var grpcStatus = trailers?["grpc-status"].ToString();
                             if (string.IsNullOrEmpty(grpcStatus))
