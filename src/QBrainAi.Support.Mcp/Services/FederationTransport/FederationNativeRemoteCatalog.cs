@@ -426,11 +426,15 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
         internal Guid ProjectId { get; } = projectId;
         internal string Path { get; } = path;
         internal UploadKey? Upload { get; } = upload;
+        /// <summary>Holds the immutable publication request for an automatically allocated recovery archive.</summary>
+        /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006 and TEST-MCP-227.</remarks>
         internal FederationPublicationRequest? Recovery { get; init; }
 
         /// <summary>Exposes the temporary selector only after its private archive and inspection catalog are ready.</summary>
         /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
         internal bool IsRecoveryReady => Volatile.Read(ref _recoveryReady);
+        /// <summary>Admits native recovery transport after the private repository is ready for inspection.</summary>
+        /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006 and TEST-MCP-227.</remarks>
         internal void MarkRecoveryReady() => Volatile.Write(ref _recoveryReady, true);
 
         internal string ObjectOrigin { get; } = objectOrigin;

@@ -234,7 +234,9 @@ internal static class FederationPublicationEndpoint
 }
 
 /// <summary>Identifies the exact unpublished native commit before allocating remote transport work.</summary>
-/// <remarks>2026-12-11: TASK-FEDPH5-003, TR-MCP-FEDERATION-005/008 and TEST-MCP-226/229.</remarks>
+/// <remarks>2026-12-11: TASK-FEDPH5-003, TR-MCP-FEDERATION-005/008 and TEST-MCP-226/229.
+/// 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006 and TEST-MCP-227.
+/// Bind a recovery proposal to the exact restored epoch and head.</remarks>
 internal sealed record FederationPublicationProposal(Guid ProjectId, string Branch, Guid RequestId, string CandidateHead,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FederationRestoredPublicationTarget? Recovery = null);
 
