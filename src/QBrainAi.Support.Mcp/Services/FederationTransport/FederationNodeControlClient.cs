@@ -71,13 +71,14 @@ internal sealed class FederationNodeControlClient : IDisposable
     /// <summary>Creates an audit transport using the same pinned hub origin and independent audit grant.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-005, FR-MCP-184 ac-AuditReachesHub/ac-AuditRetryIdempotent,
     /// TR-MCP-AUDIT-004 and TEST-MCP-232.</remarks>
-    internal IFederationAuditTransport CreateAuditTransport(FederationProjectRoute route) =>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227. Recovery obtains the same scope.</remarks>
+    internal FederationAuditHttpTransport CreateAuditTransport(FederationProjectRoute route, Guid? hubEpoch = null) =>
         new FederationAuditHttpTransport(RequireClient(), (projectId, cancellationToken) =>
         {
             if (projectId != route.ProjectId)
                 throw new FederationHistoryException("unauthorized_project");
             return new(IssueGrantAsync(route, "audit", cancellationToken));
-        }, () => _client is not null);
+        }, () => _client is not null, hubEpoch);
 
     /// <summary>Issues an exact project-scoped grant over the pinned connection for the selected operation.</summary>
     private async Task<string> IssueGrantAsync(FederationProjectRoute route, string operation, CancellationToken cancellationToken,

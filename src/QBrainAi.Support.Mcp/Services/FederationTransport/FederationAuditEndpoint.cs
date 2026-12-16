@@ -14,9 +14,60 @@ namespace QBrainAi.Support.Mcp.Services;
 /// TR-MCP-AUDIT-004, TR-MCP-FEDERATION-011, TEST-MCP-232.</remarks>
 internal static class FederationAuditEndpoint
 {
-    /// <summary>Registers the canonical node audit operation.</summary>
-    internal static void Map(WebApplication app) =>
+    /// <summary>Registers node audit delivery and inventory reconciliation on the same authenticated gateway.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006/008 and TEST-MCP-227.</remarks>
+    internal static void Map(WebApplication app)
+    {
         app.MapPost("qbrainai/federation/audit/batches", ReceiveAsync).WithMetadata(new FederationNodeEndpoint());
+        app.MapPost("qbrainai/federation/audit/inventory", CompareInventoryAsync).WithMetadata(new FederationNodeEndpoint());
+    }
+
+    /// <summary>Requests exact missing records for the current hub epoch from the authenticated origin only.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006/008 and TEST-MCP-227.</remarks>
+    private static async Task<IResult> CompareInventoryAsync(HttpContext context, FederationReferenceTokenAdmission admission,
+        FederationHubEnrollmentStore enrollment, FederationAuditLedger ledger)
+    {
+        try
+        {
+            var node = await admission.AuthenticateAsync(context).ConfigureAwait(false);
+            var token = context.RequestAborted;
+            var request = context.Request.HasJsonContentType()
+                ? await context.Request.ReadFromJsonAsync(FederationAuditJsonContext.Default.FederationAuditInventoryRequest, token)
+                    .ConfigureAwait(false)
+                : null;
+            if (request is null || request.ProjectId == Guid.Empty || request.HubEpoch == Guid.Empty ||
+                request.Offered is not { Count: > 0 and <= FederationAuditRecordKey.MaxBatchSize } ||
+                request.Offered.Any(key => key is null || key.RecordId == Guid.Empty ||
+                    key.PayloadHash is not { Length: 64 } || !key.PayloadHash.All(char.IsAsciiHexDigit)) ||
+                request.Offered.DistinctBy(key => key.RecordId).Count() != request.Offered.Count)
+                return Failure("invalid_request", null);
+
+            if (!FederationProjectAuthorization.HasAuditScope(request.ProjectId, node.Principal) ||
+                !await enrollment.HasMembershipAsync(request.ProjectId, node.NodeId, node.OwnerSubjectId, token)
+                    .ConfigureAwait(false))
+                return Failure("unauthorized_project", null);
+
+            if (await enrollment.GetCurrentHubEpochAsync(token).ConfigureAwait(false) != request.HubEpoch)
+                return Failure("hub_epoch_changed", null);
+
+            var missing = await ledger.FindMissingRecordsAsync(request.ProjectId, node.NodeId, request.Offered, token)
+                .ConfigureAwait(false);
+            return Results.Json(new FederationAuditInventoryResponse(1, request.HubEpoch, missing),
+                FederationAuditJsonContext.Default.FederationAuditInventoryResponse);
+        }
+        catch (FederationHistoryException error)
+        {
+            return Failure(error.Code, null);
+        }
+        catch (Exception error) when (error is JsonException or BadHttpRequestException)
+        {
+            return Failure("invalid_request", null);
+        }
+        catch (Exception error) when (error is DbException or DbUpdateException or TimeoutException or IOException)
+        {
+            return Failure("remote_unavailable", null);
+        }
+    }
 
     /// <summary>Introspects the token, checks scope and ownership, and applies the entire sanitized batch.</summary>
     private static async Task<IResult> ReceiveAsync(HttpContext context, FederationReferenceTokenAdmission admission,
@@ -43,6 +94,12 @@ internal static class FederationAuditEndpoint
                 request.Records.Any(record => record.ProjectId != request.ProjectId ||
                     !string.Equals(record.OriginNodeId, node.NodeId, StringComparison.Ordinal)))
                 return Failure("unauthorized_project", request);
+
+            // 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+            // A recovery batch cannot acknowledge an inventory from a previous hub epoch.
+            if (request.HubEpoch is { } expectedEpoch &&
+                await enrollment.GetCurrentHubEpochAsync(cancellationToken).ConfigureAwait(false) != expectedEpoch)
+                return Failure("hub_epoch_changed", request);
 
             if (!sanitization.Value.Enabled)
                 return Failure("unsupported_capability", request);
@@ -87,7 +144,7 @@ internal static class FederationAuditEndpoint
             "invalid_request" => StatusCodes.Status400BadRequest,
             "invalid_token" => StatusCodes.Status401Unauthorized,
             "unauthorized_project" => StatusCodes.Status403Forbidden,
-            "request_id_conflict" or "audit_id_conflict" => StatusCodes.Status409Conflict,
+            "request_id_conflict" or "audit_id_conflict" or "hub_epoch_changed" => StatusCodes.Status409Conflict,
             "secret_detected" => StatusCodes.Status422UnprocessableEntity,
             "unsupported_capability" => StatusCodes.Status501NotImplemented,
             _ => StatusCodes.Status503ServiceUnavailable,
@@ -100,7 +157,23 @@ internal static class FederationAuditEndpoint
 
 /// <summary>Identifies a batch and its independently scoped immutable records.</summary>
 /// <remarks>2026-12-11: TR-MCP-AUDIT-004, TEST-MCP-232.</remarks>
-internal sealed record FederationAuditBatchRequest(Guid RequestId, Guid ProjectId, IReadOnlyList<FederationAuditRecord> Records);
+internal sealed record FederationAuditBatchRequest(Guid RequestId, Guid ProjectId, IReadOnlyList<FederationAuditRecord> Records)
+{
+    /// <summary>Identifies the epoch that requested a recovery resend. Ordinary delivery omits the field.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? HubEpoch { get; init; }
+}
+
+/// <summary>Offers exact origin ledger identities for comparison with the restored hub.</summary>
+/// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
+internal sealed record FederationAuditInventoryRequest(Guid ProjectId, Guid HubEpoch,
+    IReadOnlyList<FederationAuditRecordKey> Offered);
+
+/// <summary>Identifies only the immutable records absent in the verified hub epoch.</summary>
+/// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
+internal sealed record FederationAuditInventoryResponse(int ContractVersion, Guid HubEpoch,
+    IReadOnlyList<FederationAuditRecordKey> Missing);
 
 /// <summary>Returns the durable receipt for each submitted record in request order.</summary>
 /// <remarks>2026-12-11: TR-MCP-AUDIT-004, TEST-MCP-232.</remarks>
@@ -111,4 +184,6 @@ internal sealed record FederationAuditBatchResponse(int ContractVersion, IReadOn
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(FederationAuditBatchRequest))]
 [JsonSerializable(typeof(FederationAuditBatchResponse))]
+[JsonSerializable(typeof(FederationAuditInventoryRequest))]
+[JsonSerializable(typeof(FederationAuditInventoryResponse))]
 internal sealed partial class FederationAuditJsonContext : JsonSerializerContext;

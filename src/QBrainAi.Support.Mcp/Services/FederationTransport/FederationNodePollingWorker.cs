@@ -17,6 +17,7 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
     : BackgroundService
 {
     private readonly Dictionary<FederationBranchScope, WorkerFence> _fences = [];
+    private readonly Dictionary<Guid, Guid> _reconciledAuditEpochs = [];
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -201,6 +202,7 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
                     LogPollFailure(logger, project.ProjectId, "remote_unavailable");
                 }
             }
+            transient |= await ReconcileAuditEpochAsync(project, poll.HubEpoch, cancellationToken).ConfigureAwait(false);
             return transient;
         }
         catch (FederationHistoryException exception)
@@ -216,6 +218,35 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
         {
             Invalidate(project);
             LogPollFailure(logger, project.ProjectId, "remote_unavailable");
+            return true;
+        }
+    }
+
+    /// <summary>Compares the permanent audit ledger once per connected epoch and resumes safely after restart.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006/008 and TEST-MCP-227.
+    /// An incomplete recovery leaves the epoch eligible for retry. Ordinary audit dispatch runs independently.</remarks>
+    private async Task<bool> ReconcileAuditEpochAsync(FederationProjectRoute project, Guid epoch, CancellationToken cancellationToken)
+    {
+        if (_reconciledAuditEpochs.TryGetValue(project.ProjectId, out var reconciled) && reconciled == epoch)
+            return false;
+
+        try
+        {
+            var transport = control.CreateAuditTransport(project, epoch);
+            await audit.ReconcileRestoredLedgerAsync(project, transport,
+                (offered, token) => transport.RequestMissingAsync(project.ProjectId, offered, token), cancellationToken)
+                .ConfigureAwait(false);
+            _reconciledAuditEpochs[project.ProjectId] = epoch;
+            return false;
+        }
+        catch (FederationHistoryException error)
+        {
+            LogAuditFailure(logger, project.ProjectId, error.Code);
+            return error.Code is "remote_unavailable" or "identity_unavailable" or "hub_epoch_changed";
+        }
+        catch (Exception error) when (IsTransientTransportError(error, cancellationToken))
+        {
+            LogAuditFailure(logger, project.ProjectId, "remote_unavailable");
             return true;
         }
     }
