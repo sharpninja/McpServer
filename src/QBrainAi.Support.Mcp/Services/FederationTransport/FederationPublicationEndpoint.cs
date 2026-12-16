@@ -10,7 +10,9 @@ namespace QBrainAi.Support.Mcp.Services;
 /// <summary>Advances the public ref through the sole authenticated, expected-head publication path.</summary>
 /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-HubDraftDoesNotBlockRemote/ac-ConcurrentPublishPreservesBothHistories,
 /// FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit, FR-MCP-185 ac-RevokedCredentialFailsFetchAndPublish,
-/// TR-MCP-FEDERATION-005/008/012, TEST-MCP-226/229/233.</remarks>
+/// TR-MCP-FEDERATION-005/008/012, TEST-MCP-226/229/233.
+/// 2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor, TR-MCP-FEDERATION-014 and TEST-MCP-235.
+/// Allocate or reopen a private native slot for an exact ordinary merge without per-request setup.</remarks>
 internal static class FederationPublicationEndpoint
 {
     /// <summary>Registers the canonical public ref acceptance operation.</summary>
@@ -70,14 +72,16 @@ internal static class FederationPublicationEndpoint
             if (request.CandidateHead == target.Head || request.ExpectedPublishedHead != target.Head)
                 return Failure("head_changed", request);
 
-            if (proposed.Recovery is null || nativeRoutes.TryResolveUpload(request.ProjectId, node.NodeId, request.RequestId, out _))
+            if (nativeRoutes.TryResolveUpload(request.ProjectId, node.NodeId, request.RequestId, out var configured))
             {
-                var configured = nativeRoutes.ResolveUpload(request.ProjectId, node.NodeId, request.RequestId);
                 await store.PreparePublicationAsync(node.NodeId, request, target, cancellationToken, admitRefMove: false)
                     .ConfigureAwait(false);
-                return Results.Json(new FederationPreparedPublication(request, configured.Path, null),
+                return Results.Json(new FederationPreparedPublication(request, configured!.Path, null),
                     FederationPublicationJsonContext.Default.FederationPreparedPublication);
             }
+
+            if (!nativeRoutes.HasAutomaticUploadBackend(request.ProjectId))
+                return Failure(proposed.Recovery is null ? "unauthorized_project" : "remote_unavailable", request);
 
             var key = new FederationNativeRemoteCatalog.UploadKey(request.ProjectId, node.NodeId, request.RequestId);
             await using var uploadGate = await gates.EnterAsync(key.Scope, cancellationToken).ConfigureAwait(false);
@@ -147,8 +151,8 @@ internal static class FederationPublicationEndpoint
             await using var uploadGate = await gates.EnterAsync(key.Scope, cancellationToken).ConfigureAwait(false);
             if (!nativeRoutes.TryResolveUpload(request.ProjectId, node.NodeId, request.RequestId, out var upload))
             {
-                if (FederationPublicationIntent.CreateRecoveryRequestId(new(request.ProjectId, node.NodeId, request.Branch),
-                        request.HubEpoch, request.ExpectedPublishedHead, request.CandidateHead) != request.RequestId ||
+                // Reopen the exact private slot previously prepared under this epoch and public head.
+                if (!nativeRoutes.HasAutomaticUploadBackend(request.ProjectId) ||
                     !await store.HasActiveRecoveryUploadAsync(node.NodeId, request, cancellationToken).ConfigureAwait(false))
                     return Failure("unauthorized_project", request);
 

@@ -250,6 +250,19 @@ public sealed partial class FederationHubIdentityBindingTests
     }
 }
 
+/// <summary>Verifies automatic proposal staging against the native authenticated hub.</summary>
+/// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor, TR-MCP-FEDERATION-014 and TEST-MCP-235.</remarks>
+public sealed class FederationAutomaticUploadBindingTests
+{
+    /// <summary>Stages an ordinary authenticated publication and accepts it after restarting the hub.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor, TR-MCP-FEDERATION-014 and TEST-MCP-235.</remarks>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task OrdinaryPublicationAllocatesPrivateSlotAndSurvivesHubRestart() =>
+        FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("AutomaticOrdinaryUpload", nativeUpload: true,
+            recoveryBackend: FederationOrdinaryRecoveryBindingTests.ReadPinnedBackend());
+}
+
 /// <summary>Validates recovery from a restored isolated hub with the real background worker and native upload.</summary>
 /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
 public sealed class FederationOrdinaryRecoveryBindingTests
@@ -260,7 +273,13 @@ public sealed class FederationOrdinaryRecoveryBindingTests
     [InlineData(false)]
     [InlineData(true)]
     [Trait("Category", "Integration")]
-    public Task OrdinaryNodeRepublishesPreviouslyObservedHeadThroughNativeUpload(bool peerHasConflict)
+    public Task OrdinaryNodeRepublishesPreviouslyObservedHeadThroughNativeUpload(bool peerHasConflict) =>
+        FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("Restore", nativeUpload: true,
+            verifyRestoreHistory: true, recoveryBackend: ReadPinnedBackend(), verifyRecoveryReview: peerHasConflict);
+
+    /// <summary>Verifies and returns the Nuke fixture executable used for dynamic private upload.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TEST-MCP-227 and TEST-MCP-235.</remarks>
+    internal static string ReadPinnedBackend()
     {
         var backend = Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_RECOVERY_BACKEND");
         var hash = Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_RECOVERY_BACKEND_SHA256");
@@ -268,7 +287,6 @@ public sealed class FederationOrdinaryRecoveryBindingTests
         Assert.False(string.IsNullOrWhiteSpace(hash));
         using var stream = File.OpenRead(backend);
         Assert.Equal(hash, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)));
-        return FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("Restore", nativeUpload: true,
-            verifyRestoreHistory: true, recoveryBackend: backend, verifyRecoveryReview: peerHasConflict);
+        return backend;
     }
 }

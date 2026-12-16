@@ -171,6 +171,21 @@ internal static class FederationPublicationContract
         Task AcceptAsync(Guid request, string candidateHead, string expectedPublishedHead);
     }
 
+    /// <summary>Checks the same native ref and wire selector observations with scripted and actual transports.</summary>
+    internal static void AssertPublication(Guid request, string initial, string reviewed, Observation observed)
+    {
+        Assert.False(observed.HasStaticSlot);
+        Assert.Equal(initial, observed.BeforePreparation);
+        Assert.Equal($"atlas/recovery-{request:N}", observed.Selector);
+        Assert.Equal(observed.Selector, observed.RetrySelector);
+        Assert.Equal(initial, observed.BeforeAcceptance);
+        Assert.Equal(reviewed, observed.Published);
+    }
+
+    /// <summary>Records independent public ref observations and selectors returned by the ordinary prepare endpoint.</summary>
+    internal sealed record Observation(bool HasStaticSlot, string BeforePreparation, string? Selector,
+        string? RetrySelector, string BeforeAcceptance, string Published);
+
     /// <summary>Checks the exact denial and independently observed transfer count.</summary>
     private static void AssertDenial(AccessReply reply, int? http, string? grpc, string code)
     {

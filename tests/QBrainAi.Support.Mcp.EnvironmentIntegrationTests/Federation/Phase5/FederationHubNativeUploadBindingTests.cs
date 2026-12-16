@@ -194,6 +194,12 @@ public sealed partial class FederationHubIdentityBindingTests
                 rows.Where(row => row.StartsWith("remotes/origin/review/", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
         }
 
+        /// <summary>Pushes the committed node snapshot to the exact selector returned by the authenticated prepare call.</summary>
+        /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor, TR-MCP-FEDERATION-014 and TEST-MCP-235.</remarks>
+        internal Task PushPreparedAsync(string selector, string token, CancellationToken cancellationToken) =>
+            FederationInitialCloneService.PushCandidateAsync(Source, "main", Remote with { Endpoint = new Uri(Origin, selector) },
+                _ => ValueTask.FromResult<string?>(token), cancellationToken);
+
         /// <summary>Mirrors the fixture's newly accepted SQL ref into its owned native public transport store.</summary>
         /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-StaleReviewRejected and TEST-MCP-228.</remarks>
         internal Task MirrorPublicHeadAsync(string published, CancellationToken cancellationToken) =>

@@ -128,8 +128,14 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
     internal bool TryResolveUpload(Guid projectId, string nodeId, Guid requestId, out Backend? backend) =>
         _uploads.TryGetValue(new(projectId, nodeId, requestId), out backend);
 
-    /// <summary>Registers an exact prepared recovery upload with the trusted project backend.</summary>
-    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
+    /// <summary>Checks whether this project has a trusted backend for exact request-bound private staging.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor, TR-MCP-FEDERATION-014 and TEST-MCP-235.</remarks>
+    internal bool HasAutomaticUploadBackend(Guid projectId) => _recoveryBackends.ContainsKey(projectId);
+
+    /// <summary>Registers an exact prepared upload with the trusted project backend.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+    /// 2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor, TR-MCP-FEDERATION-014 and TEST-MCP-235.
+    /// Ordinary and restored publications share private staging after their respective admission checks.</remarks>
     internal Backend RegisterRecoveryUpload(string nodeId, FederationPublicationRequest request)
     {
         if (!_recoveryBackends.TryGetValue(request.ProjectId, out var configured))

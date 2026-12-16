@@ -109,6 +109,7 @@ public sealed partial class FederationHubIdentityBindingTests
             using var dolt = new LocalProjectDoltFixture(directory.FullName);
             // 2026-12-16: FR-MCP-186 ac-OldSchemaUnpublishedCommitMergesAfterUpgrade and TEST-MCP-234.
             var schemaCatchUp = publicationCase == "AuthorizedSchemaCatchUp";
+            var automaticUpload = publicationCase == "AutomaticOrdinaryUpload";
             await dolt.PrepareAsync(cancellationToken, Atlas, schema: FederationProjectRoute.SeedRecoverySchema,
                 seedOldSchema: schemaCatchUp);
             var provisional = publicationCase == nameof(Control.ControlCase.UnreservedOfflineId);
@@ -350,6 +351,29 @@ public sealed partial class FederationHubIdentityBindingTests
                 ["ConnectionStrings:other_candidate"] = other?.Candidate,
                 ["Mcp:Federation:BackendCredentials:owned"] = native?.Credential ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
             }).Build();
+            using var automaticInspection = automaticUpload
+                ? new LocalProjectDoltFixture(directory.CreateSubdirectory("automatic-inspection").FullName)
+                : null;
+            if (automaticInspection is not null)
+            {
+                Assert.NotNull(nativeRecovery);
+                await automaticInspection.PrepareAsync(cancellationToken, Atlas, schema: FederationProjectRoute.SeedRecoverySchema);
+                Assert.Equal(1, hubOptions.HubUploadRepositories.RemoveAll(item => item.RequestId == RequestA));
+                hubOptions.HubRecoveryRepositories.Add(new()
+                {
+                    ProjectId = Atlas, WireRepositoryPath = "atlas/recovery",
+                    PrivateRemoteGrpcOrigin = nativeRecovery.Grpc, PrivateRemoteObjectOrigin = nativeRecovery.Objects,
+                    PrivateRemoteCredentialName = "automatic", InspectionConnectionName = "automatic_inspection",
+                    ArchiveRoot = Path.Combine(directory.FullName, "automatic-recovery"),
+                });
+                configuration = new ConfigurationBuilder().AddConfiguration(configuration)
+                    .AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["ConnectionStrings:automatic_inspection"] = automaticInspection.ProjectConnection,
+                        ["Mcp:Federation:BackendCredentials:automatic"] = nativeRecovery.Credential,
+                    }).Build();
+            }
+
             var repositories = new FederationHubPublicRepositories(hubOptions, configuration, runtime);
             await repositories.ProvisionMembershipsAsync(enrollment, cancellationToken);
             await enrollment.EnrollAsync(Node, new(Guid.NewGuid(), Atlas, Node, Owner, "main", FederationProjectRoute.SeedRecoverySchema),
@@ -486,7 +510,7 @@ public sealed partial class FederationHubIdentityBindingTests
                             }
 
                             synchronizationTrace.AddOrUpdate((operation, 0), 1, static (_, count) => count + 1);
-                            if (recoveryBackend is not null && operation == "native-object-PUT" &&
+                            if (!automaticUpload && recoveryBackend is not null && operation == "native-object-PUT" &&
                                 Interlocked.CompareExchange(ref recoveryWriteInterrupted, 1, 0) == 0)
                             {
                                 // 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
@@ -561,6 +585,45 @@ public sealed partial class FederationHubIdentityBindingTests
                     cancellationToken);
                 return;
             }
+            // 2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor, TR-MCP-FEDERATION-014 and TEST-MCP-235.
+            if (automaticUpload)
+            {
+                Assert.NotNull(native);
+                var routes = app.Services.GetRequiredService<FederationNativeRemoteCatalog>();
+                var hasStatic = routes.TryResolveUpload(Atlas, Node, RequestA, out _);
+                var writer = await IssueAsync(client, publishScope, secret, cancellationToken);
+                var command = new FederationPublicationRequest(Atlas, "main", RequestA, candidateHead,
+                    expectedHead, target.HubEpoch);
+                using var unprepared = await SubmitPublicationAsync(client, writer, command, cancellationToken);
+                Assert.Equal(HttpStatusCode.Forbidden, unprepared.StatusCode);
+                var beforePreparation = await ReadHeadAsync(publicConnection, "main", cancellationToken);
+                var probe = new NativePreparationProbe(client, writer, writer, enrollment, publicConnection,
+                    command, candidateHead, cancellationToken);
+                var prepared = await probe.PrepareAsync(RequestA, "A1");
+                Assert.Equal((200, "C0"), (prepared.Status, prepared.ExpectedHead));
+                Assert.NotNull(prepared.Selector);
+                var replay = await probe.PrepareAsync(RequestA, "A1");
+                var uploader = await IssueAsync(client, publishScope, secret, cancellationToken, RequestA);
+                await native.PushPreparedAsync(prepared.Selector, uploader, cancellationToken);
+                var beforeAcceptance = await ReadHeadAsync(publicConnection, "main", cancellationToken);
+
+                await app.StopAsync(cancellationToken);
+                await using var restarted = await StartHubAsync(new(hubOptions, configuration, runtime),
+                    new FederationHubEnrollmentStore(provider, TimeProvider.System), configuration);
+                using var retry = CreateClient(new Uri(GetAddress(restarted)), certificate);
+                var retryWriter = await IssueAsync(retry, publishScope, secret, cancellationToken);
+                using var accepted = await SubmitPublicationAsync(retry, retryWriter, command, cancellationToken);
+                Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+                var receipt = Assert.IsType<FederationHubPublicationReceipt>(await accepted.Content.ReadFromJsonAsync(
+                    FederationPublicationJsonContext.Default.FederationHubPublicationReceipt, cancellationToken));
+                Assert.Equal((RequestA, candidateHead, 1L), (receipt.RequestId, receipt.PublishedHead, receipt.PublishedGeneration));
+                var publishedHead = await ReadHeadAsync(publicConnection, "main", cancellationToken);
+                AssertPublication(
+                    RequestA, expectedHead, candidateHead, new(hasStatic, beforePreparation, prepared.Selector,
+                        replay.Selector, beforeAcceptance, publishedHead));
+                return;
+            }
+
             if (publicationCase == "Preparation")
             {
                 var firstWriter = await IssueAsync(client, publishScope, secret, cancellationToken);
