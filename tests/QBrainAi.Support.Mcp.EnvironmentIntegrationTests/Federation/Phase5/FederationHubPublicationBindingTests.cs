@@ -835,6 +835,13 @@ public sealed partial class FederationHubIdentityBindingTests
                     ? await RecoveryHistoryFixture.PrepareAsync(uploadConnection, directory.FullName, expectedHead,
                         candidateHead, alternativeHead, Polling.InitialEpoch, cancellationToken)
                     : null;
+                var recoveryArchiveRoot = Path.Combine(directory.FullName, "automatic-recovery");
+                var recoveryInspectionRoot = Path.Combine(directory.FullName, "recovery-inspection");
+                using var recoveryInspection = historyRecovery is null ? null :
+                    new LocalProjectDoltFixture(Directory.CreateDirectory(recoveryInspectionRoot).FullName);
+                if (recoveryInspection is not null)
+                    await recoveryInspection.PrepareAsync(cancellationToken, Atlas, schema: FederationProjectRoute.SeedRecoverySchema);
+
                 await using var auditRecovery = reconcileRestoreAudit
                     ? await RecoveryAuditFixture.PrepareAsync(client, app.Services.GetRequiredService<FederationAuditLedger>(),
                         secret, directory.FullName, hubAuditFile, restoredAuditFile, uploadConnection, target.HubEpoch,
@@ -878,13 +885,20 @@ public sealed partial class FederationHubIdentityBindingTests
                         restoredStore = new FederationHubEnrollmentStore(restoredRuntime.ProviderOptions, TimeProvider.System);
                         if (historyRecovery is not null)
                         {
-                            var epoch = await restoredStore.GetCurrentHubEpochAsync(cancellationToken);
-                            var requestId = await historyRecovery.ReadRequestAsync(epoch, cancellationToken);
-                            hubOptions.HubUploadRepositories.Add(UploadRepository(Node, requestId, "recovery_candidate", privateOrigin));
+                            hubOptions.HubRecoveryRepositories.Add(new()
+                            {
+                                ProjectId = Atlas,
+                                WireRepositoryPath = "atlas/recovery",
+                                PrivateRemoteGrpcOrigin = privateOrigin,
+                                PrivateRemoteObjectOrigin = objectOrigin,
+                                PrivateRemoteCredentialName = "owned",
+                                InspectionConnectionName = "recovery_inspection",
+                                ArchiveRoot = recoveryArchiveRoot,
+                            });
                             restoredConfiguration = new ConfigurationBuilder().AddConfiguration(restoredConfiguration)
                                 .AddInMemoryCollection(new Dictionary<string, string?>
                                 {
-                                    ["ConnectionStrings:recovery_candidate"] = historyRecovery.CandidateConnection,
+                                    ["ConnectionStrings:recovery_inspection"] = recoveryInspection!.ProjectConnection,
                                 }).Build();
                         }
                         reopened = await StartHubAsync(new(hubOptions, restoredConfiguration, restoredRuntime), restoredStore,
@@ -900,7 +914,7 @@ public sealed partial class FederationHubIdentityBindingTests
                         Assert.NotNull(restoredClient);
                         Assert.NotNull(restoredStore);
                         await historyRecovery.VerifyAsync(restoredClient, restoredStore, catalog.ConnectionString, secret,
-                            cancellationToken);
+                            alternativeSecret, recoveryArchiveRoot, cancellationToken);
                     }
 
                     if (auditRecovery is not null)

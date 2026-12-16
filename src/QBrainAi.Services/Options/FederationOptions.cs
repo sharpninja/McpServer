@@ -74,6 +74,10 @@ public sealed class FederationOptions
     /// FR-MCP-185 ac-RawRemoteCannotBypassPublicationPolicy, TR-MCP-FEDERATION-005/012, TEST-MCP-226/233.</remarks>
     public List<FederationHubUploadRepositoryOptions> HubUploadRepositories { get; set; } = [];
 
+    /// <summary>Private remotesapi namespaces in which the hub allocates a separate native repository per recovery request.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227. Setup is per project, without per-request provisioning.</remarks>
+    public List<FederationHubRecoveryRepositoryOptions> HubRecoveryRepositories { get; set; } = [];
+
     /// <summary>Isolated native ingress slots for private review transfer, selected by enrolled project and node.</summary>
     /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180, TR-MCP-FEDERATION-007 and TEST-MCP-228.
     /// A slot's request ID binds its short-lived native grant. Only a separate retained archive can back a review receipt.</remarks>
@@ -177,6 +181,17 @@ public sealed class FederationHubUploadRepositoryOptions : FederationHubNativeRe
 
     /// <summary>Exact publication request for which this repository stores a candidate.</summary>
     public Guid RequestId { get; set; }
+}
+
+/// <summary>Configures a trusted private remotesapi namespace and its matching local Dolt archive root.</summary>
+/// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup; TR-MCP-FEDERATION-006/008 and TEST-MCP-227.</remarks>
+public sealed class FederationHubRecoveryRepositoryOptions : FederationHubNativeRepositoryOptions
+{
+    /// <summary>Absolute directory where the private backend stores the native archives for this namespace.</summary>
+    public string ArchiveRoot { get; set; } = "";
+
+    /// <summary>Named connection to an isolated Dolt server allowed to inspect a detached recovery archive.</summary>
+    public string InspectionConnectionName { get; set; } = "";
 }
 
 /// <summary>Defines the common exact wire selector and private backend for registered native repositories.</summary>

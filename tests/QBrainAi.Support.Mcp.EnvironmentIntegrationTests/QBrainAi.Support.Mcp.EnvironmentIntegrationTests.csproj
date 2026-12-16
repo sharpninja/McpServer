@@ -460,6 +460,8 @@
              Link="Federation/Phase6/FederationRecoveryAuditContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationRestorePublicationContract.cs"
              Link="Federation/Phase6/FederationRestorePublicationContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationAutomaticRecoveryPublicationContract.cs"
+             Link="Federation/Phase6/FederationAutomaticRecoveryPublicationContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationRecoveryIndexContract.cs"
              Link="Shared/Federation/Phase6/FederationRecoveryIndexContract.cs" />
     <!-- 2026-12-08: FR-MCP-187 ac-DoltTodoExportPreservesNewWrites; TR-MCP-FEDERATION-014; TEST-MCP-235. -->

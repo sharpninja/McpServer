@@ -70,9 +70,21 @@ internal static class FederationPublicationEndpoint
             if (request.CandidateHead == target.Head || request.ExpectedPublishedHead != target.Head)
                 return Failure("head_changed", request);
 
-            var upload = nativeRoutes.ResolveUpload(request.ProjectId, node.NodeId, request.RequestId);
+            if (proposed.Recovery is null || nativeRoutes.TryResolveUpload(request.ProjectId, node.NodeId, request.RequestId, out _))
+            {
+                var configured = nativeRoutes.ResolveUpload(request.ProjectId, node.NodeId, request.RequestId);
+                await store.PreparePublicationAsync(node.NodeId, request, target, cancellationToken, admitRefMove: false)
+                    .ConfigureAwait(false);
+                return Results.Json(new FederationPreparedPublication(request, configured.Path, null),
+                    FederationPublicationJsonContext.Default.FederationPreparedPublication);
+            }
+
+            var key = new FederationNativeRemoteCatalog.UploadKey(request.ProjectId, node.NodeId, request.RequestId);
+            await using var uploadGate = await gates.EnterAsync(key.Scope, cancellationToken).ConfigureAwait(false);
             await store.PreparePublicationAsync(node.NodeId, request, target, cancellationToken, admitRefMove: false)
                 .ConfigureAwait(false);
+            var upload = nativeRoutes.RegisterRecoveryUpload(node.NodeId, request);
+            await repositories.PrepareRecoveryCandidateAsync(upload, request, cancellationToken).ConfigureAwait(false);
             return Results.Json(new FederationPreparedPublication(request, upload.Path, null),
                 FederationPublicationJsonContext.Default.FederationPreparedPublication);
         }
@@ -130,13 +142,23 @@ internal static class FederationPublicationEndpoint
             if (target.Head != request.ExpectedPublishedHead)
                 return Failure("head_changed", request);
 
-            var upload = nativeRoutes.ResolveUpload(request.ProjectId, node.NodeId, request.RequestId);
-            var uploadKey = upload.Upload ?? throw new FederationHistoryException("unauthorized_project");
-            await using var uploadGate = await gates.EnterAsync(uploadKey.Scope, cancellationToken).ConfigureAwait(false);
-            await validator.VerifyAsync(uploadKey, request, node, cancellationToken).ConfigureAwait(false);
+            var key = new FederationNativeRemoteCatalog.UploadKey(request.ProjectId, node.NodeId, request.RequestId);
+            await using var uploadGate = await gates.EnterAsync(key.Scope, cancellationToken).ConfigureAwait(false);
+            if (!nativeRoutes.TryResolveUpload(request.ProjectId, node.NodeId, request.RequestId, out var upload))
+            {
+                if (FederationPublicationIntent.CreateRecoveryRequestId(new(request.ProjectId, node.NodeId, request.Branch),
+                        request.HubEpoch, request.ExpectedPublishedHead, request.CandidateHead) != request.RequestId ||
+                    !await store.HasActiveRecoveryUploadAsync(node.NodeId, request, cancellationToken).ConfigureAwait(false))
+                    return Failure("unauthorized_project", request);
+
+                upload = nativeRoutes.RegisterRecoveryUpload(node.NodeId, request);
+            }
+
+            var source = upload!.Recovery is null ? repositories.ResolveCandidate(key) : repositories.ResolveRecoveryCandidate(upload);
+            await validator.VerifyAsync(source, request, node, cancellationToken).ConfigureAwait(false);
             await using var publicBranch = repositories.CreatePublicConnection(request.ProjectId, request.Branch);
             await publicBranch.OpenAsync(cancellationToken).ConfigureAwait(false);
-            await using var importedCandidate = await validator.ImportAsync(publicBranch, upload, request, cancellationToken).ConfigureAwait(false);
+            await using var importedCandidate = await validator.ImportAsync(publicBranch, source, request, cancellationToken).ConfigureAwait(false);
             await store.PreparePublicationAsync(node.NodeId, request, target, cancellationToken).ConfigureAwait(false);
 
             var currentNode = await admission.AuthenticateAsync(context).ConfigureAwait(false);

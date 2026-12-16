@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using MySqlConnector;
 using QBrainAi.Support.Mcp.Options;
@@ -16,6 +17,7 @@ internal sealed partial class FederationHubPublicRepositories
     private readonly Dictionary<Guid, (string Version, string Head, string Migration)> _schemaReleases = [];
     private readonly Dictionary<FederationNativeRemoteCatalog.UploadKey, Candidate> _candidates = [];
     private readonly Dictionary<FederationNativeRemoteCatalog.UploadKey, Candidate> _reviewIngress = [];
+    private readonly Dictionary<Guid, (string Root, string InspectionConnection)> _recovery = [];
     private readonly FederationHubMembershipOptions[] _memberships;
 
     /// <summary>Validates separation of public repositories from each other, working copies and control storage.</summary>
@@ -68,6 +70,27 @@ internal sealed partial class FederationHubPublicRepositories
         var archives = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         RegisterPrivateCatalogs(federation.HubUploadRepositories, _candidates, configuration, catalogs, archives);
         RegisterPrivateCatalogs(federation.HubReviewIngressRepositories, _reviewIngress, configuration, catalogs, archives);
+
+        foreach (var recovery in federation.HubRecoveryRepositories)
+        {
+            var configured = configuration.GetConnectionString(recovery.InspectionConnectionName);
+            if (string.IsNullOrWhiteSpace(configured) || !Path.IsPathFullyQualified(recovery.ArchiveRoot))
+                throw new InvalidOperationException("A Federation recovery backend requires an absolute archive root and a separate inspection server.");
+
+            var inspection = new MySqlConnectionStringBuilder(configured) { Pooling = false };
+            if (!IsLoopback(inspection.Server) || inspection.ConnectionProtocol != MySqlConnectionProtocol.Sockets ||
+                catalogs.Any(catalog => catalog.Port == inspection.Port))
+                throw new InvalidOperationException("A Federation recovery inspection server must be a separate loopback Dolt instance.");
+
+            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(recovery.ArchiveRoot));
+            if (Path.GetDirectoryName(root) is null ||
+                archives.Any(archive => IsWithin(root, archive) || IsWithin(archive, root)) ||
+                !_recovery.TryAdd(recovery.ProjectId, (root, inspection.ConnectionString)))
+                throw new InvalidOperationException("Recovery archives require a separate private root for each project.");
+
+            archives.Add(root);
+        }
+
 
         _memberships = federation.HubMemberships.ToArray();
         if (_memberships.Any(membership => !_connections.ContainsKey(membership.ProjectId) ||
@@ -216,6 +239,75 @@ internal sealed partial class FederationHubPublicRepositories
     /// <summary>Gets only the registered inspection SQL connection for this request.</summary>
     internal Candidate ResolveCandidate(FederationNativeRemoteCatalog.UploadKey key) =>
         _candidates.TryGetValue(key, out var candidate) ? candidate : throw new FederationHistoryException("remote_unavailable");
+
+    /// <summary>Creates or reopens the exact private native staging archive and its isolated SQL inspection catalog.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+    /// The publication endpoint holds the public and private gates while seeding the detached repository.</remarks>
+    internal async Task<Candidate> PrepareRecoveryCandidateAsync(FederationNativeRemoteCatalog.Backend backend,
+        FederationPublicationRequest request, CancellationToken cancellationToken)
+    {
+        var candidate = ResolveRecoveryCandidate(backend);
+        var archive = new DirectoryInfo(candidate.UploadArchiveDirectory!);
+        if (!File.Exists(Path.Combine(archive.FullName, "manifest")))
+        {
+            archive.Create();
+            await using var source = CreatePublicConnection(request.ProjectId, request.Branch);
+            await source.OpenAsync(cancellationToken).ConfigureAwait(false);
+            var state = await FederationHistorySql.ReadStateAsync(source, cancellationToken).ConfigureAwait(false);
+            if (state.Head != request.ExpectedPublishedHead)
+                throw new FederationHistoryException("head_changed");
+
+            await using var transfer = new FederationDetachedRefTransfer(source, archive, ownsSnapshot: false);
+            await transfer.PushAsync(source, request.Branch + ":main", cancellationToken).ConfigureAwait(false);
+        }
+
+        var (_, connection) = _recovery[backend.ProjectId];
+        var inspection = new MySqlConnectionStringBuilder(connection) { Database = "" };
+        await using var owner = new MySqlConnection(inspection.ConnectionString);
+        await owner.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var database = new MySqlConnectionStringBuilder(candidate.ConnectionString).Database;
+        var exists = await FederationDetachedRefTransfer.ScalarAsync(owner,
+            "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = @name",
+            cancellationToken, ("@name", database)).ConfigureAwait(false);
+        if (exists is null)
+        {
+            var result = await FederationDetachedRefTransfer.ScalarAsync(owner, "CALL DOLT_BACKUP('restore', @url, @name)",
+                cancellationToken, ("@url", new Uri(archive.FullName).AbsoluteUri), ("@name", database)).ConfigureAwait(false);
+            if (result is null || Convert.ToInt64(result, CultureInfo.InvariantCulture) != 0)
+                throw new FederationHistoryException("remote_unavailable");
+        }
+
+        return candidate;
+    }
+
+    /// <summary>Derives only server-owned inspection coordinates from an admitted recovery repository.</summary>
+    internal Candidate ResolveRecoveryCandidate(FederationNativeRemoteCatalog.Backend backend)
+    {
+        if (backend.Recovery is not { } request || !_recovery.TryGetValue(request.ProjectId, out var configured))
+            throw new FederationHistoryException("remote_unavailable");
+
+        var archiveName = backend.Path[(backend.Path.IndexOf('/') + 1)..];
+        var archive = Path.Combine(configured.Root, archiveName);
+        for (DirectoryInfo? part = new(archive); part is not null; part = part.Parent)
+        {
+            if (part.Exists && (part.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new FederationHistoryException("remote_unavailable");
+        }
+
+        var connection = new MySqlConnectionStringBuilder(configured.InspectionConnection)
+        {
+            Database = "qbrain_fed_recovery_" + request.RequestId.ToString("N"),
+        };
+        return new(connection.ConnectionString, archive);
+    }
+
+    /// <summary>Checks that one configured archive cannot alias or contain another.</summary>
+    private static bool IsWithin(string root, string path)
+    {
+        var relative = Path.GetRelativePath(root, path);
+        return !Path.IsPathRooted(relative) && relative != ".." &&
+            !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    }
 
     /// <summary>Gets the private inspection coordinates matching the native review ingress grant.</summary>
     /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview,

@@ -19,8 +19,6 @@ public sealed partial class FederationHubIdentityBindingTests
     private sealed class RecoveryHistoryFixture(string directory, string nodeCatalog, string candidateCatalog,
         string baseHead, string knownHead, string unpublishedHead, string divergedHead, Guid oldEpoch, string? sameEpochCandidate)
     {
-        internal string CandidateConnection { get; } = candidateCatalog;
-
         /// <summary>Retains the observed A1 and creates an independent, unpublished A2 on the disposable node.</summary>
         internal static async Task<RecoveryHistoryFixture> PrepareAsync(string sourceNode, string directory, string baseHead,
             string knownHead, string divergedHead, Guid epoch, CancellationToken cancellationToken)
@@ -48,7 +46,7 @@ public sealed partial class FederationHubIdentityBindingTests
             return new(directory, node, candidate, baseHead, knownHead, unpublished, divergedHead, epoch, sameEpoch?.Head);
         }
 
-        /// <summary>Determines the one private fixture slot permitted by the newly bootstrapped hub epoch.</summary>
+        /// <summary>Reads the retained head and stable recovery request from the ordinary node history service.</summary>
         internal async Task<Guid> ReadRequestAsync(Guid epoch, CancellationToken cancellationToken)
         {
             Assert.NotEqual(oldEpoch, epoch);
@@ -62,7 +60,7 @@ public sealed partial class FederationHubIdentityBindingTests
 
         /// <summary>Restarts the node control scope, republishes the exact retained head and verifies the durable receipt.</summary>
         internal async Task VerifyAsync(HttpClient hub, FederationHubEnrollmentStore hubStore, string publicCatalog,
-            string secret, CancellationToken cancellationToken)
+            string secret, string alternativeSecret, string archiveRoot, CancellationToken cancellationToken)
         {
             var epoch = await hubStore.GetCurrentHubEpochAsync(cancellationToken);
             var firstId = await ReadRequestAsync(epoch, cancellationToken);
@@ -78,6 +76,8 @@ public sealed partial class FederationHubIdentityBindingTests
             var nodeBefore = await ReadHeadAsync(nodeCatalog, "main", cancellationToken);
 
             var publisher = await IssueAsync(hub, $"fed.project.{Atlas:D}.publish", secret, cancellationToken);
+            var otherPublisher = await IssueAsync(hub, $"fed.project.{Atlas:D}.publish", alternativeSecret, cancellationToken,
+                clientId: "fed.node.node-b");
             var proposal = new FederationPublicationProposal(Atlas, "main", recovered.RequestId, recovered.Head,
                 new(epoch, baseHead));
             var branch = new FederationBranchScope(Atlas, Node, "main");
@@ -91,6 +91,15 @@ public sealed partial class FederationHubIdentityBindingTests
                 RequestId = FederationPublicationIntent.CreateRecoveryRequestId(branch, epoch, divergedHead, knownHead),
                 Recovery = new(epoch, divergedHead),
             };
+            using var wrongNode = await PrepareAsync(hub, otherPublisher, proposal, cancellationToken);
+            Assert.Equal(HttpStatusCode.BadRequest, wrongNode.StatusCode);
+            using var wrongProject = await PrepareAsync(hub, publisher, proposal with { ProjectId = Guid.NewGuid() }, cancellationToken);
+            Assert.Equal(HttpStatusCode.Forbidden, wrongProject.StatusCode);
+            using var wrongBranch = await PrepareAsync(hub, publisher, proposal with { Branch = "unsubscribed" }, cancellationToken);
+            Assert.Equal(HttpStatusCode.Forbidden, wrongBranch.StatusCode);
+            using var wrongRequest = await PrepareAsync(hub, publisher, proposal with { RequestId = Guid.NewGuid() }, cancellationToken);
+            Assert.Equal(HttpStatusCode.BadRequest, wrongRequest.StatusCode);
+
             using var stale = await PrepareAsync(hub, publisher, staleProposal, cancellationToken);
             Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
             using var wrongHead = await PrepareAsync(hub, publisher, wrongTarget, cancellationToken);
@@ -105,6 +114,23 @@ public sealed partial class FederationHubIdentityBindingTests
             Assert.Equal(new FederationPublicationRequest(Atlas, "main", recovered.RequestId, knownHead, baseHead, epoch),
                 accepted.Command);
 
+            Assert.Equal("atlas/recovery-" + recovered.RequestId.ToString("N"), accepted.WirePath);
+            Assert.True(await hubStore.HasActiveRecoveryUploadAsync(Node, accepted.Command, cancellationToken));
+            using var beforeUpload = await SubmitPublicationAsync(hub, publisher, accepted.Command, cancellationToken);
+            Assert.Equal(HttpStatusCode.Conflict, beforeUpload.StatusCode);
+            var pendingHead = await ReadHeadAsync(publicCatalog, "main", cancellationToken);
+            var pending = await hubStore.ReadOrInitializeTargetAsync(Atlas, "main", pendingHead, cancellationToken);
+            Assert.Equal((baseHead, 40L), (pending.Head, pending.Generation));
+
+            var archive = new DirectoryInfo(Path.Combine(archiveRoot, "recovery-" + recovered.RequestId.ToString("N")));
+            Assert.True(File.Exists(Path.Combine(archive.FullName, "manifest")));
+            await using (var candidate = new MySqlConnection(candidateCatalog))
+            {
+                await candidate.OpenAsync(cancellationToken);
+                await using var transfer = new FederationDetachedRefTransfer(candidate, archive, ownsSnapshot: false);
+                await transfer.PushAsync(candidate, "main", cancellationToken);
+            }
+
             using var acceptedResponse = await SubmitPublicationAsync(hub, publisher, accepted.Command, cancellationToken);
             Assert.Equal(HttpStatusCode.OK, acceptedResponse.StatusCode);
             var receipt = Assert.IsType<FederationHubPublicationReceipt>(await acceptedResponse.Content.ReadFromJsonAsync(
@@ -116,6 +142,13 @@ public sealed partial class FederationHubIdentityBindingTests
             Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
             Assert.Equal(receipt, await replay.Content.ReadFromJsonAsync(
                 FederationPublicationJsonContext.Default.FederationHubPublicationReceipt, cancellationToken));
+            using var repeatedPrepare = await PrepareAsync(hub, publisher, proposal, cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, repeatedPrepare.StatusCode);
+            var repeated = Assert.IsType<FederationPreparedPublication>(await repeatedPrepare.Content.ReadFromJsonAsync(
+                FederationPublicationJsonContext.Default.FederationPreparedPublication, cancellationToken));
+            Assert.Null(repeated.WirePath);
+            Assert.Equal(receipt, repeated.Receipt);
+            Assert.False(await hubStore.HasActiveRecoveryUploadAsync(Node, accepted.Command, cancellationToken));
 
             var hubAfter = await ReadHeadAsync(publicCatalog, "main", cancellationToken);
             var nodeAfter = await ReadHeadAsync(nodeCatalog, "main", cancellationToken);
@@ -128,6 +161,11 @@ public sealed partial class FederationHubIdentityBindingTests
                 firstId.ToString("D"), recovered.RequestId.ToString("D"),
                 ancestors.Where(head => head == knownHead || head == baseHead).Select(Label).Order(StringComparer.Ordinal).ToArray(),
                 divergent?.Head, sameEpochCandidate));
+            FederationAutomaticRecoveryPublicationContract.Verify(new(0, Label(pending.Head), pending.Generation,
+                wrongNode.IsSuccessStatusCode, wrongProject.IsSuccessStatusCode, wrongBranch.IsSuccessStatusCode,
+                stale.IsSuccessStatusCode, wrongRequest.IsSuccessStatusCode, wrongCandidate.IsSuccessStatusCode,
+                receipt.ReceiptId.ToString("D"), repeated.Receipt?.ReceiptId.ToString("D"),
+                Label(hubAfter), receipt.PublishedGeneration, Label(nodeAfter)));
         }
 
         /// <summary>Sends an exact recovery proposal through the authenticated publication endpoint.</summary>
