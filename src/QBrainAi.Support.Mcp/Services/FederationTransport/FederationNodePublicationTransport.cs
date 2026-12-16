@@ -30,6 +30,13 @@ internal sealed class FederationNodePublicationTransport(FederationProjectRoute 
             command.HubEpoch == Guid.Empty)
             throw new FederationHistoryException("remote_unavailable");
 
+        // 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+        // Restore publication is valid only against the epoch and head proved at selection.
+        if (intent.RecoveryEpoch is { } epoch && command.HubEpoch != epoch)
+            throw new FederationHistoryException("hub_epoch_changed");
+        if (intent.RecoveryExpectedHead is { } expected && command.ExpectedPublishedHead != expected)
+            throw new FederationHistoryException("head_changed");
+
         var receipt = prepared.Receipt;
         if (receipt is null)
         {

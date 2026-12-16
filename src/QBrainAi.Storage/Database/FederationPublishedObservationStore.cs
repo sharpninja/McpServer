@@ -40,6 +40,28 @@ public sealed class FederationPublishedObservationStore(IServiceScopeFactory sco
             : null;
     }
 
+    /// <summary>Reads the last authenticated public head preceding the current hub epoch.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006/008 and TEST-MCP-227.
+    /// Use the retained authenticated observation after a node restart without rewinding or editing branch history.</remarks>
+    internal async Task<string?> ReadPreviousEpochHeadAsync(FederationBranchScope branch, Guid currentEpoch,
+        CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var prefix = KeyPrefix(branch);
+        var scopeRows = OpenControl(scope).DataAuditLogs.AsNoTracking().IgnoreQueryFilters()
+            .Where(row => row.SourceType == Source && row.AuditId.StartsWith(prefix) &&
+                (row.MetadataPayload != null || row.MetadataJsonLegacy != null))
+            .OrderByDescending(row => row.AuditId);
+        // MetadataJson decodes the provider's stored payload and can only be read after materialization.
+        await foreach (var row in scopeRows.AsAsyncEnumerable().WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            if (row.MetadataJson is { } json && JsonSerializer.Deserialize<Guid?>(json) is { } epoch &&
+                epoch != Guid.Empty && epoch != currentEpoch)
+                return row.FederationOperationId;
+        }
+        return null;
+    }
+
     /// <summary>Appends the current trusted observation while the caller holds the branch gate.</summary>
     internal async Task RecordAsync(FederationBranchScope branch, string head, CancellationToken cancellationToken,
         Guid? hubEpoch = null)

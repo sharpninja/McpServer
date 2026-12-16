@@ -83,6 +83,14 @@ public sealed partial class FederationHubIdentityBindingTests
     public Task OlderHubRestoreRequestsExactMissingAuditRecords() =>
         RunPublicationAcceptanceAsync(nameof(Polling.PollingCase.Restore), nativeUpload: false, reconcileRestoreAudit: true);
 
+    /// <summary>Republishes only verified prior history while preserving the node's unpublished descendant.</summary>
+    /// <remarks>2026-12-16: TASK-FEDPH6-004, FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+    /// Provisions an exact private upload slot in the disposable fixture to exercise guarded acceptance.</remarks>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task OlderHubRestoreRepublishesOnlyPreviouslyAcceptedHistory() =>
+        RunPublicationAcceptanceAsync(nameof(Polling.PollingCase.Restore), nativeUpload: false, verifyRestoreHistory: true);
+
     /// <summary>Runs the same publication contract with either pre-staged SQL or the pinned native upload boundary.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-HubDraftDoesNotBlockRemote, TR-MCP-FEDERATION-005 and TEST-MCP-226.
     /// 2026-12-16: TASK-FEDPH6-004, FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit, TEST-MCP-229. Enable
@@ -90,7 +98,7 @@ public sealed partial class FederationHubIdentityBindingTests
     /// 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227. Bind ledger recovery to the same epoch rotation.</remarks>
     internal static async Task RunPublicationAcceptanceAsync(string publicationCase, bool nativeUpload,
         bool ordinaryUpload = false, string controlProviderKey = "sqlite", bool ordinaryReceive = false,
-        bool restartAfterLostAck = false, bool reconcileRestoreAudit = false)
+        bool restartAfterLostAck = false, bool reconcileRestoreAudit = false, bool verifyRestoreHistory = false)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var directory = Directory.CreateTempSubdirectory("phase5-native-accept-");
@@ -823,6 +831,10 @@ public sealed partial class FederationHubIdentityBindingTests
                     return;
                 }
 
+                var historyRecovery = verifyRestoreHistory
+                    ? await RecoveryHistoryFixture.PrepareAsync(uploadConnection, directory.FullName, expectedHead,
+                        candidateHead, alternativeHead, Polling.InitialEpoch, cancellationToken)
+                    : null;
                 await using var auditRecovery = reconcileRestoreAudit
                     ? await RecoveryAuditFixture.PrepareAsync(client, app.Services.GetRequiredService<FederationAuditLedger>(),
                         secret, directory.FullName, hubAuditFile, restoredAuditFile, uploadConnection, target.HubEpoch,
@@ -864,6 +876,17 @@ public sealed partial class FederationHubIdentityBindingTests
                         var restoredConfiguration = CreateRestoredConfiguration(restored);
                         var restoredRuntime = McpDatabaseConfigurationResolver.ResolveRuntimeOptions(restoredConfiguration, null);
                         restoredStore = new FederationHubEnrollmentStore(restoredRuntime.ProviderOptions, TimeProvider.System);
+                        if (historyRecovery is not null)
+                        {
+                            var epoch = await restoredStore.GetCurrentHubEpochAsync(cancellationToken);
+                            var requestId = await historyRecovery.ReadRequestAsync(epoch, cancellationToken);
+                            hubOptions.HubUploadRepositories.Add(UploadRepository(Node, requestId, "recovery_candidate", privateOrigin));
+                            restoredConfiguration = new ConfigurationBuilder().AddConfiguration(restoredConfiguration)
+                                .AddInMemoryCollection(new Dictionary<string, string?>
+                                {
+                                    ["ConnectionStrings:recovery_candidate"] = historyRecovery.CandidateConnection,
+                                }).Build();
+                        }
                         reopened = await StartHubAsync(new(hubOptions, restoredConfiguration, restoredRuntime), restoredStore,
                             restoredConfiguration, reconcileRestoreAudit ? restoredAuditFile : null);
                         restoredClient = CreateClient(new Uri(GetAddress(reopened)), certificate);
@@ -872,6 +895,14 @@ public sealed partial class FederationHubIdentityBindingTests
                 try
                 {
                     await Polling.AssertScenarioAsync(scenario, pollingProbe);
+                    if (historyRecovery is not null)
+                    {
+                        Assert.NotNull(restoredClient);
+                        Assert.NotNull(restoredStore);
+                        await historyRecovery.VerifyAsync(restoredClient, restoredStore, catalog.ConnectionString, secret,
+                            cancellationToken);
+                    }
+
                     if (auditRecovery is not null)
                     {
                         Assert.NotNull(reopened);

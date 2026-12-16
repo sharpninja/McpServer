@@ -259,6 +259,26 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
         var status = await history.StatusAsync(route, cancellationToken).ConfigureAwait(false);
         if (status.Published?.Head != work.PublishedHead || status.Published?.HubEpoch != epoch)
             await history.ObservePublishedHeadAsync(route, work.PublishedHead, epoch, cancellationToken).ConfigureAwait(false);
+        // 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+        // Recover the previously advertised head before assessing an incoming move against the older backup.
+        // Publication returns the durable hub receipt and never changes the retained node ref.
+        if (status.Local.Head != work.PublishedHead && control.HasPublicationTransport(route.ProjectId) &&
+            await history.FindRestoredPublicationAsync(route, work.PublishedHead, epoch, cancellationToken).ConfigureAwait(false)
+                is { } recovery)
+        {
+            try
+            {
+                await new FederationNodePublicationTransport(route, control).PublishAsync(recovery, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (FederationHistoryException error) when (error.Code == "head_changed")
+            {
+                // Another writer advanced the restored target since this poll. Re-read before retrying.
+            }
+            cadence.Wake();
+            return;
+        }
+
         if (status.Local.Head != work.PublishedHead && !control.HasIncomingTransport(route.ProjectId))
             return;
 

@@ -1,0 +1,145 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using MySqlConnector;
+using QBrainAi.Support.Mcp.Services;
+using QBrainAi.Support.Mcp.Storage;
+using QBrainAi.Support.Mcp.Storage.Database;
+using QBrainAi.Support.Mcp.Tests.Federation.Phase6;
+using static QBrainAi.Support.Mcp.Tests.Federation.Phase5.FederationEnrollmentContract;
+
+namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase5;
+
+public sealed partial class FederationHubIdentityBindingTests
+{
+    /// <summary>Binds the restore oracle to a persisted node observation and the native hub acceptance endpoint.</summary>
+    /// <remarks>2026-12-16: TASK-FEDPH6-004, FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
+    private sealed class RecoveryHistoryFixture(string directory, string nodeCatalog, string candidateCatalog,
+        string baseHead, string knownHead, string unpublishedHead, string divergedHead, Guid oldEpoch, string? sameEpochCandidate)
+    {
+        internal string CandidateConnection { get; } = candidateCatalog;
+
+        /// <summary>Retains the observed A1 and creates an independent, unpublished A2 on the disposable node.</summary>
+        internal static async Task<RecoveryHistoryFixture> PrepareAsync(string sourceNode, string directory, string baseHead,
+            string knownHead, string divergedHead, Guid epoch, CancellationToken cancellationToken)
+        {
+            var node = await RestorePublicationFixtureAsync(sourceNode, directory, "project_recovery_node", cancellationToken);
+            var candidate = await RestorePublicationFixtureAsync(sourceNode, directory, "project_recovery_candidate", cancellationToken);
+            await TransferPublicationFixtureAsync(sourceNode, node, "restore-retained-node", merge: false, directory, cancellationToken);
+            await TransferPublicationFixtureAsync(sourceNode, candidate, "restore-upload-candidate", merge: false, directory, cancellationToken);
+            Assert.Equal(knownHead, await ReadHeadAsync(node, "main", cancellationToken));
+            Assert.Equal(knownHead, await ReadHeadAsync(candidate, "main", cancellationToken));
+            await RunPublicationFixtureSqlAsync(node, "UPDATE TodoItems SET Note='unpublished local descendant' WHERE Id='T1'",
+                cancellationToken);
+            await RunPublicationFixtureSqlAsync(node, "CALL DOLT_COMMIT('-Am', 'unpublished local descendant')", cancellationToken);
+            var unpublished = await ReadHeadAsync(node, "main", cancellationToken);
+            Assert.NotEqual(knownHead, unpublished);
+
+            await using var services = CreateHistoryServices(directory);
+            await using (var scope = services.CreateAsyncScope())
+                await scope.ServiceProvider.GetRequiredService<McpDbContext>().Database.EnsureCreatedAsync(cancellationToken);
+
+            var route = MakeRoute(directory, node);
+            var history = services.GetRequiredService<FederationLocalHistoryService>();
+            await history.ObservePublishedHeadAsync(route, knownHead, epoch, cancellationToken);
+            var sameEpoch = await history.FindRestoredPublicationAsync(route, baseHead, epoch, cancellationToken);
+            return new(directory, node, candidate, baseHead, knownHead, unpublished, divergedHead, epoch, sameEpoch?.Head);
+        }
+
+        /// <summary>Determines the one private fixture slot permitted by the newly bootstrapped hub epoch.</summary>
+        internal async Task<Guid> ReadRequestAsync(Guid epoch, CancellationToken cancellationToken)
+        {
+            Assert.NotEqual(oldEpoch, epoch);
+            await using var services = CreateHistoryServices(directory);
+            var history = services.GetRequiredService<FederationLocalHistoryService>();
+            var route = MakeRoute(directory, nodeCatalog);
+            await history.ObservePublishedHeadAsync(route, baseHead, epoch, cancellationToken);
+            return Assert.IsType<FederationPublicationIntent>(
+                await history.FindRestoredPublicationAsync(route, baseHead, epoch, cancellationToken)).RequestId;
+        }
+
+        /// <summary>Restarts the node control scope, republishes the exact retained head and verifies the durable receipt.</summary>
+        internal async Task VerifyAsync(HttpClient hub, FederationHubEnrollmentStore hubStore, string publicCatalog,
+            string secret, CancellationToken cancellationToken)
+        {
+            var epoch = await hubStore.GetCurrentHubEpochAsync(cancellationToken);
+            var firstId = await ReadRequestAsync(epoch, cancellationToken);
+            await using var restarted = CreateHistoryServices(directory);
+            var route = MakeRoute(directory, nodeCatalog);
+            var history = restarted.GetRequiredService<FederationLocalHistoryService>();
+            var recovered = Assert.IsType<FederationPublicationIntent>(
+                await history.FindRestoredPublicationAsync(route, baseHead, epoch, cancellationToken));
+            var divergent = await history.FindRestoredPublicationAsync(route, divergedHead, epoch, cancellationToken);
+            Assert.Equal(epoch, recovered.RecoveryEpoch);
+            Assert.Equal(baseHead, recovered.RecoveryExpectedHead);
+            var before = await ReadHeadAsync(publicCatalog, "main", cancellationToken);
+            var nodeBefore = await ReadHeadAsync(nodeCatalog, "main", cancellationToken);
+
+            var publisher = await IssueAsync(hub, $"fed.project.{Atlas:D}.publish", secret, cancellationToken);
+            using var prepare = new HttpRequestMessage(HttpMethod.Post, "/qbrainai/federation/publication/prepare")
+            {
+                Content = JsonContent.Create(new FederationPublicationProposal(Atlas, "main", recovered.RequestId, recovered.Head),
+                    FederationPublicationJsonContext.Default.FederationPublicationProposal),
+            };
+            prepare.Headers.Authorization = new AuthenticationHeaderValue("Bearer", publisher);
+            using var prepared = await hub.SendAsync(prepare, cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, prepared.StatusCode);
+            var accepted = Assert.IsType<FederationPreparedPublication>(await prepared.Content.ReadFromJsonAsync(
+                FederationPublicationJsonContext.Default.FederationPreparedPublication, cancellationToken));
+            Assert.Equal(new FederationPublicationRequest(Atlas, "main", recovered.RequestId, knownHead, baseHead, epoch),
+                accepted.Command);
+
+            using var acceptedResponse = await SubmitPublicationAsync(hub, publisher, accepted.Command, cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, acceptedResponse.StatusCode);
+            var receipt = Assert.IsType<FederationHubPublicationReceipt>(await acceptedResponse.Content.ReadFromJsonAsync(
+                FederationPublicationJsonContext.Default.FederationHubPublicationReceipt, cancellationToken));
+            Assert.Equal(41, receipt.PublishedGeneration);
+            Assert.NotEqual(Guid.Empty, receipt.ReceiptId);
+            Assert.Equal(receipt, await hubStore.ReadPublicationReceiptAsync(Node, accepted.Command, cancellationToken));
+            using var replay = await SubmitPublicationAsync(hub, publisher, accepted.Command, cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+            Assert.Equal(receipt, await replay.Content.ReadFromJsonAsync(
+                FederationPublicationJsonContext.Default.FederationHubPublicationReceipt, cancellationToken));
+
+            var hubAfter = await ReadHeadAsync(publicCatalog, "main", cancellationToken);
+            var nodeAfter = await ReadHeadAsync(nodeCatalog, "main", cancellationToken);
+            await using var native = new MySqlConnection(publicCatalog);
+            await native.OpenAsync(cancellationToken);
+            var ancestors = await FederationHistorySql.ReadReachableCommitsAsync(native, hubAfter, cancellationToken);
+            Assert.DoesNotContain(unpublishedHead, ancestors);
+            FederationRestorePublicationContract.Verify(new(Label(before), Label(nodeBefore), Label(recovered.Head),
+                Label(nodeAfter), Label(hubAfter), receipt.HubEpoch == epoch ? "E2" : "E1",
+                firstId.ToString("D"), recovered.RequestId.ToString("D"),
+                ancestors.Where(head => head == knownHead || head == baseHead).Select(Label).Order(StringComparer.Ordinal).ToArray(),
+                divergent?.Head, sameEpochCandidate));
+        }
+
+        /// <summary>Opens the retained project history services over the same node observation database on each restart.</summary>
+        private static ServiceProvider CreateHistoryServices(string directory) =>
+            new ServiceCollection()
+                .AddDbContext<McpDbContext>(options => options.UseSqlite(
+                    CreateRecoveryAuditConnection(Path.Combine(directory, "node-history.db"))))
+                .AddSingleton(TimeProvider.System)
+                .AddSingleton<FederationPublishedObservationStore>()
+                .AddSingleton<FederationCommitIntentStore>()
+                .AddSingleton(services => new FederationBranchEditLeaseStore(
+                    services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System,
+                    Path.Combine(directory, "recovery-history-gates")))
+                .AddSingleton(services => new FederationLocalHistoryService(
+                    services.GetRequiredService<FederationBranchEditLeaseStore>(),
+                    services.GetRequiredService<FederationCommitIntentStore>(),
+                    services.GetRequiredService<FederationPublishedObservationStore>(),
+                    value => value, () => true, TimeProvider.System))
+                .BuildServiceProvider();
+
+        /// <summary>Binds every reopened node inspection to the same owned branch catalog.</summary>
+        private static FederationProjectRoute MakeRoute(string directory, string catalog) =>
+            new(Atlas, Node, Owner, directory, FederationProjectRoute.SeedRecoverySchema, "main", catalog, "AA");
+
+        /// <summary>Maps only independently pinned fixture refs to labels.</summary>
+        private string Label(string head) => head == baseHead ? "C0" : head == knownHead ? "A1" :
+            head == unpublishedHead ? "A2" : head;
+    }
+}

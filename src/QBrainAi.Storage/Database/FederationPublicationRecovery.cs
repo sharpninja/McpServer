@@ -7,6 +7,14 @@ public sealed record FederationPublicationIntent(FederationBranchScope Scope, st
     /// <summary>Indicates that this intent came from a validated, authored integration commit.</summary>
     /// <remarks>2026-12-13: TASK-FEDPH6-001, TEST-MCP-226. Derived from native history at recovery time.</remarks>
     internal bool IncomingIntegration { get; init; }
+
+    /// <summary>Identifies the current authenticated epoch for a previously accepted recovery candidate.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
+    internal Guid? RecoveryEpoch { get; init; }
+
+    /// <summary>Identifies the exact restored public head used for the native ancestry proof.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
+    internal string? RecoveryExpectedHead { get; init; }
 }
 
 /// <summary>Identifies a durable acknowledgement issued for the exact delivered commit.</summary>

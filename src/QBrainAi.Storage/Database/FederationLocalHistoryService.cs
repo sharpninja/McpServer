@@ -1,4 +1,6 @@
 using System.Data.Common;
+using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 
 namespace QBrainAi.Support.Mcp.Storage.Database;
@@ -41,6 +43,40 @@ public sealed class FederationLocalHistoryService(
                 pending.RemoveAll(intent => intent.Head != integrated.Head && covered.Contains(intent.Head));
             }
             return pending;
+        }, cancellationToken);
+
+    /// <summary>Selects the exact previously published head when verified native ancestry permits recovery.</summary>
+    /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006/008 and TEST-MCP-227.
+    /// A newer unpublished local head remains local. Use a stable request for the same epoch, branch and expected target.</remarks>
+    internal Task<FederationPublicationIntent?> FindRestoredPublicationAsync(FederationProjectRoute route, string restoredHead,
+        Guid hubEpoch, CancellationToken cancellationToken) =>
+        InspectAsync<FederationPublicationIntent?>(route, async (_, connection, token) =>
+        {
+            var prior = await observations.ReadPreviousEpochHeadAsync(route.Scope, hubEpoch, token).ConfigureAwait(false);
+            if (prior is null || !FederationHistorySql.IsHash(prior) || prior == restoredHead)
+                return null;
+
+            var state = await FederationHistorySql.ReadStateAsync(connection, token).ConfigureAwait(false);
+            var localHistory = await FederationHistorySql.ReadReachableCommitsAsync(connection, state.Head, token).ConfigureAwait(false);
+            if (!localHistory.Contains(prior))
+                return null;
+
+            var priorHistory = await FederationHistorySql.ReadReachableCommitsAsync(connection, prior, token).ConfigureAwait(false);
+            if (!priorHistory.Contains(restoredHead))
+                return null;
+
+            var request = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                scope = route.Scope,
+                hubEpoch,
+                restoredHead,
+                candidate = prior,
+            }));
+            return new(route.Scope, prior, new Guid(request.AsSpan(0, 16)), route.OwnerSubjectId)
+            {
+                RecoveryEpoch = hubEpoch,
+                RecoveryExpectedHead = restoredHead,
+            };
         }, cancellationToken);
 
     /// <summary>Reads the native head and working state for one verified branch.</summary>
