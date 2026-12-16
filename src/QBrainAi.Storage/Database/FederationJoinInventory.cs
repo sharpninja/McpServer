@@ -24,6 +24,12 @@ internal sealed record FederationJoinRow(string Table, string KeyHash, string So
     public string? SelectedHash { get; init; }
 }
 
+/// <summary>Contains each reviewed disposition, its native write pages, and the expected full catalog.</summary>
+/// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor and ac-MigrationJoinDivergentRowRequiresReview;
+/// TR-MCP-FEDERATION-014; TEST-MCP-235. The catalog includes seed-only rows.</remarks>
+internal sealed record FederationJoinPreparation(ImmutableArray<FederationJoinRow> Inventory,
+    ImmutableArray<FederationSeedBatch> Pages, ImmutableArray<FederationSeedTableVerification> ExpectedTables);
+
 /// <summary>Builds the immutable per-row work inventory before a join can write an import commit.</summary>
 /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor and ac-MigrationJoinDivergentRowRequiresReview;
 /// TR-MCP-FEDERATION-014; TEST-MCP-235. The frozen source reader applies the same classified projection and aliases as seed.</remarks>
@@ -42,6 +48,22 @@ internal static class FederationJoinInventory
         IReadOnlyList<FederationJoinDecision>? decisions = null)
     {
         await VerifySeedAsync(connection, publishedMain, seedHead, cancellationToken).ConfigureAwait(false);
+        var prepared = await PrepareAsync(connection, seedHead, source, decisions, false, cancellationToken).ConfigureAwait(false);
+        return prepared.Inventory;
+    }
+
+    /// <summary>Builds reviewed writes against immutable C0, including on a resumed isolated migration branch.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinDivergentRowRequiresReview and ac-MigrationJoinPreservesCommonAncestor;
+    /// TR-MCP-FEDERATION-014; TEST-MCP-235. The caller verifies branch ownership and the exact head before writing.</remarks>
+    internal static async Task<FederationJoinPreparation> PrepareAsync(MySqlConnection connection, string seedHead,
+        FederationSeedProjectReader source, IReadOnlyList<FederationJoinDecision>? decisions, bool includeWrites,
+        CancellationToken cancellationToken)
+    {
+        if (!FederationHistorySql.IsHash(seedHead))
+            throw new InvalidOperationException("invalid_migration_scope");
+
+        var pages = ImmutableArray.CreateBuilder<FederationSeedBatch>();
+        var tables = ImmutableArray.CreateBuilder<FederationSeedTableVerification>();
         var choices = new Dictionary<(string Table, string KeyHash), FederationJoinDecision>();
         foreach (var decision in decisions ?? [])
         {
@@ -62,11 +84,18 @@ internal static class FederationJoinInventory
                     throw new InvalidOperationException("migration_verification_failed");
             }
 
+            var expected = includeWrites
+                ? seed.ToDictionary(pair => pair.Key,
+                    pair => FederationMigrationRowDigest.HashRow(projection.SchemaIdentity, pair.Value), StringComparer.Ordinal)
+                : null;
             var mapped = new Dictionary<string, FederationJoinRow>(StringComparer.Ordinal);
             await foreach (var batch in source.ReadBatchesAsync(table, 128, cancellationToken).ConfigureAwait(false))
             {
+                var changed = ImmutableArray.CreateBuilder<object?[]>();
+                var updates = ImmutableHashSet.CreateBuilder<int>();
                 foreach (var row in batch.Rows)
                 {
+                    var selected = row;
                     var key = HashKey(table, row);
                     var digest = FederationMigrationRowDigest.HashRow(projection.SchemaIdentity, row);
                     var baseline = seed.GetValueOrDefault(key);
@@ -78,7 +107,7 @@ internal static class FederationJoinInventory
                         if (baseline is null)
                             throw new InvalidOperationException("migration_review_changed");
 
-                        var selected = FederationJoinDecisions.Select(decision, item, table, baseline, row);
+                        selected = FederationJoinDecisions.Select(decision, item, table, baseline, row);
                         item = item with
                         {
                             ReviewId = decision.ReviewId,
@@ -93,8 +122,29 @@ internal static class FederationJoinInventory
 
                     if (!mapped.TryAdd(key, item))
                         throw new InvalidOperationException("ambiguous_legacy_id");
+
+                    if (expected is null)
+                        continue;
+
+                    if (item.SelectedHash is not { } selectedHash)
+                        throw new InvalidOperationException("migration_review_required");
+
+                    expected[key] = selectedHash;
+                    if (selectedHash == seedDigest)
+                        continue;
+
+                    if (baseline is not null)
+                        updates.Add(changed.Count);
+                    changed.Add(selected);
                 }
+
+                if (changed.Count != 0)
+                    pages.Add(batch with { Rows = changed.ToImmutable(), KeyIndexes = table.KeyIndexes,
+                        UpdateIndexes = updates.ToImmutable() });
             }
+
+            if (expected is not null)
+                tables.Add(new(table.Target.Name, expected.Count, FederationMigrationRowDigest.HashTable(expected.Values)));
 
             // Only the frozen source contributes dispositions. Its omissions never remove seed rows.
             inventory.AddRange(mapped.Values.OrderBy(row => row.KeyHash, StringComparer.Ordinal));
@@ -103,7 +153,7 @@ internal static class FederationJoinInventory
         if (choices.Count != 0)
             throw new InvalidOperationException("migration_review_changed");
 
-        return inventory.ToImmutable();
+        return new(inventory.ToImmutable(), pages.ToImmutable(), tables.ToImmutable());
     }
 
     /// <summary>Requires the native clone to contain the authorized published main and its exact seed ancestor.</summary>

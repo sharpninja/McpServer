@@ -126,6 +126,64 @@ public sealed class MigrationJoinNativePlanningTests
                 return (Assert.Single(rows, row => row.Table == "TodoItems"),
                     FederationMigrationJoinPlan.Create(sourcePlan, baseline, rows));
             }
+            var branch = $"migration/LG/{legacy.Input.MigrationId:D}";
+            await using (var native = new MySqlConnection(fixture.ConnectionString))
+            {
+                await native.OpenAsync(cancellation);
+                await using var create = native.CreateCommand();
+                create.CommandText = "CALL DOLT_BRANCH(@branch, @seed)";
+                create.Parameters.AddWithValue("@branch", branch);
+                create.Parameters.AddWithValue("@seed", seedHead);
+                await create.ExecuteNonQueryAsync(cancellation);
+            }
+
+            var isolatedSettings = new MySqlConnectionStringBuilder(fixture.ConnectionString) { Pooling = false };
+            await using var isolated = new MySqlConnection(isolatedSettings.ConnectionString);
+            await isolated.OpenAsync(cancellation);
+            await using (var select = isolated.CreateCommand())
+            {
+                select.CommandText = "CALL DOLT_CHECKOUT(@branch)";
+                select.Parameters.AddWithValue("@branch", branch);
+                await select.ExecuteNonQueryAsync(cancellation);
+            }
+            var reviewReceiptPath = Path.Combine(directory.FullName, "review-receipt.txt");
+            await FederationSeedPlanningService.WithVerifiedProjectAsync(legacy.Provider, route, legacy.Input, [],
+                sourcePlan.ManifestHash, async (manifest, reader, token) =>
+                {
+                    var preparation = await FederationJoinInventory.PrepareAsync(isolated, seedHead, reader,
+                        [keep with { Choice = "manual", ManualValues = manual }], true, token);
+                    var approved = FederationMigrationJoinPlan.Create(manifest, baseline, preparation.Inventory);
+                    Assert.Equal(manualResult.Plan.ManifestHash, approved.ManifestHash);
+                    var identity = FederationSeedAttemptIdentity.FromManifest(manifest) with { ManifestHash = approved.ManifestHash };
+                    var receipt = $"review:{reviewId:D}:{approved.ManifestHash}";
+                    async Task RecordAsync(CancellationToken recordToken)
+                    {
+                        if (!File.Exists(reviewReceiptPath))
+                        {
+                            Assert.Equal(seedHead, (await FederationHistorySql.ReadStateAsync(isolated, recordToken)).Head);
+                            await File.WriteAllTextAsync(reviewReceiptPath, receipt, recordToken);
+                            throw new IOException("Interrupted after persisting the decision");
+                        }
+
+                        Assert.Equal(receipt, await File.ReadAllTextAsync(reviewReceiptPath, recordToken));
+                    }
+
+                    await Assert.ThrowsAsync<IOException>(() => FederationJoinExecutor.ExecuteAsync(isolated, branch,
+                        seedHead, identity, reader, preparation, RecordAsync, token));
+                    Assert.Equal(seedHead, (await FederationHistorySql.ReadStateAsync(isolated, token)).Head);
+                    var head = await FederationJoinExecutor.ExecuteAsync(isolated, branch, seedHead, identity, reader,
+                        preparation, RecordAsync, token);
+                    Assert.NotEqual(seedHead, head);
+                    Assert.Equal(head, await FederationJoinExecutor.ExecuteAsync(isolated, branch, seedHead, identity,
+                        reader, preparation, RecordAsync, token));
+                    await using var importedRow = isolated.CreateCommand();
+                    importedRow.CommandText = "SELECT Title FROM TodoItems AS OF @head WHERE Id = @id";
+                    importedRow.Parameters.AddWithValue("@head", head);
+                    importedRow.Parameters.AddWithValue("@id", CanonicalKey);
+                    Assert.Equal("C", await importedRow.ExecuteScalarAsync(token));
+                    Assert.Equal(before, await FederationHistorySql.ReadStateAsync(target, token));
+                    return head;
+                }, cancellation);
             string legacyTitle;
             var readOnly = new SqliteConnectionStringBuilder(legacy.Provider.ConnectionString) { Mode = SqliteOpenMode.ReadOnly };
             await using (var original = new SqliteConnection(readOnly.ConnectionString))

@@ -17,6 +17,14 @@ internal sealed record FederationSeedBatch(
     /// <summary>Target columns stored by the Dolt DateTime converter with a UTC Z suffix.</summary>
     /// <remarks>2026-12-08: FR-MCP-187 ac-ThreeSourceProviderRoundTrip; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
     internal ImmutableHashSet<string> DateTimeColumns { get; init; } = ImmutableHashSet<string>.Empty;
+
+    /// <summary>Exact authored primary-key positions for a reviewed join page.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinDivergentRowRequiresReview; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    internal ImmutableArray<int> KeyIndexes { get; init; } = [];
+
+    /// <summary>Identifies rows in this page that replace an existing, explicitly reviewed primary key.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinDivergentRowRequiresReview; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    internal ImmutableHashSet<int> UpdateIndexes { get; init; } = ImmutableHashSet<int>.Empty;
 }
 
 /// <summary>Atomically stores approved pages and their resume journal in one isolated Dolt working set.</summary>
@@ -90,8 +98,12 @@ internal sealed class FederationSeedBatchStore(MySqlConnection connection, Feder
             throw new InvalidOperationException("migration_verification_failed");
 
         var id = FederationMigrationRowDigest.HashRow("seed-batch-v1", [batch.Table, batch.FirstKey, batch.LastKey]);
-        var digest = FederationMigrationRowDigest.HashTable(batch.Rows.Select(row =>
-            FederationMigrationRowDigest.HashRow(batch.Projection.SchemaIdentity, row)));
+        var digest = FederationMigrationRowDigest.HashTable(batch.Rows.Select((row, index) =>
+        {
+            var hash = FederationMigrationRowDigest.HashRow(batch.Projection.SchemaIdentity, row);
+            return batch.UpdateIndexes.Count == 0 ? hash
+                : FederationMigrationRowDigest.HashRow("join-page-row-v1", [index, batch.UpdateIndexes.Contains(index), hash]);
+        }));
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var attempt = await ReadAttemptAsync(transaction, cancellationToken).ConfigureAwait(false);
         RequireAttempt(attempt);
@@ -113,30 +125,7 @@ internal sealed class FederationSeedBatchStore(MySqlConnection connection, Feder
             }
         }
 
-        var columns = string.Join(", ", batch.Projection.Columns.Select(column => Quote(column.Name)));
-        var parameters = Enumerable.Range(0, batch.Projection.Columns.Length)
-            .Select(index => "@value" + index.ToString(CultureInfo.InvariantCulture)).ToArray();
-        await using (var insert = CreateCommand(transaction,
-            $"INSERT INTO {Quote(batch.Table)} ({columns}) VALUES ({string.Join(", ", parameters)})"))
-        {
-            foreach (var parameter in parameters)
-                insert.Parameters.AddWithValue(parameter, DBNull.Value);
-
-            foreach (var row in batch.Rows)
-            {
-                for (var index = 0; index < row.Length; index++)
-                    insert.Parameters[index].Value = row[index] switch
-                    {
-                        DateTimeOffset instant when batch.DateTimeColumns.Contains(batch.Projection.Columns[index].Name) =>
-                            instant.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
-                        DateTimeOffset instant => instant.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
-                        null => DBNull.Value,
-                        var value => value,
-                    };
-
-                await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            }
-        }
+        await WriteRowsAsync(transaction, batch, cancellationToken).ConfigureAwait(false);
 
         await ExecuteAsync(transaction, """
             INSERT INTO qbrain_seed_batch
@@ -148,6 +137,59 @@ internal sealed class FederationSeedBatchStore(MySqlConnection connection, Feder
         await TransitionAsync(transaction, attempt, "running", null, null, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return true;
+    }
+
+    /// <summary>Applies inserts and explicit primary-key updates inside the same transaction as the page journal.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinDivergentRowRequiresReview; TR-MCP-FEDERATION-014; TEST-MCP-235.
+    /// A uniqueness conflict on a non-key field can never choose a destination row.</remarks>
+    private async Task WriteRowsAsync(MySqlTransaction transaction, FederationSeedBatch batch, CancellationToken cancellationToken)
+    {
+        var columns = batch.Projection.Columns.Select(column => Quote(column.Name)).ToArray();
+        var parameters = Enumerable.Range(0, batch.Projection.Columns.Length)
+            .Select(index => "@value" + index.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var table = Quote(batch.Table);
+        await using var insert = CreateCommand(transaction,
+            $"INSERT INTO {table} ({string.Join(", ", columns)}) VALUES ({string.Join(", ", parameters)})");
+        await using var update = batch.UpdateIndexes.Count == 0 ? null : CreateCommand(transaction,
+            BuildUpdateSql(batch, table, columns, parameters));
+        foreach (var parameter in parameters)
+        {
+            insert.Parameters.AddWithValue(parameter, DBNull.Value);
+            update?.Parameters.AddWithValue(parameter, DBNull.Value);
+        }
+
+        for (var rowIndex = 0; rowIndex < batch.Rows.Length; rowIndex++)
+        {
+            var row = batch.Rows[rowIndex];
+            var command = batch.UpdateIndexes.Contains(rowIndex) ? update! : insert;
+            for (var index = 0; index < row.Length; index++)
+                command.Parameters[index].Value = row[index] switch
+                {
+                    DateTimeOffset instant when batch.DateTimeColumns.Contains(batch.Projection.Columns[index].Name) =>
+                        instant.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+                    DateTimeOffset instant => instant.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+                    null => DBNull.Value,
+                    var value => value,
+                };
+
+            if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+                throw new InvalidOperationException("migration_verification_failed");
+        }
+    }
+
+    /// <summary>Builds a reviewed update with all authored primary-key columns fixed in the predicate.</summary>
+    /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinDivergentRowRequiresReview; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    private static string BuildUpdateSql(FederationSeedBatch batch, string table, string[] columns, string[] parameters)
+    {
+        if (batch.KeyIndexes.IsDefaultOrEmpty || batch.KeyIndexes.Length >= columns.Length ||
+            batch.KeyIndexes.Any(index => index < 0 || index >= columns.Length) ||
+            batch.UpdateIndexes.Any(index => index < 0 || index >= batch.Rows.Length))
+            throw new InvalidOperationException("migration_verification_failed");
+
+        var changes = Enumerable.Range(0, columns.Length).Where(index => !batch.KeyIndexes.Contains(index))
+            .Select(index => $"{columns[index]} = {parameters[index]}");
+        var keys = batch.KeyIndexes.Select(index => $"{columns[index]} = {parameters[index]}");
+        return $"UPDATE {table} SET {string.Join(", ", changes)} WHERE {string.Join(" AND ", keys)}";
     }
 
     /// <summary>Reads the durable status after transport interruption or process restart.</summary>

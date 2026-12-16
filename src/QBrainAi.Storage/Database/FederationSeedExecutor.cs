@@ -234,7 +234,7 @@ internal static class FederationSeedExecutor
 
     /// <summary>Verifies the exact authored catalog and its primary, unique and foreign constraints.</summary>
     /// <remarks>2026-12-08: FR-MCP-187 ac-FailedVerifyCannotCutover; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
-    private static async Task VerifyCatalogAsync(
+    internal static async Task VerifyCatalogAsync(
         MySqlConnection connection, FederationSeedProjectReader source, bool journalExists, CancellationToken cancellationToken)
     {
         var expected = source.Tables.Select(table => table.Target.Name).ToHashSet(StringComparer.Ordinal);
@@ -272,7 +272,7 @@ internal static class FederationSeedExecutor
     /// <remarks>2026-12-08: FR-MCP-187 ac-ThreeSourceProviderRoundTrip and ac-FailedVerifyCannotCutover;
     /// TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
     /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinDivergentRowRequiresReview. Shares the canonical target read with join inventory.</remarks>
-    private static async Task<FederationSeedTableVerification> MeasureTableAsync(
+    internal static async Task<FederationSeedTableVerification> MeasureTableAsync(
         MySqlConnection connection, FederationSeedProjectTable table, string? head, CancellationToken cancellationToken)
     {
         var hashes = new List<string>();
@@ -325,8 +325,8 @@ internal static class FederationSeedExecutor
 
     /// <summary>Stages only authored tables and returns the resulting initial project commit.</summary>
     /// <remarks>2026-12-08: FR-MCP-187 ac-FailedVerifyCannotCutover; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
-    private static async Task<string> CommitSeedAsync(MySqlConnection connection,
-        ImmutableArray<FederationSeedProjectTable> tables, string message, CancellationToken cancellationToken)
+    internal static async Task<string> CommitSeedAsync(MySqlConnection connection,
+        ImmutableArray<FederationSeedProjectTable> tables, string message, CancellationToken cancellationToken, bool allowEmpty = false)
     {
         await using var stage = connection.CreateCommand();
         var names = tables.Select((_, index) => "@table" + index.ToString(CultureInfo.InvariantCulture)).ToArray();
@@ -347,7 +347,10 @@ internal static class FederationSeedExecutor
             }
         }
 
-        var result = await ScalarAsync(connection, "CALL DOLT_COMMIT('-m', @message, '--author', 'QBrain Seed <seed@localhost>')",
+        var commit = allowEmpty
+            ? "CALL DOLT_COMMIT('--allow-empty', '-m', @message, '--author', 'QBrain Migration <migration@localhost>')"
+            : "CALL DOLT_COMMIT('-m', @message, '--author', 'QBrain Seed <seed@localhost>')";
+        var result = await ScalarAsync(connection, commit,
             cancellationToken, ("@message", message)).ConfigureAwait(false);
         var head = await ReadHeadAsync(connection, cancellationToken).ConfigureAwait(false);
         if (!Equals(result, head))
@@ -358,13 +361,13 @@ internal static class FederationSeedExecutor
 
     /// <summary>Reads the current project history ref without modifying the working set.</summary>
     /// <remarks>2026-12-08: FR-MCP-187 ac-FailedVerifyCannotCutover; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
-    private static async Task<string> ReadHeadAsync(MySqlConnection connection, CancellationToken cancellationToken) =>
+    internal static async Task<string> ReadHeadAsync(MySqlConnection connection, CancellationToken cancellationToken) =>
         await ScalarAsync(connection, "SELECT DOLT_HASHOF('HEAD')", cancellationToken).ConfigureAwait(false) as string
         ?? throw new InvalidOperationException("migration_verification_failed");
 
     /// <summary>Reads a single native result with explicitly bound SQL values.</summary>
     /// <remarks>2026-12-08: FR-MCP-187 ac-ResumeAfterBatchCommit; TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
-    private static async Task<object?> ScalarAsync(MySqlConnection connection, string sql, CancellationToken cancellationToken,
+    internal static async Task<object?> ScalarAsync(MySqlConnection connection, string sql, CancellationToken cancellationToken,
         params (string Name, object Value)[] values)
     {
         await using var command = connection.CreateCommand();
