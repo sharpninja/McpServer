@@ -18,13 +18,18 @@ internal static class FederationProviderLaneContract
     /// must exclude Category=FederationProviders in their runner filters.</remarks>
     internal const string Category = "FederationProviders";
 
-    /// <summary>The exact fully qualified class set named by the Phase 1 plan, in its intended maintained project.</summary>
+    /// <summary>The exact fully qualified class set maintained by the provider lane.</summary>
+    /// <remarks>2026-12-16, TASK-FEDPH6-006, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013 and TEST-MCP-234.
+    /// Retain the Phase 5 classes and require the tagged Phase 6 incoming owner fixture.</remarks>
     internal static readonly string[] Classes =
     [
         Project + ".Federation.Phase1.DoltProviderCompatibilityTests",
         Project + ".Federation.Phase1.DoltBranchIsolationTests",
         Project + ".Federation.Phase1.DoltCommitBoundaryTests",
         Project + ".Federation.Phase1.DoltRemoteAuthorizationTests",
+        Project + ".Federation.Phase5.FederationHubPublicRepositoryBindingTests",
+        Project + ".Federation.Phase5.FederationHubIdentityBindingTests",
+        Project + ".Federation.Phase6.FederationIncomingOwnerApplyTests",
     ];
 
     /// <summary>The accepted identity for a provider fixture on one host.</summary>

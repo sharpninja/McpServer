@@ -73,6 +73,29 @@ public sealed class FederationProviderLaneMockGateTests
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertAccepted(host, RunId, ExpectedPins(host), grown));
         AssertAccepted(host, RunId, ExpectedPins(host), grown with { Results = [.. grown.Results, new(extra, "Passed")] });
     }
+    /// <summary>Rejects omitting one incoming-owner case or its full class from the provider lane.</summary>
+    /// <remarks>2026-12-16, TASK-FEDPH6-006, FR-MCP-180 ac-SameCellConflictNeedsReview, FR-MCP-181
+    /// ac-DirtyBranchDefersApply, FR-MCP-186 ac-FourProvidersResolve; TR-MCP-FEDERATION-007/008/013 and TEST-MCP-228/229/234.</remarks>
+    [Fact]
+    public void MissingIncomingCaseOrClass_IsRejected()
+    {
+        const string host = "LAB-OMARCHY";
+        var observed = Observe(host, Roster);
+        var incomingClass = Project + ".Federation.Phase6.FederationIncomingOwnerApplyTests";
+        var incoming = Assert.Single(observed.Selected, test =>
+            test.Class == incomingClass && test.Identity.Contains("older-to-newer", StringComparison.Ordinal));
+        AssertAccepted(host, RunId, ExpectedPins(host), observed);
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertAccepted(host, RunId, ExpectedPins(host), observed with
+        {
+            Selected = observed.Selected.Where(test => test != incoming).ToArray(),
+        }));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertAccepted(host, RunId, ExpectedPins(host), observed with
+        {
+            Available = observed.Available.Where(test => test.Class != incomingClass).ToArray(),
+            Selected = observed.Selected.Where(test => test.Class != incomingClass).ToArray(),
+            Results = observed.Results.Where(result => result.Case.Class != incomingClass).ToArray(),
+        }));
+    }
 
     /// <summary>Proves the assertions detect incorrect selection, fixture evidence, execution and results.</summary>
     /// <param name="fault">One corruption applied to a healthy observation.</param>
@@ -157,6 +180,10 @@ public sealed class FederationProviderLaneMockGateTests
             new(prefix + "DoltBranchIsolationTests", "PooledBranch"),
             new(prefix + "DoltCommitBoundaryTests", "Boundary(outcome: \"rollback\")"),
             new(prefix + "DoltCommitBoundaryTests", "Boundary(outcome: \"dolt-commit\")"),
+            new(project + ".Federation.Phase5.FederationHubPublicRepositoryBindingTests", "ReadsPublishedRepository"),
+            new(project + ".Federation.Phase5.FederationHubIdentityBindingTests", "RejectsRevokedIdentity"),
+            new(project + ".Federation.Phase6.FederationIncomingOwnerApplyTests", "ThreeWritersConvergeOnBothValidatedMerges"),
+            new(project + ".Federation.Phase6.FederationIncomingOwnerApplyTests", "MixedSchemaCandidatePreservesExactNativeEffect(scenario: \"older-to-newer\")"),
             new(prefix + "DoltRemoteAuthorizationTests", "GuardedRoute"),
         ];
         return fault switch
