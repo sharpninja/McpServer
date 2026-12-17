@@ -8,6 +8,7 @@ using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase6;
+using QBrainAi.Support.Mcp.Tests.Storage;
 using static QBrainAi.Support.Mcp.Tests.Federation.Phase5.FederationEnrollmentContract;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase5;
@@ -264,7 +265,9 @@ public sealed class FederationAutomaticUploadBindingTests
 }
 
 /// <summary>Validates recovery from a restored isolated hub with the real background worker and native upload.</summary>
-/// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>
+/// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
+/// <para>2026-12-17: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006 and TEST-MCP-227. This test owns identity catalogs on the shared SQL Server fixture.</para></remarks>
+[Collection(SqlServerLocalDbCollection.Name)]
 public sealed class FederationOrdinaryRecoveryBindingTests
 {
     /// <summary>Runs the older-backup scenario and checks an ordinary peer with clean or conflicting history.</summary>

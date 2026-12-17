@@ -24,6 +24,7 @@ using QBrainAi.Support.Mcp.Options;
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Storage.Database;
+using QBrainAi.Support.Mcp.Tests.Storage;
 using static QBrainAi.Support.Mcp.Tests.Federation.Phase5.FederationEnrollmentContract;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase5;
@@ -386,7 +387,9 @@ public sealed partial class FederationHubIdentityBindingTests
 
 /// <summary>Validates migration join against the pinned authenticated node and hub entry paths.</summary>
 /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor and ac-MigrationJoinDivergentRowRequiresReview,
-/// TR-MCP-FEDERATION-014 and TEST-MCP-235.</remarks>
+/// TR-MCP-FEDERATION-014 and TEST-MCP-235.
+/// <para>2026-12-17: FR-MCP-187 ac-JoinCutoverRequiresReviewedMain, TR-MCP-FEDERATION-014 and TEST-MCP-235. This test owns identity catalogs on the shared SQL Server fixture.</para></remarks>
+[Collection(SqlServerLocalDbCollection.Name)]
 public sealed class FederationReviewedJoinBindingTests
 {
     /// <summary>Publishes reviewed M1 through the native transport, using the independent verified source ledger.</summary>
@@ -399,7 +402,9 @@ public sealed class FederationReviewedJoinBindingTests
 
 /// <summary>Resumes an interrupted join through the enrolled operator's native MCP transport.</summary>
 /// <remarks>2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract, FR-MCP-187 ac-JoinCutoverRequiresReviewedMain,
-/// TR-MCP-FEDERATION-010/014 and TEST-MCP-231/235. The existing worker recovery fixture remains independent.</remarks>
+/// TR-MCP-FEDERATION-010/014 and TEST-MCP-231/235. The existing worker recovery fixture remains independent.
+/// <para>2026-12-17: FR-MCP-187 ac-JoinCutoverRequiresReviewedMain, TR-MCP-FEDERATION-014 and TEST-MCP-235. This test owns identity catalogs on the shared SQL Server fixture.</para></remarks>
+[Collection(SqlServerLocalDbCollection.Name)]
 public sealed class FederationReviewedJoinMcpResumeTests
 {
     /// <summary>Continues the exact staged import and publishes one reviewed main commit after a lost prepare.</summary>
