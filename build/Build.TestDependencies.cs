@@ -45,6 +45,11 @@ partial class Build
     [Parameter("Exclude live QuadBrain Ollama inference cases from MigrationIntegrationTests")]
     readonly bool ExcludeLiveOllamaInference = false;
 
+    /// <summary>Excludes Ollama-specific cases and their environment provisioning when explicitly requested.</summary>
+    /// <remarks>2026-12-17: PLAN-FEDDOLT-001 exit verification, TR-MCP-NUKE-019/020.</remarks>
+    [Parameter("Exclude Ollama tests and provisioning from the requested test lanes", Name = "exclude-ollama-tests")]
+    readonly bool ExcludeOllamaTests = false;
+
     /// <summary>TR-MCP-NUKE-019, retained plan section 11 design: check the Windows lane session before dependency provisioning; former AC-5 is historical.</summary>
     public Target IntegrationLanePrecondition => _ => _
         .Description("Refuse a noninteractive Windows lane before dependency provisioning")
@@ -145,7 +150,7 @@ partial class Build
             var projectsWithIntegrationTests = IntegrationLaneExecution.Compose(
                 solutionProjects.Select(project => (project.Name, project.Path.ToString())).ToArray(),
                 IntegrationLaneFilter.CurrentHost(),
-                ExcludeLiveOllamaInference);
+                ExcludeLiveOllamaInference, ExcludeOllamaTests);
 
             // TR-MCP-NUKE-019 AC-1 and AC-3: select this host's integration cases and name the filter in the log.
             var laneFilter = new IntegrationLaneFilter().Compose(IntegrationLaneFilter.CurrentHost());
@@ -229,6 +234,12 @@ partial class Build
         .Description("Ensure Ollama is installed, running on localhost:11434, and has the required model (idempotent; Windows and Linux)")
         .Executes(() =>
         {
+            if (ExcludeOllamaTests)
+            {
+                Log.Information("Ollama provisioning excluded by --exclude-ollama-tests.");
+                return;
+            }
+
             var host = IntegrationLaneFilter.CurrentHost();
             if (TryGetOllamaTags(out var tags) && tags.Contains($"\"{RequiredOllamaModel}\"", StringComparison.OrdinalIgnoreCase))
             {

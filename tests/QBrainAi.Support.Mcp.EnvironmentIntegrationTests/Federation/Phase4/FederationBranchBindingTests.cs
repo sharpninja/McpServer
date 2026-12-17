@@ -13,6 +13,7 @@ public sealed class FederationBranchBindingTests
     [Theory]
     [InlineData("publish")]
     [InlineData("merge")]
+    [InlineData("mcp-merge")]
     [InlineData("stale")]
     public Task BranchLifecycleUsesRealStores(string scenario) =>
         FederationLocalExecutionBindingTests.ExecuteBranchContractAsync(scenario);

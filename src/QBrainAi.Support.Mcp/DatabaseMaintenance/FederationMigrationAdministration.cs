@@ -50,6 +50,22 @@ public sealed record FederationMigrationExecutionRequest(
 /// TR-MCP-FEDERATION-009/014 and TEST-MCP-230/235.</remarks>
 internal static partial class FederationMigrationAdministration
 {
+    /// <summary>Dispatches an authorized request to the read-only planner for its exact migration mode.</summary>
+    /// <remarks>2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract, FR-MCP-187 ac-ChangedSnapshotRejected,
+    /// TR-MCP-FEDERATION-010/014 and TEST-MCP-231/235. REST and MCP share mode selection.</remarks>
+    /// <param name="request">The exact registered source and requested migration mode.</param>
+    /// <param name="project">The previously authorized enrolled project.</param>
+    /// <param name="configuration">Server registrations and provider settings.</param>
+    /// <param name="cancellationToken">Cancels the read-only planning operation.</param>
+    /// <returns>The seed manifest or the join manifest and inventory for the requested mode.</returns>
+    internal static async Task<object> PlanForModeAsync(FederationMigrationPlanRequest request, FederationProjectRoute project,
+        IConfiguration configuration, CancellationToken cancellationToken) => request.Mode switch
+        {
+            "seed" => await PlanAsync(request, project, configuration, cancellationToken).ConfigureAwait(false),
+            "join" => await PlanJoinAsync(request, project, configuration, cancellationToken).ConfigureAwait(false),
+            _ => throw new InvalidOperationException("unsupported_capability"),
+        };
+
     /// <summary>Checks the transport request against the registered project and retained source backup.</summary>
     /// <param name="request">Invocation IDs and the configured source reference.</param>
     /// <param name="target">Authorized host-local project, resolved by the caller.</param>
@@ -112,7 +128,7 @@ internal static partial class FederationMigrationAdministration
     /// A federated seed queues exact verified audit records for the existing authenticated retrying dispatcher.</remarks>
     internal static async Task<FederationSeedExecutionReceipt> ExecuteAsync(
         string operation, FederationMigrationExecutionRequest request, FederationProjectRoute project, IConfiguration configuration,
-        FederationAuditLedger? ledger, CancellationToken cancellationToken)
+        FederationAuditLedger? ledger, CancellationToken cancellationToken, FederationSeedOperator? verifiedOperator = null)
     {
         var plan = new FederationMigrationPlanRequest(request.MigrationId, request.ProjectId, request.Source, request.Mode);
         ValidateScope(plan, project);
@@ -162,7 +178,10 @@ internal static partial class FederationMigrationAdministration
                     }
 
                     return audit;
-                })
+                }, recordOperatorVerification: verifiedOperator is null ? null :
+                    (head, digest, auditToken) => FederationSeedVerificationAudit.RecordAsync(
+                        ledger ?? throw new InvalidOperationException("migration_audit_store_unavailable"),
+                        project, identity, verifiedOperator, head, digest, federationEnabled, auditToken))
                 : FederationSeedExecutor.CopyAsync(isolated, manifest, reader, operation == "resume", token),
             cancellationToken).ConfigureAwait(false);
         await VerifyBackupAsync(registration.BackupPath, registration.BackupFingerprint, cancellationToken).ConfigureAwait(false);

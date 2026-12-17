@@ -72,7 +72,7 @@ public sealed partial class FederationHubIdentityBindingTests
 
         await DeliverAuditAsync();
         await FederationLocalExecutionBindingTests.WithPhase6EffectPollingNodeAsync(route, receiverConnection, remote, pin, receiverSecret,
-            async requestSync =>
+            async (requestSync, verifyPluginStatus) =>
             {
                 async Task WaitForAcceptedAsync(long generation)
                 {
@@ -141,6 +141,7 @@ public sealed partial class FederationHubIdentityBindingTests
 
                 await WaitForAcceptedAsync(pending.DesiredGeneration);
                 await ObserveEffectAsync(completedRetries: 0, expectedRetries: 0);
+                await verifyPluginStatus(acceptedHead);
                 var generation = pending.DesiredGeneration;
                 var completedRetries = 0;
                 var receipts = new HashSet<Guid>();
@@ -157,6 +158,7 @@ public sealed partial class FederationHubIdentityBindingTests
                 }
 
                 await ObserveEffectAsync(completedRetries, SyncRetries);
+                await verifyPluginStatus(acceptedHead);
             });
     }
 }

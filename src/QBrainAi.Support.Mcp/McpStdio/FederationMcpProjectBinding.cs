@@ -64,18 +64,22 @@ internal static class FederationMcpProjectBinding
             return;
         }
 
+        var actor = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub");
         var token = http is not null
-            ? ReadHttpToken(http)
+            ? ReadHttpToken(http, actor)
             : FederationProjectRequest.ParseToken(
                 ReadString(parameters["_meta"] as JsonObject, FederationBranchEditToken.SessionHeader),
-                ReadString(parameters["_meta"] as JsonObject, FederationBranchEditToken.FenceHeader));
-        var actor = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub");
+                ReadString(parameters["_meta"] as JsonObject, FederationBranchEditToken.FenceHeader), actor);
         // 2026-12-08: TASK-FEDPH4-002, FR-MCP-177 and TR-MCP-FEDERATION-004. Keep session selection scoped before tool dispatch.
         var session = http is not null
             ? (http.Request.Headers[FederationBranchEditToken.SessionHeader] is { Count: 1 } values ? values[0] : null)
             : ReadString(parameters["_meta"] as JsonObject, FederationBranchEditToken.SessionHeader);
         route = services.GetRequiredService<FederationBranchSelection>().Resolve(route, actor, session);
-        using var binding = new FederationProjectRequest(route, token, actor).Enter();
+        using var binding = new FederationProjectRequest(route, token, actor)
+        {
+            CanReviewEditTakeover = FederationProjectAuthorization.CanReviewEditTakeover(route, user),
+            CanPublish = FederationProjectAuthorization.HasPublishScope(route.ProjectId, user),
+        }.Enter();
         await next(context, cancellationToken).ConfigureAwait(false);
     }
 
@@ -86,11 +90,11 @@ internal static class FederationMcpProjectBinding
         services.GetRequiredService<WorkspaceTokenService>().ValidateToken(path, keys[0]);
 
     /// <summary>Reads the one session and fence carried on the existing HTTP request headers.</summary>
-    private static FederationBranchEditToken? ReadHttpToken(HttpContext context)
+    private static FederationBranchEditToken? ReadHttpToken(HttpContext context, string? actor)
     {
         var sessions = context.Request.Headers[FederationBranchEditToken.SessionHeader];
         var fences = context.Request.Headers[FederationBranchEditToken.FenceHeader];
-        return sessions.Count == 1 && fences.Count == 1 ? FederationProjectRequest.ParseToken(sessions[0], fences[0]) : null;
+        return sessions.Count == 1 && fences.Count == 1 ? FederationProjectRequest.ParseToken(sessions[0], fences[0], actor) : null;
     }
 
     /// <summary>Reads a string field without treating malformed metadata as admission.</summary>

@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using QBrainAi.Support.Mcp.Storage.Entities;
 
 namespace QBrainAi.Support.Mcp.Storage.Database;
 
@@ -244,14 +245,15 @@ internal static class FederationSeedMigrationPlanner
         var scope = new FederationMigrationSourceScope("WorkspaceId", workspaceId);
         var aliases = OrderReviewedAliases(reviewedAliases).ToDictionary(
             alias => (alias.OriginNodeId, alias.EntityKind, alias.LegacyId), alias => alias.CanonicalId);
-        var facts = new Dictionary<string, (string Title, SortedDictionary<int, string> Description, List<string> Dependencies)>(StringComparer.Ordinal);
+        var facts = new Dictionary<string, (string Title, SortedDictionary<int, string> Description,
+            List<string> Dependencies, List<string> RequestedHumanIds)>(StringComparer.Ordinal);
         await foreach (var row in source.ReadRowsAsync(todoTable,
             [new("Id", FederationMigrationValueKind.Text), new("Title", FederationMigrationValueKind.Text)],
             scope, cancellationToken).ConfigureAwait(false))
         {
             var id = RequireTodoField<string>(row[0], "Id");
             var title = RequireTodoField<string>(row[1], "Title");
-            if (!facts.TryAdd(id, (title, [], [])))
+            if (!facts.TryAdd(id, (title, [], [], [])))
                 throw new InvalidOperationException("ambiguous_legacy_id");
         }
 
@@ -279,11 +281,18 @@ internal static class FederationSeedMigrationPlanner
                 var dependency = RequireTodoField<string>(row[3], "Value");
                 todo.Dependencies.Add(aliases.GetValueOrDefault((origin, "EXEC-TODO", dependency), dependency));
             }
+            else if (kind == TodoItemListItemEntity.FederationHumanIdListType)
+            {
+                todo.RequestedHumanIds.Add(RequireTodoField<string>(row[3], "Value"));
+            }
         }
 
         return [.. facts.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair =>
             new FederationMigrationTodo(origin, pair.Key, pair.Value.Title,
-                string.Join('\n', pair.Value.Description.Values), [.. pair.Value.Dependencies]))];
+                string.Join('\n', pair.Value.Description.Values), [.. pair.Value.Dependencies])
+            {
+                RequestedHumanIds = [.. pair.Value.RequestedHumanIds],
+            })];
     }
 
     private static T RequireTodoField<T>(object? value, string column) =>

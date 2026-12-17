@@ -28,8 +28,21 @@ internal sealed class FederationInitialCloneService(FederationBranchEditLeaseSto
         Func<CancellationToken, ValueTask<string?>> readReference,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(route);
         ArgumentNullException.ThrowIfNull(remote);
+        await CloneConfiguredAsync(route, () => remote, readReference, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Preflights the exact enrolled target under the clone gate before resolving remote configuration.</summary>
+    /// <remarks>2026-12-16: FR-MCP-176 ac-PluginEnrollmentDiagnostics and ac-CloneRefusesNonemptyTarget;
+    /// TR-MCP-FEDERATION-003 and TEST-MCP-224.</remarks>
+    /// <param name="route">Authorized local project and branch.</param>
+    /// <param name="resolveRemote">Resolves the registered remote after the destination check.</param>
+    /// <param name="readReference">Reads the narrowly scoped grant only when native clone is ready.</param>
+    /// <param name="cancellationToken">Cancels the clone.</param>
+    internal async Task CloneConfiguredAsync(FederationProjectRoute route, Func<FederationNativeCloneRemote> resolveRemote,
+        Func<CancellationToken, ValueTask<string?>> readReference, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(route);
         if (!FederationBranchLifecycleService.IsOrdinaryBranch(route.Branch) || !Path.IsPathFullyQualified(route.LocalPath))
             throw new FederationHistoryException("invalid_request");
 
@@ -37,7 +50,8 @@ internal sealed class FederationInitialCloneService(FederationBranchEditLeaseSto
         // All requests for this enrolled path share a clone gate across its branch selections.
         await using var gate = await gates.EnterAsync(route.Scope with { Branch = "clone/" }, cancellationToken)
             .ConfigureAwait(false);
-        await CloneToDirectoryAsync(route.Branch, destination, remote, readReference, cancellationToken).ConfigureAwait(false);
+        VerifyEmptyDestination(destination);
+        await CloneToDirectoryAsync(route.Branch, destination, resolveRemote(), readReference, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Clones the subscribed branch into an operation-owned directory using the existing pinned read transport.</summary>

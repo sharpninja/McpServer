@@ -223,7 +223,7 @@ public sealed partial class FederationHubIdentityBindingTests
         }
 
         /// <summary>Opens the retained project history services over the same node observation database on each restart.</summary>
-        private static ServiceProvider CreateHistoryServices(string directory) =>
+        internal static ServiceProvider CreateHistoryServices(string directory) =>
             new ServiceCollection()
                 .AddDbContext<McpDbContext>(options => options.UseSqlite(
                     CreateRecoveryAuditConnection(Path.Combine(directory, "node-history.db"))))

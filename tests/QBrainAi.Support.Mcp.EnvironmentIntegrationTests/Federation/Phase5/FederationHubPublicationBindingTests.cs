@@ -101,7 +101,7 @@ public sealed partial class FederationHubIdentityBindingTests
     internal static async Task RunPublicationAcceptanceAsync(string publicationCase, bool nativeUpload,
         bool ordinaryUpload = false, string controlProviderKey = "sqlite", bool ordinaryReceive = false,
         bool restartAfterLostAck = false, bool reconcileRestoreAudit = false, bool verifyRestoreHistory = false,
-        string? recoveryBackend = null, bool verifyRecoveryReview = false)
+        string? recoveryBackend = null, bool verifyRecoveryReview = false, bool loseOrdinaryReply = false)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var directory = Directory.CreateTempSubdirectory("phase5-native-accept-");
@@ -110,7 +110,8 @@ public sealed partial class FederationHubIdentityBindingTests
             using var dolt = new LocalProjectDoltFixture(directory.FullName);
             // 2026-12-16: FR-MCP-186 ac-OldSchemaUnpublishedCommitMergesAfterUpgrade and TEST-MCP-234.
             var schemaCatchUp = publicationCase == "AuthorizedSchemaCatchUp";
-            var automaticJoin = publicationCase == "AutomaticReviewedJoin";
+            var resumeJoinThroughMcp = publicationCase == "ReviewedJoinMcpResume";
+            var automaticJoin = publicationCase == "AutomaticReviewedJoin" || resumeJoinThroughMcp;
             var automaticUpload = automaticJoin || publicationCase == "AutomaticOrdinaryUpload";
             await dolt.PrepareAsync(cancellationToken, Atlas, schema: FederationProjectRoute.SeedRecoverySchema,
                 seedOldSchema: schemaCatchUp);
@@ -409,6 +410,7 @@ public sealed partial class FederationHubIdentityBindingTests
             }
 
             var preparationSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var droppedOrdinaryReply = loseOrdinaryReply ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
             var recoveryWriteInterrupted = 0;
             string? recoveryHeadAtFailure = null;
             long recoveryGenerationAtFailure = 0;
@@ -482,8 +484,45 @@ public sealed partial class FederationHubIdentityBindingTests
                         host.Use(async (context, next) =>
                         {
                             if (context.Request.Path == "/qbrainai/federation/publication/prepare")
+                            {
                                 preparationSeen.TrySetResult();
-                            await next(context);
+                                if (droppedOrdinaryReply?.Task.IsCompleted == true)
+                                {
+                                    // Keep worker retries from recovering the receipt before the plugin's resume command.
+                                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                                    return;
+                                }
+                            }
+
+                            if (droppedOrdinaryReply is null || context.Request.Path != "/qbrainai/federation/publication/accept")
+                            {
+                                await next(context);
+                                return;
+                            }
+
+                            // 2026-12-17: FR-MCP-181 ac-PluginRecoveryControls and TEST-MCP-229.
+                            // Run normal acceptance, withhold its bytes, then close the connection after commit.
+                            var destination = context.Response.Body;
+                            await using var buffered = new MemoryStream();
+                            context.Response.Body = buffered;
+                            try
+                            {
+                                await next(context);
+                            }
+                            finally
+                            {
+                                context.Response.Body = destination;
+                            }
+
+                            if (context.Response.StatusCode == StatusCodes.Status200OK)
+                            {
+                                context.Abort();
+                                droppedOrdinaryReply.TrySetResult();
+                                return;
+                            }
+
+                            buffered.Position = 0;
+                            await buffered.CopyToAsync(destination, context.RequestAborted);
                         });
                     }
                     if (ordinaryReceive || workerReview || recoveryBackend is not null || publicationCase == nameof(Polling.PollingCase.RepeatedRead))
@@ -661,7 +700,7 @@ public sealed partial class FederationHubIdentityBindingTests
                             reopenedHub = await StartHubAsync(new(hubOptions, refreshedConfiguration, runtime), enrollment,
                                 refreshedConfiguration, hubAuditFile);
                             return reopenedHub.Services.GetRequiredService<FederationAuditLedger>();
-                        }, cancellationToken);
+                        }, resumeJoinThroughMcp, cancellationToken);
                 }
                 finally
                 {
@@ -744,7 +783,7 @@ public sealed partial class FederationHubIdentityBindingTests
                 var route = new FederationProjectRoute(Atlas, Node, Owner, directory.FullName,
                     FederationProjectRoute.SeedRecoverySchema, "main", uploadConnection, "AA");
                 var committed = await FederationLocalExecutionBindingTests.VerifyPhase5PublicationOriginAsync(route, uploadConnection,
-                    native.Remote, certificate.GetCertHashString(HashAlgorithmName.SHA256), secret, RequestA, preparationSeen.Task);
+                    native.Remote, certificate.GetCertHashString(HashAlgorithmName.SHA256), secret, RequestA, preparationSeen.Task, droppedOrdinaryReply?.Task);
                 var accepted = new FederationPublicationRequest(Atlas, "main", RequestA, committed, expectedHead, target.HubEpoch);
                 var receipt = Assert.IsType<FederationHubPublicationReceipt>(
                     await enrollment.ReadPublicationReceiptAsync(Node, accepted, cancellationToken));
@@ -1558,6 +1597,7 @@ public sealed partial class FederationHubIdentityBindingTests
         private string? _mergeHead;
         private string? _mergeParent;
         private PublicationWriter? _mergeWriter;
+        private bool _checkedCancellation;
 
         /// <summary>Submits the pinned request as the writer that owns its isolated catalog.</summary>
         public async Task<AcceptReply> AcceptAsync(AcceptRequest request)
@@ -1639,8 +1679,84 @@ public sealed partial class FederationHubIdentityBindingTests
             var request = requestId == RequestA ? new AcceptRequest(RequestA, "C0", "A1") :
                 requestId == RequestB ? new AcceptRequest(RequestB, "C0", "B1") :
                 new AcceptRequest(MergeRequest, _mergeParent!, "M1");
-            var receipt = await store().ReadPublicationReceiptAsync(Writer(requestId).Node, Resolve(request), cancellationToken);
+            var publication = Resolve(request);
+            var nodeId = Writer(requestId).Node;
+            var receipt = await store().ReadPublicationReceiptAsync(nodeId, publication, cancellationToken);
+            if (restartHub is not null && requestId == RequestA && receipt is not null)
+            {
+                var query = new FederationPublicationLookup(publication.ProjectId, publication.Branch, requestId, publication.CandidateHead);
+                var confirmed = await LookupAsync(query, requestId);
+                Assert.Equal(1, confirmed.ContractVersion);
+                Assert.Equal(query.ProjectId, confirmed.ProjectId);
+                Assert.Equal(nodeId, confirmed.NodeId);
+                Assert.Equal(query.Branch, confirmed.Branch);
+                Assert.Equal(query.RequestId, confirmed.RequestId);
+                Assert.Equal(query.CandidateHead, confirmed.CandidateHead);
+                Assert.Equal(receipt.HubEpoch, confirmed.HubEpoch);
+                Assert.Equal(receipt, confirmed.Receipt);
+                if (!_checkedCancellation)
+                {
+                    var intent = new FederationPublicationIntent(new(query.ProjectId, nodeId, query.Branch),
+                        query.CandidateHead, query.RequestId, "native-publication-writer");
+                    await VerifyRecoveredCancellationAsync(intent, receipt);
+                    _checkedCancellation = true;
+                }
+
+                var absent = query with { RequestId = Guid.NewGuid() };
+                var unconfirmed = await LookupAsync(absent, requestId);
+                Assert.Equal(absent.RequestId, unconfirmed.RequestId);
+                Assert.Equal(confirmed.HubEpoch, unconfirmed.HubEpoch);
+                Assert.Null(unconfirmed.Receipt);
+                Assert.Null(await store().ReadPreparedPublicationAsync(nodeId, absent.ProjectId, absent.Branch,
+                    absent.RequestId, absent.CandidateHead, cancellationToken));
+            }
+
             return receipt is null ? null : ProjectReceipt(receipt);
+        }
+
+        /// <summary>Closes the pending delivery using verified publication proof and reads it after a fresh node control scope.</summary>
+        /// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls, TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
+        private async Task VerifyRecoveredCancellationAsync(FederationPublicationIntent intent, FederationHubPublicationReceipt receipt)
+        {
+            FederationPublicationCancellation cancellation;
+            await using (var services = RecoveryHistoryFixture.CreateHistoryServices(directory))
+            {
+                await using (var scope = services.CreateAsyncScope())
+                    await scope.ServiceProvider.GetRequiredService<QBrainAi.Support.Mcp.Storage.McpDbContext>()
+                        .Database.EnsureCreatedAsync(cancellationToken);
+                var intents = services.GetRequiredService<FederationCommitIntentStore>();
+                var gates = services.GetRequiredService<FederationBranchEditLeaseStore>();
+                await using var gate = await gates.EnterAsync(intent.Scope, cancellationToken);
+                await intents.RecordAsync(intent.Scope, intent.Head, intent.RequestId, intent.Actor, cancellationToken);
+                Assert.False(await intents.IsAcknowledgedAsync(intent, cancellationToken));
+                cancellation = await intents.CancelRemainingAsync(intent, receipt, intent.Actor, cancellationToken);
+                Assert.Equal("cancelled_remaining_work", cancellation.Outcome);
+                Assert.Equal(receipt.ReceiptId, cancellation.PublicationReceiptId);
+            }
+
+            await using var restarted = RecoveryHistoryFixture.CreateHistoryServices(directory);
+            var restartedIntents = restarted.GetRequiredService<FederationCommitIntentStore>();
+            Assert.True(await restartedIntents.IsAcknowledgedAsync(intent, cancellationToken));
+            Assert.Equal(cancellation, await restartedIntents.ReadCancellationAsync(intent, receipt, cancellationToken));
+            Assert.Null(await restartedIntents.ReadCancellationAsync(intent, receipt with { HubEpoch = Guid.NewGuid() }, cancellationToken));
+            var restartedGates = restarted.GetRequiredService<FederationBranchEditLeaseStore>();
+            await using var restartedGate = await restartedGates.EnterAsync(intent.Scope, cancellationToken);
+            Assert.Equal(cancellation, await restartedIntents.CancelRemainingAsync(intent, receipt, intent.Actor, cancellationToken));
+        }
+
+        /// <summary>Checks the read-only authored publication status through the authenticated node endpoint.</summary>
+        /// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls, TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
+        private async Task<FederationPublicationLookupResult> LookupAsync(FederationPublicationLookup query, Guid writerRequestId)
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, "/qbrainai/federation/publication/status")
+            {
+                Content = JsonContent.Create(query, FederationPublicationJsonContext.Default.FederationPublicationLookup),
+            };
+            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(writerRequestId));
+            using var response = await _client!.SendAsync(message, cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return Assert.IsType<FederationPublicationLookupResult>(await response.Content.ReadFromJsonAsync(
+                FederationPublicationJsonContext.Default.FederationPublicationLookupResult, cancellationToken));
         }
 
         /// <summary>Reads authoritative refs, history and receipts directly from the owned stores.</summary>

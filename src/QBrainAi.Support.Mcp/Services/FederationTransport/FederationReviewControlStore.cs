@@ -320,8 +320,16 @@ internal sealed class FederationReviewControlStore(IServiceScopeFactory scopes, 
             .Concat(Rows(database, scope, WaitingSource).Where(row => row.Action != TargetVerified))
             .ToArrayAsync(cancellationToken)
             .ConfigureAwait(false);
+        var opened = rows.Where(row => row.Action is Opened or Waiting)
+            .ToDictionary(row => (row.SourceType, row.RequestId), row => row.OccurredAtUtc);
         return rows.OrderBy(row => row.OccurredAtUtc).ThenBy(row => row.AuditId, StringComparer.Ordinal)
-            .Select(row => new FederationReviewInboxEntry(Guid.Parse(row.RequestId!), row.Action, row.OccurredAtUtc)).ToArray();
+            .Select(row =>
+            {
+                var id = Guid.Parse(row.RequestId!);
+                var age = opened.TryGetValue((row.SourceType, row.RequestId), out var started)
+                    ? CalculateAge(id, started, row.OccurredAtUtc).AgeSeconds : (int?)null;
+                return new FederationReviewInboxEntry(id, row.Action, row.OccurredAtUtc, age);
+            }).ToArray();
     }
 
     /// <summary>Reads a review receipt very narrowly by its captured head pair.</summary>
@@ -463,4 +471,5 @@ internal sealed record FederationReviewAge(Guid Id, string Severity, int AgeSeco
 
 /// <summary>Durable local notification for a single unresolved review and severity.</summary>
 /// <remarks>2026-12-13: FR-MCP-180 ac-ReviewAgeVisible and TEST-MCP-228.</remarks>
-internal sealed record FederationReviewInboxEntry(Guid Id, string Severity, DateTimeOffset ObservedAt);
+/// <remarks>2026-12-16: FR-MCP-180 ac-ReviewAgeVisible and TEST-MCP-228. Age is pinned at notification time.</remarks>
+internal sealed record FederationReviewInboxEntry(Guid Id, string Severity, DateTimeOffset ObservedAt, int? AgeSeconds);

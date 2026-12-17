@@ -19,6 +19,95 @@ public sealed class FederationClientTests
         ApiKey = "test-key"
     };
 
+    /// <summary>Proves that the request assertions detect wrong agent provenance and authority substitution.</summary>
+    /// <remarks>2026-12-17: TASK-FEDPH7-001/003, FR-MCP-183 ac-EveryPluginUsesSameContract,
+    /// FR-MCP-185 ac-PluginLeastPrivilegeDenial, TR-MCP-FEDERATION-010/012, TEST-MCP-231/233.</remarks>
+    [Fact]
+    public void MigrationOperatorProvenanceMockGate()
+    {
+        using var valid = MakeRequest("Codex", "fixture-operator");
+        AssertMigrationOperatorRequest(valid);
+        using var wrongAgent = MakeRequest("ClaudeCode", "fixture-operator");
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertMigrationOperatorRequest(wrongAgent));
+        using var noAgent = MakeRequest(null, "fixture-operator");
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertMigrationOperatorRequest(noAgent));
+        using var wrongGrant = MakeRequest("Codex", null);
+        wrongGrant.Headers.Add("X-Api-Key", "fixture-agent-key");
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertMigrationOperatorRequest(wrongGrant));
+
+        static HttpRequestMessage MakeRequest(string? agent, string? bearer)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "http://localhost:7147/qbrainai/federation/migration/verify");
+            if (agent is not null)
+                request.Headers.Add("X-Federation-Agent", agent);
+            if (bearer is not null)
+                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer);
+            request.Headers.Add("X-Workspace-Path", "C:/Fixture/Atlas");
+            return request;
+        }
+    }
+
+    /// <summary>Checks provenance on the typed client request from an explicit operator session.</summary>
+    /// <remarks>2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract,
+    /// FR-MCP-185 ac-PluginLeastPrivilegeDenial, TEST-MCP-231/233.</remarks>
+    [Fact]
+    public async System.Threading.Tasks.Task MigrationVerifySendsAgentAndOperatorSeparately()
+    {
+        using var handler = new MockHttpHandler(HttpStatusCode.Conflict, """{"error":"invalid_migration_scope"}""");
+        using var http = new HttpClient(handler);
+        var client = new QBrainAiClient(http, new QBrainAiClientOptions
+        {
+            BaseUrl = new Uri("http://localhost:7147"),
+            ApiKey = "fixture-agent-key",
+            BearerToken = "fixture-operator",
+            WorkspacePath = "C:/Fixture/Atlas",
+            FederationAgent = FederationAgentSource.Codex,
+        });
+        var attempt = new FederationMigrationExecutionRequest(Guid.NewGuid(), Guid.NewGuid(), "fixture",
+            new string('a', 64), new string('b', 64));
+        var error = await Assert.ThrowsAsync<McpConflictException>(() => client.Federation.ExecuteMigrationAsync(
+            FederationMigrationOperation.Verify, attempt, TestContext.Current.CancellationToken));
+        Assert.Equal("invalid_migration_scope", error.ErrorCode);
+        AssertMigrationOperatorRequest(Assert.IsType<HttpRequestMessage>(handler.LastRequest));
+    }
+
+    /// <summary>Legacy executable and SDK callers can omit attribution and keep the existing endpoint contract.</summary>
+    /// <remarks>2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract, TEST-MCP-231.</remarks>
+    [Theory]
+    [InlineData(null)]
+    [InlineData((FederationAgentSource)100)]
+    public async System.Threading.Tasks.Task UnknownMigrationAgentSourceIsOmitted(FederationAgentSource? source)
+    {
+        using var handler = new MockHttpHandler(HttpStatusCode.Conflict, """{"error":"invalid_migration_scope"}""");
+        using var http = new HttpClient(handler);
+        var client = new FederationClient(http, new QBrainAiClientOptions
+        {
+            BearerToken = "fixture-operator",
+            WorkspacePath = "C:/Fixture/Atlas",
+            FederationAgent = source,
+        });
+        var attempt = new FederationMigrationExecutionRequest(Guid.NewGuid(), Guid.NewGuid(), "fixture",
+            new string('a', 64), new string('b', 64));
+        await Assert.ThrowsAsync<McpConflictException>(() => client.ExecuteMigrationAsync(
+            FederationMigrationOperation.Verify, attempt, TestContext.Current.CancellationToken));
+        var request = Assert.IsType<HttpRequestMessage>(handler.LastRequest);
+        Assert.False(request.Headers.Contains("X-Federation-Agent"));
+        Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+    }
+
+    /// <summary>Checks the exact migration request's independent source and authorization values.</summary>
+    private static void AssertMigrationOperatorRequest(HttpRequestMessage request)
+    {
+        Assert.Equal(HttpMethod.Post, request.Method);
+        Assert.Equal("/qbrainai/federation/migration/verify", request.RequestUri!.AbsolutePath);
+        Assert.True(request.Headers.TryGetValues("X-Federation-Agent", out var values));
+        Assert.Equal("Codex", Assert.Single(values));
+        Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+        Assert.Equal("fixture-operator", request.Headers.Authorization?.Parameter);
+        Assert.False(request.Headers.Contains("X-Api-Key"));
+        Assert.Equal("C:/Fixture/Atlas", Assert.Single(request.Headers.GetValues("X-Workspace-Path")));
+    }
+
     [Fact]
     public async System.Threading.Tasks.Task GetStatusAsync_SendsCorrectRequest()
     {
@@ -545,6 +634,144 @@ public sealed class FederationClientTests
         Assert.Equal(3, result.Succeeded);
         Assert.Equal(1, result.Failed);
         Assert.Single(result.Errors);
+    }
+
+
+    /// <summary>Checks the typed alias route escapes exact identifiers and rejects a mismatched lookup response.</summary>
+    /// <remarks>2026-12-17: TASK-FEDPH7-002, FR-MCP-182 ac-PluginIdentityDiagnostics,
+    /// TR-MCP-FEDERATION-009/010 and TEST-MCP-229/231.</remarks>
+    [Theory]
+    [InlineData("LAB/01", true)]
+    [InlineData("LEGION/02", false)]
+    public async System.Threading.Tasks.Task ResolveProjectAliasAsync_ValidatesExactLookup(string returnedOrigin, bool valid)
+    {
+        const string expectedOrigin = "LAB/01";
+        var projectId = Guid.Parse("6ade9061-0017-4a4b-b568-aa3a109e4d31");
+        var handler = new MockHttpHandler(HttpStatusCode.OK, $$"""
+            {"contractVersion":1,"projectId":"{{projectId:D}}","entityKind":"Todo","legacyId":"TODO&A=7",
+             "originNodeId":"{{returnedOrigin}}","canonicalId":"LAB-7"}
+            """);
+        using var http = new HttpClient(handler);
+        var client = new FederationClient(http, DefaultOptions);
+        var lookup = client.ResolveProjectAliasAsync(projectId, "Todo", "TODO&A=7", expectedOrigin,
+            TestContext.Current.CancellationToken);
+
+        if (valid)
+        {
+            var alias = await lookup;
+            Assert.Equal("LAB-7", alias.CanonicalId);
+        }
+        else
+        {
+            var refusal = await Assert.ThrowsAsync<McpConflictException>(async () => await lookup);
+            Assert.Equal("invalid_request", refusal.ErrorCode);
+        }
+
+        Assert.Equal(HttpMethod.Get, handler.LastRequest!.Method);
+        Assert.Equal($"/qbrainai/federation/projects/{projectId:D}/ids/aliases", handler.LastRequest.RequestUri!.AbsolutePath);
+        Assert.Equal("?entityKind=Todo&legacyId=TODO%26A%3D7&originNodeId=LAB%2F01", handler.LastRequest.RequestUri.Query);
+    }
+
+    /// <summary>Checks that the adapter retains reservation identity on exact retry and sends no caller-supplied node.</summary>
+    /// <remarks>2026-12-17: TASK-FEDPH7-002, FR-MCP-182 ac-SimultaneousHumanIdReservation,
+    /// TR-MCP-FEDERATION-009/010 and TEST-MCP-230/231.</remarks>
+    [Theory]
+    [InlineData(HttpStatusCode.Created, true)]
+    [InlineData(HttpStatusCode.OK, false)]
+    public async System.Threading.Tasks.Task ReserveProjectHumanIdAsync_PreservesHubReceipt(HttpStatusCode status, bool created)
+    {
+        var projectId = Guid.Parse("6ade9061-0017-4a4b-b568-aa3a109e4d31");
+        var requestId = Guid.Parse("c85ae2a4-f75c-4be6-8e49-8410616904b0");
+        var reservationId = Guid.Parse("92bcf7b1-a981-4a82-9b06-62bd40e065d2");
+        var handler = new MockHttpHandler(status, $$"""
+            {"contractVersion":1,"reservationId":"{{reservationId:D}}","created":{{(created ? "true" : "false")}},
+             "request":{"projectId":"{{projectId:D}}","requestId":"{{requestId:D}}","entityKind":"Todo",
+             "humanId":"IMPL-UNITGREEN-001","nodeId":"LAB"} }
+            """);
+        using var http = new HttpClient(handler);
+        var client = new FederationClient(http, DefaultOptions);
+
+        var receipt = await client.ReserveProjectHumanIdAsync(projectId, requestId, "Todo", "IMPL-UNITGREEN-001",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(reservationId, receipt.ReservationId);
+        Assert.Equal(created, receipt.Created);
+        Assert.Equal(new FederationHumanIdReservationIdentity(requestId, projectId, "Todo", "IMPL-UNITGREEN-001", "LAB"),
+            receipt.Request);
+        Assert.Equal(HttpMethod.Post, handler.LastRequest!.Method);
+        Assert.Equal($"/qbrainai/federation/projects/{projectId:D}/ids/reservations", handler.LastRequest.RequestUri!.AbsolutePath);
+        var payload = Assert.IsType<string>(handler.LastRequestBody);
+        Assert.Contains(requestId.ToString("D"), payload, StringComparison.Ordinal);
+        Assert.DoesNotContain("nodeId", payload, StringComparison.Ordinal);
+        Assert.DoesNotContain("projectId", payload, StringComparison.Ordinal);
+    }
+
+    /// <summary>Preserves the hub's stable collision code without synthesizing a reservation receipt.</summary>
+    /// <remarks>2026-12-17: FR-MCP-182 ac-SimultaneousHumanIdReservation, TR-MCP-FEDERATION-009 and TEST-MCP-230.</remarks>
+    [Fact]
+    public async System.Threading.Tasks.Task ReserveProjectHumanIdAsync_PreservesCollision()
+    {
+        var handler = new MockHttpHandler(HttpStatusCode.Conflict,
+            """{"contractVersion":1,"code":"human_id_reserved","message":"Reservation refused."}""");
+        using var http = new HttpClient(handler);
+        var client = new FederationClient(http, DefaultOptions);
+
+        var denied = await Assert.ThrowsAsync<McpConflictException>(() => client.ReserveProjectHumanIdAsync(
+            Guid.NewGuid(), Guid.NewGuid(), "Todo", "IMPL-UNITGREEN-001", TestContext.Current.CancellationToken));
+
+        Assert.Equal("human_id_reserved", denied.ErrorCode);
+    }
+
+    /// <summary>Reads the actual contract's typed scope and pending review state.</summary>
+    /// <remarks>2026-12-16: TASK-FEDPH7-001, FR-MCP-183 ac-OldServerReportsUnsupportedCapability,
+    /// TR-MCP-FEDERATION-010 and TEST-MCP-231.</remarks>
+    [Fact]
+    public async System.Threading.Tasks.Task GetProjectBranchStatusAsync_UsesVersionedBranchScope()
+    {
+        var projectId = Guid.Parse("b195b398-7135-4200-991f-4f9a9e7b3410");
+        var reviewId = Guid.Parse("d80c6803-2641-40ad-bddb-ed08a86046ec");
+        var handler = new MockHttpHandler(HttpStatusCode.OK, $$"""
+            {"contractVersion":1,"projectId":"{{projectId:D}}","branch":"feature/atlas","localHead":"C0",
+            "dirty":true,"publishedHead":"A1","requiredSchemaVersion":"S1","reviewCount":1,
+            "reviews":[{"reviewId":"{{reviewId:D}}","severity":"warning","ageSeconds":900}]}
+            """);
+        using var http = new HttpClient(handler);
+        var client = new FederationClient(http, DefaultOptions);
+
+        var status = await client.GetProjectBranchStatusAsync(projectId, "feature/atlas",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Get, handler.LastRequest!.Method);
+        Assert.Equal($"/qbrainai/federation/projects/{projectId:D}/status", handler.LastRequest.RequestUri!.AbsolutePath);
+        Assert.Equal("?branch=feature%2Fatlas", handler.LastRequest.RequestUri.Query);
+        Assert.Equal(projectId, status.ProjectId);
+        Assert.Equal("feature/atlas", status.Branch);
+        Assert.Equal("C0", status.LocalHead);
+        Assert.Equal("A1", status.PublishedHead);
+        Assert.Equal("S1", status.RequiredSchemaVersion);
+        Assert.True(status.Dirty);
+        Assert.Equal(new FederationBranchReviewStatus(reviewId, "warning", 900), Assert.Single(status.Reviews));
+    }
+
+    /// <summary>Reports an unsupported version or absent legacy route through the same read-only HTTP boundary.</summary>
+    /// <remarks>2026-12-16: TASK-FEDPH7-001, FR-MCP-183 ac-OldServerReportsUnsupportedCapability,
+    /// TR-MCP-FEDERATION-010 and TEST-MCP-231.</remarks>
+    [Theory]
+    [InlineData(HttpStatusCode.OK, "{}")]
+    [InlineData(HttpStatusCode.OK, "{\"contractVersion\":2}")]
+    [InlineData(HttpStatusCode.NotFound, "")]
+    public async System.Threading.Tasks.Task GetProjectBranchStatusAsync_RejectsUnsupportedContract(
+        HttpStatusCode status, string response)
+    {
+        var handler = new MockHttpHandler(status, response);
+        using var http = new HttpClient(handler);
+        var client = new FederationClient(http, DefaultOptions);
+
+        var exception = await Assert.ThrowsAsync<McpConflictException>(() =>
+            client.GetProjectBranchStatusAsync(Guid.NewGuid(), "feature", TestContext.Current.CancellationToken));
+
+        Assert.Equal("unsupported_contract", exception.ErrorCode);
+        Assert.Equal(HttpMethod.Get, handler.LastRequest!.Method);
     }
 
     [Fact]

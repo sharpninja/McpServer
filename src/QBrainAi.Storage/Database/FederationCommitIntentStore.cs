@@ -14,6 +14,7 @@ public sealed class FederationCommitIntentStore(IServiceScopeFactory scopes, Tim
 {
     private const string IntentSource = "FederationCommitIntent";
     private const string ReceiptSource = "FederationPublicationReceipt";
+    private const string CancellationSource = "FederationPublicationCancellation";
 
     /// <summary>Persists one intent by exact project, node, branch and commit hash while the caller holds the branch gate.</summary>
     /// <remarks>2026-12-11: FR-MCP-175 ac-VersionCommitTriggersSync, TR-MCP-FEDERATION-006, TEST-MCP-223/227.
@@ -79,6 +80,83 @@ public sealed class FederationCommitIntentStore(IServiceScopeFactory scopes, Tim
             return;
         }
 
+        AddReceipt(db, intent, metadata);
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Retires remaining local delivery of an already published request in one control-store save.</summary>
+    /// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls, TR-MCP-FEDERATION-008 and TEST-MCP-229.
+    /// The caller proves publication and holds the branch gate. Acknowledgment and cancellation persist together.</remarks>
+    internal async Task<FederationPublicationCancellation> CancelRemainingAsync(FederationPublicationIntent intent,
+        FederationHubPublicationReceipt proof, string actor, CancellationToken cancellationToken)
+    {
+        await using var services = scopes.CreateAsyncScope();
+        var db = OpenControl(services);
+        var prior = await ReadCancellationAsync(db, intent, proof, cancellationToken).ConfigureAwait(false);
+        if (prior is not null)
+            return prior;
+
+        var receiptMetadata = JsonSerializer.Serialize(proof.ReceiptId.ToString("D"));
+        var acknowledged = await ReadReceiptAsync(db, intent, cancellationToken).ConfigureAwait(false);
+        if (acknowledged is null)
+            AddReceipt(db, intent, receiptMetadata);
+        else if (acknowledged.MetadataJson != receiptMetadata)
+            throw new FederationHistoryException("request_id_conflict");
+
+        var cancellation = new FederationPublicationCancellation(Guid.NewGuid(),
+            acknowledged is null ? "cancelled_remaining_work" : "no_remaining_work", proof.ReceiptId);
+        db.DataAuditLogs.Add(new DataAuditLogEntity
+        {
+            AuditId = CancellationKey(intent, proof.HubEpoch),
+            WorkspaceId = intent.Scope.ProjectId.ToString("D"),
+            EntityKind = "FederationCommit",
+            EntityKey = intent.Scope.Branch,
+            Action = cancellation.Outcome,
+            Actor = actor,
+            SourceType = CancellationSource,
+            RequestId = intent.RequestId.ToString("D"),
+            FederationOperationId = intent.Head,
+            CorrelationId = intent.Scope.NodeId,
+            MetadataJson = JsonSerializer.Serialize(cancellation),
+            OccurredAtUtc = clock.GetUtcNow(),
+        });
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return cancellation;
+    }
+
+    /// <summary>Reads the exact cancellation outcome for publication proof from the observed hub epoch.</summary>
+    /// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls and TEST-MCP-229.</remarks>
+    internal async Task<FederationPublicationCancellation?> ReadCancellationAsync(FederationPublicationIntent intent,
+        FederationHubPublicationReceipt proof, CancellationToken cancellationToken)
+    {
+        await using var services = scopes.CreateAsyncScope();
+        return await ReadCancellationAsync(OpenControl(services), intent, proof, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks the stored cancellation against the exact authored operation and hub receipt.</summary>
+    private static async Task<FederationPublicationCancellation?> ReadCancellationAsync(McpDbContext db,
+        FederationPublicationIntent intent, FederationHubPublicationReceipt proof, CancellationToken cancellationToken)
+    {
+        var key = CancellationKey(intent, proof.HubEpoch);
+        var row = await db.DataAuditLogs.AsNoTracking().IgnoreQueryFilters()
+            .SingleOrDefaultAsync(item => item.AuditId == key, cancellationToken).ConfigureAwait(false);
+        if (row is null)
+            return null;
+
+        if (row.SourceType != CancellationSource || row.FederationOperationId != intent.Head ||
+            row.RequestId != intent.RequestId.ToString("D") || row.WorkspaceId != intent.Scope.ProjectId.ToString("D") ||
+            row.CorrelationId != intent.Scope.NodeId || row.EntityKey != intent.Scope.Branch || row.MetadataJson is null)
+            throw new FederationHistoryException("request_id_conflict");
+        var result = JsonSerializer.Deserialize<FederationPublicationCancellation>(row.MetadataJson);
+        if (result is null || result.ReceiptId == Guid.Empty || result.PublicationReceiptId != proof.ReceiptId ||
+            result.Outcome != row.Action || result.Outcome is not ("cancelled_remaining_work" or "no_remaining_work"))
+            throw new FederationHistoryException("request_id_conflict");
+        return result;
+    }
+
+    /// <summary>Adds an acknowledgment to the caller's control-store save.</summary>
+    private void AddReceipt(McpDbContext db, FederationPublicationIntent intent, string metadata)
+    {
         db.DataAuditLogs.Add(new DataAuditLogEntity
         {
             AuditId = ReceiptKey(intent),
@@ -94,7 +172,6 @@ public sealed class FederationCommitIntentStore(IServiceScopeFactory scopes, Tim
             MetadataJson = metadata,
             OccurredAtUtc = clock.GetUtcNow(),
         });
-        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Reads only the receipt for the supplied scope, request and immutable native hash.</summary>
@@ -126,7 +203,15 @@ public sealed class FederationCommitIntentStore(IServiceScopeFactory scopes, Tim
     /// <summary>Allocates a receipt key separate from the immutable intent at the same hash.</summary>
     private static string ReceiptKey(FederationPublicationIntent intent) => Key(intent.Scope, "publication:" + intent.Head);
 
+    /// <summary>Keys exact-operation cancellation to the observed hub epoch.</summary>
+    private static string CancellationKey(FederationPublicationIntent intent, Guid epoch) =>
+        Key(intent.Scope, $"publication-cancel:{intent.RequestId:D}:{intent.Head}:{epoch:D}");
+
     /// <summary>Creates an immutable key that does not depend on control-provider collation.</summary>
     private static string Key(FederationBranchScope scope, string commitHash) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { scope, commitHash })));
 }
+
+/// <summary>Records the result of cancelling remaining work for a separately proven publication.</summary>
+/// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls, TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
+internal sealed record FederationPublicationCancellation(Guid ReceiptId, string Outcome, Guid PublicationReceiptId);

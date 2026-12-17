@@ -17,12 +17,14 @@ internal static class IntegrationLaneExecution
     /// <param name="projects">Explicit solution names and paths.</param>
     /// <param name="host">The supported lane host.</param>
     /// <param name="excludeLiveOllama">Whether the Federation gate excludes the live QuadBrain Ollama cases.</param>
+    /// <param name="excludeOllamaTests">Whether to omit all Ollama-specific cases from the lane's runner scope.</param>
     /// <returns>The runner inputs and their matching diagnostic/evidence outputs.</returns>
     /// <remarks>2026-12-11, TASK-FEDPH5-006, TEST-MCP-QBOLLAMA-001 AC-001 through AC-003: exclude the live methods in the Federation scope while retaining non-inference cases.</remarks>
     internal static IReadOnlyList<IntegrationLaneRun> Compose(
         IReadOnlyList<(string Name, string Path)> projects,
         IntegrationLaneHost host,
-        bool excludeLiveOllama = false)
+        bool excludeLiveOllama = false,
+        bool excludeOllamaTests = false)
     {
         var selector = new IntegrationLaneProjects();
         var hostFilter = new IntegrationLaneFilter().Compose(host);
@@ -31,11 +33,12 @@ internal static class IntegrationLaneExecution
         {
             var path = projects.Single(project => project.Name == name).Path;
             var filter = classes.Compose(hostFilter, selector.ClassesOf(name));
-            if (excludeLiveOllama && string.Equals(name, "QBrainAi.Support.Mcp.IntegrationTests", StringComparison.Ordinal))
+            if (!excludeOllamaTests && excludeLiveOllama && string.Equals(name, "QBrainAi.Support.Mcp.IntegrationTests", StringComparison.Ordinal))
             {
                 filter += "&FullyQualifiedName!~.QuadBrainOllamaEndpointIntegrationTests.ChatCompletions_LocalOllamaDefaultModel_TriggersNormalBrainSlots"
                     + "&FullyQualifiedName!~.QuadBrainOllamaEndpointIntegrationTests.QBAgentRunLoop_LocalOllamaDefaultModel_DisplaysQuadBrainResponse";
             }
+            filter = OllamaTestScope.Apply(filter, excludeOllamaTests);
             return new IntegrationLaneRun(name, path, filter, $"Integration lane filter for {name}: {filter}", name + ".trx");
         }).ToArray();
     }

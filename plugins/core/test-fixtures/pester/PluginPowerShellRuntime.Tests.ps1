@@ -1723,15 +1723,24 @@ param(
     }
 
 
-    It 'TEST-MCP-BUGTRIAGE-024 Claude Invoke-McpPlugin pins child host over ambient Codex' {
+    # 2026-12-16: FR-MCP-183 ac-EveryPluginUsesSameContract and TEST-MCP-231. The launcher's
+    # own host determines audit attribution when another agent's environment is present.
+    It 'Invoke-McpPlugin pins <Agent> over ambient Codex' -TestCases @(
+        @{ Repository = 'mcpserver-claude-code-plugin'; PluginHost = 'claude-code'; Agent = 'ClaudeCode' }
+        @{ Repository = '.claude/plugins/cache/mcpserver-local/mcpserver/1.121.0'; PluginHost = 'claude-code'; Agent = 'ClaudeCode' }
+        @{ Repository = '.claude/plugins/cache/mcpserver-cowork/mcpserver-cowork/1.122.0'; PluginHost = 'claude-cowork'; Agent = 'ClaudeCowork' }
+        @{ Repository = 'mcpserver-grok-bot-plugin'; PluginHost = 'grok-bot'; Agent = 'GrokBot' }
+    ) {
+        param($Repository, $PluginHost, $Agent)
         $root = Join-Path $script:SmokeCache ([guid]::NewGuid().ToString('N'))
         $workspace = Join-Path $root 'workspace'
-        $pluginRoot = Join-Path $root 'mcpserver-claude-code-plugin'
+        $pluginRoot = Join-Path $root $Repository
         $libRoot = Join-Path $pluginRoot 'lib'
         $ambientCodexCache = Join-Path $root 'codex-cache'
         [void][System.IO.Directory]::CreateDirectory($workspace)
         [void][System.IO.Directory]::CreateDirectory($libRoot)
         [void][System.IO.Directory]::CreateDirectory($ambientCodexCache)
+        Copy-Item -LiteralPath (Join-Path $script:LibRoot 'repl-params-transfer.ps1') -Destination $libRoot
 
         $replStub = @'
 #Requires -Version 7.0
@@ -1767,11 +1776,12 @@ param(
                     MCP_PLUGIN_ROOT = Join-Path $root 'mcpserver-codex-plugin'
                 }
 
-            $result.ExitCode | Should -Be 0
+            $diagnostic = $result.Stderr -replace '\x1b\[[0-9;]*m', ''
+            $result.ExitCode | Should -Be 0 -Because $diagnostic
             $child = $result.Stdout | ConvertFrom-Json
-            $child.host | Should -Be 'claude-code'
-            $child.agent | Should -Be 'ClaudeCode'
-            $child.agentDefault | Should -Be 'ClaudeCode'
+            $child.host | Should -BeExactly $PluginHost
+            $child.agent | Should -BeExactly $Agent
+            $child.agentDefault | Should -BeExactly $Agent
             $child.cacheOverride | Should -BeNullOrEmpty
             $child.workspace | Should -Be (Resolve-Path -LiteralPath $workspace).ProviderPath
             $child.claudeProject | Should -Be (Resolve-Path -LiteralPath $workspace).ProviderPath

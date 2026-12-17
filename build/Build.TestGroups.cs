@@ -46,7 +46,7 @@ partial class Build
             var groupRuns = TestGroupExecution.Compose(
                 TestGroupSpecs,
                 Solution.GetAllProjects("*").Select(project => (project.Name, project.Path.ToString())).ToArray(),
-                IntegrationLaneFilter.CurrentHost());
+                IntegrationLaneFilter.CurrentHost(), ExcludeOllamaTests);
 
             // TR-MCP-NUKE-020 AC-2: the log names every filter it runs.
             foreach (var groupRun in groupRuns)

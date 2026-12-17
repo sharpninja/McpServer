@@ -328,6 +328,92 @@ public sealed class GenericClientPassthrough : IGenericClientPassthrough
                 return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
             case Task<EffectiveRequirementsResult> typedTask:
                 return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            // 2026-12-16: FR-MCP-183 ac-EveryPluginUsesSameContract, TR-MCP-FEDERATION-010 and TEST-MCP-231.
+            case Task<FederationBranchCommitResult> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            case Task<FederationBranchSyncReceipt> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            case Task<FederationAuthoredPublicationStatus> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            case Task<FederationProjectReviewList> typedTask:
+                return NormalizeForJson(JsonSerializer.SerializeToElement(
+                    await typedTask.ConfigureAwait(false), McpClientJsonContext.Default.FederationProjectReviewList));
+            case Task<FederationProjectReviewInspection> typedTask:
+                return NormalizeForJson(JsonSerializer.SerializeToElement(
+                    await typedTask.ConfigureAwait(false), McpClientJsonContext.Default.FederationProjectReviewInspection));
+            case Task<FederationProjectReviewInbox> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            case Task<FederationProjectReviewResult> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            case Task<FederationBranchList> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            case Task<FederationBranchCreationResult> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            case Task<FederationBranchLeaseReceipt> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            case Task<FederationBranchLeaseReleaseReceipt> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            case Task<FederationBranchTakeoverPreview> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            case Task<FederationBranchDiff> typedTask:
+                return NormalizeForJson(JsonSerializer.SerializeToElement(
+                    await typedTask.ConfigureAwait(false), McpClientJsonContext.Default.FederationBranchDiff));
+            case Task<FederationBranchHistory> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            case Task<FederationBranchCommitPreview> typedTask:
+                return NormalizeForJson(JsonSerializer.SerializeToElement(
+                    await typedTask.ConfigureAwait(false), McpClientJsonContext.Default.FederationBranchCommitPreview));
+            case Task<FederationBranchSelectionResult> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            // 2026-12-16: FR-MCP-182, FR-MCP-187 ac-ChangedSnapshotRejected, TEST-MCP-230/235.
+            case Task<FederationMigrationSeedPlan> typedTask:
+                return NormalizeForJson(JsonSerializer.SerializeToElement(
+                    await typedTask.ConfigureAwait(false), McpClientJsonContext.Default.FederationMigrationSeedPlan));
+            case Task<FederationMigrationJoinPlan> typedTask:
+                return NormalizeForJson(JsonSerializer.SerializeToElement(
+                    await typedTask.ConfigureAwait(false), McpClientJsonContext.Default.FederationMigrationJoinPlan));
+            // 2026-12-16: FR-MCP-183 ac-EveryPluginUsesSameContract, FR-MCP-186, TEST-MCP-231/234.
+            case Task<FederationMigrationIdentityReview> typedTask:
+                return NormalizeForJson(JsonSerializer.SerializeToElement(
+                    await typedTask.ConfigureAwait(false), McpClientJsonContext.Default.FederationMigrationIdentityReview));
+            // 2026-12-16: TASK-FEDPH7-002, FR-MCP-183 ac-EveryPluginUsesSameContract, TR-MCP-FEDERATION-010 and TEST-MCP-231.
+            case Task<FederationMigrationExecutionReceipt> typedTask:
+                return NormalizeForJson(JsonSerializer.SerializeToElement(
+                    await typedTask.ConfigureAwait(false), McpClientJsonContext.Default.FederationMigrationExecutionReceipt));
+            case Task<FederationRecoveryExportReceipt> typedTask:
+                return NormalizeForJson(JsonSerializer.SerializeToElement(
+                    await typedTask.ConfigureAwait(false), McpClientJsonContext.Default.FederationRecoveryExportReceipt));
+            case Task<FederationMaintenanceInventory> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            case Task<FederationMaintenanceAttestation> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            // 2026-12-16: FR-MCP-185 ac-PluginLeastPrivilegeDenial and TEST-MCP-233.
+            case Task<FederationCapabilities> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
+            // 2026-12-17: FR-MCP-184 ac-AuditReachesHub, TR-MCP-AUDIT-004 and TEST-MCP-232.
+            case Task<FederationAuditDeliveryStatus> typedTask:
+                return NormalizeForJson(JsonSerializer.SerializeToElement(
+                    await typedTask.ConfigureAwait(false), McpClientJsonContext.Default.FederationAuditDeliveryStatus));
+            // 2026-12-16: FR-MCP-176 ac-PluginEnrollmentDiagnostics; TR-MCP-FEDERATION-003/010 and TEST-MCP-224/231.
+            case Task<FederationWorkspaceEnrollment> typedTask:
+                return NormalizeForJson(JsonSerializer.SerializeToElement(
+                    await typedTask.ConfigureAwait(false), McpClientJsonContext.Default.FederationWorkspaceEnrollment));
+            // 2026-12-17: FR-MCP-182 ac-PluginIdentityDiagnostics and ac-SimultaneousHumanIdReservation, TEST-MCP-230/231.
+            case Task<FederationAliasLookup> typedTask:
+                return NormalizeForJson(JsonSerializer.SerializeToElement(
+                    await typedTask.ConfigureAwait(false), McpClientJsonContext.Default.FederationAliasLookup));
+            case Task<FederationProjectHumanIdReservation> typedTask:
+                return NormalizeForJson(JsonSerializer.SerializeToElement(
+                    await typedTask.ConfigureAwait(false), McpClientJsonContext.Default.FederationProjectHumanIdReservation));
+            // 2026-12-17: FR-MCP-185 ac-PluginLeastPrivilegeDenial, TR-MCP-FEDERATION-012 and TEST-MCP-233.
+            case Task<FederationOwnerManagementResult> typedTask:
+                return NormalizeForJson(JsonSerializer.SerializeToElement(
+                    await typedTask.ConfigureAwait(false), McpClientJsonContext.Default.FederationOwnerManagementResult));
+            case Task<FederationProjectCloneReceipt> typedTask:
+                return NormalizeForJson(JsonSerializer.SerializeToElement(
+                    await typedTask.ConfigureAwait(false), McpClientJsonContext.Default.FederationProjectCloneReceipt));
+            case Task<FederationProjectBranchStatus> typedTask:
+                return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
             case Task<FederationConflictInfo> typedTask:
                 return await AwaitTypedTaskResultAsync(typedTask).ConfigureAwait(false);
             case Task<FederationConnectionInfo> typedTask:
@@ -746,10 +832,19 @@ public sealed class GenericClientPassthrough : IGenericClientPassthrough
             }
         }
 
+        // YAML request IDs arrive as text. Convert.ChangeType does not handle Guid.
+        if (underlyingType == typeof(Guid) && value is string guidText)
+        {
+            if (Guid.TryParse(guidText, out var guid))
+                return guid;
+
+            throw new ArgumentException($"Invalid GUID for parameter '{parameterName}'.", nameof(value));
+        }
+
         // Handle primitive types
         if (underlyingType.IsPrimitive || underlyingType == typeof(string) ||
             underlyingType == typeof(decimal) || underlyingType == typeof(DateTime) ||
-            underlyingType == typeof(DateTimeOffset) || underlyingType == typeof(Guid))
+            underlyingType == typeof(DateTimeOffset))
         {
             try
             {
@@ -832,6 +927,7 @@ public sealed class GenericClientPassthrough : IGenericClientPassthrough
                 JsonValueKind.Array => element.EnumerateArray().Select(v => NormalizeForJson(v)).ToList(),
                 JsonValueKind.String => element.GetString(),
                 JsonValueKind.Number when element.TryGetInt64(out var integer) => integer,
+                JsonValueKind.Number when element.TryGetDecimal(out var precise) => precise,
                 JsonValueKind.Number when element.TryGetDouble(out var number) => number,
                 JsonValueKind.True => true,
                 JsonValueKind.False => false,

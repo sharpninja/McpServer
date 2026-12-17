@@ -261,6 +261,82 @@ public sealed class GenericClientPassthroughYamlBindingTests
         Assert.Contains("agentExitCode: 0", output, StringComparison.Ordinal);
     }
 
+    /// <summary>Preserves alias and reservation result fields through the real YAML client passthrough.</summary>
+    /// <remarks>2026-12-17: TASK-FEDPH7-002, FR-MCP-182 ac-PluginIdentityDiagnostics and
+    /// ac-SimultaneousHumanIdReservation, TR-MCP-FEDERATION-009/010 and TEST-MCP-230/231.</remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FederationIdentityCallsPreserveTypedReceipt(bool reserve)
+    {
+        var projectId = Guid.Parse("6ade9061-0017-4a4b-b568-aa3a109e4d31");
+        var requestId = Guid.Parse("c85ae2a4-f75c-4be6-8e49-8410616904b0");
+        var reservationId = Guid.Parse("92bcf7b1-a981-4a82-9b06-62bd40e065d2");
+        const string entityKind = "Todo";
+        const string humanId = "IMPL-UNITGREEN-001";
+        const string legacyId = "TODO-7";
+        const string originNodeId = "LAB";
+        var args = new Dictionary<string, object?> { ["projectId"] = projectId, ["entityKind"] = entityKind };
+        string method;
+        string response;
+        if (reserve)
+        {
+            args["requestId"] = requestId;
+            args["humanId"] = humanId;
+            method = "client.Federation.ReserveProjectHumanIdAsync";
+            response = JsonSerializer.Serialize(new
+            {
+                contractVersion = 1, reservationId, created = false,
+                request = new { projectId, requestId, entityKind, humanId, nodeId = originNodeId },
+            });
+        }
+        else
+        {
+            args["legacyId"] = legacyId;
+            args["originNodeId"] = originNodeId;
+            method = "client.Federation.ResolveProjectAliasAsync";
+            response = JsonSerializer.Serialize(new
+            {
+                contractVersion = 1, projectId, entityKind, legacyId, originNodeId, canonicalId = "LAB-7",
+            });
+        }
+
+        var handler = new CapturingHttpHandler(response);
+        using var http = new HttpClient(handler);
+        var client = new QBrainAiClient(http, new QBrainAiClientOptions
+        {
+            BaseUrl = new Uri("http://localhost:7147"),
+            ApiKey = "test-key",
+            WorkspacePath = @"Q:\__mcp_unit_test__\QBrainAi",
+        });
+        var protocol = new AgentStdioProtocol(new YamlSerializer(),
+            new ReplCommandDispatcher(new GenericClientPassthrough(client)));
+        var input = JsonSerializer.Serialize(new
+        {
+            type = "request",
+            payload = new { requestId = "req-federation-identity-fixture", method, @params = args },
+        });
+        using var reader = new StringReader(input);
+        using var writer = new StringWriter();
+
+        await protocol.RunAsync(reader, writer, TestContext.Current.CancellationToken);
+
+        var output = writer.ToString();
+        Assert.Contains("type: result", output);
+        Assert.Contains(projectId.ToString("D"), output);
+        if (reserve)
+        {
+            Assert.Contains(reservationId.ToString("D"), output);
+            Assert.Contains("created: false", output);
+            Assert.Contains("nodeId: LAB", output);
+        }
+        else
+        {
+            Assert.Contains("canonicalId: LAB-7", output);
+            Assert.Contains("originNodeId: LAB", output);
+        }
+    }
+
     private sealed class CapturingHttpHandler : HttpMessageHandler
     {
         private readonly string _responseBody;

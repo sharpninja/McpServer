@@ -1,3 +1,11 @@
+using QBrainAi.Support.Mcp.DatabaseMaintenance;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Hosting;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
 using System.Collections.Immutable;
 using System.Data.Common;
 using System.Security.Cryptography;
@@ -25,14 +33,19 @@ public sealed class Phase3ProjectRecoveryBindingTests
 {
     /// <summary>Recovers both local branch graphs without modifying their history or the retained source.</summary>
     /// <remarks>2026-12-08: FR-MCP-187 ac-FullProjectRecoveryPreservesAllDomains; TEST-MCP-235.</remarks>
-    [Fact]
-    public Task FullProjectCommandPreservesTheAuthoredGraphsAndPrivateDraft() =>
-        Phase3FrozenServerSourceTests.WithSqlServerFixtureAsync(VerifyRecoveryCommandAsync, TestContext.Current.CancellationToken);
+    /// <param name="useMcp">Selects the authenticated MCP transport or the existing native CLI.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task FullProjectCommandPreservesTheAuthoredGraphsAndPrivateDraft(bool useMcp) =>
+        Phase3FrozenServerSourceTests.WithSqlServerFixtureAsync(
+            (identity, open, toggle, token) => VerifyRecoveryCommandAsync(identity, open, toggle, useMcp, token),
+            TestContext.Current.CancellationToken);
 
     /// <summary>Seeds native source data, creates distinct branch histories, and verifies the normal export entry point.</summary>
     /// <remarks>2026-12-08: FR-MCP-187 ac-FullProjectRecoveryPreservesAllDomains; TEST-MCP-235.</remarks>
     private static async Task VerifyRecoveryCommandAsync(McpDatabaseProviderOptions identity, Func<DbConnection> openIdentity,
-        Func<bool, Task> _, CancellationToken token)
+        Func<bool, Task> _, bool useMcp, CancellationToken token)
     {
         var directory = Directory.CreateTempSubdirectory("qbrain-phase3-full-project-");
         using var dolt = new DoltNativeMigrationProbe();
@@ -114,9 +127,17 @@ public sealed class Phase3ProjectRecoveryBindingTests
             var output = Path.Combine(workspace, "full-recovery");
             string[] arguments = ["export-project", "--workspace", workspace, "--project-id", project.ToString("D"),
                 "--output-directory", output];
-            var command = await Phase3SeedPlanningServiceTests.RunMigrationCommandAsync(workspace, settings, arguments, token);
-            Assert.True(command.ExitCode == 0, command.Error);
-            using var response = JsonDocument.Parse(command.Output);
+            string result;
+            if (useMcp)
+                result = await ExportThroughMcpAsync(directory, settings, route, retainedHash, mainHead, output, token);
+            else
+            {
+                var command = await Phase3SeedPlanningServiceTests.RunMigrationCommandAsync(workspace, settings, arguments, token);
+                Assert.True(command.ExitCode == 0, command.Error);
+                result = command.Output;
+            }
+
+            using var response = JsonDocument.Parse(result);
             var manifest = response.RootElement;
             Assert.Equal(project, manifest.GetProperty("projectId").GetGuid());
             Assert.Equal("project", manifest.GetProperty("mode").GetString());
@@ -126,7 +147,7 @@ public sealed class Phase3ProjectRecoveryBindingTests
             Assert.Equal(boundary, manifest.GetProperty("operational").GetProperty("boundary").GetString());
 
             using var retained = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "manifest.json"), token));
-            Assert.Equal(manifest.GetRawText(), retained.RootElement.GetRawText());
+            FederationSeedMcpLifecycleContractTests.AssertSamePlan(retained.RootElement, manifest);
             var branches = manifest.GetProperty("branches").EnumerateArray().ToArray();
             Assert.Equal(new[] { "feature", "main" }, branches.Select(branch => branch.GetProperty("branch").GetString()));
             await AssertRecoveredGraphAsync(branches[0], project, featureHead, featureRoot, "draft", token);
@@ -153,6 +174,94 @@ public sealed class Phase3ProjectRecoveryBindingTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    /// <summary>Tests the real authenticated export surface using its original retained source and provider fixtures.</summary>
+    /// <remarks>2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract, FR-MCP-185 ac-PluginLeastPrivilegeDenial,
+    /// FR-MCP-187 ac-DoltTodoExportPreservesNewWrites and ac-FullProjectRecoveryPreservesAllDomains,
+    /// TR-MCP-FEDERATION-010/012/014 and TEST-MCP-231/233/235.</remarks>
+    private static async Task<string> ExportThroughMcpAsync(DirectoryInfo root, Dictionary<string, string?> settings,
+        FederationProjectRoute route, string retainedHash, string mainHead, string output, CancellationToken token)
+    {
+        settings[HostDefaults.EnvironmentKey] = "Test";
+        settings[HostDefaults.ContentRootKey] = root.FullName;
+        settings["DataFolder"] = root.FullName;
+        settings["Mcp:RepoRoot"] = root.FullName;
+        settings["Mcp:UseInMemoryDatabaseForTests"] = "false";
+        settings["Mcp:Database:Role"] = "control";
+        settings["Mcp:GraphRag:Enabled"] = "false";
+        settings["Mcp:Auth:Authority"] = Phase3SeedPlanningServiceTests.SeedPlanningHost.Authority;
+        settings["Mcp:Auth:Audience"] = Phase3SeedPlanningServiceTests.SeedPlanningHost.Audience;
+        var signingKey = new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32));
+        await using var host = new Phase3SeedPlanningServiceTests.SeedPlanningHost(settings, signingKey);
+        using var http = host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await using (var initialize = host.Services.CreateAsyncScope())
+        {
+            var control = initialize.ServiceProvider.GetRequiredService<McpDbContext>();
+            control.Workspaces.Add(new WorkspaceEntity
+            {
+                WorkspaceId = WorkspaceIdentity.GetStorageKey(route.LocalPath),
+                WorkspacePath = route.LocalPath, Name = "Recovery export fixture", IsPrimary = true,
+            });
+            await control.SaveChangesAsync(token);
+        }
+        var keys = host.Services.GetRequiredService<WorkspaceTokenService>();
+        var workspaceKey = keys.GetToken(route.LocalPath) ?? keys.GenerateToken(route.LocalPath);
+        var bearer = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = Phase3SeedPlanningServiceTests.SeedPlanningHost.Authority,
+            Audience = Phase3SeedPlanningServiceTests.SeedPlanningHost.Audience,
+            Subject = new ClaimsIdentity([new Claim("sub", route.OwnerSubjectId), new Claim("realm_roles", "admin")]),
+            Expires = DateTime.UtcNow.AddMinutes(5),
+            SigningCredentials = new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256),
+        });
+        async Task<string> CallAsync(string mode, string destination, string? tokenValue)
+        {
+            var headers = new Dictionary<string, string> { ["X-Workspace-Path"] = route.LocalPath, ["X-Api-Key"] = workspaceKey };
+            if (tokenValue is not null)
+                headers["Authorization"] = "Bearer " + tokenValue;
+            var transport = new HttpClientTransport(new HttpClientTransportOptions
+            {
+                Endpoint = new Uri(http.BaseAddress!, "/mcp-transport"),
+                TransportMode = HttpTransportMode.StreamableHttp,
+                AdditionalHeaders = headers,
+            }, http, ownsHttpClient: false);
+            await using var mcp = await McpClient.CreateAsync(transport, cancellationToken: token);
+            var outcome = await mcp.CallToolAsync("federation_migration_export_" + mode, new Dictionary<string, object?>
+            {
+                ["workspacePath"] = route.LocalPath, ["request"] = new FederationRecoveryExportRequest(route.ProjectId, destination),
+            }, cancellationToken: token);
+            Assert.False(outcome.IsError == true, mode);
+            return Assert.IsType<TextContentBlock>(Assert.Single(outcome.Content)).Text;
+        }
+
+        var todoPath = Path.Combine(root.FullName, "todos-recovery");
+        foreach (var (mode, deniedPath) in new[] { ("project", output), ("todos", todoPath) })
+        {
+            using var denied = JsonDocument.Parse(await CallAsync(mode, deniedPath, null));
+            Assert.Equal("invalid_token", denied.RootElement.GetProperty("code").GetString());
+            Assert.False(Directory.Exists(deniedPath));
+        }
+
+        using var todos = JsonDocument.Parse(await CallAsync("todos", todoPath, bearer));
+        Assert.Equal("todos", todos.RootElement.GetProperty("mode").GetString());
+        Assert.Equal(retainedHash, todos.RootElement.GetProperty("retainedSourceSha256").GetString());
+        var branch = Assert.Single(todos.RootElement.GetProperty("branches").EnumerateArray());
+        Assert.Equal("main", branch.GetProperty("branch").GetString());
+        Assert.Equal(mainHead, branch.GetProperty("head").GetString());
+        var sqlitePath = branch.GetProperty("sqlitePath").GetString()!;
+        var sqliteHash = await FileHashAsync(sqlitePath, token);
+        Assert.Equal(branch.GetProperty("sqliteSha256").GetString(), sqliteHash);
+        await using var snapshot = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = sqlitePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false,
+        }.ConnectionString);
+        await snapshot.OpenAsync(token);
+        Assert.Equal("post-cutover", await ReadAsync(snapshot, "SELECT Title FROM TodoItems WHERE Id='TODO-7'", token));
+        using var refused = JsonDocument.Parse(await CallAsync("todos", todoPath, bearer));
+        Assert.Equal("export_destination_exists", refused.RootElement.GetProperty("code").GetString());
+        Assert.Equal(sqliteHash, await FileHashAsync(sqlitePath, token));
+        return await CallAsync("project", output, bearer);
     }
 
     /// <summary>Writes independently pinned legacy application graphs and one sanitized promotion candidate.</summary>

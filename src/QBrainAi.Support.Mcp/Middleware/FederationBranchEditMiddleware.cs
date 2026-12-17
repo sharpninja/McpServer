@@ -32,11 +32,11 @@ internal sealed class FederationBranchEditMiddleware(RequestDelegate next)
 
         var session = context.Request.Headers[FederationBranchEditToken.SessionHeader];
         var fence = context.Request.Headers[FederationBranchEditToken.FenceHeader];
+        var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.User.FindFirstValue("sub");
         var token = session.Count == 1 && fence.Count == 1
-            ? FederationProjectRequest.ParseToken(session[0], fence[0])
+            ? FederationProjectRequest.ParseToken(session[0], fence[0], actor)
             : null;
         workspace.ProjectEditToken = token;
-        var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.User.FindFirstValue("sub");
         var selected = selections.Resolve(route, actor, session.Count == 1 ? session[0] : null);
         using var binding = new FederationProjectRequest(selected, token, actor).Enter();
 

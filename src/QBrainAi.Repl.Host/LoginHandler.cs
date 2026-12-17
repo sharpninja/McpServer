@@ -19,6 +19,8 @@ public class LoginHandler
 {
     private readonly ILogger<LoginHandler> _logger;
     private readonly QBrainAiClient _client;
+    private readonly QBrainAiClientOptions? _clientOptions;
+    private string? _signedInApiOrigin;
 
     // File-based token cache (shared with Director at ~/.qbrainai/tokens.json)
     private static readonly string s_cacheDir = Path.Combine(
@@ -37,10 +39,11 @@ public class LoginHandler
     private bool _isClientCredentials;
 
     /// <summary>Initializes a new instance of the <see cref="LoginHandler"/> class.</summary>
-    public LoginHandler(ILogger<LoginHandler> logger, QBrainAiClient client)
+    public LoginHandler(ILogger<LoginHandler> logger, QBrainAiClient client, QBrainAiClientOptions? options = null)
     {
         _logger = logger;
         _client = client;
+        _clientOptions = options;
     }
 
     /// <summary>Gets the current username if logged in, or null.</summary>
@@ -69,6 +72,7 @@ public class LoginHandler
                 RefreshToken = _cachedRefreshToken ?? "",
                 ExpiresAtUtc = _tokenExpiresAt.UtcDateTime,
                 Authority = "",
+                ApiOrigin = _signedInApiOrigin,
                 TokenEndpoint = _cachedTokenEndpoint ?? "",
                 ClientId = _cachedClientId ?? "mcp-director",
             };
@@ -99,6 +103,52 @@ public class LoginHandler
         }
     }
 
+    /// <summary>Restores only the current access token for the exact operator server.</summary>
+    /// <remarks>2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract, TR-MCP-FEDERATION-010/014 and TEST-MCP-231/235.
+    /// Agent commands do not load passwords, print session data, refresh credentials or alter the shared session.</remarks>
+    internal string? ReadOperatorAccessToken(Uri server) =>
+        GetOperatorAccessToken(LoadTokenFromFile(), server, DateTimeOffset.UtcNow);
+
+    /// <summary>Matches cached session evidence to the exact secure API origin.</summary>
+    internal static string? GetOperatorAccessToken(CachedToken? cached, Uri server, DateTimeOffset now)
+    {
+        if (!server.IsAbsoluteUri || server.UserInfo.Length != 0 ||
+            (server.Scheme != Uri.UriSchemeHttps && !(server.Scheme == Uri.UriSchemeHttp && server.IsLoopback)) ||
+            cached is null || string.IsNullOrWhiteSpace(cached.AccessToken) ||
+            cached.ExpiresAtUtc <= now.UtcDateTime.AddSeconds(30))
+            return null;
+
+        if (!string.IsNullOrWhiteSpace(cached.ApiOrigin))
+            return MatchesOrigin(cached.ApiOrigin, server) ? cached.AccessToken : null;
+
+        // Embedded IdentityServer legacy sessions have both the token endpoint and issuer on the API origin.
+        var jwt = new JwtSecurityTokenHandler();
+        if (!MatchesOrigin(cached.TokenEndpoint, server) || !jwt.CanReadToken(cached.AccessToken))
+            return null;
+
+        try
+        {
+            return MatchesOrigin(jwt.ReadJwtToken(cached.AccessToken).Issuer, server) ? cached.AccessToken : null;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Checks scheme, host, and port without accepting a URI carrying user information.</summary>
+    private static bool MatchesOrigin(string candidate, Uri destination) =>
+        Uri.TryCreate(candidate, UriKind.Absolute, out var origin) && origin.UserInfo.Length == 0 &&
+        string.Equals(origin.GetLeftPart(UriPartial.Authority), destination.GetLeftPart(UriPartial.Authority),
+            StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Binds a fresh successful interactive login to the active API server, independently of its identity provider.</summary>
+    private void BindOperatorOrigin()
+    {
+        if (_clientOptions is not null)
+            _signedInApiOrigin = new UriBuilder(_clientOptions.BaseUrl) { Port = _client.Port }.Uri.GetLeftPart(UriPartial.Authority);
+    }
+
     private void ClearTokenFile()
     {
         try
@@ -124,6 +174,7 @@ public class LoginHandler
         _cachedRefreshToken = cached.RefreshToken;
         _cachedTokenEndpoint = cached.TokenEndpoint;
         _cachedClientId = cached.ClientId;
+        _signedInApiOrigin = cached.ApiOrigin;
 
         // Extract username from cached JWT
         CurrentUser = ExtractUsernameFromJwt(cached.AccessToken);
@@ -430,6 +481,7 @@ public class LoginHandler
                         return false;
                     }
 
+                    BindOperatorOrigin();
                     _cachedTokenEndpoint = tokenEndpoint;
                     _cachedClientId = clientId;
                     _cachedScopes = scopes;
@@ -501,6 +553,7 @@ public class LoginHandler
                         return false;
                     }
 
+                    BindOperatorOrigin();
                     _cachedTokenEndpoint = tokenEndpoint;
                     _cachedClientId = clientId;
                     _cachedScopes = scopes;
@@ -614,6 +667,7 @@ public class LoginHandler
                     _client.BearerToken = tokenResult.AccessToken;
                     _tokenExpiresAt = DateTimeOffset.UtcNow.AddSeconds(tokenResult.ExpiresIn);
                     _cachedRefreshToken = tokenResult.RefreshToken;
+                    BindOperatorOrigin();
                     _cachedTokenEndpoint = tokenEndpoint;
                     _cachedClientId = clientId;
                     _cachedScopes = scopes;
@@ -680,6 +734,7 @@ public class LoginHandler
         public string RefreshToken { get; set; } = "";
         public DateTime ExpiresAtUtc { get; set; }
         public string Authority { get; set; } = "";
+        public string? ApiOrigin { get; set; }
         public string TokenEndpoint { get; set; } = "";
         public string ClientId { get; set; } = "mcp-director";
     }

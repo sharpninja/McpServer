@@ -90,17 +90,21 @@ internal static class FederationSeedExecutor
 
     /// <summary>Reads the actual Dolt values and creates or confirms the one seed commit when they match.</summary>
     /// <remarks>2026-12-08: FR-MCP-187 ac-ThreeSourceProviderRoundTrip and ac-FailedVerifyCannotCutover;
-    /// TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
+    /// TR-MCP-FEDERATION-014; TEST-MCP-235.
+    /// 2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract and FR-MCP-184 ac-AuditReachesHub;
+    /// TEST-MCP-231/232. Verification retries reconcile the operator audit under the same target lock.</remarks>
     /// <param name="isolatedRoute">Registered isolated Dolt target.</param>
     /// <param name="manifest">Approved frozen source manifest.</param>
     /// <param name="source">Read transaction over that exact source.</param>
     /// <param name="cancellationToken">Cancels a verification or preparation attempt.</param>
     /// <param name="prepareHistoricalAudit">Prepares inert local audit records before the seed commit.</param>
+    /// <param name="recordOperatorVerification">Records the validated immutable head and digest before marking the attempt verified.</param>
     /// <returns>Verified target and local audit evidence for the invocation.</returns>
     internal static Task<FederationSeedExecutionReceipt> VerifyAsync(
         FederationProjectRoute isolatedRoute, FederationMigrationManifest manifest, FederationSeedProjectReader source,
         CancellationToken cancellationToken,
-        Func<CancellationToken, Task<FederationHistoricalAuditPreparation>>? prepareHistoricalAudit = null) =>
+        Func<CancellationToken, Task<FederationHistoricalAuditPreparation>>? prepareHistoricalAudit = null,
+        Func<string, string, CancellationToken, Task>? recordOperatorVerification = null) =>
         WithTargetAsync(isolatedRoute, FederationSeedAttemptIdentity.FromManifest(manifest), async (_, connection, journal, token) =>
         {
             var state = await RequireStatusAsync(journal, token).ConfigureAwait(false);
@@ -137,8 +141,12 @@ internal static class FederationSeedExecutor
 
             var audit = prepareHistoricalAudit is null ? null : await prepareHistoricalAudit(token).ConfigureAwait(false);
             if (state.Attempt.State == "verified")
+            {
+                if (recordOperatorVerification is not null)
+                    await recordOperatorVerification(head, digest, token).ConfigureAwait(false);
                 return ToReceipt(FederationSeedAttemptIdentity.FromManifest(manifest), state, 0, state.Batches, tables)
                     with { HistoricalAudit = audit };
+            }
 
             var initialHead = state.Attempt.TargetHead;
             if (state.Attempt.State == "copied")
@@ -166,6 +174,8 @@ internal static class FederationSeedExecutor
                     throw new InvalidOperationException("migration_verification_failed");
             }
 
+            if (recordOperatorVerification is not null)
+                await recordOperatorVerification(head, digest, token).ConfigureAwait(false);
             await journal.ChangeStateAsync("verifying", "verified", head, digest, token).ConfigureAwait(false);
             return ToReceipt(FederationSeedAttemptIdentity.FromManifest(manifest), await RequireStatusAsync(journal, token).ConfigureAwait(false),
                 0, state.Batches, tables) with { HistoricalAudit = audit };

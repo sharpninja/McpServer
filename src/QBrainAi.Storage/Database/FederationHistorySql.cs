@@ -145,9 +145,10 @@ internal static class FederationHistorySql
 
     /// <summary>Finds recoverable intents for branch-owned commits in native history order, oldest first.</summary>
     /// <remarks>2026-12-08: TASK-FEDPH4-003, FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart,
-    /// TR-MCP-FEDERATION-002 and TEST-MCP-223. Imported commit metadata cannot select another scope.</remarks>
+    /// TR-MCP-FEDERATION-002 and TEST-MCP-223. Imported commit metadata cannot select another scope.
+    /// 2026-12-17: Phase 7 branch status can limit the lookup to its exact local head (FR-MCP-183, TEST-MCP-231).</remarks>
     internal static async Task<IReadOnlyList<FederationPublicationIntent>> ReadAuthoredIntentsAsync(
-        DbConnection connection, FederationBranchScope scope, CancellationToken cancellationToken)
+        DbConnection connection, FederationBranchScope scope, CancellationToken cancellationToken, string? head = null)
     {
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -157,6 +158,12 @@ internal static class FederationHistorySql
               ON log.commit_hash = ancestor.commit_hash AND ancestor.parent_index = 0
             WHERE log.email = 'federation@project.invalid' AND log.message LIKE '%MCP-Federation:%'
             """;
+
+        if (head is not null)
+        {
+            command.CommandText += " AND log.commit_hash = @head";
+            Parameter(command, "@head", head);
+        }
 
         var intents = new List<FederationPublicationIntent>();
         await using var rows = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -188,6 +195,26 @@ internal static class FederationHistorySql
         while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
             reachable.Add(rows.GetString(0));
         return reachable;
+    }
+
+    /// <summary>Counts commits reachable from only one of the exact heads using local Dolt history.</summary>
+    /// <remarks>2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract, TR-MCP-FEDERATION-010 and TEST-MCP-231.
+    /// An observation can name a head whose history has yet to arrive on this node.</remarks>
+    internal static async Task<(int Ahead, int Behind)?> ReadDivergenceAsync(
+        DbConnection connection, string localHead, string publishedHead, CancellationToken cancellationToken)
+    {
+        if (string.Equals(localHead, publishedHead, StringComparison.Ordinal))
+            return (0, 0);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM dolt_commits WHERE commit_hash = @published";
+        Parameter(command, "@published", publishedHead);
+        if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null)
+            return null;
+
+        var local = await ReadReachableCommitsAsync(connection, localHead, cancellationToken).ConfigureAwait(false);
+        var published = await ReadReachableCommitsAsync(connection, publishedHead, cancellationToken).ConfigureAwait(false);
+        return (local.Count(commit => !published.Contains(commit)), published.Count(commit => !local.Contains(commit)));
     }
 
     /// <summary>Reads branch history in Dolt's order without writing metadata or disclosing internal trailers.</summary>

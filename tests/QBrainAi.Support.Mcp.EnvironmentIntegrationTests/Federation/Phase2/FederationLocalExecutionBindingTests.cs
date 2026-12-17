@@ -19,6 +19,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using QBrainAi.Client;
+using FederationBranchLeaseReceipt = QBrainAi.Client.Models.FederationBranchLeaseReceipt;
+using FederationBranchTakeoverPreview = QBrainAi.Client.Models.FederationBranchTakeoverPreview;
+using QBrainAi.Repl.Core;
 using QBrainAi.Support.Mcp.Options;
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage;
@@ -46,8 +49,61 @@ public sealed partial class FederationLocalExecutionBindingTests
         await using var node = new NativeLocalExecutionProbe("LG", "LocalProxy", issuer: issuer);
         await node.PrepareAsync();
         await FederationLocalExecutionContract.AssertOfflineAuthorizationAsync(node);
-        Assert.Single(await node.AuditLedger.ReadAsync(
-            FederationLocalExecutionContract.Atlas, "LG", TestContext.Current.CancellationToken));
+        // 2026-12-17: FR-MCP-184 ac-AuditReachesHub, TR-MCP-AUDIT-004, TR-MCP-FEDERATION-010 and TEST-MCP-231/232.
+        var ct = TestContext.Current.CancellationToken;
+        var record = Assert.Single(await node.AuditLedger.ReadAsync(FederationLocalExecutionContract.Atlas, "LG", ct));
+        var pending = await node.ReadTransportEditingStatusAsync(FederationLocalExecutionContract.AuthorizedOwner);
+        Assert.Equal(1, pending.GetProperty("auditPendingCount").GetInt32());
+
+        await node.AuditLedger.AcknowledgeAsync(record,
+            new FederationAuditReceipt(record.OriginNodeId, record.RecordId, record.PayloadHash), ct);
+        var acknowledged = await node.ReadTransportEditingStatusAsync(FederationLocalExecutionContract.AuthorizedOwner);
+        Assert.Equal(0, acknowledged.GetProperty("auditPendingCount").GetInt32());
+        Assert.Equal(pending.GetProperty("localHead").GetString(), acknowledged.GetProperty("localHead").GetString());
+    }
+
+    /// <summary>Compares independently authored local and observed public histories through the branch status route.</summary>
+    /// <remarks>2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract, TR-MCP-FEDERATION-010 and TEST-MCP-231.</remarks>
+    [Fact]
+    public async Task BranchStatusCountsOnlyKnownDivergence()
+    {
+        var actor = FederationLocalExecutionContract.AuthorizedOwner;
+        var ct = TestContext.Current.CancellationToken;
+        await using var node = new NativeLocalExecutionProbe("LG", "LocalProxy", issuer: new LocalTokenIssuer());
+        await node.PrepareAsync();
+        var (initial, local, side) = node.CreateDivergentStatusHistory();
+        var workingRoot = node.WorkingRoot;
+
+        var unavailable = await node.ReadTransportEditingStatusAsync(actor);
+        AssertCounts(unavailable, null, null);
+        Assert.False(unavailable.TryGetProperty("connectivity", out var connectivity) && connectivity.ValueKind != JsonValueKind.Null);
+        Assert.False(unavailable.TryGetProperty("workerEpoch", out var workerEpoch) && workerEpoch.ValueKind != JsonValueKind.Null);
+        await AssertObservationAsync(new string('v', 32), null, null);
+        await AssertObservationAsync(initial, 2, 0);
+        await AssertObservationAsync(side, 2, 1);
+        await AssertObservationAsync(local, 0, 0);
+        Assert.Equal(workingRoot, node.WorkingRoot);
+
+        async Task AssertObservationAsync(string published, int? ahead, int? behind)
+        {
+            await node.RecordStatusObservationAsync(published, ct);
+            var status = await node.ReadTransportEditingStatusAsync(actor);
+            Assert.Equal(local, status.GetProperty("localHead").GetString());
+            Assert.Equal(published, status.GetProperty("publishedHead").GetString());
+            Assert.False(status.GetProperty("dirty").GetBoolean());
+            AssertCounts(status, ahead, behind);
+        }
+
+        static void AssertCounts(JsonElement status, int? ahead, int? behind)
+        {
+            Assert.Equal(ahead, ReadCount(status, "ahead"));
+            Assert.Equal(behind, ReadCount(status, "behind"));
+        }
+
+        static int? ReadCount(JsonElement status, string field) =>
+            status.TryGetProperty(field, out var value) && value.ValueKind != JsonValueKind.Null
+                ? value.GetInt32()
+                : null;
     }
 
     /// <summary>Exercises the same local working-copy contract from the node and hub roles.</summary>
@@ -163,6 +219,180 @@ public sealed partial class FederationLocalExecutionBindingTests
         {
             await probe.ReleasePendingWorkAsync();
         }
+    }
+
+    /// <summary>Exercises Phase 7 lease issuance through HTTP and durable subject enforcement after restart.</summary>
+    /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.
+    /// Reuses the Phase 2 native fixture to observe the branch and control stores independently.</remarks>
+    [Fact]
+    public async Task AuthenticatedEditLeaseRetainsOwnerAcrossRestart()
+    {
+        var issuer = new LocalTokenIssuer();
+        var clock = new LeaseClock();
+        await using var node = new NativeLocalExecutionProbe("LG", "LocalProxy", clock, editingSession: null, issuer: issuer);
+        await node.PrepareAsync();
+        node.SeedBranchDraft();
+        var before = node.WorkingRoot;
+        const string session = "phase7-editor";
+        var actor = FederationLocalExecutionContract.AuthorizedOwner;
+        var requestId = Guid.NewGuid();
+        var receipt = await node.RequestTransportEditLeaseAsync(actor, session, requestId);
+        Assert.Equal(requestId, receipt.RequestId);
+        Assert.Equal(node.Route.ProjectId, receipt.ProjectId);
+        Assert.Equal(node.Route.Branch, receipt.Branch);
+        Assert.Equal(session, receipt.SessionId);
+        Assert.Equal(1, receipt.LeaseFence);
+        var ct = TestContext.Current.CancellationToken;
+
+        await node.RestartAsync("LG");
+        var lease = Assert.IsType<FederationBranchEditLease>(await node.Leases.ReadAsync(node.Route.Scope, ct));
+        Assert.Equal(actor, lease.OwnerSubjectId);
+        Assert.Equal(receipt.LeaseFence, lease.Fence);
+        Assert.Equal(before, lease.WorkingSetFingerprint);
+        Assert.Equal(receipt.LeaseFence, (await node.RequestTransportEditLeaseAsync(actor, session, requestId)).LeaseFence);
+        var active = await node.ReadTransportEditingStatusAsync(actor);
+        Assert.True(active.GetProperty("editingLeaseActive").GetBoolean());
+        Assert.Equal(actor, active.GetProperty("editingOwnerSubjectId").GetString());
+        Assert.Equal(lease.ExpiresUtc, active.GetProperty("editingLeaseExpiresUtc").GetDateTimeOffset());
+        Assert.False(active.TryGetProperty("sessionId", out _));
+        Assert.False(active.TryGetProperty("leaseFence", out _));
+
+        var wrongSubject = new FederationBranchEditToken(session, lease.Fence) { SubjectId = "different-editor" };
+        var refusal = await Assert.ThrowsAsync<FederationBranchEditException>(async () =>
+        {
+            await using var gate = await node.Leases.AdmitAsync(node.Route.Scope, wrongSubject, ct);
+        });
+        Assert.Equal("branch_busy", refusal.Code);
+        var ownToken = new FederationBranchEditToken(session, lease.Fence) { SubjectId = actor };
+        await using (var owned = await node.Leases.AdmitAsync(node.Route.Scope, ownToken, ct))
+        {
+            Assert.Equal(before, node.WorkingRoot);
+        }
+        clock.Set(lease.ExpiresUtc);
+        var expired = await node.ReadTransportEditingStatusAsync(actor);
+        Assert.False(expired.GetProperty("editingLeaseActive").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, expired.GetProperty("editingOwnerSubjectId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, expired.GetProperty("editingLeaseExpiresUtc").ValueKind);
+        Assert.Equal(lease, await node.Leases.ReadAsync(node.Route.Scope, ct));
+        var renewed = await node.RequestTransportEditLeaseAsync(actor, session, Guid.NewGuid());
+        var releaseRequest = Guid.NewGuid();
+        var release = await node.ReleaseTransportEditLeaseAsync(actor, renewed.ToBranchSession(), releaseRequest);
+        Assert.Equal(renewed.LeaseFence, release.ReleasedFence);
+        Assert.Equal(session, release.SessionId);
+        Assert.Equal(releaseRequest, release.RequestId);
+        Assert.Equal(clock.GetUtcNow(), release.ReleasedUtc);
+        Assert.False((await node.ReadTransportEditingStatusAsync(actor)).GetProperty("editingLeaseActive").GetBoolean());
+        var invalidated = await Assert.ThrowsAsync<FederationBranchEditException>(async () =>
+        {
+            await using var gate = await node.Leases.AdmitAsync(node.Route.Scope,
+                new FederationBranchEditToken(session, renewed.LeaseFence) { SubjectId = actor }, ct);
+        });
+        Assert.Equal("lease_lost", invalidated.Code);
+        var blocked = await node.SendTransportEditLeaseRequestAsync(actor, "unrelated-session", Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.Conflict, blocked.Status);
+        Assert.Equal("branch_busy", blocked.Body.GetProperty("code").GetString());
+        var subsequent = await node.RequestTransportEditLeaseAsync(actor, session, Guid.NewGuid());
+        Assert.True(subsequent.LeaseFence > release.ReleasedFence);
+        Assert.Equal(release, await node.ReleaseTransportEditLeaseAsync(actor, renewed.ToBranchSession(), releaseRequest));
+        Assert.Equal(subsequent.LeaseFence, (await node.Leases.ReadAsync(node.Route.Scope, ct))!.Fence);
+        Assert.Equal(before, node.WorkingRoot);
+    }
+
+    /// <summary>Allows another session to acquire a clean branch only after its owner explicitly releases it.</summary>
+    /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+    [Fact]
+    public async Task ReleasedCleanBranchCanAcquireNextOwner()
+    {
+        var issuer = new LocalTokenIssuer();
+        await using var node = new NativeLocalExecutionProbe("LG", "LocalProxy", editingSession: null, issuer: issuer);
+        await node.PrepareAsync();
+        var actor = FederationLocalExecutionContract.AuthorizedOwner;
+        var root = node.WorkingRoot;
+        var first = await node.RequestTransportEditLeaseAsync(actor, "first-session", Guid.NewGuid());
+        var nextRequest = Guid.NewGuid();
+        var busy = await node.SendTransportEditLeaseRequestAsync(actor, "next-session", nextRequest);
+        Assert.Equal(HttpStatusCode.Conflict, busy.Status);
+        Assert.Equal("branch_busy", busy.Body.GetProperty("code").GetString());
+        await node.ReleaseTransportEditLeaseAsync(actor, first.ToBranchSession(), Guid.NewGuid());
+        var next = await node.RequestTransportEditLeaseAsync(actor, "next-session", nextRequest);
+        Assert.True(next.LeaseFence > first.LeaseFence);
+        Assert.Equal("next-session", next.SessionId);
+        Assert.Equal(root, node.WorkingRoot);
+    }
+
+    /// <summary>Checks reviewed takeover authorization, stale review refusal, exact replay and preserved draft state.</summary>
+    /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.
+    /// 2026-12-17: Binds the wrapper's typed preview and takeover to the authenticated native host.</remarks>
+    [Fact]
+    public async Task ReviewedTakeoverPreservesDraftAndRejectsStaleReview()
+    {
+        var issuer = new LocalTokenIssuer();
+        var clock = new LeaseClock();
+        await using var node = new NativeLocalExecutionProbe("LG", "LocalProxy", clock, editingSession: null, issuer: issuer);
+        await node.PrepareAsync();
+        node.SeedBranchDraft();
+        var root = node.WorkingRoot;
+        var actor = FederationLocalExecutionContract.AuthorizedOwner;
+        var lease = await node.RequestTransportEditLeaseAsync(actor, "incumbent", Guid.NewGuid());
+        var denied = await node.SendTakeoverAsync(actor, null, admin: false);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.Status);
+        Assert.False(denied.Body.TryGetProperty("expectedFence", out _));
+
+        var ct = TestContext.Current.CancellationToken;
+        var repl = node.CreateOperatorRepl(actor);
+        var preview = Assert.IsType<FederationBranchTakeoverPreview>(await repl.InvokeAsync(
+            "federation", nameof(FederationClient.PreviewEditTakeoverAsync), new()
+            {
+                ["projectId"] = node.Route.ProjectId.ToString("D"),
+                ["branch"] = node.Route.Branch,
+            }, ct));
+        Assert.Equal((node.Route.ProjectId, node.Route.Branch), (preview.ProjectId, preview.Branch));
+        var request = new FederationBranchTakeoverRequest(Guid.NewGuid(), "successor", preview.ExpectedFence,
+            preview.ExpectedHead, preview.ExpectedWorkingSet, preview.ExpectedStagedRoot);
+        Assert.Equal(root, request.ExpectedWorkingSet);
+        Assert.Equal(lease.LeaseFence, request.ExpectedFence);
+        var busy = await node.SendTakeoverAsync(actor, request, admin: true);
+        Assert.Equal(HttpStatusCode.Conflict, busy.Status);
+        Assert.Equal("branch_busy", busy.Body.GetProperty("code").GetString());
+        clock.Set(lease.ExpiresUtc);
+
+        var deniedWrite = await node.SendTakeoverAsync(actor, request, admin: false);
+        Assert.Equal(HttpStatusCode.Forbidden, deniedWrite.Status);
+        var stale = await node.SendTakeoverAsync(actor, request with { ExpectedStagedRoot = new string('0', 32) }, admin: true);
+        Assert.Equal(HttpStatusCode.Conflict, stale.Status);
+        Assert.Equal("working_set_changed", stale.Body.GetProperty("code").GetString());
+        Assert.Equal(lease.LeaseFence, (await node.Leases.ReadAsync(node.Route.Scope, TestContext.Current.CancellationToken))!.Fence);
+
+        var arguments = new Dictionary<string, object?>
+        {
+            ["review"] = new Dictionary<object, object?>
+            {
+                ["contractVersion"] = preview.ContractVersion,
+                ["projectId"] = preview.ProjectId.ToString("D"),
+                ["branch"] = preview.Branch,
+                ["expectedFence"] = preview.ExpectedFence,
+                ["expectedHead"] = preview.ExpectedHead,
+                ["expectedWorkingSet"] = preview.ExpectedWorkingSet,
+                ["expectedStagedRoot"] = preview.ExpectedStagedRoot,
+            },
+            ["sessionId"] = request.SessionId,
+            ["requestId"] = request.RequestId.ToString("D"),
+        };
+        var accepted = Assert.IsType<FederationBranchLeaseReceipt>(await repl.InvokeAsync(
+            "federation", nameof(FederationClient.TakeoverEditLeaseAsync), arguments, ct));
+        Assert.Equal(lease.LeaseFence + 1, accepted.LeaseFence);
+        Assert.Equal("successor", accepted.SessionId);
+        Assert.Equal(request.RequestId, accepted.RequestId);
+        await node.RestartAsync("LG");
+        var replay = await node.SendTakeoverAsync(actor, request, admin: true);
+        Assert.Equal(HttpStatusCode.OK, replay.Status);
+        Assert.Equal(accepted, replay.Body.Deserialize<FederationBranchLeaseReceipt>(JsonSerializerOptions.Web));
+        var reused = await node.SendTakeoverAsync(actor, request with { SessionId = "different-session" }, admin: true);
+        Assert.Equal(HttpStatusCode.Conflict, reused.Status);
+        Assert.Equal("request_id_conflict", reused.Body.GetProperty("code").GetString());
+        var after = await node.ReadTransportEditingStatusAsync(actor);
+        Assert.Equal(request.ExpectedHead, after.GetProperty("localHead").GetString());
+        Assert.Equal(root, node.WorkingRoot);
     }
 
     /// <summary>Verifies ordinary heartbeat, automatic audit, and session writes do not dirty the project.</summary>
@@ -324,7 +554,12 @@ public sealed partial class FederationLocalExecutionBindingTests
         await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", editingSession: null,
             issuer: new LocalTokenIssuer(), settings: settings, externalProject: nativeConnection);
         await node.PrepareAsync();
-        await verify(requestId => node.RequestImmediateSyncAsync(route, requestId));
+        await verify(async requestId =>
+        {
+            var receipt = await node.RequestImmediateSyncAsync(route, requestId);
+            Assert.Equal(receipt, await node.ReplayImmediateSyncMcpAsync(requestId));
+            return receipt;
+        });
     }
 
     /// <summary>Provisions the same append-only storage schema in a separate disposable hub control database.</summary>
@@ -818,6 +1053,94 @@ public sealed partial class FederationLocalExecutionBindingTests
                 session, TimeSpan.FromMinutes(1), reviewedRoot, TestContext.Current.CancellationToken);
         }
 
+        /// <summary>Requests an edit lease through the actual authenticated Phase 7 API.</summary>
+        /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+        internal async Task<QBrainAi.Client.Models.FederationBranchLeaseReceipt> RequestTransportEditLeaseAsync(
+            string actor, string session, Guid requestId)
+        {
+            var (status, body) = await SendTransportEditLeaseRequestAsync(actor, session, requestId);
+            Assert.Equal(HttpStatusCode.OK, status);
+            return Assert.IsType<QBrainAi.Client.Models.FederationBranchLeaseReceipt>(
+                body.Deserialize<QBrainAi.Client.Models.FederationBranchLeaseReceipt>(new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        }
+
+        /// <summary>Captures the authenticated lease request's exact status and receipt or refusal.</summary>
+        internal async Task<(HttpStatusCode Status, JsonElement Body)> SendTransportEditLeaseRequestAsync(
+            string actor, string session, Guid requestId)
+        {
+            var ct = TestContext.Current.CancellationToken;
+            using var request = CreateRequest(HttpMethod.Post, string.Empty, subject: actor);
+            request.RequestUri = new Uri(
+                $"/qbrainai/federation/projects/{Route.ProjectId:D}/branches/{Uri.EscapeDataString(Route.Branch)}/edit-lease",
+                UriKind.Relative);
+            request.Content = JsonContent.Create(new { requestId, sessionId = session });
+            using var response = await Client.SendAsync(request, ct);
+            return (response.StatusCode, await response.Content.ReadFromJsonAsync<JsonElement>(ct));
+        }
+
+        /// <summary>Releases an exact branch edit fence through the production HTTP authorization and control ledger.</summary>
+        /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+        internal async Task<QBrainAi.Client.Models.FederationBranchLeaseReleaseReceipt> ReleaseTransportEditLeaseAsync(
+            string actor, QBrainAi.Client.Models.FederationBranchSession session, Guid requestId)
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var token = new FederationBranchEditToken(session.SessionId, session.LeaseFence);
+            using var request = CreateRequest(HttpMethod.Post, string.Empty, token, actor);
+            request.RequestUri = new Uri(
+                $"/qbrainai/federation/projects/{session.ProjectId:D}/branches/{Uri.EscapeDataString(session.Branch)}/edit-lease/release",
+                UriKind.Relative);
+            request.Content = JsonContent.Create(new { requestId });
+            using var response = await Client.SendAsync(request, ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return Assert.IsType<QBrainAi.Client.Models.FederationBranchLeaseReleaseReceipt>(
+                await response.Content.ReadFromJsonAsync<QBrainAi.Client.Models.FederationBranchLeaseReleaseReceipt>(ct));
+        }
+
+        /// <summary>Reads the REST status envelope independently of the typed client projection.</summary>
+        /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+        internal async Task<JsonElement> ReadTransportEditingStatusAsync(string actor)
+        {
+            var ct = TestContext.Current.CancellationToken;
+            using var request = CreateRequest(HttpMethod.Get, string.Empty, subject: actor);
+            request.RequestUri = new Uri(
+                $"/qbrainai/federation/projects/{Route.ProjectId:D}/status?branch={Uri.EscapeDataString(Route.Branch)}",
+                UriKind.Relative);
+            using var response = await Client.SendAsync(request, ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        }
+
+        /// <summary>Opens the same typed command surface used by plugin wrappers with disposable operator authentication.</summary>
+        /// <remarks>2026-12-17: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+        internal GenericClientPassthrough CreateOperatorRepl(string actor)
+        {
+            using var request = CreateRequest(HttpMethod.Get, string.Empty, subject: actor);
+            var client = new QBrainAiClient(Client, new QBrainAiClientOptions
+            {
+                BaseUrl = Client.BaseAddress!,
+                WorkspacePath = request.Headers.GetValues("X-Workspace-Path").Single(),
+                BearerToken = issuer!.Issue(actor, admin: true),
+            });
+            return new GenericClientPassthrough(client);
+        }
+
+        /// <summary>Exercises takeover against the authenticated HTTP host with the requested operator role.</summary>
+        /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+        internal async Task<(HttpStatusCode Status, JsonElement Body)> SendTakeoverAsync(
+            string actor, FederationBranchTakeoverRequest? body, bool admin)
+        {
+            var ct = TestContext.Current.CancellationToken;
+            using var request = CreateRequest(body is null ? HttpMethod.Get : HttpMethod.Post, string.Empty, subject: actor);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", issuer!.Issue(actor, admin));
+            request.RequestUri = new Uri(
+                $"/qbrainai/federation/projects/{Route.ProjectId:D}/branches/{Uri.EscapeDataString(Route.Branch)}/edit-lease/takeover",
+                UriKind.Relative);
+            if (body is not null)
+                request.Content = JsonContent.Create(body);
+            using var response = await Client.SendAsync(request, ct);
+            return (response.StatusCode, await response.Content.ReadFromJsonAsync<JsonElement>(ct));
+        }
+
         /// <summary>Saves a tracked Dolt edit through the production journal, with an optional transaction observation point.</summary>
         internal async Task WriteTrackedAsync(FederationBranchEditToken token, string title, Action? admitted = null)
         {
@@ -873,6 +1196,15 @@ public sealed partial class FederationLocalExecutionBindingTests
             return response.StatusCode;
         }
 
+        /// <summary>Creates a two-commit local history and a one-commit side branch in the owned Dolt fixture.</summary>
+        internal (string Initial, string Local, string Side) CreateDivergentStatusHistory() =>
+            Assert.IsType<LocalProjectDoltFixture>(_dolt).CreateDivergentStatusHistory();
+
+        /// <summary>Records a public-head observation without contacting a hub or altering local history.</summary>
+        internal Task RecordStatusObservationAsync(string head, CancellationToken cancellationToken) =>
+            Host.Services.GetRequiredService<FederationLocalHistoryService>()
+                .ObservePublishedHeadAsync(Route, head, cancellationToken);
+
         /// <summary>Gets the production ledger from the currently running origin application.</summary>
         internal FederationAuditLedger AuditLedger => Host.Services.GetRequiredService<FederationAuditLedger>();
 
@@ -896,6 +1228,25 @@ public sealed partial class FederationLocalExecutionBindingTests
             using var response = await Client.SendAsync(message, ct);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             var receipt = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+            Assert.Equal(requestId, receipt.GetProperty("requestId").GetGuid());
+            return (receipt.GetProperty("desiredGeneration").GetInt64(), receipt.GetProperty("receiptId").GetGuid());
+        }
+
+        /// <summary>Replays the same demand through the real MCP session and checks its scope.</summary>
+        /// <remarks>2026-12-16: FR-MCP-179 ac-AckOldGenerationPreservesNewRequest and FR-MCP-183 ac-EveryPluginUsesSameContract,
+        /// TR-MCP-FEDERATION-006/010 and TEST-MCP-227/231.</remarks>
+        internal async Task<(long Generation, Guid ReceiptId)> ReplayImmediateSyncMcpAsync(Guid requestId)
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var owner = Assert.IsType<LocalTokenIssuer>(issuer).Issue(Route.OwnerSubjectId);
+            await using var client = await OpenMcpClientAsync(false, true, null, ct, owner);
+            var receipt = await CallAsync(client, "federation_sync_request", new
+            {
+                workspacePath = _workspace, projectId = Route.ProjectId, branch = Route.Branch, requestId,
+            });
+            Assert.Equal(1, receipt.GetProperty("contractVersion").GetInt32());
+            Assert.Equal(Route.ProjectId, receipt.GetProperty("projectId").GetGuid());
+            Assert.Equal(Route.Branch, receipt.GetProperty("branch").GetString());
             Assert.Equal(requestId, receipt.GetProperty("requestId").GetGuid());
             return (receipt.GetProperty("desiredGeneration").GetInt64(), receipt.GetProperty("receiptId").GetGuid());
         }
@@ -1081,14 +1432,22 @@ public sealed partial class FederationLocalExecutionBindingTests
         }
 
         /// <summary>Signs an expiring claim set for the supplied fixture user.</summary>
-        internal string Issue(string subject) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        internal string Issue(string subject, bool admin = false, bool includeScope = true)
         {
-            Issuer = Authority,
-            Audience = Audience,
-            Subject = new ClaimsIdentity(scope is null ? [new Claim("sub", subject)] : [new("sub", subject), new("scope", scope)]),
-            Expires = DateTime.UtcNow.AddMinutes(10),
-            SigningCredentials = new SigningCredentials(_key, SecurityAlgorithms.HmacSha256),
-        });
+            var claims = new List<Claim> { new("sub", subject) };
+            if (includeScope && scope is not null)
+                claims.Add(new("scope", scope));
+            if (admin)
+                claims.Add(new("realm_roles", "admin"));
+            return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+            {
+                Issuer = Authority,
+                Audience = Audience,
+                Subject = new ClaimsIdentity(claims),
+                Expires = DateTime.UtcNow.AddMinutes(10),
+                SigningCredentials = new SigningCredentials(_key, SecurityAlgorithms.HmacSha256),
+            });
+        }
     }
 
     /// <summary>Provides a deterministic expiry clock without replacing the native database or service.</summary>

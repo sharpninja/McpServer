@@ -43,6 +43,22 @@ public sealed class FederationLocalHistoryService(
             return pending;
         }, cancellationToken);
 
+    /// <summary>Reads the authored publication at the exact request on the current branch without repairing its journal.</summary>
+    /// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls, TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
+    internal Task<FederationPublicationIntent> ReadPublicationIntentAsync(
+        FederationProjectRoute route, Guid requestId, CancellationToken cancellationToken) =>
+        InspectAsync(route, async (_, connection, token) =>
+        {
+            var authored = await FederationHistorySql.ReadAuthoredIntentsAsync(connection, route.Scope, token).ConfigureAwait(false);
+            var matches = authored.Where(intent => intent.RequestId == requestId).Take(2).ToArray();
+            return matches.Length switch
+            {
+                1 => matches[0],
+                0 => throw new FederationHistoryException("not_found"),
+                _ => throw new FederationHistoryException("request_id_conflict"),
+            };
+        }, cancellationToken);
+
     /// <summary>Selects the exact previously published head when verified native ancestry permits recovery.</summary>
     /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006/008 and TEST-MCP-227.
     /// A newer unpublished local head remains local. Use a stable request for the same epoch, branch and expected target.</remarks>
@@ -73,11 +89,42 @@ public sealed class FederationLocalHistoryService(
 
     /// <summary>Reads the native head and working state for one verified branch.</summary>
     public Task<FederationBranchHistoryStatus> StatusAsync(FederationProjectRoute route, CancellationToken cancellationToken) =>
+        ReadStatusAsync(route, includePublication: false, cancellationToken);
+
+    /// <summary>Reads native branch status with publication evidence from the exact local and observed heads.</summary>
+    /// <remarks>2026-12-17: FR-MCP-175 ac-VersionCommitTriggersSync, FR-MCP-183 ac-EveryPluginUsesSameContract,
+    /// TR-MCP-FEDERATION-002/010 and TEST-MCP-223/231.</remarks>
+    internal Task<FederationBranchHistoryStatus> StatusWithPublicationAsync(
+        FederationProjectRoute route, CancellationToken cancellationToken) =>
+        ReadStatusAsync(route, includePublication: true, cancellationToken);
+
+    /// <summary>Reads local state and the retained public observation under the branch gate without repairing intents.</summary>
+    private Task<FederationBranchHistoryStatus> ReadStatusAsync(
+        FederationProjectRoute route, bool includePublication, CancellationToken cancellationToken) =>
         InspectAsync(route, async (_, connection, token) =>
         {
             var local = await FederationHistorySql.ReadStateAsync(connection, token).ConfigureAwait(false);
             var published = await observations.ReadAsync(route.Scope, token).ConfigureAwait(false);
-            return new FederationBranchHistoryStatus(local, published);
+            var divergence = includePublication && published is not null
+                ? await FederationHistorySql.ReadDivergenceAsync(connection, local.Head, published.Head, token).ConfigureAwait(false)
+                : null;
+            string? publicationState = null;
+            if (includePublication)
+            {
+                if (published?.HubEpoch is not null && divergence is { Ahead: 0 })
+                    publicationState = "published";
+                else if ((await FederationHistorySql.ReadAuthoredIntentsAsync(
+                    connection, route.Scope, token, local.Head).ConfigureAwait(false)).Count == 1)
+                    publicationState = "committed_locally";
+            }
+            return new FederationBranchHistoryStatus(local, published)
+            {
+                Divergence = divergence,
+                PublicationState = publicationState,
+                ReceivedData = includePublication && !local.Dirty && published?.HubEpoch is { } epoch &&
+                    local.Head == published.Head &&
+                    await observations.HasIncomingAdvanceAsync(route.Scope, epoch, local.Head, token).ConfigureAwait(false),
+            };
         }, cancellationToken);
 
     /// <summary>Records the exact public head from a trusted control observation on the selected branch.</summary>
@@ -299,7 +346,20 @@ public sealed class FederationLocalHistoryService(
 
 /// <summary>Combines separately observed local Dolt state and the latest retained public head.</summary>
 /// <remarks>2026-12-08: FR-MCP-175 ac-VersionCommitTriggersSync, TR-MCP-FEDERATION-010, TEST-MCP-223.</remarks>
-public sealed record FederationBranchHistoryStatus(FederationHistoryState Local, FederationPublishedObservation? Published);
+public sealed record FederationBranchHistoryStatus(FederationHistoryState Local, FederationPublishedObservation? Published)
+{
+    /// <summary>Gets the exact counts when this read could compare both histories.</summary>
+    /// <remarks>2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract, TR-MCP-FEDERATION-010 and TEST-MCP-231.</remarks>
+    internal (int Ahead, int Behind)? Divergence { get; init; }
+
+    /// <summary>Gets what the retained authenticated history or exact local commit proves about publication.</summary>
+    /// <remarks>2026-12-17: FR-MCP-175 ac-VersionCommitTriggersSync, FR-MCP-183 ac-EveryPluginUsesSameContract and TEST-MCP-223/231.</remarks>
+    internal string? PublicationState { get; init; }
+
+    /// <summary>Gets whether durable incoming evidence corroborates the exact clean native head.</summary>
+    /// <remarks>2026-12-17: FR-MCP-188 ac-PluginEffectBoundary, TR-MCP-FEDERATION-015 and TEST-MCP-236.</remarks>
+    internal bool ReceivedData { get; init; }
+}
 
 /// <summary>Identifies the exact branch revisions covered by the sanitized changes.</summary>
 /// <remarks>2026-12-08: FR-MCP-184 ac-CommitPreviewBlocksSecret and FR-MCP-189 ac-PreviewChangeRequiresReview.</remarks>

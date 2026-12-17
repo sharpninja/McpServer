@@ -56,6 +56,12 @@ internal static class McpDatabaseConfigurationResolver
         services.AddSingleton<FederationPublishedObservationStore>();
         // 2026-12-13: FR-MCP-180 ac-ReviewAgeVisible, TR-MCP-FEDERATION-007 and TEST-MCP-228.
         services.AddSingleton<FederationReviewControlStore>();
+        services.AddSingleton<FederationBranchReviewReader>();
+        // 2026-12-16: FR-MCP-183 ac-EveryPluginUsesSameContract, TR-MCP-FEDERATION-010 and TEST-MCP-231.
+        services.AddSingleton<FederationBranchStatusReader>();
+        // 2026-12-16: FR-MCP-176 ac-PluginEnrollmentDiagnostics; TR-MCP-FEDERATION-003 and TEST-MCP-224.
+        services.AddSingleton<FederationLocalEnrollment>();
+        services.AddSingleton<FederationBranchHistoryReader>();
         // 2026-12-08: TASK-FEDPH4-002, FR-MCP-177, FR-MCP-183, TEST-MCP-225/231.
         services.AddSingleton<FederationBranchSelection>();
         services.AddSingleton<FederationBranchLifecycleService>();
@@ -81,6 +87,9 @@ internal static class McpDatabaseConfigurationResolver
             {
                 services.AddSingleton<FederationNodePollCadence>();
                 services.AddSingleton(_ => new FederationNodeControlClient(federation, configuration));
+                // 2026-12-16: FR-MCP-183 ac-EveryPluginUsesSameContract and TEST-MCP-231.
+                services.AddSingleton<FederationSyncDemand>();
+                services.AddSingleton<FederationPublicationOperations>();
                 // 2026-12-13: TASK-FEDPH6-001, TR-MCP-FEDERATION-005/007/016 and TEST-MCP-226/228/237.
                 services.AddSingleton<FederationIncomingOwnerApply>();
                 // 2026-12-13: FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview, TEST-MCP-228.
@@ -88,9 +97,13 @@ internal static class McpDatabaseConfigurationResolver
                 services.AddSingleton(provider => new FederationNodeIncomingIntegration(
                     provider.GetRequiredService<FederationNodeControlClient>(),
                     provider.GetRequiredService<FederationIncomingOwnerApply>(),
-                    provider.GetRequiredService<FederationReviewControlStore>(), localReviewRoot));
+                    provider.GetRequiredService<FederationReviewControlStore>(),
+                    provider.GetRequiredService<FederationPublishedObservationStore>(), localReviewRoot));
                 services.AddSingleton<FederationReviewResolution>();
-                services.AddHostedService<FederationNodePollingWorker>();
+                // 2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract and TEST-MCP-231.
+                // Status reads the same worker instance that owns the authenticated polls and claims.
+                services.AddSingleton<FederationNodePollingWorker>();
+                services.AddHostedService(provider => provider.GetRequiredService<FederationNodePollingWorker>());
             }
         }
 

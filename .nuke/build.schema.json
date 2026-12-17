@@ -182,6 +182,10 @@
           "description": "Process ID returned by StartDoltTestInstance",
           "format": "int32"
         },
+        "exclude-ollama-tests": {
+          "type": "boolean",
+          "description": "Exclude Ollama tests and provisioning from the requested test lanes"
+        },
         "ExcludeLiveOllamaInference": {
           "type": "boolean",
           "description": "Exclude live QuadBrain Ollama inference cases from MigrationIntegrationTests"

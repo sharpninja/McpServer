@@ -77,12 +77,21 @@ public sealed class FederationPublicationRecovery(
         IFederationPublicationTransport transport, CancellationToken cancellationToken)
     {
         var receipt = await transport.PublishAsync(intent, cancellationToken).ConfigureAwait(false);
+        await AcknowledgeAsync(intent, receipt, cancellationToken).ConfigureAwait(false);
+        return receipt;
+    }
+
+    /// <summary>Records exact publication proof from the worker or an authenticated status lookup.</summary>
+    /// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls, TR-MCP-FEDERATION-008 and TEST-MCP-229.
+    /// The local gate serializes receipt repair with worker acknowledgment.</remarks>
+    internal async Task AcknowledgeAsync(FederationPublicationIntent intent, FederationPublicationReceipt receipt,
+        CancellationToken cancellationToken)
+    {
         if (receipt.Scope != intent.Scope || receipt.Head != intent.Head || receipt.RequestId != intent.RequestId ||
             string.IsNullOrWhiteSpace(receipt.ReceiptId) || receipt.ReceiptId.Length > 256)
             throw new FederationHistoryException("request_id_conflict");
 
         await using var gate = await leases.EnterAsync(intent.Scope, cancellationToken).ConfigureAwait(false);
         await store.AcknowledgeAsync(intent, receipt, cancellationToken).ConfigureAwait(false);
-        return receipt;
     }
 }

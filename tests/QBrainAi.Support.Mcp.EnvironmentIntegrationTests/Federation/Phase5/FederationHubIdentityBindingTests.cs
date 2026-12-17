@@ -69,7 +69,8 @@ public sealed partial class FederationHubIdentityBindingTests
     /// <summary>Runs the same identity, audit and reservation scenario against an isolated control provider.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-005, FR-MCP-184 ac-AuditReachesHub/ac-AuditRetryIdempotent,
     /// FR-MCP-182 ac-SimultaneousHumanIdReservation, TR-MCP-FEDERATION-009/011, TEST-MCP-230/232.</remarks>
-    private static async Task RunEnrollmentWithControlProviderAsync(string controlCase, string providerKey)
+    internal static async Task RunEnrollmentWithControlProviderAsync(string controlCase, string providerKey,
+        bool verifyReservationDiagnostics = false, bool verifyReservationAdapters = false)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var publicRepository = new DoltNativeMigrationProbe();
@@ -117,7 +118,7 @@ public sealed partial class FederationHubIdentityBindingTests
                 NodeId = "node-b",
                 OwnerSubjectId = "owner-b",
                 SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret))),
-                AllowedScopes = [publishScope],
+                AllowedScopes = [publishScope, readScope],
             }],
         };
         var options = new FederationOptions
@@ -254,7 +255,31 @@ public sealed partial class FederationHubIdentityBindingTests
                     await ReadCommitCountAsync(foreignRepository.ConnectionString, cancellationToken);
                 return (node == foreignHead ? "C0" : node, current == publicHead ? "C0" : current, count);
             }, cancellationToken);
+            var firstReadGrant = await IssueAsync(client, readScope, secret, cancellationToken);
             var auditCase = Enum.Parse<AuditContract.ControlCase>(controlCase);
+
+            async Task<string> ReadReservationAsync(Guid project, string readGrant, HttpStatusCode expectedStatus)
+            {
+                using var query = new HttpRequestMessage(HttpMethod.Get,
+                    $"/qbrainai/federation/ids/reservations?projectId={project:D}&entityKind=Todo&humanId={AuditContract.HumanId}");
+                query.Headers.Authorization = new AuthenticationHeaderValue("Bearer", readGrant);
+                using var response = await client.SendAsync(query, cancellationToken);
+                Assert.Equal(expectedStatus, response.StatusCode);
+                if (expectedStatus != HttpStatusCode.OK)
+                {
+                    var fault = await response.Content.ReadFromJsonAsync(
+                        FederationEnrollmentJsonContext.Default.FederationEnrollmentError, cancellationToken);
+                    return Assert.IsType<FederationEnrollmentError>(fault).Code;
+                }
+
+                var outcome = Assert.IsType<FederationHumanIdReservationOutcome>(await response.Content.ReadFromJsonAsync(
+                    FederationHumanIdJsonContext.Default.FederationHumanIdReservationOutcome, cancellationToken));
+                Assert.Equal((1, Atlas, "Todo", AuditContract.HumanId),
+                    (outcome.ContractVersion, outcome.ProjectId, outcome.EntityKind, outcome.HumanId));
+                Assert.Equal(readGrant == firstReadGrant ? Node : "node-b", outcome.NodeId);
+                return outcome.Outcome;
+            }
+
             if (auditCase == AuditContract.ControlCase.OfflineAudit)
             {
                 await FederationLocalExecutionBindingTests.VerifyPhase5AuditOriginAsync(Atlas, Node, Owner,
@@ -263,10 +288,55 @@ public sealed partial class FederationHubIdentityBindingTests
             }
             else
             {
+                if (verifyReservationDiagnostics)
+                {
+                    var before = await auditProbe.ReadAsync();
+                    Assert.Equal("human_id_unreserved", await ReadReservationAsync(Atlas, firstReadGrant, HttpStatusCode.OK));
+                    var afterRead = await auditProbe.ReadAsync();
+                    Assert.Equal(before.Reservations, afterRead.Reservations);
+                    Assert.Equal((before.NodeHead, before.PublishedHead), (afterRead.NodeHead, afterRead.PublishedHead));
+                }
+
                 await auditProbe.RunAsync(auditCase);
+
+                if (verifyReservationDiagnostics)
+                {
+                    var afterReserve = await auditProbe.ReadAsync();
+                    var winner = Assert.Single(afterReserve.Reservations).Request.Node;
+                    var secondRead = await IssueAsync(client, readScope, secret, cancellationToken, clientId: "fed.node.node-b");
+                    Assert.Equal(winner == Node ? "reserved" : "human_id_reserved",
+                        await ReadReservationAsync(Atlas, firstReadGrant, HttpStatusCode.OK));
+                    Assert.Equal(winner == Node ? "human_id_reserved" : "reserved",
+                        await ReadReservationAsync(Atlas, secondRead, HttpStatusCode.OK));
+                    Assert.Equal("unauthorized_project", await ReadReservationAsync(Secret, firstReadGrant, HttpStatusCode.Forbidden));
+                    Assert.Equal("unauthorized_project", await ReadReservationAsync(Atlas, firstPublisher, HttpStatusCode.Forbidden));
+                    var final = await auditProbe.ReadAsync();
+                    Assert.Equal(afterReserve.Reservations, final.Reservations);
+                    Assert.Equal((afterReserve.NodeHead, afterReserve.PublishedHead), (final.NodeHead, final.PublishedHead));
+                }
             }
 
-            var readToken = await IssueAsync(client, readScope, secret, cancellationToken);
+            if (verifyReservationAdapters)
+            {
+                const string adapterHumanId = "PHASE7-RESERVATION-ADAPTER";
+                var before = await auditProbe.ReadAsync();
+                var reservation = await FederationLocalExecutionBindingTests.VerifyProjectReservationTransportAsync(Atlas,
+                    Node, Owner, address, certificate.GetCertHashString(HashAlgorithmName.SHA256), secret,
+                    adapterHumanId, cancellationToken);
+                await using (var observed = FederationHubControlDbContext.Open(provider))
+                {
+                    var row = await observed.Set<FederationHubHumanIdReservation>().AsNoTracking()
+                        .SingleAsync(item => item.HumanId == adapterHumanId, cancellationToken);
+                    Assert.Equal(reservation, Guid.Parse(row.ReservationId));
+                    Assert.Equal(Node, row.NodeId);
+                    Assert.Equal(Atlas, Guid.Parse(row.ProjectId));
+                }
+                var after = await auditProbe.ReadAsync();
+                Assert.Equal(before.Reservations.Count + 1, after.Reservations.Count);
+                Assert.Equal((before.NodeHead, before.PublishedHead), (after.NodeHead, after.PublishedHead));
+            }
+
+            var readToken = firstReadGrant;
             var publishToken = await IssueAsync(client, publishScope, secret, cancellationToken);
             using var channel = GrpcChannel.ForAddress(address, new GrpcChannelOptions { HttpClient = client });
             var rpc = new ChunkStoreService.ChunkStoreServiceClient(channel);
@@ -694,4 +764,24 @@ public sealed partial class FederationHubIdentityBindingTests
             Pooling = false,
         }.ConnectionString;
     }
+}
+
+/// <summary>Exercises read-only identity diagnostics with real scoped node grants and a durable hub reservation.</summary>
+/// <remarks>2026-12-16: FR-MCP-182 ac-PluginIdentityDiagnostics; TR-MCP-FEDERATION-009; TEST-MCP-230.</remarks>
+public sealed class FederationHumanIdDiagnosticsBindingTests
+{
+    /// <summary>Verifies the local adapters create and replay one reservation through the authenticated hub.</summary>
+    /// <remarks>2026-12-17: FR-MCP-182 ac-SimultaneousHumanIdReservation, TR-MCP-FEDERATION-009/010 and TEST-MCP-230/231.</remarks>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task ProjectAdaptersUsePinnedReservationHub() =>
+        FederationHubIdentityBindingTests.RunEnrollmentWithControlProviderAsync("ConcurrentReservation", "sqlite",
+            verifyReservationAdapters: true);
+
+    /// <summary>Reads an empty slot and each node's outcome without changing the reservation or either project head.</summary>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task ReadsExactReservationStateWithoutWriting() =>
+        FederationHubIdentityBindingTests.RunEnrollmentWithControlProviderAsync("ConcurrentReservation", "sqlite",
+            verifyReservationDiagnostics: true);
 }

@@ -14,12 +14,14 @@ internal sealed class FederationIncomingOwnerApply(FederationBranchEditLeaseStor
 {
     /// <summary>Revalidates all native roots and any active edit lease under the same gate used by local writers.</summary>
     /// <remarks>2026-12-15: TASK-FEDPH6-001, FR-MCP-189 ac-IncomingMergeCannotRaceAdmittedEdit and TEST-MCP-237.
-    /// Carries the observed refusal through the owner API after gate acquisition and fingerprint revalidation.</remarks>
+    /// Carries the observed refusal through the owner API after gate acquisition and fingerprint revalidation.
+    /// 2026-12-17: FR-MCP-188 ac-PluginEffectBoundary and TEST-MCP-236. The incoming observation is
+    /// prepared while the owner gate is held, after ancestry verification and before moving the live branch.</remarks>
     /// <returns>The independently observed committed state, or null when a concurrent clean advance won the race.</returns>
     /// <exception cref="FederationHistoryException">Local work remains active or the candidate cannot be applied safely.</exception>
     internal async Task<FederationHistoryState?> TryAdvanceAsync(FederationProjectRoute route,
         FederationHistoryState expected, DirectoryInfo candidateArchive, string candidateBranch, string candidateHead,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Func<CancellationToken, Task>? prepareIncomingObservation = null)
     {
         if (!FederationHistorySql.IsHash(candidateHead) ||
             !(FederationIncomingCandidateBuilder.IsCandidateRef(candidateBranch) ||
@@ -37,7 +39,8 @@ internal sealed class FederationIncomingOwnerApply(FederationBranchEditLeaseStor
         if (state != expected)
             return null;
 
-        return await MoveVerifiedAsync(connection, state, candidateArchive, candidateBranch, candidateHead, null, cancellationToken)
+        return await MoveVerifiedAsync(connection, state, candidateArchive, candidateBranch, candidateHead,
+            prepareIncomingObservation, cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -86,7 +89,7 @@ internal sealed class FederationIncomingOwnerApply(FederationBranchEditLeaseStor
 
     /// <summary>Imports exactly the verified candidate and advances the live branch only by fast-forward.</summary>
     private static async Task<FederationHistoryState> MoveVerifiedAsync(MySqlConnection connection, FederationHistoryState state,
-        DirectoryInfo candidateArchive, string candidateBranch, string candidateHead, Func<CancellationToken, Task>? verifyIncoming,
+        DirectoryInfo candidateArchive, string candidateBranch, string candidateHead, Func<CancellationToken, Task>? beforeAdvance,
         CancellationToken cancellationToken)
     {
         await using var transfer = new FederationDetachedRefTransfer(connection, candidateArchive, ownsSnapshot: false);
@@ -96,8 +99,8 @@ internal sealed class FederationIncomingOwnerApply(FederationBranchEditLeaseStor
         if (!string.Equals(state.Head, ancestor as string, StringComparison.Ordinal))
             throw new FederationHistoryException("head_changed");
 
-        if (verifyIncoming is not null)
-            await verifyIncoming(cancellationToken).ConfigureAwait(false);
+        if (beforeAdvance is not null)
+            await beforeAdvance(cancellationToken).ConfigureAwait(false);
 
         await ScalarAsync(connection, "CALL DOLT_MERGE('--ff-only', @candidate)", cancellationToken, ("@candidate", candidateHead))
             .ConfigureAwait(false);

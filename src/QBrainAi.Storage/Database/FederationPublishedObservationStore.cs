@@ -89,6 +89,52 @@ public sealed class FederationPublishedObservationStore(IServiceScopeFactory sco
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Checks for the exact incoming advance prepared for this branch, hub epoch and head.</summary>
+    /// <remarks>2026-12-17: FR-MCP-188 ac-PluginEffectBoundary, TR-MCP-FEDERATION-015 and TEST-MCP-236.
+    /// The caller also verifies the native head, so a prepared advance alone is never success.</remarks>
+    internal async Task<bool> HasIncomingAdvanceAsync(
+        FederationBranchScope branch, Guid epoch, string head, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var key = IncomingAdvanceKey(branch, epoch, head);
+        return await OpenControl(scope).DataAuditLogs.AsNoTracking().IgnoreQueryFilters()
+            .AnyAsync(row => row.AuditId == key && row.SourceType == Source && row.Action == "prepare_receive",
+                cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Keeps the verified incoming target before attempting the native fast-forward.</summary>
+    /// <remarks>2026-12-17: FR-MCP-188 ac-PluginEffectBoundary, TR-MCP-FEDERATION-015 and TEST-MCP-236.
+    /// The owner gate serializes retries. A worker interruption after the fast-forward can still be read back.</remarks>
+    internal async Task RecordIncomingAdvanceAsync(
+        FederationBranchScope branch, Guid epoch, string head, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = OpenControl(scope);
+        var key = IncomingAdvanceKey(branch, epoch, head);
+        if (await db.DataAuditLogs.AsNoTracking().IgnoreQueryFilters()
+            .AnyAsync(row => row.AuditId == key, cancellationToken).ConfigureAwait(false))
+            return;
+
+        db.DataAuditLogs.Add(new DataAuditLogEntity
+        {
+            AuditId = key,
+            WorkspaceId = branch.ProjectId.ToString("D"),
+            EntityKind = Source,
+            EntityKey = branch.Branch,
+            Action = "prepare_receive",
+            SourceType = Source,
+            CorrelationId = branch.NodeId,
+            FederationOperationId = head,
+            MetadataJson = JsonSerializer.Serialize(epoch),
+            OccurredAtUtc = clock.GetUtcNow(),
+        });
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Namespaces the exact branch, epoch and head separately from the public observation sequence.</summary>
+    private static string IncomingAdvanceKey(FederationBranchScope branch, Guid epoch, string head) =>
+        "FI:" + Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { branch, epoch, head })).AsSpan(0, 30));
+
     /// <summary>Finds the latest local receipt for the exact derived scope key.</summary>
     private static Task<DataAuditLogEntity?> ReadLatestAsync(
         McpDbContext db, string prefix, CancellationToken cancellationToken) =>

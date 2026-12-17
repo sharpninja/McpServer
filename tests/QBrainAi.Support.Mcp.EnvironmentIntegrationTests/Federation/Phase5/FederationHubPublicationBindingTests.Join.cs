@@ -1,3 +1,16 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Hosting;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+using QBrainAi.Support.Mcp.Storage.Entities;
 using System.Security.Cryptography;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase3;
 using Microsoft.Data.Sqlite;
@@ -17,12 +30,130 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase5;
 
 public sealed partial class FederationHubIdentityBindingTests
 {
+    /// <summary>Compares the actual REST and MCP operator transports on the same native join planning fixture.</summary>
+    /// <remarks>2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract, FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor
+    /// and ac-MigrationJoinDivergentRowRequiresReview, TR-MCP-FEDERATION-010/014 and TEST-MCP-231/235.</remarks>
+    private static async Task VerifyJoinOperatorTransportsAsync(DirectoryInfo root, FederationProjectRoute route,
+        IConfiguration settings, FederationMigrationPlanRequest pending, FederationMigrationPlanRequest reviewed,
+        string pendingHash, string reviewedHash, string expectedPublishedHead, string activeConnection,
+        FederationAuditLedger ledger, FederationJoinIntegration integration,
+        Func<Func<string, FederationMigrationExecutionRequest, Task<JsonElement>>, Task> exerciseExecution, CancellationToken token)
+    {
+        var directory = root.CreateSubdirectory("join-planning-transport");
+        var hostSettings = settings.AsEnumerable().Where(item => item.Value is not null)
+            .ToDictionary(item => item.Key, item => item.Value, StringComparer.OrdinalIgnoreCase);
+        const string enrollment = "Mcp:Federation:Projects:0:";
+        hostSettings[HostDefaults.EnvironmentKey] = "Test";
+        hostSettings[HostDefaults.ContentRootKey] = directory.FullName;
+        hostSettings["DataFolder"] = directory.FullName;
+        hostSettings["Mcp:RepoRoot"] = directory.FullName;
+        hostSettings["Mcp:DataDirectory"] = directory.FullName;
+        hostSettings["Mcp:UseInMemoryDatabaseForTests"] = "false";
+        hostSettings["Mcp:Database:Sqlite:ConnectionString"] = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(directory.FullName, "transport-control.sqlite"), Pooling = false,
+        }.ConnectionString;
+        hostSettings["Mcp:Database:Provider"] = "sqlite";
+        hostSettings["Mcp:Database:Role"] = "control";
+        hostSettings["Mcp:GraphRag:Enabled"] = "false";
+        hostSettings["Mcp:Auth:Authority"] = Phase3SeedPlanningServiceTests.SeedPlanningHost.Authority;
+        hostSettings["Mcp:Auth:Audience"] = Phase3SeedPlanningServiceTests.SeedPlanningHost.Audience;
+        hostSettings[enrollment + "ProjectId"] = route.ProjectId.ToString("D");
+        hostSettings[enrollment + "LocalPath"] = route.LocalPath;
+        hostSettings[enrollment + "NodeId"] = route.NodeId;
+        hostSettings[enrollment + "OwnerSubjectId"] = route.OwnerSubjectId;
+        hostSettings[enrollment + "SchemaVersion"] = route.SchemaVersion;
+        hostSettings[enrollment + "Branch"] = route.Branch;
+        hostSettings[enrollment + "Provider"] = "dolt";
+        hostSettings[enrollment + "CreatorTag"] = route.CreatorTag;
+        hostSettings[enrollment + "ConnectionName"] = "JoinPlanningActive";
+        hostSettings["ConnectionStrings:JoinPlanningActive"] = activeConnection;
+
+        var signingKey = new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32));
+        await using var host = new Phase3SeedPlanningServiceTests.SeedPlanningHost(hostSettings, signingKey, testServices: testServices =>
+        {
+            // The native fixture advances recovery and audit dispatch explicitly so it can observe each incomplete state.
+            testServices.RemoveAll<IHostedService>();
+            testServices.RemoveAll<FederationAuditLedger>().AddSingleton(ledger);
+            testServices.RemoveAll<FederationJoinIntegration>().AddSingleton(integration);
+        });
+        using var http = host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await using (var initialize = host.Services.CreateAsyncScope())
+        {
+            var control = initialize.ServiceProvider.GetRequiredService<McpDbContext>();
+            await control.Database.EnsureCreatedAsync(token);
+            control.Workspaces.Add(new WorkspaceEntity
+            {
+                WorkspaceId = WorkspaceIdentity.GetStorageKey(route.LocalPath),
+                WorkspacePath = route.LocalPath, Name = "Join planning fixture", IsPrimary = true,
+            });
+            await control.SaveChangesAsync(token);
+        }
+
+        var bearer = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = Phase3SeedPlanningServiceTests.SeedPlanningHost.Authority,
+            Audience = Phase3SeedPlanningServiceTests.SeedPlanningHost.Audience,
+            Subject = new ClaimsIdentity([new Claim("sub", route.OwnerSubjectId), new Claim("realm_roles", "admin")]),
+            Expires = DateTime.UtcNow.AddMinutes(5),
+            SigningCredentials = new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256),
+        });
+        var keys = host.Services.GetRequiredService<WorkspaceTokenService>();
+        var transport = new HttpClientTransport(new HttpClientTransportOptions
+        {
+            Endpoint = new Uri(http.BaseAddress!, "/mcp-transport"),
+            TransportMode = HttpTransportMode.StreamableHttp,
+            AdditionalHeaders = new Dictionary<string, string>
+            {
+                ["X-Workspace-Path"] = route.LocalPath,
+                ["X-Api-Key"] = keys.GetToken(route.LocalPath) ?? keys.GenerateToken(route.LocalPath),
+                ["Authorization"] = "Bearer " + bearer,
+            },
+        }, http, ownsHttpClient: false);
+        await using var mcp = await McpClient.CreateAsync(transport, cancellationToken: token);
+        foreach (var (request, expectedHash, requiresReview) in new[] { (pending, pendingHash, true), (reviewed, reviewedHash, false) })
+        {
+            using var rest = new HttpRequestMessage(HttpMethod.Post, "/qbrainai/federation/migration/plan")
+            {
+                Content = JsonContent.Create(request),
+            };
+            rest.Headers.Add("X-Workspace-Path", route.LocalPath);
+            rest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+            using var response = await http.SendAsync(rest, token);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var expected = await response.Content.ReadFromJsonAsync<JsonElement>(token);
+            Assert.Equal(expectedHash, expected.GetProperty("manifestHash").GetString());
+            Assert.Equal(expectedPublishedHead, expected.GetProperty("baseline").GetProperty("publishedHead").GetString());
+            Assert.Equal(requiresReview, expected.GetProperty("reviewRequired").GetBoolean());
+            foreach (var tool in new[] { "federation_migration_plan", "federation_migration_dry_run" })
+            {
+                var outcome = await mcp.CallToolAsync(tool,
+                    new Dictionary<string, object?> { ["workspacePath"] = route.LocalPath, ["request"] = request },
+                    cancellationToken: token);
+                Assert.False(outcome.IsError == true, tool);
+                var content = Assert.IsType<TextContentBlock>(Assert.Single(outcome.Content)).Text;
+                var observed = JsonSerializer.Deserialize<JsonElement>(content);
+                FederationSeedMcpLifecycleContractTests.AssertSamePlan(expected, observed);
+            }
+        }
+
+        await exerciseExecution(async (operation, request) =>
+        {
+            var outcome = await mcp.CallToolAsync("federation_join_migration_" + operation,
+                new Dictionary<string, object?> { ["workspacePath"] = route.LocalPath, ["request"] = request },
+                cancellationToken: token);
+            Assert.False(outcome.IsError == true, operation);
+            var content = Assert.IsType<TextContentBlock>(Assert.Single(outcome.Content)).Text;
+            return JsonSerializer.Deserialize<JsonElement>(content);
+        });
+    }
+
     /// <summary>Plans, reviews, imports, and verifies a frozen legacy project through the authenticated native hub.</summary>
     /// <remarks>2026-12-16: FR-MCP-187 ac-MigrationJoinPreservesCommonAncestor and ac-MigrationJoinDivergentRowRequiresReview,
     /// TR-MCP-FEDERATION-014 and TEST-MCP-235. The fixture retains independent native public, legacy and isolated catalogs.</remarks>
     private static async Task VerifyAuthenticatedJoinAsync(DirectoryInfo root, FederationNativeCloneRemote remote, string pin,
         string secret, string active, string published, string seed, FederationHubEnrollmentStore enrollment,
-        Func<Task<FederationAuditLedger>> refreshFixtureReadArchive, CancellationToken token)
+        Func<Task<FederationAuditLedger>> refreshFixtureReadArchive, bool resumeThroughMcp, CancellationToken token)
     {
         const string name = "frozen-legacy";
         const string sourceId = "LEGACY-7";
@@ -124,67 +255,94 @@ public sealed partial class FederationHubIdentityBindingTests
             Assert.IsType<string>(divergence.SeedHash), Guid.NewGuid(), "take");
         var approved = await FederationMigrationAdministration.PlanJoinAsync(planning with { JoinReview = [decision] }, route, settings, token);
         Assert.False(approved.ReviewRequired);
-        var request = candidate with { ManifestHash = approved.ManifestHash, JoinReview = [decision] };
-        var unresolved = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            FederationMigrationAdministration.ExecuteJoinAsync("cutover", request, route, settings, ledger, integration, Owner, token));
-        Assert.Equal("migration_verification_failed", unresolved.Message);
-        Assert.Equal(seed, await ReadHeadAsync(published, "main", token));
-        Assert.Empty(await ledger.ReadOutboxAsync(Atlas, Node, token, includeAcknowledged: true));
-        var interrupted = await Assert.ThrowsAsync<FederationHistoryException>(() =>
-            FederationMigrationAdministration.ExecuteJoinAsync("run", request, route, settings, ledger, integration, Owner, token));
-        Assert.Equal("remote_unavailable", interrupted.Code);
-        var staged = await FederationMigrationAdministration.ExecuteJoinAsync("verify", request, route, settings,
-            ledger, integration, Owner, token);
-        Assert.Null(staged.ReviewedMain);
-        Assert.NotEqual(seed, staged.ImportedHead);
-        var blocked = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            FederationMigrationAdministration.ExecuteJoinAsync("cutover", request, route, settings, ledger, integration, Owner, token));
-        Assert.Equal("migration_verification_failed", blocked.Message);
-        Assert.Equal(seed, await ReadHeadAsync(published, "main", token));
+        await VerifyJoinOperatorTransportsAsync(root, route, settings, planning, planning with { JoinReview = [decision] },
+            pending.ManifestHash, approved.ManifestHash, seed, active, ledger, integration, ExerciseOperationsAsync, token);
 
-        var localTarget = FederationMigrationAdministration.ReadIsolatedJoinTarget(route, settings)!;
-        var nodeOptions = settings.GetSection(FederationOptions.SectionName).Get<FederationOptions>()!;
-        using var nodeControl = new FederationNodeControlClient(nodeOptions, settings);
-        var delivered = await integration.RecoverPendingAsync(localTarget,
-            new FederationNodePublicationTransport(localTarget, nodeControl), token);
-        Assert.NotNull(delivered);
-        var main = delivered.Head;
-        var receipt = staged with { ReviewedMain = main };
-        Assert.NotEqual(receipt.ImportedHead, main);
-        Assert.Equal((seed, main), (receipt.SeedHead, await ReadHeadAsync(published, "main", token)));
-        Assert.Equal(sourceTitle, await RunPublicationFixtureSqlAsync(published,
-            "SELECT Title FROM TodoItems WHERE Id='T1'", token));
-        var publicTarget = await enrollment.ReadOrInitializeTargetAsync(Atlas, "main", main, token);
-        Assert.Equal((main, 1L), (publicTarget.Head, publicTarget.Generation));
+        async Task ExerciseOperationsAsync(Func<string, FederationMigrationExecutionRequest, Task<JsonElement>> call)
+        {
+            foreach (var operation in new[] { "run", "resume" })
+                Assert.Equal("needs_review", (await call(operation, candidate)).GetProperty("code").GetString());
+            Assert.Equal(seed, await ReadHeadAsync(published, "main", token));
+            var request = candidate with { ManifestHash = approved.ManifestHash, JoinReview = [decision] };
+            Assert.Equal("migration_verification_failed",
+                (await call("cutover_readiness", request)).GetProperty("code").GetString());
+            Assert.Equal(seed, await ReadHeadAsync(published, "main", token));
+            Assert.Empty(await ledger.ReadOutboxAsync(Atlas, Node, token, includeAcknowledged: true));
+            Assert.Equal("remote_unavailable", (await call("run", request)).GetProperty("code").GetString());
+            var staged = await FederationMigrationAdministration.ExecuteJoinAsync("verify", request, route, settings,
+                ledger, integration, Owner, token);
+            FederationSeedMcpLifecycleContractTests.AssertSamePlan(
+                JsonSerializer.SerializeToElement(staged, JsonSerializerOptions.Web), await call("verify", request));
+            Assert.Null(staged.ReviewedMain);
+            Assert.NotEqual(seed, staged.ImportedHead);
+            var blocked = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                FederationMigrationAdministration.ExecuteJoinAsync("cutover", request, route, settings, ledger, integration, Owner, token));
+            Assert.Equal("migration_verification_failed", blocked.Message);
+            Assert.Equal(seed, await ReadHeadAsync(published, "main", token));
 
-        // The fixture's pinned read server uses its own detached archive; update that replica from the observed public ref.
-        var hubLedger = await refreshFixtureReadArchive();
-        var missingAudit = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            FederationMigrationAdministration.ExecuteJoinAsync("cutover", request, route, settings, ledger, integration, Owner, token));
-        Assert.Equal("migration_verification_failed", missingAudit.Message);
-        Assert.Empty(await hubLedger.ReadAsync(Atlas, Node, token));
-        var dispatcher = new FederationAuditDispatcher(ledger, scopes, new FederationProjectWriteJournal(ledger, leases));
-        await VerifyAutomaticHistoricalAuditAsync(settings, route, ledger, hubLedger, dispatcher, publicTarget.HubEpoch,
-            sourceId, sourceAudit, async () =>
+            string main;
+            if (resumeThroughMcp)
             {
-                var oneMissing = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                    FederationMigrationAdministration.ExecuteJoinAsync("cutover", request, route, settings, ledger, integration, Owner, token));
-                Assert.Equal("migration_verification_failed", oneMissing.Message);
-                Assert.Equal(main, await ReadHeadAsync(published, "main", token));
-            }, token);
-        var readiness = await FederationMigrationAdministration.ExecuteJoinAsync("cutover", request, route, settings, ledger,
-            integration, Owner, token);
-        var auditReceipt = Assert.IsType<FederationJoinCutoverAudit>(readiness.CutoverReadiness);
-        Assert.Equal((publicTarget.HubEpoch, 100L, 20L), (auditReceipt.HubEpoch, auditReceipt.TodoRows, auditReceipt.GenericRows));
-        Assert.Equal(receipt, readiness with { CutoverReadiness = null });
-        Assert.Equal(main, await ReadHeadAsync(published, "main", token));
-        var verified = await FederationMigrationAdministration.ExecuteJoinAsync("verify", request, route, settings, ledger,
-            integration, Owner, token);
-        Assert.Equal(receipt, verified);
-        var decisionAudit = Assert.Single(await ledger.ReadHistoricalAsync(Atlas, Node, token),
-            record => record.Action == "join_review_recorded");
-        Assert.Equal((migrationId.ToString("D"), "join_review_recorded"), (decisionAudit.EntityId, decisionAudit.Action));
-        Assert.Contains(approved.ManifestHash, decisionAudit.Payload, StringComparison.Ordinal);
+                var resumed = await call("resume", request);
+                Assert.False(resumed.TryGetProperty("code", out var error), error.ToString());
+                Assert.Equal(migrationId, resumed.GetProperty("migrationId").GetGuid());
+                Assert.Equal(request.ManifestHash, resumed.GetProperty("manifestHash").GetString());
+                Assert.Equal(staged.ImportedHead, resumed.GetProperty("importedHead").GetString());
+                main = Assert.IsType<string>(resumed.GetProperty("reviewedMain").GetString());
+            }
+            else
+            {
+                var localTarget = FederationMigrationAdministration.ReadIsolatedJoinTarget(route, settings)!;
+                var nodeOptions = settings.GetSection(FederationOptions.SectionName).Get<FederationOptions>()!;
+                using var nodeControl = new FederationNodeControlClient(nodeOptions, settings);
+                var delivered = await integration.RecoverPendingAsync(localTarget,
+                    new FederationNodePublicationTransport(localTarget, nodeControl), token);
+                Assert.NotNull(delivered);
+                main = delivered.Head;
+            }
+
+            var receipt = staged with { ReviewedMain = main };
+            Assert.NotEqual(receipt.ImportedHead, main);
+            Assert.Equal((seed, main), (receipt.SeedHead, await ReadHeadAsync(published, "main", token)));
+            Assert.Equal(sourceTitle, await RunPublicationFixtureSqlAsync(published,
+                "SELECT Title FROM TodoItems WHERE Id='T1'", token));
+            var publicTarget = await enrollment.ReadOrInitializeTargetAsync(Atlas, "main", main, token);
+            Assert.Equal((main, 1L), (publicTarget.Head, publicTarget.Generation));
+
+            // The fixture's pinned read server uses its own detached archive; update that replica from the observed public ref.
+            var hubLedger = await refreshFixtureReadArchive();
+            var missingAudit = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                FederationMigrationAdministration.ExecuteJoinAsync("cutover", request, route, settings, ledger, integration, Owner, token));
+            Assert.Equal("migration_verification_failed", missingAudit.Message);
+            Assert.Empty(await hubLedger.ReadAsync(Atlas, Node, token));
+            var dispatcher = new FederationAuditDispatcher(ledger, scopes, new FederationProjectWriteJournal(ledger, leases));
+            await VerifyAutomaticHistoricalAuditAsync(settings, route, ledger, hubLedger, dispatcher, publicTarget.HubEpoch,
+                sourceId, sourceAudit, async () =>
+                {
+                    var oneMissing = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                        FederationMigrationAdministration.ExecuteJoinAsync("cutover", request, route, settings, ledger, integration, Owner, token));
+                    Assert.Equal("migration_verification_failed", oneMissing.Message);
+                    Assert.Equal(main, await ReadHeadAsync(published, "main", token));
+                }, token);
+            var readiness = await FederationMigrationAdministration.ExecuteJoinAsync("cutover", request, route, settings, ledger,
+                integration, Owner, token);
+            var auditReceipt = Assert.IsType<FederationJoinCutoverAudit>(readiness.CutoverReadiness);
+            Assert.Equal((publicTarget.HubEpoch, 100L, 20L), (auditReceipt.HubEpoch, auditReceipt.TodoRows, auditReceipt.GenericRows));
+            Assert.Equal(receipt, readiness with { CutoverReadiness = null });
+            Assert.Equal(main, await ReadHeadAsync(published, "main", token));
+            var verified = await FederationMigrationAdministration.ExecuteJoinAsync("verify", request, route, settings, ledger,
+                integration, Owner, token);
+            Assert.Equal(receipt, verified);
+            FederationSeedMcpLifecycleContractTests.AssertSamePlan(
+                JsonSerializer.SerializeToElement(verified, JsonSerializerOptions.Web), await call("verify", request));
+            FederationSeedMcpLifecycleContractTests.AssertSamePlan(
+                JsonSerializer.SerializeToElement(readiness, JsonSerializerOptions.Web), await call("cutover_readiness", request));
+            Assert.Equal(main, await ReadHeadAsync(published, "main", token));
+            var decisionAudit = Assert.Single(await ledger.ReadHistoricalAsync(Atlas, Node, token),
+                record => record.Action == "join_review_recorded");
+            Assert.Equal((migrationId.ToString("D"), "join_review_recorded"), (decisionAudit.EntityId, decisionAudit.Action));
+            Assert.Contains(approved.ManifestHash, decisionAudit.Payload, StringComparison.Ordinal);
+        }
         await using var untouched = File.OpenRead(sourceFile);
         Assert.Equal(fingerprint, Convert.ToHexString(await SHA256.HashDataAsync(untouched, token)));
     }
@@ -236,5 +394,18 @@ public sealed class FederationReviewedJoinBindingTests
     [Trait("Category", "Integration")]
     public Task FrozenSourceRequiresReviewThenPublishesThroughTheNormalWorkerTransport() =>
         FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("AutomaticReviewedJoin", nativeUpload: true,
+            recoveryBackend: FederationOrdinaryRecoveryBindingTests.ReadPinnedBackend());
+}
+
+/// <summary>Resumes an interrupted join through the enrolled operator's native MCP transport.</summary>
+/// <remarks>2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract, FR-MCP-187 ac-JoinCutoverRequiresReviewedMain,
+/// TR-MCP-FEDERATION-010/014 and TEST-MCP-231/235. The existing worker recovery fixture remains independent.</remarks>
+public sealed class FederationReviewedJoinMcpResumeTests
+{
+    /// <summary>Continues the exact staged import and publishes one reviewed main commit after a lost prepare.</summary>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task ResumeThroughMcpRecoversTheSameImportAndPublishesExactlyOnce() =>
+        FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("ReviewedJoinMcpResume", nativeUpload: true,
             recoveryBackend: FederationOrdinaryRecoveryBindingTests.ReadPinnedBackend());
 }

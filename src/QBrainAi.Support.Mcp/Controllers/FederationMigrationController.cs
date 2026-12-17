@@ -38,11 +38,7 @@ public sealed class FederationMigrationController(
 
         try
         {
-            if (request.Mode == "join")
-                return Ok(await FederationMigrationAdministration.PlanJoinAsync(request, project, configuration, cancellationToken)
-                    .ConfigureAwait(false));
-
-            return Ok(await FederationMigrationAdministration.PlanAsync(request, project, configuration, cancellationToken)
+            return Ok(await FederationMigrationAdministration.PlanForModeAsync(request, project, configuration, cancellationToken)
                 .ConfigureAwait(false));
         }
         catch (Exception exception) when (exception is ArgumentException or DbException or IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
@@ -51,6 +47,30 @@ public sealed class FederationMigrationController(
             return code == "unsupported_capability"
                 ? StatusCode(StatusCodes.Status501NotImplemented, new { error = code })
                 : Conflict(new { error = code });
+        }
+    }
+
+    /// <summary>Reads canonical and provisional identity evidence for the exact frozen source plan.</summary>
+    /// <remarks>2026-12-16: FR-MCP-182 ac-PluginIdentityDiagnostics; TR-MCP-FEDERATION-009; TEST-MCP-230.</remarks>
+    [HttpPost("identity-review")]
+    public async Task<IActionResult> ReadIdentityReviewAsync(FederationMigrationIdentityReviewRequest request,
+        CancellationToken cancellationToken)
+    {
+        var project = projects.Find(workspace.WorkspacePath);
+        if (project is null || project.ProjectId != request.ProjectId ||
+            !FederationProjectAuthorization.CanAccessLocal(project, User, fullWorkspaceKey: false))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "unauthorized_project" });
+
+        var services = HttpContext.RequestServices;
+        try
+        {
+            return Ok(await FederationMigrationAdministration.ReadIdentityReviewAsync(request, project, configuration,
+                services.GetRequiredService<FederationIdentityStore>(), services.GetService<FederationHubEnrollmentStore>(),
+                cancellationToken).ConfigureAwait(false));
+        }
+        catch (Exception exception) when (exception is ArgumentException or DbException or IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return Conflict(new { error = FederationMigrationAdministration.GetFailureCode(exception) });
         }
     }
 
@@ -83,8 +103,13 @@ public sealed class FederationMigrationController(
                 return Ok(await FederationMigrationAdministration.ExecuteJoinAsync(operation, request, project, configuration, ledger,
                     HttpContext.RequestServices.GetService<FederationJoinIntegration>(), User.FindFirstValue(ClaimTypes.NameIdentifier) ?? project.OwnerSubjectId, cancellationToken).ConfigureAwait(false));
 
-            var result = await FederationMigrationAdministration.ExecuteAsync(operation, request, project, configuration, ledger, cancellationToken)
-                .ConfigureAwait(false);
+            // 2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract, TEST-MCP-231.
+            // Project authorization above establishes the exact enrolled operator subject.
+            var verifiedOperator = operation == "verify"
+                ? FederationSeedOperator.FromRequest(project.OwnerSubjectId, Request.Headers["X-Federation-Agent"])
+                : null;
+            var result = await FederationMigrationAdministration.ExecuteAsync(operation, request, project, configuration,
+                ledger, cancellationToken, verifiedOperator).ConfigureAwait(false);
             return Ok(result);
         }
         catch (Exception exception) when (exception is ArgumentException or DbException or HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)

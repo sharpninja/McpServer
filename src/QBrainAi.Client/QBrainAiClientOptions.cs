@@ -59,6 +59,11 @@ public sealed class QBrainAiClientOptions
     /// </summary>
     public string? WorkspacePath { get; set; }
 
+    /// <summary>Identifies the invoking first-party agent on Federation requests as source metadata.</summary>
+    /// <remarks>2026-12-17: TASK-FEDPH7-001/003, FR-MCP-183 ac-EveryPluginUsesSameContract,
+    /// TR-MCP-FEDERATION-010, TEST-MCP-231. The bearer or workspace credential independently determines authority.</remarks>
+    public FederationAgentSource? FederationAgent { get; set; }
+
     /// <summary>
     /// Optional privileged token sent only to the desktop-launch endpoint as
     /// <c>X-Desktop-Launch-Token</c>. Use this for callers that are explicitly trusted to invoke

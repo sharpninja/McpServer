@@ -5,6 +5,7 @@ using DuendeClient = Duende.IdentityServer.Models.Client;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using QBrainAi.Support.Mcp.Options;
+using QBrainAi.Support.Mcp.Storage.Database;
 
 namespace QBrainAi.Support.Mcp.Identity;
 
@@ -59,7 +60,7 @@ internal sealed class FederationIdentityStores(
     {
         var scopes = federation.HubPublicRepositories.SelectMany(repository => s_permissions.Select(permission =>
             Scope(repository.ProjectId, permission))).ToArray();
-        var clients = CreateFederationClients();
+        var clients = CreateFederationClients(identity.FederationClients);
         await using var lifetime = services.CreateAsyncScope();
         var configuration = lifetime.ServiceProvider.GetRequiredService<ConfigurationDbContext>();
         var grants = lifetime.ServiceProvider.GetRequiredService<PersistedGrantDbContext>();
@@ -111,12 +112,35 @@ internal sealed class FederationIdentityStores(
         await configuration.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Resolves a single explicitly configured node and owner using current protected configuration.</summary>
+    /// <remarks>2026-12-17: TASK-FEDPH7-002, FR-MCP-185 ac-PluginLeastPrivilegeDenial, TR-MCP-FEDERATION-012 and TEST-MCP-233.</remarks>
+    internal DuendeClient GetApprovedClient(IConfiguration configuration, FederationOwnerManagementRequest request)
+    {
+        if (!federation.HubMemberships.Any(member => member.ProjectId == request.ProjectId &&
+            member.NodeId == request.NodeId && member.OwnerSubjectId == request.OwnerSubjectId))
+            throw new FederationHistoryException("unauthorized_project");
+
+        var configured = configuration.GetSection(IdentityServerOptions.SectionName).Get<IdentityServerOptions>();
+        var matches = configured?.FederationClients.Where(entry => entry.NodeId == request.NodeId).ToArray() ?? [];
+        if (matches.Length != 1 || matches[0].OwnerSubjectId != request.OwnerSubjectId)
+            throw new FederationHistoryException("unauthorized_project");
+
+        try
+        {
+            return CreateFederationClients(matches).Single();
+        }
+        catch (InvalidOperationException)
+        {
+            throw new FederationHistoryException("identity_unavailable");
+        }
+    }
+
     /// <summary>Restricts each approved client to individually named scopes and its immutable owner.</summary>
-    private DuendeClient[] CreateFederationClients()
+    private DuendeClient[] CreateFederationClients(IEnumerable<FederationIdentityClientOptions> configured)
     {
         var nodes = new HashSet<string>(StringComparer.Ordinal);
         var clients = new List<DuendeClient>();
-        foreach (var entry in identity.FederationClients)
+        foreach (var entry in configured)
         {
             var validScopes = federation.HubMemberships.Where(member =>
                 string.Equals(member.NodeId, entry.NodeId, StringComparison.Ordinal) &&

@@ -114,6 +114,32 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
         FederationDoltContractStore.Execute(feature, "UPDATE TodoItems SET Title='feature' WHERE Id='T1'");
     }
 
+    /// <summary>Creates two local commits and one independent commit on a side branch from the same initial head.</summary>
+    /// <remarks>2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract, TR-MCP-FEDERATION-010 and TEST-MCP-231.</remarks>
+    internal (string Initial, string Local, string Side) CreateDivergentStatusHistory()
+    {
+        using var main = Open(ProjectDatabase);
+        var initial = Head(main);
+        FederationDoltContractStore.Execute(main, "CALL DOLT_BRANCH('status-divergence')");
+        CommitTitle(main, "First local commit");
+        CommitTitle(main, "Second local commit");
+        using var side = Open(ProjectDatabase + "/status-divergence");
+        CommitTitle(side, "Independent public commit");
+        var localHead = Head(main);
+        var sideHead = Assert.IsType<string>(
+            FederationDoltContractStore.Scalar(side, "SELECT DOLT_HASHOF('HEAD')"));
+        Assert.NotEqual(initial, sideHead);
+        Assert.NotEqual(localHead, sideHead);
+        return (initial, localHead, sideHead);
+
+        static void CommitTitle(MySqlConnection connection, string title)
+        {
+            FederationDoltContractStore.Execute(connection, "UPDATE TodoItems SET Title=@p0 WHERE Id='T1'", title);
+            FederationDoltContractStore.Execute(connection,
+                "CALL DOLT_COMMIT('-Am', @p0, '--author', 'Fixture <fixture@example.invalid>')", title);
+        }
+    }
+
     /// <summary>Reads every cell of the cloned project's current and committed SQL tables.</summary>
     /// <remarks>2026-12-06: FR-MCP-184 ac-CloneOmitsSecrets; TR-MCP-FEDERATION-011; TEST-MCP-232.</remarks>
     internal (string[] Current, string[] Committed, string[] Tables) ReadClone()

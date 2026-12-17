@@ -218,6 +218,14 @@ public abstract class McpClientBase
     protected Task<T> PostAsync<T>(string path, object? body, CancellationToken cancellationToken)
         => SendAsync<T>(HttpMethod.Post, path, body, cancellationToken);
 
+    /// <summary>Sends JSON with headers scoped to this request.</summary>
+    /// <remarks>2026-12-16: FR-MCP-183 ac-ReconnectRevalidatesContext, TR-MCP-FEDERATION-010
+    /// and TEST-MCP-231. Parallel federation sessions use independent lease headers.</remarks>
+    /// <inheritdoc cref="SendAsync{T}(HttpMethod, string, object?, CancellationToken)" path="/exception"/>
+    protected Task<T> PostAsync<T>(string path, object? body, Action<HttpRequestHeaders> setHeaders, CancellationToken cancellationToken)
+        => SendAsync<T>(HttpMethod.Post, path, body, s_jsonOptions, cancellationToken, setHeaders);
+
+
     /// <summary>Sends a PUT request with a JSON body and deserializes the response to <typeparamref name="T"/>.</summary>
     /// <inheritdoc cref="SendAsync{T}(HttpMethod, string, object?, CancellationToken)" path="/exception"/>
     protected Task<T> PutAsync<T>(string path, object? body, CancellationToken cancellationToken)
@@ -480,7 +488,8 @@ public abstract class McpClientBase
         string path,
         object? body,
         JsonSerializerOptions requestSerializerOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<HttpRequestHeaders>? setHeaders = null)
     {
         EnsureAuthenticated();
 
@@ -505,6 +514,7 @@ public abstract class McpClientBase
         if (!string.IsNullOrWhiteSpace(WorkspacePath))
             request.Headers.TryAddWithoutValidation("X-Workspace-Path", WorkspacePath);
         AppendCustomHeaders(request);
+        setHeaders?.Invoke(request.Headers);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
         _logger?.LogInformation("[McpClient] {Method} {Uri} | Auth={AuthMode} | WorkspacePath={WorkspacePath}",
@@ -621,7 +631,7 @@ public abstract class McpClientBase
     {
         var envelope = TryParseErrorEnvelope(content);
         var message = envelope.Message ?? $"HTTP {(int)statusCode}: {content}";
-        throw statusCode switch
+        McpClientException exception = statusCode switch
         {
             HttpStatusCode.BadRequest => new McpValidationException(message, envelope.Code, envelope.Retryable),
             HttpStatusCode.Unauthorized => new McpUnauthorizedException(message, envelope.Code, envelope.Retryable),
@@ -629,6 +639,8 @@ public abstract class McpClientBase
             HttpStatusCode.Conflict => new McpConflictException(message, envelope.Code, envelope.Retryable),
             _ => new QBrainAiException(message, (int)statusCode, envelope.Code, envelope.Retryable),
         };
+        exception.ErrorDetails = envelope.Details;
+        throw exception;
     }
 
     private static ErrorEnvelope TryParseErrorEnvelope(string content)
@@ -671,10 +683,16 @@ public abstract class McpClientBase
                 retryable = retryProp.GetBoolean();
             }
 
+            // 2026-12-16: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade, TEST-MCP-234.
+            // 2026-12-16: FR-MCP-176 ac-PluginEnrollmentDiagnostics; TR-MCP-FEDERATION-003 and TEST-MCP-224.
+            // Keep the scoped clone refusal's project, branch and remediation visible at the wrapper.
+            JsonElement? details = code is "incompatible_schema" or "maintenance_not_ready" or "target_not_empty"
+                && root.TryGetProperty("details", out var diagnostic) && diagnostic.ValueKind == JsonValueKind.Object
+                ? diagnostic.Clone() : null;
             return new ErrorEnvelope(
                 string.IsNullOrWhiteSpace(message) ? null : message,
                 string.IsNullOrWhiteSpace(code) ? null : code,
-                retryable);
+                retryable, details);
         }
         catch (JsonException)
         {
@@ -689,5 +707,5 @@ public abstract class McpClientBase
            && value.IndexOf(' ') < 0
            && value.All(ch => char.IsAsciiLetterLower(ch) || ch is '_' or '-' || char.IsAsciiDigit(ch));
 
-    private readonly record struct ErrorEnvelope(string? Message, string? Code, bool? Retryable);
+    private readonly record struct ErrorEnvelope(string? Message, string? Code, bool? Retryable, JsonElement? Details = null);
 }

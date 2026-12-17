@@ -57,16 +57,28 @@ internal sealed class FederationNodeControlClient : IDisposable
     internal async Task<FederationIncomingStage> OpenIncomingAsync(FederationProjectRoute route, DirectoryInfo privateParent,
         CancellationToken cancellationToken)
     {
-        var configured = GetNativeConfiguration(route.ProjectId);
-        if (!Uri.TryCreate(configured["Endpoint"], UriKind.Absolute, out var endpoint))
-            throw new FederationHistoryException("remote_unavailable");
-
-        var remote = new FederationNativeCloneRemote(endpoint, configured["ExecutablePath"] ?? "",
-            configured["ExecutableSha256"] ?? "", configured["TransportPolicyPath"] ?? "");
+        var remote = ReadInitialCloneRemote(route.ProjectId);
         var cloned = await FederationInitialCloneService.CloneIncomingAsync(route.Branch, privateParent, remote,
             async token => await IssueGrantAsync(route, "read", token).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
         return await FederationIncomingStage.OpenAsync(remote, cloned, route.Branch, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>Reads the registered native target for this project without contact with the hub.</summary>
+    /// <remarks>2026-12-16: FR-MCP-176 ac-PluginEnrollmentDiagnostics; TR-MCP-FEDERATION-003 and TEST-MCP-224.</remarks>
+    internal FederationNativeCloneRemote ReadInitialCloneRemote(Guid projectId)
+    {
+        var configured = GetNativeConfiguration(projectId);
+        if (!Uri.TryCreate(configured["Endpoint"], UriKind.Absolute, out var endpoint))
+            throw new FederationHistoryException("remote_unavailable");
+
+        return new(endpoint, configured["ExecutablePath"] ?? "", configured["ExecutableSha256"] ?? "",
+            configured["TransportPolicyPath"] ?? "");
+    }
+
+    /// <summary>Obtains the exact project's native read grant after the clone destination is admitted.</summary>
+    /// <remarks>2026-12-16: FR-MCP-176 ac-UnauthorizedProjectDenied; TR-MCP-FEDERATION-003 and TEST-MCP-224.</remarks>
+    internal Task<string> IssueInitialCloneGrantAsync(FederationProjectRoute route, CancellationToken cancellationToken) =>
+        IssueGrantAsync(route, "read", cancellationToken);
 
     /// <summary>Creates an audit transport using the same pinned hub origin and independent audit grant.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-005, FR-MCP-184 ac-AuditReachesHub/ac-AuditRetryIdempotent,
@@ -210,6 +222,26 @@ internal sealed class FederationNodeControlClient : IDisposable
             JsonContent.Create(request, FederationPublicationJsonContext.Default.FederationPublicationProposal),
             FederationPublicationJsonContext.Default.FederationPreparedPublication, cancellationToken);
 
+    /// <summary>Reads the hub's current-epoch receipt for an exact authored candidate.</summary>
+    /// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls and TEST-MCP-229.</remarks>
+    internal async Task<FederationPublicationLookupResult> LookupPublicationAsync(
+        FederationProjectRoute route, FederationPublicationIntent intent, CancellationToken cancellationToken)
+    {
+        var grant = await IssuePublishGrantAsync(route, cancellationToken).ConfigureAwait(false);
+        var lookup = new FederationPublicationLookup(route.ProjectId, route.Branch, intent.RequestId, intent.Head);
+        var result = await PostAsync("/qbrainai/federation/publication/status", grant,
+            JsonContent.Create(lookup, FederationPublicationJsonContext.Default.FederationPublicationLookup),
+            FederationPublicationJsonContext.Default.FederationPublicationLookupResult, cancellationToken).ConfigureAwait(false);
+        if (result.ContractVersion != 1 || result.ProjectId != route.ProjectId || result.NodeId != route.NodeId ||
+            result.Branch != route.Branch || result.RequestId != intent.RequestId || result.CandidateHead != intent.Head ||
+            result.HubEpoch == Guid.Empty)
+            throw new FederationHistoryException("remote_unavailable");
+        if (result.Receipt is { } receipt && (receipt.HubEpoch != result.HubEpoch || receipt.RequestId != result.RequestId ||
+            receipt.PublishedHead != intent.Head || receipt.ReceiptId == Guid.Empty || receipt.PublishedGeneration <= 0))
+            throw new FederationHistoryException("remote_unavailable");
+        return result;
+    }
+
     /// <summary>Asks the hub to validate and advance the expected public ref after upload.</summary>
     internal Task<FederationHubPublicationReceipt> AcceptPublicationAsync(FederationPublicationRequest request, string token,
         CancellationToken cancellationToken) =>
@@ -297,6 +329,68 @@ internal sealed class FederationNodeControlClient : IDisposable
         }
     }
 
+    /// <summary>Reads the recorded reservation through the project's pinned hub and validates the returned identity.</summary>
+    /// <remarks>2026-12-16: FR-MCP-182 ac-PluginIdentityDiagnostics; TR-MCP-FEDERATION-009; TEST-MCP-230.</remarks>
+    internal async Task<string> ReadHumanIdReservationAsync(FederationProjectRoute route, string entityKind, string humanId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var token = await IssueGrantAsync(route, "read", cancellationToken).ConfigureAwait(false);
+            var query = $"/qbrainai/federation/ids/reservations?projectId={route.ProjectId:D}" +
+                $"&entityKind={Uri.EscapeDataString(entityKind)}&humanId={Uri.EscapeDataString(humanId)}";
+            using var request = new HttpRequestMessage(HttpMethod.Get, query);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            var status = await SendAsync(request, FederationHumanIdJsonContext.Default.FederationHumanIdReservationOutcome,
+                cancellationToken).ConfigureAwait(false);
+            if (status.ContractVersion != 1 || status.ProjectId != route.ProjectId || status.EntityKind != entityKind ||
+                status.HumanId != humanId || status.NodeId != route.NodeId ||
+                status.Outcome is not ("reserved" or "human_id_reserved" or "human_id_unreserved"))
+                throw new FederationHistoryException("remote_unavailable");
+
+            return status.Outcome;
+        }
+        catch (Exception error) when (error is HttpRequestException or JsonException or IOException ||
+            error is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            throw new FederationHistoryException("remote_unavailable");
+        }
+    }
+
+    /// <summary>Reserves a human ID through the enrolled node's pinned hub.</summary>
+    /// <remarks>2026-12-17: TASK-FEDPH7-002, FR-MCP-182 ac-SimultaneousHumanIdReservation,
+    /// TR-MCP-FEDERATION-009/010 and TEST-MCP-230/231. The admitted route supplies the node identity.</remarks>
+    internal async Task<FederationProjectHumanIdReservation> ReserveHumanIdAsync(FederationProjectRoute route,
+        Guid requestId, string entityKind, string humanId, CancellationToken cancellationToken)
+    {
+        var reservation = new FederationHumanIdReservationRequest(requestId, route.ProjectId, entityKind, humanId,
+            route.NodeId);
+        if (!reservation.IsValid())
+            throw new FederationHistoryException("invalid_request");
+
+        try
+        {
+            var token = await IssuePublishGrantAsync(route, cancellationToken).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/qbrainai/federation/ids/reservations")
+            {
+                Content = JsonContent.Create(reservation, FederationHumanIdJsonContext.Default.FederationHumanIdReservationRequest),
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            var (receipt, status) = await SendWithStatusAsync(request,
+                FederationHumanIdJsonContext.Default.FederationHumanIdReservation, cancellationToken).ConfigureAwait(false);
+            if (status is not (HttpStatusCode.OK or HttpStatusCode.Created) || receipt.ContractVersion != 1 ||
+                receipt.ReservationId == Guid.Empty || receipt.Request != reservation)
+                throw new FederationHistoryException("remote_unavailable");
+
+            return new(receipt.ContractVersion, receipt.ReservationId, receipt.Request, status == HttpStatusCode.Created);
+        }
+        catch (Exception error) when (error is HttpRequestException or JsonException or IOException ||
+            error is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            throw new FederationHistoryException("remote_unavailable");
+        }
+    }
+
     /// <summary>Reads the same pinned native distribution setup used by the initial clone.</summary>
     private IConfigurationSection GetNativeConfiguration(Guid project) =>
         _configuration.GetSection($"{FederationOptions.SectionName}:InitialClone:{project:D}");
@@ -307,6 +401,19 @@ internal sealed class FederationNodeControlClient : IDisposable
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = content };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return await SendAsync(request, json, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads a typed response or its stable refusal over the pinned node transport.</summary>
+    private async Task<T> SendAsync<T>(HttpRequestMessage request, JsonTypeInfo<T> json, CancellationToken cancellationToken)
+        where T : class =>
+        (await SendWithStatusAsync(request, json, cancellationToken).ConfigureAwait(false)).Value;
+
+    /// <summary>Preserves the successful HTTP status when a caller needs to distinguish creation from replay.</summary>
+    /// <remarks>2026-12-17: FR-MCP-182 ac-SimultaneousHumanIdReservation, TR-MCP-FEDERATION-009 and TEST-MCP-230.</remarks>
+    private async Task<(T Value, HttpStatusCode Status)> SendWithStatusAsync<T>(HttpRequestMessage request, JsonTypeInfo<T> json,
+        CancellationToken cancellationToken) where T : class
+    {
         using var response = await RequireClient().SendAsync(request, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
@@ -314,8 +421,9 @@ internal sealed class FederationNodeControlClient : IDisposable
                 cancellationToken).ConfigureAwait(false);
             throw new FederationHistoryException(error?.Code ?? "remote_unavailable");
         }
-        return await response.Content.ReadFromJsonAsync(json, cancellationToken).ConfigureAwait(false)
+        var value = await response.Content.ReadFromJsonAsync(json, cancellationToken).ConfigureAwait(false)
             ?? throw new FederationHistoryException("remote_unavailable");
+        return (value, response.StatusCode);
     }
 
     /// <summary>Rejects an untrusted transport without preventing local project access.</summary>
@@ -324,6 +432,11 @@ internal sealed class FederationNodeControlClient : IDisposable
     /// <inheritdoc />
     public void Dispose() => _client?.Dispose();
 }
+
+/// <summary>Preserves the exact hub receipt and whether the current invocation created it.</summary>
+/// <remarks>2026-12-17: FR-MCP-182 ac-SimultaneousHumanIdReservation, TR-MCP-FEDERATION-009 and TEST-MCP-230.</remarks>
+internal sealed record FederationProjectHumanIdReservation(int ContractVersion, Guid ReservationId,
+    FederationHumanIdReservationRequest Request, bool Created);
 
 /// <summary>Reads only the OAuth token fields required by the pinned Federation client.</summary>
 /// <remarks>2026-12-11: TASK-FEDPH5-004, TR-MCP-FEDERATION-006/012, TEST-MCP-227/233.</remarks>

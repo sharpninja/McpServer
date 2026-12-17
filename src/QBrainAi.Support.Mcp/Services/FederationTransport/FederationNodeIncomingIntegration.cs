@@ -9,11 +9,12 @@ namespace QBrainAi.Support.Mcp.Services;
 /// FR-MCP-180 ac-CleanMergeCanFailDomainValidation, FR-MCP-189 ac-IncomingMergeCannotRaceAdmittedEdit,
 /// TR-MCP-FEDERATION-005/007/016 and TEST-MCP-226/228/237.</remarks>
 internal sealed class FederationNodeIncomingIntegration(FederationNodeControlClient control, FederationIncomingOwnerApply ownerApply,
-    FederationReviewControlStore reviews, string reviewRoot)
+    FederationReviewControlStore reviews, FederationPublishedObservationStore observations, string reviewRoot)
 {
     /// <summary>Applies clean history or acknowledges a conflict after both private archives and the exact receipt exist.</summary>
     /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview,
-    /// TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
+    /// TR-MCP-FEDERATION-007 and TEST-MCP-228.
+    /// 2026-12-17: FR-MCP-188 ac-PluginEffectBoundary and TEST-MCP-236. Retains provenance for a verified incoming head.</remarks>
     /// <returns>The committed state, an open review, or neither if the captured owner snapshot was no longer current.</returns>
     internal async Task<(FederationHistoryState? State, Guid? Review)> IntegrateAsync(FederationProjectRoute route,
         FederationHistoryState captured, string incomingHead, CancellationToken cancellationToken,
@@ -84,8 +85,11 @@ internal sealed class FederationNodeIncomingIntegration(FederationNodeControlCli
                 return (null, await DeliverReviewAsync(route, pending, cancellationToken).ConfigureAwait(false));
             }
 
-            var state = await ownerApply.TryAdvanceAsync(route, captured, handoff, candidate.Branch, candidate.Head, cancellationToken)
-                .ConfigureAwait(false);
+            Func<CancellationToken, Task>? prepareObservation = epoch != Guid.Empty && candidate.Head == incomingHead
+                ? token => observations.RecordIncomingAdvanceAsync(route.Scope, epoch, incomingHead, token)
+                : null;
+            var state = await ownerApply.TryAdvanceAsync(route, captured, handoff, candidate.Branch, candidate.Head,
+                cancellationToken, prepareObservation).ConfigureAwait(false);
             return (state, null);
         }
         finally

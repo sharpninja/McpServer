@@ -1,8 +1,7 @@
 using System.Data.Common;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
-using QBrainAi.Support.Mcp.Options;
+using QBrainAi.Support.Mcp.DatabaseMaintenance;
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage.Database;
 
@@ -17,36 +16,117 @@ namespace QBrainAi.Support.Mcp.Controllers;
 [Route("mcpserver/federation/projects/{projectId:guid}")]
 public sealed class FederationHistoryController(
     FederationLocalHistoryService history, FederationBranchLifecycleService branches,
-    WorkspaceContext workspace, FederationProjectCatalog projects, TimeProvider clock,
-    IOptions<FederationOptions> options) : ControllerBase
+    WorkspaceContext workspace, FederationProjectCatalog projects) : ControllerBase
 {
+    /// <summary>Reports capabilities for the caller in the admitted workspace project.</summary>
+    /// <remarks>2026-12-16: FR-MCP-185 ac-PluginLeastPrivilegeDenial, TR-MCP-FEDERATION-012 and TEST-MCP-233.
+    /// The project and principal are checked before returning an advertised capability.</remarks>
+    [HttpGet("/qbrainai/federation/capabilities")]
+    [HttpGet("/mcpserver/federation/capabilities")]
+    public Task<IActionResult> CapabilitiesAsync([FromQuery] Guid projectId) =>
+        WithProjectAsync(projectId, null, null, route =>
+            Task.FromResult<IActionResult>(Ok(FederationCapabilityReport.ForAuthorizedRead(
+                CurrentActor() is not null && FederationProjectAuthorization.HasPublishScope(route.ProjectId, User)))));
+
     /// <summary>Reads the exact local branch state for an authorized project.</summary>
+    /// <remarks>2026-12-16: TASK-FEDPH7-002, FR-MCP-183 ac-EveryPluginUsesSameContract,
+    /// TR-MCP-FEDERATION-010 and TEST-MCP-231. REST and MCP share the same status reader.</remarks>
     [HttpGet("status")]
     public Task<IActionResult> StatusAsync(Guid projectId, [FromQuery] string? branch, CancellationToken cancellationToken) =>
         WithProjectAsync(projectId, branch, null, async route =>
         {
-            var state = await history.StatusAsync(route, cancellationToken).ConfigureAwait(false);
-            // 2026-12-13: FR-MCP-180 ac-ReviewAgeVisible, TR-MCP-FEDERATION-007 and TEST-MCP-228.
-            var reviewStore = HttpContext.RequestServices.GetRequiredService<FederationReviewControlStore>();
-            var reviews = await reviewStore.ReadOpenAgesAsync(route.Scope, cancellationToken).ConfigureAwait(false);
-            // 2026-12-13: FR-MCP-181 ac-DirtyBranchDefersApply, TR-MCP-FEDERATION-008 and TEST-MCP-229.
-            var waiting = await reviewStore.ReadWaitingAgeAsync(route.Scope, cancellationToken).ConfigureAwait(false);
-            // 2026-12-13: FR-MCP-181 ac-IncompatibleSchemaDoesNotApply, TEST-MCP-229.
-            var requiredSchema = await reviewStore.ReadRequiredSchemaAsync(route.Scope, state.Local.Head,
-                state.Published?.Head, state.Published?.HubEpoch, cancellationToken).ConfigureAwait(false);
-            return Ok(new
-            {
-                contractVersion = 1, projectId, branch = route.Branch, localHead = state.Local.Head,
-                state.Local.WorkingSet, state.Local.Dirty, publishedHead = state.Published?.Head,
-                hubEpoch = state.Published?.HubEpoch, observedUtc = state.Published?.ObservedUtc, stale = IsStale(state.Published?.ObservedUtc, clock.GetUtcNow()),
-                waitingLocalWorkAgeSeconds = waiting?.AgeSeconds,
-                waitingLocalWorkSeverity = waiting?.Severity,
-                incomingTarget = waiting is null ? requiredSchema?.Target : state.Published?.Head,
-                requiredSchemaVersion = requiredSchema?.Version, requiredSchemaCommit = requiredSchema?.Commit,
-                reviewCount = reviews.Count, oldestReviewAgeSeconds = reviews.Count == 0 ? (int?)null : reviews[0].AgeSeconds,
-                reviews = reviews.Select(review => new { reviewId = review.Id, review.Severity, review.AgeSeconds }),
-            });
+            var reader = HttpContext.RequestServices.GetRequiredService<FederationBranchStatusReader>();
+            return Ok(await reader.ReadAsync(route, cancellationToken).ConfigureAwait(false));
         });
+
+    /// <summary>Reads the current project's local audit delivery evidence without sending audit records.</summary>
+    /// <remarks>2026-12-17: TASK-FEDPH7-002, FR-MCP-184 ac-AuditReachesHub and ac-AuditRetryIdempotent,
+    /// TR-MCP-AUDIT-004, TR-MCP-FEDERATION-010 and TEST-MCP-231/232.</remarks>
+    /// <param name="projectId">The exact project authorized for this workspace.</param>
+    /// <param name="cancellationToken">Cancels the ledger inspection.</param>
+    /// <returns>Counts of locally pending and acknowledged delivery records.</returns>
+    [HttpGet("audit/delivery-status")]
+    public Task<IActionResult> AuditDeliveryStatusAsync(Guid projectId, CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, null, null, async route =>
+        {
+            var ledger = HttpContext.RequestServices.GetRequiredService<FederationAuditLedger>();
+            return Ok(await ledger.ReadDeliveryStatusAsync(route.ProjectId, route.NodeId, cancellationToken)
+                .ConfigureAwait(false));
+        });
+
+    /// <summary>Resolves a permanent legacy alias in the authorized project.</summary>
+    /// <remarks>2026-12-17: TASK-FEDPH7-002, FR-MCP-182 ac-PluginIdentityDiagnostics,
+    /// TR-MCP-FEDERATION-009/010 and TEST-MCP-229/231.</remarks>
+    [HttpGet("ids/aliases")]
+    public Task<IActionResult> ResolveAliasAsync(Guid projectId, [FromQuery] string entityKind,
+        [FromQuery] string legacyId, [FromQuery] string? originNodeId, CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, null, null, async route =>
+            Ok(await FederationAliasReader.ReadAsync(HttpContext.RequestServices.GetRequiredService<FederationIdentityStore>(),
+                route.ProjectId, entityKind, legacyId, originNodeId, cancellationToken).ConfigureAwait(false)));
+
+    /// <summary>Reserves a human ID for the authorized project's enrolled node.</summary>
+    /// <remarks>2026-12-17: TASK-FEDPH7-002, FR-MCP-182 ac-SimultaneousHumanIdReservation,
+    /// TR-MCP-FEDERATION-009/010 and TEST-MCP-230/231.</remarks>
+    [HttpPost("ids/reservations")]
+    public Task<IActionResult> ReserveHumanIdAsync(Guid projectId, FederationProjectHumanIdRequest request,
+        CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, null, request.RequestId, async route =>
+        {
+            if (CurrentActor() is null)
+                return Failure("invalid_token", projectId, route.Branch, request.RequestId);
+            if (!FederationProjectAuthorization.HasPublishScope(projectId, User))
+                return Failure("unauthorized_project", projectId, route.Branch, request.RequestId);
+            var control = HttpContext.RequestServices.GetRequiredService<FederationNodeControlClient>();
+            var receipt = await control.ReserveHumanIdAsync(route, request.RequestId, request.EntityKind, request.HumanId,
+                cancellationToken).ConfigureAwait(false);
+            return StatusCode(receipt.Created ? StatusCodes.Status201Created : StatusCodes.Status200OK, receipt);
+        });
+
+    /// <summary>Discovers the local project already authorized for the current workspace.</summary>
+    /// <remarks>2026-12-16: FR-MCP-176 ac-PluginEnrollmentDiagnostics; TR-MCP-FEDERATION-003/010 and TEST-MCP-224/231.</remarks>
+    /// <returns>The exact authorized enrollment or a scoped denial.</returns>
+    [HttpGet("/qbrainai/federation/projects/enrollment")]
+    [HttpGet("/mcpserver/federation/projects/enrollment")]
+    public Task<IActionResult> WorkspaceEnrollmentAsync()
+    {
+        var projectId = projects.Find(workspace.WorkspacePath)?.ProjectId ?? Guid.Empty;
+        return WithProjectAsync(projectId, null, null, route =>
+            Task.FromResult<IActionResult>(Ok(FederationLocalEnrollment.Read(route))));
+    }
+
+    /// <summary>Clones the requested project branch into its enrolled local destination.</summary>
+    /// <remarks>2026-12-16: FR-MCP-176 ac-PluginEnrollmentDiagnostics and ac-CloneRefusesNonemptyTarget;
+    /// TR-MCP-FEDERATION-003/010 and TEST-MCP-224/231.</remarks>
+    /// <param name="projectId">Exact project being cloned.</param>
+    /// <param name="request">The selected branch and operation correlation ID.</param>
+    /// <param name="cancellationToken">Cancels the local clone.</param>
+    /// <returns>Clone outcome or a scoped actionable refusal.</returns>
+    [HttpPost("clone")]
+    public Task<IActionResult> CloneAsync(Guid projectId, FederationLocalCloneRequest request,
+        CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, request.Branch, request.RequestId, async route =>
+        {
+            var clone = HttpContext.RequestServices.GetRequiredService<FederationLocalEnrollment>();
+            var outcome = await clone.CloneAsync(route, request.RequestId, cancellationToken).ConfigureAwait(false);
+            return outcome.Code is null ? Ok(outcome) : Conflict(outcome);
+        });
+
+    /// <summary>Reads identity diagnostics for an exact frozen migration plan in the authorized project.</summary>
+    /// <remarks>2026-12-16: FR-MCP-182 ac-PluginIdentityDiagnostics, FR-MCP-185 ac-PluginLeastPrivilegeDenial;
+    /// TR-MCP-FEDERATION-009/012 and TEST-MCP-230/233.</remarks>
+    /// <param name="projectId">Exact enrolled project.</param>
+    /// <param name="migrationId">Exact frozen migration plan identifier.</param>
+    /// <param name="source">Server-registered source name.</param>
+    /// <param name="manifestHash">Expected frozen plan digest.</param>
+    /// <param name="cancellationToken">Cancels the identity read.</param>
+    /// <returns>Scoped frozen-plan evidence or a stable federation refusal.</returns>
+    [HttpGet("identity-review")]
+    public Task<IActionResult> IdentityReviewAsync(Guid projectId, [FromQuery] Guid migrationId,
+        [FromQuery] string source, [FromQuery] string manifestHash, CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, null, null, async route =>
+            Ok(await FederationMigrationAdministration.ReadProjectIdentityReviewAsync(
+                new(migrationId, projectId, source, manifestHash), route, HttpContext.RequestServices, cancellationToken)
+                .ConfigureAwait(false)));
 
     /// <summary>Lists durable conflict reviews for the authorized local project and selected branch.</summary>
     /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-ReviewAgeVisible,
@@ -55,9 +135,18 @@ public sealed class FederationHistoryController(
     public Task<IActionResult> ConflictsAsync(Guid projectId, [FromQuery] string? branch, CancellationToken cancellationToken) =>
         WithProjectAsync(projectId, branch, null, async route =>
         {
-            var reviewStore = HttpContext.RequestServices.GetRequiredService<FederationReviewControlStore>();
-            var reviews = await reviewStore.ReadReviewsAsync(route.Scope, null, cancellationToken).ConfigureAwait(false);
-            return Ok(new { contractVersion = 1, projectId, branch = route.Branch, items = reviews });
+            var reader = HttpContext.RequestServices.GetRequiredService<FederationBranchReviewReader>();
+            return Ok(await reader.ListAsync(route, cancellationToken).ConfigureAwait(false));
+        });
+
+    /// <summary>Lists durable review and wait notices for the authorized branch without refreshing or acknowledging them.</summary>
+    /// <remarks>2026-12-16: FR-MCP-180 ac-ReviewAgeVisible, TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
+    [HttpGet("conflicts/inbox")]
+    public Task<IActionResult> ReviewInboxAsync(Guid projectId, [FromQuery] string? branch, CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, branch, null, async route =>
+        {
+            var reader = HttpContext.RequestServices.GetRequiredService<FederationBranchReviewReader>();
+            return Ok(await reader.ReadInboxAsync(route, cancellationToken).ConfigureAwait(false));
         });
 
     /// <summary>Reads the exact archived alternatives for one independently authorized branch review.</summary>
@@ -67,11 +156,8 @@ public sealed class FederationHistoryController(
         CancellationToken cancellationToken) =>
         WithProjectAsync(projectId, branch, null, async route =>
         {
-            var reviewStore = HttpContext.RequestServices.GetRequiredService<FederationReviewControlStore>();
-            var reviews = await reviewStore.ReadReviewsAsync(route.Scope, reviewId, cancellationToken).ConfigureAwait(false);
-            return reviews.SingleOrDefault() is { } review
-                ? Ok(new { contractVersion = 1, review })
-                : Failure("not_found", projectId, route.Branch, null);
+            var reader = HttpContext.RequestServices.GetRequiredService<FederationBranchReviewReader>();
+            return Ok(await reader.ReadAsync(route, reviewId, preview: false, cancellationToken).ConfigureAwait(false));
         });
 
     /// <summary>Previews the retained alternatives against the current local and authoritative incoming heads.</summary>
@@ -81,18 +167,8 @@ public sealed class FederationHistoryController(
         CancellationToken cancellationToken) =>
         WithProjectAsync(projectId, branch, null, async route =>
         {
-            var store = HttpContext.RequestServices.GetRequiredService<FederationReviewControlStore>();
-            var review = (await store.ReadReviewsAsync(route.Scope, reviewId, cancellationToken).ConfigureAwait(false))
-                .SingleOrDefault() ?? throw new FederationHistoryException("not_found");
-            var local = await history.StatusAsync(route, cancellationToken).ConfigureAwait(false);
-            var control = HttpContext.RequestServices.GetService<FederationNodeControlClient>()
-                ?? throw new FederationHistoryException("remote_unavailable");
-            var incoming = await control.ReadReviewIncomingHeadAsync(route, cancellationToken).ConfigureAwait(false);
-            if (review.LocalHead != local.Local.Head || review.IncomingHead != incoming)
-                return Failure("stale_review", projectId, route.Branch, null);
-            if (local.Local.Dirty)
-                return Failure("waiting_local_work", projectId, route.Branch, null);
-            return Ok(new { contractVersion = 1, review, workingSet = local.Local.WorkingSet });
+            var reader = HttpContext.RequestServices.GetRequiredService<FederationBranchReviewReader>();
+            return Ok(await reader.ReadAsync(route, reviewId, preview: true, cancellationToken).ConfigureAwait(false));
         });
 
     /// <summary>Resolves a head-bound row conflict through the authenticated branch editor and guarded native merge.</summary>
@@ -122,8 +198,8 @@ public sealed class FederationHistoryController(
         CancellationToken cancellationToken) =>
         WithProjectAsync(projectId, branch, null, async route =>
         {
-            var changes = await history.DiffAsync(route, from, to, cancellationToken).ConfigureAwait(false);
-            return Ok(new { contractVersion = 1, projectId, branch = route.Branch, changes });
+            var reader = HttpContext.RequestServices.GetRequiredService<FederationBranchHistoryReader>();
+            return Ok(await reader.DiffAsync(route, from, to, cancellationToken).ConfigureAwait(false));
         });
 
     /// <summary>Reads a page of sanitized native branch history.</summary>
@@ -132,8 +208,8 @@ public sealed class FederationHistoryController(
         Guid projectId, [FromQuery] string? branch, CancellationToken cancellationToken, [FromQuery] int count = 100) =>
         WithProjectAsync(projectId, branch, null, async route =>
         {
-            var commits = await history.HistoryAsync(route, count, cancellationToken).ConfigureAwait(false);
-            return Ok(new { contractVersion = 1, projectId, branch = route.Branch, commits });
+            var reader = HttpContext.RequestServices.GetRequiredService<FederationBranchHistoryReader>();
+            return Ok(await reader.HistoryAsync(route, count, cancellationToken).ConfigureAwait(false));
         });
 
     /// <summary>Reads the exact head and working set covered by a successful secret-safe preview.</summary>
@@ -141,8 +217,8 @@ public sealed class FederationHistoryController(
     public Task<IActionResult> PreviewAsync(Guid projectId, [FromQuery] string? branch, CancellationToken cancellationToken) =>
         WithProjectAsync(projectId, branch, null, async route =>
         {
-            var preview = await history.PreviewAsync(route, cancellationToken).ConfigureAwait(false);
-            return Ok(new { contractVersion = 1, projectId, branch = route.Branch, preview.Head, preview.WorkingSet, preview.Changes });
+            var reader = HttpContext.RequestServices.GetRequiredService<FederationBranchHistoryReader>();
+            return Ok(await reader.PreviewAsync(route, cancellationToken).ConfigureAwait(false));
         });
 
     /// <summary>Applies an explicit commit under the authenticated and fenced branch editing context.</summary>
@@ -164,6 +240,45 @@ public sealed class FederationHistoryController(
             return StatusCode(result.AlreadyApplied ? StatusCodes.Status200OK : StatusCodes.Status201Created, response);
         });
 
+    /// <summary>Reads proof of publication for an exact request in the current hub epoch.</summary>
+    /// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls, TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
+    [HttpGet("branches/{branch}/publication/{requestId:guid}")]
+    public Task<IActionResult> ReadPublicationAsync(Guid projectId, string branch, Guid requestId, CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, branch, requestId, async route =>
+        {
+            var operations = HttpContext.RequestServices.GetService<FederationPublicationOperations>()
+                ?? throw new FederationHistoryException("remote_unavailable");
+            return Ok(await operations.ReadAsync(route, requestId, cancellationToken).ConfigureAwait(false));
+        });
+
+    /// <summary>Resumes the exact authored request using the node's existing publication recovery.</summary>
+    /// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls, TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
+    [HttpPost("branches/{branch}/publication/{requestId:guid}/resume")]
+    public Task<IActionResult> ResumePublicationAsync(Guid projectId, string branch, Guid requestId, CancellationToken cancellationToken) =>
+        MutatePublicationAsync(projectId, branch, requestId, (operations, route, _) =>
+            operations.ResumeAsync(route, requestId, cancellationToken));
+
+    /// <summary>Cancels remaining local delivery for an exact, confirmed publication.</summary>
+    /// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls, TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
+    [HttpPost("branches/{branch}/publication/{requestId:guid}/cancel")]
+    public Task<IActionResult> CancelPublicationAsync(Guid projectId, string branch, Guid requestId, CancellationToken cancellationToken) =>
+        MutatePublicationAsync(projectId, branch, requestId, (operations, route, actor) =>
+            operations.CancelRemainingAsync(route, requestId, actor, cancellationToken));
+
+    /// <summary>Checks caller identity and publish scope before changing operation state.</summary>
+    private Task<IActionResult> MutatePublicationAsync(Guid projectId, string branch, Guid requestId,
+        Func<FederationPublicationOperations, FederationProjectRoute, string, Task<FederationPublicationOperationStatus>> mutate) =>
+        WithProjectAsync(projectId, branch, requestId, async route =>
+        {
+            if (CurrentActor() is not { } actor)
+                return Failure("invalid_token", projectId, route.Branch, requestId);
+            if (!FederationProjectAuthorization.HasPublishScope(projectId, User))
+                return Failure("unauthorized_project", projectId, route.Branch, requestId);
+            var operations = HttpContext.RequestServices.GetService<FederationPublicationOperations>()
+                ?? throw new FederationHistoryException("remote_unavailable");
+            return Ok(await mutate(operations, route, actor).ConfigureAwait(false));
+        });
+
     /// <summary>Requests an explicit synchronization of the selected authorized branch.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-004, FR-MCP-179 ac-AckOldGenerationPreservesNewRequest, TR-MCP-FEDERATION-006 and TEST-MCP-227.
     /// 2026-12-15: TASK-FEDPH6-003, FR-MCP-181 ac-IncompatibleSchemaDoesNotApply and TEST-MCP-229.
@@ -177,32 +292,18 @@ public sealed class FederationHistoryController(
                 return Failure("invalid_request", projectId, route.Branch, request.RequestId);
             if (CurrentActor() is null)
                 return Failure("invalid_token", projectId, route.Branch, request.RequestId);
-            var services = HttpContext.RequestServices;
-            var control = services.GetService<FederationNodeControlClient>();
-            var cadence = services.GetService<FederationNodePollCadence>();
-            if (control is null || cadence is null)
+            var demand = HttpContext.RequestServices.GetService<FederationSyncDemand>();
+            if (demand is null)
                 return Failure("remote_unavailable", projectId, route.Branch, request.RequestId);
 
-            var receipt = await control.RequestSyncAsync(route, request.RequestId, cancellationToken).ConfigureAwait(false);
-            if (receipt.ObservedGeneration is { } generation)
+            try
             {
-                var reviewStore = services.GetRequiredService<FederationReviewControlStore>();
-                var refusal = await reviewStore.ReadIncompatibleSyncAsync(route.Scope, receipt.HubEpoch, generation, cancellationToken)
-                    .ConfigureAwait(false);
-                if (refusal is not null)
-                    return Failure("incompatible_schema", projectId, route.Branch, request.RequestId, new
-                    {
-                        receipt.ReceiptId, receipt.HubEpoch, desiredGeneration = generation, incomingTarget = refusal.Target,
-                        requiredSchemaVersion = refusal.Release?.Version, requiredSchemaCommit = refusal.Release?.Commit,
-                    });
+                return Ok(await demand.RequestAsync(route, request.RequestId, cancellationToken).ConfigureAwait(false));
             }
-
-            cadence.Wake();
-            return Ok(new
+            catch (FederationSyncSchemaRefusalException refusal)
             {
-                contractVersion = 1, projectId, branch = route.Branch, receipt.RequestId, receipt.ReceiptId, receipt.HubEpoch,
-                desiredGeneration = receipt.ObservedGeneration,
-            });
+                return Failure("incompatible_schema", projectId, route.Branch, request.RequestId, refusal.Details);
+            }
         });
 
     /// <summary>Lists authorized branches and the freshness of each published observation.</summary>
@@ -211,14 +312,8 @@ public sealed class FederationHistoryController(
     public Task<IActionResult> ListBranchesAsync(Guid projectId, CancellationToken cancellationToken) =>
         WithProjectAsync(projectId, null, null, async route =>
         {
-            var listed = await branches.ListAsync(route, cancellationToken).ConfigureAwait(false);
-            var now = clock.GetUtcNow();
-            var items = listed.Select(branch => new
-            {
-                branch.Name, branch.Head, branch.Dirty, branch.PublishedHead, branch.ObservedUtc,
-                stale = IsStale(branch.ObservedUtc, now),
-            }).ToArray();
-            return Ok(new { contractVersion = 1, projectId, items });
+            var reader = HttpContext.RequestServices.GetRequiredService<FederationBranchStatusReader>();
+            return Ok(await reader.ListAsync(route, cancellationToken).ConfigureAwait(false));
         });
 
     /// <summary>Creates a local branch from an explicit source and expected head.</summary>
@@ -249,6 +344,57 @@ public sealed class FederationHistoryController(
             return Ok(new { contractVersion = 1, projectId, request.SessionId, request.Branch, head });
         });
 
+    /// <summary>Requests an ordinary edit lease using the authenticated subject and exact selected branch.</summary>
+    /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+    [HttpPost("branches/{branch}/edit-lease")]
+    public Task<IActionResult> RequestEditLeaseAsync(
+        Guid projectId, string branch, FederationBranchLeaseRequest request, CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, branch, request.RequestId, async route =>
+        {
+            if (CurrentActor() is not { } actor)
+                return Failure("invalid_token", projectId, route.Branch, request.RequestId);
+            return Ok(await branches.RequestLeaseAsync(route, actor, request, cancellationToken).ConfigureAwait(false));
+        });
+
+    /// <summary>Releases the authenticated subject's exact branch editing fence.</summary>
+    /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+    [HttpPost("branches/{branch}/edit-lease/release")]
+    public Task<IActionResult> ReleaseEditLeaseAsync(
+        Guid projectId, string branch, FederationBranchLeaseReleaseRequest request, CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, branch, request.RequestId, async route =>
+        {
+            if (CurrentActor() is null)
+                return Failure("invalid_token", projectId, route.Branch, request.RequestId);
+            if (FederationProjectRequest.Current?.Token is not { } token)
+                return Failure("lease_lost", projectId, route.Branch, request.RequestId);
+            return Ok(await branches.ReleaseLeaseAsync(route, token, request.RequestId, cancellationToken).ConfigureAwait(false));
+        });
+
+    /// <summary>Reads the native branch state for an authorized takeover review.</summary>
+    /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+    [HttpGet("branches/{branch}/edit-lease/takeover")]
+    public Task<IActionResult> PreviewEditTakeoverAsync(Guid projectId, string branch, CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, branch, null, async route =>
+        {
+            if (!FederationProjectAuthorization.CanReviewEditTakeover(route, User))
+                return Failure("unauthorized_project", projectId, route.Branch, null);
+            return Ok(await branches.PreviewTakeoverAsync(route, cancellationToken).ConfigureAwait(false));
+        });
+
+    /// <summary>Transfers an inactive lease to the reviewed session after validating the exact branch state.</summary>
+    /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+    [HttpPost("branches/{branch}/edit-lease/takeover")]
+    public Task<IActionResult> TakeoverEditLeaseAsync(
+        Guid projectId, string branch, FederationBranchTakeoverRequest request, CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, branch, request.RequestId, async route =>
+        {
+            if (CurrentActor() is not { } actor)
+                return Failure("invalid_token", projectId, route.Branch, request.RequestId);
+            if (!FederationProjectAuthorization.CanReviewEditTakeover(route, User))
+                return Failure("unauthorized_project", projectId, route.Branch, request.RequestId);
+            return Ok(await branches.TakeoverLeaseAsync(route, actor, request, cancellationToken).ConfigureAwait(false));
+        });
+
     /// <summary>Applies an expected-head merge for the authorized publisher and target branch lease.</summary>
     /// <remarks>2026-12-08: TASK-FEDPH4-002, FR-MCP-177 ac-BranchMergeRequiresExpectedHeads and TEST-MCP-225.</remarks>
     [HttpPost("branches/merge")]
@@ -270,10 +416,6 @@ public sealed class FederationHistoryController(
 
     /// <summary>Reads the verified caller identity established by the transport.</summary>
     private string? CurrentActor() => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-
-    /// <summary>Reports staleness from the retained observation time without refreshing the record.</summary>
-    private bool IsStale(DateTimeOffset? observedUtc, DateTimeOffset now) =>
-        observedUtc.HasValue && now - observedUtc.Value > TimeSpan.FromSeconds(options.Value.BranchStaleAfterSeconds);
 
     /// <summary>Performs scoped authorization before resolving branch identity or accepting operation parameters.</summary>
     private async Task<IActionResult> WithProjectAsync(
@@ -329,6 +471,19 @@ public sealed class FederationHistoryController(
     }
 }
 
+/// <summary>Identifies an explicit human-ID reservation and its replay key.</summary>
+/// <remarks>2026-12-17: FR-MCP-182 ac-SimultaneousHumanIdReservation, TR-MCP-FEDERATION-009 and TEST-MCP-230.</remarks>
+/// <param name="RequestId">Stable request ID reused for retries.</param>
+/// <param name="EntityKind">Identity family within the authorized project.</param>
+/// <param name="HumanId">Requested human identity label.</param>
+public sealed record FederationProjectHumanIdRequest(Guid RequestId, string EntityKind, string HumanId);
+
 /// <summary>Identifies one explicit synchronization request across local retries.</summary>
 /// <remarks>2026-12-11: TASK-FEDPH5-004, TR-MCP-FEDERATION-006 and TEST-MCP-227.</remarks>
 public sealed record FederationImmediateSyncRequest(Guid RequestId);
+
+/// <summary>Identifies the selected federation branch and clone invocation.</summary>
+/// <remarks>2026-12-16: FR-MCP-176 ac-PluginEnrollmentDiagnostics; TR-MCP-FEDERATION-003 and TEST-MCP-224.</remarks>
+/// <param name="RequestId">Invocation correlation identifier.</param>
+/// <param name="Branch">Explicit selected branch in the authorized project.</param>
+public sealed record FederationLocalCloneRequest(Guid RequestId, string Branch);

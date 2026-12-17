@@ -3,6 +3,10 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+using System.Text.Json.Nodes;
 using MySqlConnector;
 using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Storage.Database;
@@ -23,9 +27,10 @@ public sealed partial class FederationLocalExecutionBindingTests
         await using var probe = new NativeLocalExecutionProbe("LG", "LocalProxy", clock, issuer: new LocalTokenIssuer(publishScope));
         await probe.PrepareAsync();
         probe.PrepareBranchAssertions(clock);
-        await AssertScenarioAsync(scenario, probe);
-        if (scenario == "merge")
-            await probe.VerifyMergeAfterRefreshAsync();
+        var viaMcp = scenario == "mcp-merge";
+        await AssertScenarioAsync(viaMcp ? "merge" : scenario, probe);
+        if (viaMcp || scenario == "merge")
+            await probe.VerifyMergeAfterRefreshAsync(viaMcp);
     }
 
     /// <summary>Uses HTTP routes for the branch and lease operations and SQL for independent native evidence.</summary>
@@ -151,7 +156,7 @@ public sealed partial class FederationLocalExecutionBindingTests
 
         /// <summary>Verifies the same endpoint accepts a fresh preview and replays the single native merge.</summary>
         /// <remarks>2026-12-08: FR-MCP-177 ac-BranchMergeRequiresExpectedHeads, TR-MCP-FEDERATION-004 and TEST-MCP-225.</remarks>
-        internal async Task VerifyMergeAfterRefreshAsync()
+        internal async Task VerifyMergeAfterRefreshAsync(bool viaMcp)
         {
             var preview = await PreviewMergeAsync();
             Assert.Equal(new BranchMergeHeads("C0", "F2"), preview);
@@ -160,7 +165,9 @@ public sealed partial class FederationLocalExecutionBindingTests
             var merge = new FederationBranchMergeRequest(Guid.NewGuid(), FeatureBranch, "main",
                 source, _branchBase, token.Fence, "Merge refreshed feature");
 
-            var commit = await SendFreshMergeAsync(merge, token, expectedStatus: 201);
+            var commit = viaMcp
+                ? await VerifyMcpBranchLifecycleAsync(merge, token)
+                : await SendFreshMergeAsync(merge, token, expectedStatus: 201);
             Assert.NotEqual(source, commit);
             Assert.NotEqual(_branchBase, commit);
             Assert.Equal(commit, await SendFreshMergeAsync(merge, token, expectedStatus: 200));
@@ -180,6 +187,72 @@ public sealed partial class FederationLocalExecutionBindingTests
                 parents.Add(reader.GetString(0));
 
             Assert.Equal(new[] { _branchBase, source }, parents);
+        }
+
+        /// <summary>Exercises real MCP listing, creation and fenced merge before replaying through REST.</summary>
+        /// <remarks>2026-12-16: FR-MCP-177 ac-BranchMergeRequiresExpectedHeads and FR-MCP-183 ac-EveryPluginUsesSameContract,
+        /// TR-MCP-FEDERATION-004/010 and TEST-MCP-225/231.</remarks>
+        private async Task<string> VerifyMcpBranchLifecycleAsync(FederationBranchMergeRequest merge, FederationBranchEditToken token)
+        {
+            var jwt = Assert.IsType<LocalTokenIssuer>(issuer);
+            var owner = Route.OwnerSubjectId;
+            await using var mcp = await OpenMcpClientAsync(false, true, token, CommitToken, jwt.Issue(owner));
+            var list = await CallAsync(mcp, "federation_branch_list", new { workspacePath = _workspace, projectId = Route.ProjectId });
+            var feature = Assert.Single(list.GetProperty("items").EnumerateArray(),
+                item => item.GetProperty("name").GetString() == FeatureBranch);
+            Assert.Equal(_secondFeatureHead, feature.GetProperty("head").GetString());
+            Assert.Null(feature.GetProperty("publishedHead").GetString());
+            Assert.Equal(JsonValueKind.Null, feature.GetProperty("observedUtc").ValueKind);
+            Assert.False(feature.GetProperty("stale").GetBoolean());
+
+            const string createdBranch = "feature/mcp-reviewed";
+            var creation = await CallAsync(mcp, "federation_branch_create", new
+            {
+                workspacePath = _workspace, projectId = Route.ProjectId,
+                request = new FederationBranchCreateRequest(Guid.NewGuid(), "main", _branchBase, createdBranch),
+            });
+            Assert.Equal(createdBranch, creation.GetProperty("branch").GetString());
+            Assert.Equal(_branchBase, creation.GetProperty("head").GetString());
+            Assert.Equal(_branchBase, CommitNative.ReadNativeBranch(createdBranch));
+
+            var baseline = CommitNative.ReadNativeHeads();
+            await using (var unscoped = await OpenMcpClientAsync(false, true, token, CommitToken, jwt.Issue(owner, includeScope: false)))
+            {
+                var refused = await MergeAsync(unscoped, merge);
+                Assert.Equal("unauthorized_project", refused.GetProperty("code").GetString());
+                Assert.Equal(baseline, CommitNative.ReadNativeHeads());
+            }
+
+            var stale = merge with { RequestId = Guid.NewGuid(), ExpectedSourceHead = Assert.IsType<string>(_firstFeatureHead) };
+            var mismatch = await MergeAsync(mcp, stale);
+            Assert.Equal("head_changed", mismatch.GetProperty("code").GetString());
+            Assert.Equal(stale.RequestId, mismatch.GetProperty("requestId").GetGuid());
+            Assert.Equal(baseline, CommitNative.ReadNativeHeads());
+            var applied = await MergeAsync(mcp, merge);
+            Assert.Equal("committed_locally", applied.GetProperty("publicationState").GetString());
+            return applied.GetProperty("commitHash").GetString()!;
+
+            Task<JsonElement> MergeAsync(McpClient client, FederationBranchMergeRequest request) =>
+                CallAsync(client, "federation_branch_merge", new { workspacePath = _workspace, projectId = Route.ProjectId, request });
+
+        }
+
+        /// <summary>Invokes an ordinary registered tool and reads its versioned reply on the authorized MCP session.</summary>
+        /// <remarks>2026-12-16: FR-MCP-183 ac-EveryPluginUsesSameContract and TEST-MCP-231.</remarks>
+        private async Task<JsonElement> CallAsync(McpClient client, string name, object arguments)
+        {
+            var wire = await client.SendRequestAsync(new JsonRpcRequest
+            {
+                Id = new RequestId(Guid.NewGuid().ToString("D")),
+                Method = RequestMethods.ToolsCall,
+                Params = new JsonObject
+                {
+                    ["name"] = name,
+                    ["arguments"] = JsonSerializer.SerializeToNode(arguments, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+                },
+            }, CommitToken);
+            var response = Assert.IsType<CallToolResult>(wire.Result?.Deserialize<CallToolResult>(McpJsonUtilities.DefaultOptions));
+            return JsonSerializer.Deserialize<JsonElement>(Assert.IsType<TextContentBlock>(Assert.Single(response.Content)).Text);
         }
 
         /// <summary>Reads the exact acknowledgement from the ordinary merge route.</summary>

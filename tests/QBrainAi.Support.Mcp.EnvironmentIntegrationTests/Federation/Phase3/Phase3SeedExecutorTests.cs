@@ -5,6 +5,8 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using MySqlConnector;
+using QBrainAi.Client;
+using QBrainAi.Repl.Core;
 using QBrainAi.Support.Mcp.DatabaseMaintenance;
 using QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
 using QBrainAi.Support.Mcp.Storage;
@@ -101,10 +103,36 @@ public sealed class Phase3SeedExecutorTests
                 }
             }
 
-            var verified = await FederationSeedPlanningService.WithVerifiedProjectAsync(provider, route, input, [],
-                plan.ManifestHash, (manifest, reader, token) => FederationSeedExecutor.VerifyAsync(route, manifest, reader, token),
+            // 2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract; FR-MCP-187 ac-ResumeAfterBatchCommit.
+            // Simulate an unavailable audit store after the immutable seed is measured, before completing its journal.
+            string? interruptedHead = null;
+            string? interruptedDigest = null;
+            var failure = await Assert.ThrowsAsync<IOException>(() =>
+                FederationSeedPlanningService.WithVerifiedProjectAsync(provider, route, input, [], plan.ManifestHash,
+                    (manifest, reader, token) => FederationSeedExecutor.VerifyAsync(route, manifest, reader, token,
+                        recordOperatorVerification: (head, digest, _) =>
+                        {
+                            interruptedHead = head;
+                            interruptedDigest = digest;
+                            return Task.FromException(new IOException("fixture_audit_store_unavailable"));
+                        }), cancellationToken));
+            Assert.Equal("fixture_audit_store_unavailable", failure.Message);
+            var interrupted = await FederationSeedExecutor.StatusAsync(route, FederationSeedAttemptIdentity.FromManifest(plan),
                 cancellationToken);
+            Assert.Equal("verifying", interrupted.State);
+            Assert.NotNull(interruptedHead);
+            Assert.Equal(interruptedDigest, interrupted.VerificationHash);
+
+            var verified = await FederationSeedPlanningService.WithVerifiedProjectAsync(provider, route, input, [],
+                plan.ManifestHash, (manifest, reader, token) => FederationSeedExecutor.VerifyAsync(route, manifest, reader, token,
+                    recordOperatorVerification: (head, digest, _) =>
+                    {
+                        Assert.Equal(interruptedHead, head);
+                        Assert.Equal(interruptedDigest, digest);
+                        return Task.CompletedTask;
+                    }), cancellationToken);
             Assert.Equal("verified", verified.State);
+            Assert.Equal(interruptedHead, verified.TargetHead);
             Assert.Matches("^[0-9a-v]{32}$", verified.TargetHead!);
             Assert.Matches("^[0-9A-F]{64}$", verified.VerificationHash!);
             Assert.Equal(24, verified.Tables.Length);
@@ -131,11 +159,14 @@ public sealed class Phase3SeedExecutorTests
         }
     }
 
-    /// <summary>Starts through the real CLI and verifies, aborts and checks authorization through the hosted REST surface.</summary>
+    /// <summary>Starts with an empty target through either CLI or MCP and verifies lifecycle parity across administrative surfaces.</summary>
     /// <remarks>2026-12-08: FR-MCP-187 ac-ResumeAfterBatchCommit, ac-FailedVerifyCannotCutover and ac-SeedPhaseRejectsJoin;
     /// TR-MCP-FEDERATION-014; TEST-MCP-235.</remarks>
-    [Fact]
-    public async Task AdministrativeEntryPointsShareTheIsolatedSeedAndRefuseInvalidVerification()
+    /// <param name="seedOverMcp">True to initiate the first copy through authenticated MCP; false to use the native CLI.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AdministrativeEntryPointsShareTheIsolatedSeedAndRefuseInvalidVerification(bool seedOverMcp)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var fixture = new DoltNativeMigrationProbe();
@@ -234,27 +265,62 @@ public sealed class Phase3SeedExecutorTests
             Assert.Equal(1, missing.ExitCode);
             Assert.Equal("migration_verification_failed", missing.Error.Trim());
             string[] approval = ["--manifest-hash", hash, "--source-fingerprint", fingerprint];
-            var copied = await Phase3SeedPlanningServiceTests.RunMigrationCommandAsync(directory.FullName,
-                settings, ["run", .. args, .. approval], cancellationToken);
-            Assert.True(copied.ExitCode == 0, copied.Error);
-            using var copyReceipt = JsonDocument.Parse(copied.Output);
-            Assert.Equal("copied", copyReceipt.RootElement.GetProperty("state").GetString());
-            Assert.DoesNotContain(enrolledConnection, copied.Output, StringComparison.Ordinal);
-            Assert.DoesNotContain(fixture.ConnectionString, copied.Output, StringComparison.Ordinal);
-
             var execution = new FederationMigrationExecutionRequest(migration, project, "legacy", hash, fingerprint);
             await using var observer = new MySqlConnection(fixture.ConnectionString);
             await observer.OpenAsync(cancellationToken);
             await using var edit = observer.CreateCommand();
-            edit.CommandText = "UPDATE TodoItems SET Done = 2 WHERE Id = 'TODO-7'";
-            Assert.Equal(1, await edit.ExecuteNonQueryAsync(cancellationToken));
+
             await Phase3SeedPlanningServiceTests.AssertHostedPlanAsync(directory.FullName, settings, route,
-                new(migration, project, "legacy"), hash, cancellationToken, async send =>
+                new(migration, project, "legacy"), hash, cancellationToken, async (send, sdk, callSeedMcp, readLocalAudit) =>
                 {
+                    int CountSeedAttemptTable() => Convert.ToInt32(edit.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+                    edit.CommandText = "SELECT COUNT(*) FROM information_schema.tables WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'qbrain_seed_attempt'";
+                    Assert.Equal(0, CountSeedAttemptTable());
+                    string firstCopy;
+                    if (seedOverMcp)
+                    {
+                        using var stale = JsonDocument.Parse(await callSeedMcp("run",
+                            execution with { SourceFingerprint = new string('0', 64) }));
+                        Assert.Equal("migration_source_changed", stale.RootElement.GetProperty("code").GetString());
+                        Assert.Equal(0, CountSeedAttemptTable());
+                        firstCopy = await callSeedMcp("run", execution);
+                    }
+                    else
+                    {
+                        var copied = await Phase3SeedPlanningServiceTests.RunMigrationCommandAsync(directory.FullName,
+                            settings, ["run", .. args, .. approval], cancellationToken);
+                        Assert.True(copied.ExitCode == 0, copied.Error);
+                        firstCopy = copied.Output;
+                    }
+
+                    using var copyReceipt = JsonDocument.Parse(firstCopy);
+                    Assert.Equal("copied", copyReceipt.RootElement.GetProperty("state").GetString());
+                    Assert.Equal(project, copyReceipt.RootElement.GetProperty("projectId").GetGuid());
+                    Assert.Equal(migration, copyReceipt.RootElement.GetProperty("migrationId").GetGuid());
+                    Assert.Equal(hash, copyReceipt.RootElement.GetProperty("manifestHash").GetString());
+                    var appliedBatches = copyReceipt.RootElement.GetProperty("appliedBatches").GetInt64();
+                    Assert.True(appliedBatches > 0);
+                    Assert.Equal(1, CountSeedAttemptTable());
+                    Assert.DoesNotContain(enrolledConnection, firstCopy, StringComparison.Ordinal);
+                    Assert.DoesNotContain(fixture.ConnectionString, firstCopy, StringComparison.Ordinal);
+
+                    foreach (var operation in new[] { "run", "resume" })
+                    {
+                        using var replay = JsonDocument.Parse(await callSeedMcp(operation, execution));
+                        FederationSeedMcpLifecycleContractTests.AssertTransition(replay.RootElement, project,
+                            migration, hash, "copied");
+                        Assert.Equal(appliedBatches,
+                            replay.RootElement.GetProperty("recognizedBatches").GetInt64());
+                    }
+                    edit.CommandText = "UPDATE TodoItems SET Done = 2 WHERE Id = 'TODO-7'";
+                    Assert.Equal(1, await edit.ExecuteNonQueryAsync(cancellationToken));
                     using var refused = await send("verify", execution, route.OwnerSubjectId, "admin");
                     Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
                     using var refusal = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(cancellationToken));
                     Assert.Equal("migration_verification_failed", refusal.RootElement.GetProperty("error").GetString());
+                    using var mcpRefusal = JsonDocument.Parse(await callSeedMcp("verify", execution));
+                    Assert.Equal("migration_verification_failed", mcpRefusal.RootElement.GetProperty("code").GetString());
+                    Assert.DoesNotContain(await readLocalAudit(), record => record.Action == "seed_verification_recorded");
                     edit.CommandText = "SELECT COUNT(*) FROM dolt_log";
                     Assert.Equal(1L, Convert.ToInt64(await edit.ExecuteScalarAsync(cancellationToken),
                         System.Globalization.CultureInfo.InvariantCulture));
@@ -287,6 +353,14 @@ public sealed class Phase3SeedExecutorTests
                     Assert.True(good.IsSuccessStatusCode, response);
                     using var verified = JsonDocument.Parse(response);
                     Assert.Equal("verified", verified.RootElement.GetProperty("state").GetString());
+                    // 2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract and FR-MCP-184 ac-AuditReachesHub.
+                    var firstAudit = await ReadVerifiedOperatorAuditAsync();
+
+                    async Task<FederationAuditRecord> ReadVerifiedOperatorAuditAsync() =>
+                        Phase3SeedPlanningServiceTests.AssertSeedOperatorAudit(await readLocalAudit(), project, migration,
+                            route.NodeId, route.OwnerSubjectId, "Codex", hash,
+                            verified.RootElement.GetProperty("targetHead").GetString()!,
+                            verified.RootElement.GetProperty("verificationHash").GetString()!);
                     var historical = verified.RootElement.GetProperty("historicalAudit");
                     Assert.Equal(todoAuditRows, historical.GetProperty("todoRows").GetInt64());
                     Assert.Equal(genericAuditRows, historical.GetProperty("genericRows").GetInt64());
@@ -362,10 +436,30 @@ public sealed class Phase3SeedExecutorTests
                     using var statusBody = JsonDocument.Parse(await status.Content.ReadAsStringAsync(cancellationToken));
                     Assert.Equal(verified.RootElement.GetProperty("targetHead").GetString(),
                         statusBody.RootElement.GetProperty("targetHead").GetString());
-                    using var aborted = await send("abort", execution, route.OwnerSubjectId, "admin");
-                    Assert.Equal(HttpStatusCode.OK, aborted.StatusCode);
-                    using var abortBody = JsonDocument.Parse(await aborted.Content.ReadAsStringAsync(cancellationToken));
-                    Assert.Equal("aborted", abortBody.RootElement.GetProperty("state").GetString());
+                    var typedRequest = new QBrainAi.Client.Models.FederationMigrationExecutionRequest(project, migration,
+                        execution.Source, hash, fingerprint);
+                    var typedStatus = await sdk.Federation.GetSeedMigrationStatusAsync(typedRequest, cancellationToken);
+                    Assert.Equal(statusBody.RootElement.GetProperty("targetHead").GetString(), typedStatus.TargetHead);
+                    Assert.Equal(statusBody.RootElement.GetProperty("rows").GetInt64(), typedStatus.Rows);
+                    // 2026-12-17: TASK-FEDPH7-002, FR-MCP-183 ac-EveryPluginUsesSameContract, TEST-MCP-231.
+                    using var mcpStatus = JsonDocument.Parse(await callSeedMcp("status", execution));
+                    Assert.True(JsonElement.DeepEquals(statusBody.RootElement, mcpStatus.RootElement));
+                    using var mcpVerified = JsonDocument.Parse(await callSeedMcp("verify", execution));
+                    foreach (var field in new[] { "projectId", "migrationId", "state", "manifestHash", "targetHead", "verificationHash", "rows" })
+                        Assert.True(JsonElement.DeepEquals(verified.RootElement.GetProperty(field), mcpVerified.RootElement.GetProperty(field)));
+                    Assert.Equal(firstAudit, await ReadVerifiedOperatorAuditAsync());
+                    await AssertMigrationProtocolAsync(sdk, typedRequest, typedStatus, cancellationToken);
+                    Assert.Equal(firstAudit, await ReadVerifiedOperatorAuditAsync());
+                    using var mcpAbort = JsonDocument.Parse(await callSeedMcp("abort", execution));
+                    FederationSeedMcpLifecycleContractTests.AssertTransition(mcpAbort.RootElement, project,
+                        migration, hash, "aborted");
+                    Assert.Equal(typedStatus.TargetHead, mcpAbort.RootElement.GetProperty("targetHead").GetString());
+                    var aborted = await sdk.Federation.ExecuteMigrationAsync(QBrainAi.Client.Models.FederationMigrationOperation.Abort,
+                        typedRequest, cancellationToken);
+                    Assert.Equal("aborted", aborted.State);
+                    var closed = await sdk.Federation.GetSeedMigrationStatusAsync(typedRequest, cancellationToken);
+                    Assert.Equal("aborted", closed.State);
+                    Assert.Equal(typedStatus.TargetHead, closed.TargetHead);
                 });
 
             var resumed = await Phase3SeedPlanningServiceTests.RunMigrationCommandAsync(directory.FullName,
@@ -377,6 +471,62 @@ public sealed class Phase3SeedExecutorTests
         finally
         {
             directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>Checks R3 through the actual REPL protocol over the native migration route with the same fixture operator.</summary>
+    /// <remarks>2026-12-17: TASK-FEDPH7-002, FR-MCP-183 ac-EveryPluginUsesSameContract, TR-MCP-FEDERATION-010 and TEST-MCP-231.</remarks>
+    private static async Task AssertMigrationProtocolAsync(QBrainAiClient sdk,
+        QBrainAi.Client.Models.FederationMigrationExecutionRequest approved,
+        QBrainAi.Client.Models.FederationMigrationExecutionReceipt expected, CancellationToken cancellationToken)
+    {
+        var yaml = new YamlSerializer();
+        var protocol = new AgentStdioProtocol(yaml, new ReplCommandDispatcher(new GenericClientPassthrough(sdk)));
+
+        AssertReceipt(await InvokeAsync("r3-status", "GetSeedMigrationStatusAsync", new { request = approved }));
+        AssertReceipt(await InvokeAsync("r3-verify", "ExecuteMigrationAsync",
+            new { operation = "Verify", request = approved }));
+
+        var mismatched = approved with { ProjectId = Guid.NewGuid() };
+        var denied = await Assert.ThrowsAsync<QBrainAiException>(() =>
+            sdk.Federation.GetSeedMigrationStatusAsync(mismatched, cancellationToken));
+        Assert.Equal("unauthorized_project", denied.ErrorCode);
+        Assert.Equal((int)HttpStatusCode.Forbidden, denied.StatusCode);
+        var refused = Assert.IsType<ErrorPayload>(await InvokeAsync("r3-denied", "GetSeedMigrationStatusAsync",
+            new { request = mismatched }));
+        Assert.Equal("r3-denied", refused.RequestId);
+        Assert.Equal(denied.ErrorCode, refused.Code);
+        Assert.NotNull(refused.Details);
+        Assert.Equal("403", refused.Details["httpStatus"]?.ToString());
+        Assert.False(refused.Retryable);
+        AssertReceipt(await InvokeAsync("r3-after-denial", "GetSeedMigrationStatusAsync", new { request = approved }));
+
+        void AssertReceipt(object? payload)
+        {
+            var result = Assert.IsType<ResultPayload>(payload);
+            var receipt = Assert.IsAssignableFrom<IDictionary<object, object?>>(result.Result);
+            Assert.Equal(expected.ProjectId.ToString("D"), receipt["projectId"]?.ToString());
+            Assert.Equal(expected.MigrationId.ToString("D"), receipt["migrationId"]?.ToString());
+            Assert.Equal(expected.ManifestHash, receipt["manifestHash"]?.ToString());
+            Assert.Equal(expected.State, receipt["state"]?.ToString());
+            Assert.Equal(expected.TargetHead, receipt["targetHead"]?.ToString());
+            Assert.Equal(expected.VerificationHash, receipt["verificationHash"]?.ToString());
+            Assert.Equal(expected.Rows?.ToString(System.Globalization.CultureInfo.InvariantCulture), receipt["rows"]?.ToString());
+        }
+
+        async Task<object?> InvokeAsync(string requestId, string method, object parameters)
+        {
+            var input = JsonSerializer.Serialize(new
+            {
+                type = "request",
+                payload = new { requestId, method = $"client.Federation.{method}", @params = parameters },
+            }, JsonSerializerOptions.Web);
+            using var reader = new StringReader(input + "\n\n");
+            using var writer = new StringWriter();
+            await protocol.RunAsync(reader, writer, cancellationToken);
+            var response = Assert.Single(yaml.DeserializeStream(writer.ToString()),
+                envelope => envelope.Type is "result" or "error");
+            return response.Payload;
         }
     }
 

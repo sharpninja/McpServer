@@ -146,7 +146,7 @@ public sealed partial class FederationBranchLifecycleService(
 
         var target = enrolled.ForBranch(request.Branch);
         await using var gate = await leases.EnterAsync(target.Scope, cancellationToken).ConfigureAwait(false);
-        var token = new FederationBranchEditToken(request.SessionId, request.LeaseFence);
+        var token = new FederationBranchEditToken(request.SessionId, request.LeaseFence) { SubjectId = subject };
         await leases.ValidateAdmissionAsync(target.Scope, token, cancellationToken).ConfigureAwait(false);
         await using var database = enrolled.CreateUntrackedContext();
         await database.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -154,6 +154,59 @@ public sealed partial class FederationBranchLifecycleService(
             ?? throw new FederationHistoryException("not_found");
         selections.Record(target, subject, token.SessionId);
         return head;
+    }
+
+    /// <summary>Issues an editing lease for one authenticated subject on the selected local branch.</summary>
+    /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.
+    /// An ordinary request uses a short server-issued lease and never takes over earlier drafts.</remarks>
+    internal async Task<FederationBranchLeaseReceipt> RequestLeaseAsync(
+        FederationProjectRoute route, string subject, FederationBranchLeaseRequest request, CancellationToken cancellationToken)
+    {
+        ValidateBranch(route.Branch);
+        if (request.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(request.SessionId) || request.SessionId.Length > 256)
+            throw new FederationHistoryException("invalid_request");
+
+        await using var project = route.CreateUntrackedContext();
+        var lease = await leases.RequestOwnedAsync(project, request.SessionId, subject, TimeSpan.FromMinutes(15),
+            cancellationToken).ConfigureAwait(false);
+        return new(1, route.ProjectId, route.Branch, request.RequestId, lease.OwnerSessionId, lease.Fence,
+            lease.ExpiresUtc, lease.WorkingSetFingerprint);
+    }
+
+    /// <summary>Releases the exact authenticated lease without committing or discarding branch changes.</summary>
+    /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+    internal async Task<FederationBranchLeaseReleaseReceipt> ReleaseLeaseAsync(
+        FederationProjectRoute route, FederationBranchEditToken token, Guid requestId, CancellationToken cancellationToken)
+    {
+        if (requestId == Guid.Empty)
+            throw new FederationHistoryException("invalid_request");
+        var releasedUtc = await leases.ReleaseOwnedAsync(route.Scope, token, requestId, cancellationToken).ConfigureAwait(false);
+        return new(1, route.ProjectId, route.Branch, requestId, token.SessionId, token.Fence, releasedUtc);
+    }
+
+    /// <summary>Returns the fence, head, working root and staged root for an authorized explicit takeover review.</summary>
+    /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+    internal async Task<FederationBranchTakeoverPreview> PreviewTakeoverAsync(FederationProjectRoute route, CancellationToken cancellationToken)
+    {
+        await using var project = route.CreateUntrackedContext();
+        var (fence, state) = await leases.PreviewTakeoverAsync(project, cancellationToken).ConfigureAwait(false);
+        return new(1, route.ProjectId, route.Branch, fence, state.Head, state.WorkingSet, state.StagedRoot);
+    }
+
+    /// <summary>Transfers an inactive fence after the owning branch matches the explicitly reviewed state.</summary>
+    /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+    internal async Task<FederationBranchLeaseReceipt> TakeoverLeaseAsync(FederationProjectRoute route, string subject,
+        FederationBranchTakeoverRequest request, CancellationToken cancellationToken)
+    {
+        if (request.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(request.SessionId) || request.SessionId.Length > 256 ||
+            request.ExpectedFence is <= 0 or long.MaxValue || !FederationHistorySql.IsHash(request.ExpectedHead) ||
+            !FederationHistorySql.IsHash(request.ExpectedWorkingSet) || !FederationHistorySql.IsHash(request.ExpectedStagedRoot))
+            throw new FederationHistoryException("invalid_request");
+        await using var project = route.CreateUntrackedContext();
+        var lease = await leases.TakeoverOwnedAsync(project, subject, request, TimeSpan.FromMinutes(15), cancellationToken)
+            .ConfigureAwait(false);
+        return new(1, route.ProjectId, route.Branch, request.RequestId, lease.OwnerSessionId, lease.Fence,
+            lease.ExpiresUtc, lease.WorkingSetFingerprint);
     }
 
     /// <summary>Reads the requested ref without using provider collation to resolve branch identity.</summary>
@@ -209,6 +262,37 @@ public sealed record FederationBranchCreateRequest(Guid RequestId, string Source
 /// <summary>Names the branch and issued fence for a session-scoped selection.</summary>
 /// <remarks>2026-12-08: TASK-FEDPH4-002, TR-MCP-FEDERATION-004 and TEST-MCP-225.</remarks>
 public sealed record FederationBranchSelectRequest(Guid RequestId, string SessionId, string Branch, long LeaseFence);
+
+/// <summary>Requests ordinary editing for the given session without granting takeover authority.</summary>
+/// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+/// <param name="RequestId">The caller's request correlation identifier.</param>
+/// <param name="SessionId">The editing session for the authenticated subject.</param>
+public sealed record FederationBranchLeaseRequest(Guid RequestId, string SessionId);
+
+/// <summary>Correlates the release of the edit lease carried in the authenticated request.</summary>
+/// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+/// <param name="RequestId">Stable release request identifier.</param>
+public sealed record FederationBranchLeaseReleaseRequest(Guid RequestId);
+
+/// <summary>Identifies the exact incumbent fence and native branch state the caller reviewed before takeover.</summary>
+/// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+public sealed record FederationBranchTakeoverRequest(Guid RequestId, string SessionId, long ExpectedFence,
+    string ExpectedHead, string ExpectedWorkingSet, string ExpectedStagedRoot);
+
+/// <summary>Reports the current fence and native roots to an authorized takeover reviewer.</summary>
+/// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+internal sealed record FederationBranchTakeoverPreview(int ContractVersion, Guid ProjectId, string Branch, long ExpectedFence,
+    string ExpectedHead, string ExpectedWorkingSet, string ExpectedStagedRoot);
+
+/// <summary>Returns the current editing lease only to the authenticated owner making the request.</summary>
+/// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+internal sealed record FederationBranchLeaseReceipt(int ContractVersion, Guid ProjectId, string Branch, Guid RequestId,
+    string SessionId, long LeaseFence, DateTimeOffset ExpiresUtc, string WorkingSetFingerprint);
+
+/// <summary>Identifies the exact owner lease that was closed and when its release was recorded.</summary>
+/// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+internal sealed record FederationBranchLeaseReleaseReceipt(int ContractVersion, Guid ProjectId, string Branch, Guid RequestId,
+    string SessionId, long ReleasedFence, DateTimeOffset ReleasedUtc);
 
 /// <summary>Shows a local ref, its draft state, and the last observed published head for the same branch.</summary>
 /// <remarks>2026-12-08: FR-MCP-177 ac-FeaturePublicationLeavesMainUnchanged,

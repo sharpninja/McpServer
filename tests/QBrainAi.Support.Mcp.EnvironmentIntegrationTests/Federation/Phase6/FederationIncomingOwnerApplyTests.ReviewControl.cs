@@ -60,6 +60,8 @@ public sealed partial class FederationIncomingOwnerApplyTests
             var database = reader.ServiceProvider.GetRequiredService<McpDbContext>();
             Assert.Equal(3, await database.DataAuditLogs.CountAsync(row => row.SourceType == "FederationConflictReview", token));
             Assert.Equal(new[] { "needs_review", "warning", "critical" }, inbox.Select(entry => entry.Severity));
+            Assert.All(inbox, entry => Assert.Equal(input.ReviewId, entry.Id));
+            Assert.Equal(new int?[] { 0, 900, 86400 }, inbox.Select(entry => entry.AgeSeconds));
 
             return new(new(warning.Id, warning.Severity, warning.AgeSeconds),
                 new(critical.Id, critical.Severity, critical.AgeSeconds),

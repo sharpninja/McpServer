@@ -91,6 +91,8 @@ public sealed partial class FederationIncomingOwnerApplyTests
         var releaseClaim = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var claimSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var reported = new TaskCompletionSource<FederationSyncCommand>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pollRequests = 0;
+        var failPoll = 0;
 
         await using var owner = new MySqlConnection(ownerConnection);
         await owner.OpenAsync(token);
@@ -116,9 +118,15 @@ public sealed partial class FederationIncomingOwnerApplyTests
         await using var gateway = builder.Build();
         gateway.MapPost("/connect/token", () => Results.Json(new FederationNodeGrant("fixture-token", "Bearer"),
             FederationNodeGrantJsonContext.Default.FederationNodeGrant));
-        gateway.MapPost("/qbrainai/federation/control/poll", () => Results.Json(new FederationSyncPoll(epoch,
-            [new(project, branch, incomingState.Head, 1, desiredGeneration, 0, workerEpoch - 1, null, null, null, now, null)]),
-            FederationSyncJsonContext.Default.FederationSyncPoll));
+        gateway.MapPost("/qbrainai/federation/control/poll", () =>
+        {
+            Interlocked.Increment(ref pollRequests);
+            return Volatile.Read(ref failPoll) == 1
+                ? Results.Json(new { code = "remote_unavailable" }, statusCode: 503)
+                : Results.Json(new FederationSyncPoll(epoch,
+                    [new(project, branch, incomingState.Head, 1, desiredGeneration, 0, workerEpoch - 1, null, null, null, now, null)]),
+                    FederationSyncJsonContext.Default.FederationSyncPoll);
+        });
         gateway.MapPost("/qbrainai/federation/control/claim", async (HttpContext http) =>
         {
             var command = await http.Request.ReadFromJsonAsync(FederationSyncJsonContext.Default.FederationSyncCommand, http.RequestAborted);
@@ -169,7 +177,8 @@ public sealed partial class FederationIncomingOwnerApplyTests
         var clock = TimeProvider.System;
         var gates = new FederationBranchEditLeaseStore(scopes, clock, root.FullName);
         var intents = new FederationCommitIntentStore(scopes, clock);
-        var history = new FederationLocalHistoryService(gates, intents, new FederationPublishedObservationStore(scopes, clock),
+        var observations = new FederationPublishedObservationStore(scopes, clock);
+        var history = new FederationLocalHistoryService(gates, intents, observations,
             value => value, () => true, clock);
         using var control = new FederationNodeControlClient(options, configuration);
         Assert.True(control.HasIncomingTransport(project));
@@ -181,18 +190,31 @@ public sealed partial class FederationIncomingOwnerApplyTests
         using var workerLogs = LoggerFactory.Create(logging => logging.AddConsole());
         var ledger = new FederationAuditLedger(scopes);
         var incoming = new FederationNodeIncomingIntegration(control, new FederationIncomingOwnerApply(gates, clock),
-            new FederationReviewControlStore(scopes, clock), root.FullName);
+            new FederationReviewControlStore(scopes, clock), observations, root.FullName);
         var cadence = new FederationNodePollCadence();
         var maintenanceLog = new MaintenanceWorkerLogger(workerLogs.CreateLogger<FederationNodePollingWorker>());
         using var worker = new FederationNodePollingWorker(projects, control, history, cadence,
             new FederationAuditDispatcher(ledger, scopes, new FederationProjectWriteJournal(ledger, gates)),
             new FederationPublicationRecovery(history, intents, gates), incoming, new FederationReviewControlStore(scopes, clock), maintenanceLog);
+        var reader = new FederationBranchStatusReader(history, new FederationReviewControlStore(scopes, clock),
+            gates, clock, Microsoft.Extensions.Options.Options.Create(options),
+            new FederationBranchLifecycleService(gates, new FederationBranchSelection(), history), ledger, worker);
+        var pollsBeforeStatus = Volatile.Read(ref pollRequests);
+        var unknown = await reader.ReadAsync(route, token);
+        Assert.Null(unknown.Connectivity);
+        Assert.Null(unknown.WorkerEpoch);
+        Assert.Equal(pollsBeforeStatus, Volatile.Read(ref pollRequests));
+
         await worker.StartAsync(token);
         try
         {
             var started = await Task.WhenAny(claimSeen.Task, Assert.IsAssignableFrom<Task>(worker.ExecuteTask)).WaitAsync(token);
             await started;
             Assert.Same(claimSeen.Task, started);
+            var unclaimed = await reader.ReadAsync(route, token);
+            Assert.Equal("connected", unclaimed.Connectivity);
+            Assert.Equal(epoch, unclaimed.HubEpoch);
+            Assert.Null(unclaimed.WorkerEpoch);
             if (maintenanceFenced)
             {
                 await using var coordinator = await gates.EnterMaintenanceCoordinatorAsync(route.Scope, token);
@@ -232,6 +254,24 @@ public sealed partial class FederationIncomingOwnerApplyTests
                 report.RequestId != Guid.Empty &&
                 (report.ProjectId, report.Branch, report.HubEpoch, report.WorkerEpoch, report.ObservedGeneration) ==
                 (project, branch, epoch, (long?)workerEpoch, (long?)desiredGeneration)));
+
+            // 2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract and FR-MCP-181 ac-OldWorkerEpochCannotReportSuccess.
+            var connected = await reader.ReadAsync(route, token);
+            Assert.Equal("connected", connected.Connectivity);
+            Assert.Equal(workerEpoch, connected.WorkerEpoch);
+            Assert.Null(worker.ReadControlStatus(route.Scope, Guid.NewGuid()).WorkerEpoch);
+            Assert.Null(worker.ReadControlStatus(route.Scope with { ProjectId = Guid.NewGuid() }, epoch).Connectivity);
+            Assert.Null(worker.ReadControlStatus(route.Scope with { Branch = "different" }, epoch).WorkerEpoch);
+
+            Volatile.Write(ref failPoll, 1);
+            cadence.Wake();
+            while (worker.ReadControlStatus(route.Scope, epoch).Connectivity != "unavailable")
+                await Task.Delay(TimeSpan.FromMilliseconds(20), token);
+            var unavailable = await reader.ReadAsync(route, token);
+            Assert.Equal("unavailable", unavailable.Connectivity);
+            Assert.Null(unavailable.WorkerEpoch);
+            Assert.Equal(connected.PublishedHead, unavailable.PublishedHead);
+            Assert.Equal(connected.LocalHead, unavailable.LocalHead);
         }
         finally
         {

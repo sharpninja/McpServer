@@ -39,6 +39,9 @@
     <_McpPhase0DisposableSource Include="Federation/Phase0/**/*.cs"
                                 Exclude="Federation/Phase0/Phase0Task008WindowsScm*.cs" />
     <Compile Remove="@(_McpPhase0DisposableSource)" />
+    <!-- 2026-12-17, TASK-FEDPH7-002, FR-MCP-185 ac-PluginLeastPrivilegeDenial and TEST-MCP-233.
+         This test uses the same explicitly provisioned SQL Server fixture. -->
+    <Compile Remove="Federation/Phase7/FederationOwnerManagementNativeBindingTests.cs" />
     <Compile Remove="QBrainAi/Support/Mcp/EnvironmentIntegrationTests/Federation/Phase0/Migrations/**/*.cs" />
   </ItemGroup>
   <ItemGroup>
@@ -82,6 +85,9 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\QBrainAi.Support.Mcp\QBrainAi.Support.Mcp.csproj" />
     <ProjectReference Include="..\..\src\QBrainAi.Client\QBrainAi.Client.csproj" />
+    <!-- 2026-12-17, TASK-FEDPH7-002, FR-MCP-183 ac-EveryPluginUsesSameContract and TEST-MCP-231.
+         Exercise the actual REPL protocol against the disposable migration host. -->
+    <ProjectReference Include="..\..\src\QBrainAi.Repl.Core\QBrainAi.Repl.Core.csproj" />
     <!-- 2026-11-07, FR-MCP-BUILD-001; TR-MCP-NUKE-019 AC-2, AC-7: the Windows process cases that slice S8 moved here
          (BugTriage139SixteenthWindowsProcessTests) start QBrainAi.ProcessTree.TestHelper from this project's output
          folder, as they did from QBrainAi.Support.Mcp.Tests, which references it; without the reference the helper was

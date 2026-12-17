@@ -169,6 +169,15 @@ public sealed class FederationPinnedCloneBindingTests
     public Task OrdinaryNodePublishesACommittedCandidateAndRetainsItsReceipt() =>
         FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("HubDraft", nativeUpload: true, ordinaryUpload: true);
 
+    /// <summary>Recovers a genuinely lost native publication reply through the plugin's typed commands.</summary>
+    /// <remarks>2026-12-17: FR-MCP-181 ac-PluginRecoveryControls and ac-LostPushAckDoesNotDuplicateCommit,
+    /// TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task OrdinaryNodeRecoversLostReplyThroughPluginCommands() =>
+        FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("HubDraft", nativeUpload: true,
+            ordinaryUpload: true, loseOrdinaryReply: true);
+
     /// <summary>Publishes only a compatible mixed-schema merge with verified stored effects.</summary>
     /// <remarks>2026-12-15: FR-MCP-181 ac-CompatibleSchemaDifferenceDoesNotBlockSync, TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
     [Theory]

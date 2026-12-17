@@ -156,12 +156,16 @@ function Resolve-PluginPowerShellScript {
 function Resolve-McpPluginHostName {
     param([Parameter(Mandatory)][string]$Root)
 
-    $normalizedRoot = $Root.Replace('\\', '/').ToLowerInvariant()
+    $normalizedRoot = $Root.Replace('\', '/').ToLowerInvariant()
     switch -Regex ($normalizedRoot) {
-        'mcpserver-claude-cowork-plugin|claude-cowork' { return 'claude-cowork' }
-        'mcpserver-claude-code-plugin|claude-code' { return 'claude-code' }
+        # 2026-12-17, FR-MCP-183 ac-EveryPluginUsesSameContract, TR-MCP-FEDERATION-010 and TEST-MCP-231.
+        'mcpserver-claude-cowork-plugin|claude-cowork|/\.claude/plugins/cache/mcpserver-cowork/mcpserver-cowork/[^/]+/?$' { return 'claude-cowork' }
+        # 2026-12-16, FR-MCP-183 ac-EveryPluginUsesSameContract, TEST-MCP-231:
+        # Claude Code's installed cache uses the marketplace and package names in place of the source repository name.
+        'mcpserver-claude-code-plugin|claude-code|/\.claude/plugins/cache/mcpserver-local/mcpserver/[^/]+/?$' { return 'claude-code' }
         'mcpserver-codex-plugin|/codex(?:/|$)' { return 'codex' }
         'mcpserver-copilot-plugin|/copilot(?:/|$)' { return 'copilot' }
+        'mcpserver-grok-bot-plugin|/grok-bot(?:/|$)' { return 'grok-bot' }
         'mcpserver-grok-plugin|/grok(?:/|$)' { return 'grok' }
         'mcpserver-cline-v2-plugin|cline-v2' { return 'cline-v2' }
         'mcpserver-cline-plugin|/cline(?:/|$)' { return 'cline' }
@@ -186,6 +190,10 @@ function Get-McpPluginHostDefaults {
         }
         'copilot' {
             return [ordered]@{ Host = 'copilot'; Agent = 'Copilot'; Model = 'copilot'; Tag = 'copilot' }
+        }
+        # 2026-12-16: FR-MCP-183 ac-EveryPluginUsesSameContract and TEST-MCP-231. Keep cloud bot identity distinct.
+        'grok-bot' {
+            return [ordered]@{ Host = 'grok-bot'; Agent = 'GrokBot'; Model = 'grok'; Tag = 'grok-bot' }
         }
         'grok' {
             return [ordered]@{ Host = 'grok'; Agent = 'GrokCode'; Model = 'grok'; Tag = 'grok' }

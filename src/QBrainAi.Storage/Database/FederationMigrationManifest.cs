@@ -61,7 +61,12 @@ internal sealed record FederationMigrationAlias(
 /// <param name="Dependencies">Canonical dependency identifiers after approved alias resolution.</param>
 /// <remarks>2026-12-08: FR-MCP-182 ac-DifferentIdsSameTodoDetected; TR-MCP-FEDERATION-009; TEST-MCP-230.</remarks>
 internal sealed record FederationMigrationTodo(
-    string OriginNodeId, string Id, string Title, string? Description, ImmutableArray<string> Dependencies);
+    string OriginNodeId, string Id, string Title, string? Description, ImmutableArray<string> Dependencies)
+{
+    /// <summary>Retains the human labels recorded on this frozen row for read-only identity diagnostics.</summary>
+    /// <remarks>2026-12-16: FR-MCP-182 ac-PluginIdentityDiagnostics; TR-MCP-FEDERATION-009; TEST-MCP-230.</remarks>
+    internal ImmutableArray<string> RequestedHumanIds { get; init; } = [];
+}
 
 /// <summary>Same-work candidate requiring a review while both source identities remain intact.</summary>
 /// <param name="FirstOriginNodeId">Origin of the first candidate.</param>

@@ -274,6 +274,32 @@ public sealed partial class FederationAuditLedger(IServiceScopeFactory scopes)
     internal async Task<IReadOnlyList<FederationAuditRecord>> ReadOutboxAsync(
         Guid projectId, string originNodeId, CancellationToken cancellationToken, bool includeAcknowledged = false)
     {
+        var (records, receipts) = await ReadOutboxSnapshotAsync(projectId, originNodeId, !includeAcknowledged,
+            cancellationToken).ConfigureAwait(false);
+        return receipts is null ? records : records.Where(record => !receipts.Contains(Key("a", record))).ToArray();
+    }
+
+    /// <summary>Counts local delivery candidates and retained acknowledgements without contacting the hub.</summary>
+    /// <remarks>2026-12-17: TASK-FEDPH7-002, FR-MCP-184 ac-AuditReachesHub and ac-AuditRetryIdempotent,
+    /// TR-MCP-AUDIT-004 and TEST-MCP-232. A local receipt records past acknowledgement, including across hub restore.</remarks>
+    /// <param name="projectId">The exact authorized project.</param>
+    /// <param name="originNodeId">The authorized local project origin.</param>
+    /// <param name="cancellationToken">Cancels the ledger reads.</param>
+    /// <returns>Local delivery evidence for the requested origin.</returns>
+    public async Task<FederationAuditDeliveryStatus> ReadDeliveryStatusAsync(
+        Guid projectId, string originNodeId, CancellationToken cancellationToken)
+    {
+        var (records, receipts) = await ReadOutboxSnapshotAsync(projectId, originNodeId, readReceipts: true,
+            cancellationToken).ConfigureAwait(false);
+        var acknowledged = records.Count(record => receipts!.Contains(Key("a", record)));
+        return new(1, projectId, originNodeId, records.Length - acknowledged, acknowledged);
+    }
+
+    /// <summary>Reads one local author inventory and its retained receipt keys for dispatch and status.</summary>
+    /// <remarks>2026-12-17: FR-MCP-184 ac-AuditReachesHub, TR-MCP-AUDIT-004 and TEST-MCP-232.</remarks>
+    private async Task<(FederationAuditRecord[] Records, HashSet<string>? Receipts)> ReadOutboxSnapshotAsync(
+        Guid projectId, string originNodeId, bool readReceipts, CancellationToken cancellationToken)
+    {
         var records = await ReadAsync(projectId, originNodeId, cancellationToken).ConfigureAwait(false);
         await using var scope = scopes.CreateAsyncScope();
         var prefix = KeyPrefix + "a:" + originNodeId + ":";
@@ -306,15 +332,14 @@ public sealed partial class FederationAuditLedger(IServiceScopeFactory scopes)
         }
 
         var localRecords = records.Where(record => localIds.Contains(record.RecordId.ToString("N")))
-            .Concat(historicalRecords).OrderBy(record => record.OriginSequence);
-        if (includeAcknowledged)
-            return localRecords.ToArray();
+            .Concat(historicalRecords).OrderBy(record => record.OriginSequence).ToArray();
+        if (!readReceipts)
+            return (localRecords, null);
 
         var delivered = await rows
             .Where(row => row.SourceType == ReceiptSource && row.WorkspaceId == workspaceId && row.AuditId.StartsWith(prefix))
             .Select(row => row.AuditId).ToArrayAsync(cancellationToken).ConfigureAwait(false);
-        var receipts = delivered.ToHashSet(StringComparer.Ordinal);
-        return localRecords.Where(record => !receipts.Contains(Key("a", record))).ToArray();
+        return (localRecords, delivered.ToHashSet(StringComparer.Ordinal));
     }
 
     /// <summary>Identifies absent audit records and rejects reuse of a retained identity with a different hash.</summary>

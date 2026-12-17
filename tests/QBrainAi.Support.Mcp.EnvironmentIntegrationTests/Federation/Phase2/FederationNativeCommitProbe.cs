@@ -24,6 +24,20 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase2;
 /// <remarks>2026-12-08: TASK-FEDPH4-001, TEST-MCP-223/232/237.</remarks>
 public sealed partial class FederationLocalExecutionBindingTests
 {
+    /// <summary>Verifies branch publication evidence follows the authorized local commit and the retained hub observation.</summary>
+    /// <remarks>2026-12-17: FR-MCP-175 ac-VersionCommitTriggersSync, FR-MCP-183 ac-EveryPluginUsesSameContract,
+    /// TR-MCP-FEDERATION-002/010 and TEST-MCP-223/231.
+    /// FR-MCP-188 ac-PluginEffectBoundary and TEST-MCP-236: a published local commit is not an incoming apply.</remarks>
+    [Fact]
+    public Task BranchStatusTracksPublicationEvidence() =>
+        ExecuteCommitContractAsync(probe => Assert.IsType<NativeLocalExecutionProbe>(probe).VerifyBranchPublicationStatusAsync());
+
+    /// <summary>Checks that authenticated status and inbox expose the same durable review through escalation.</summary>
+    /// <remarks>2026-12-17: TASK-FEDPH7-004, FR-MCP-180 ac-ReviewAgeVisible, TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
+    [Fact]
+    public Task BranchStatusAndInboxAgreeOnDurableReviewEscalation() =>
+        ExecuteCommitContractAsync(probe => Assert.IsType<NativeLocalExecutionProbe>(probe).VerifyReviewEscalationAsync());
+
     /// <summary>Prepares a new native branch and binds the same assertions to the real service graph.</summary>
     internal static async Task ExecuteCommitContractAsync(Func<IFederationCommitProbe, Task> assertion)
     {
@@ -46,13 +60,16 @@ public sealed partial class FederationLocalExecutionBindingTests
     /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-175 ac-VersionCommitTriggersSync, FR-MCP-178,
     /// TR-MCP-FEDERATION-002/005/008 and TEST-MCP-223/226/229.</remarks>
     internal static async Task<string> VerifyPhase5PublicationOriginAsync(FederationProjectRoute route, string connection,
-        FederationNativeCloneRemote remote, string pin, string secret, Guid requestId, Task preparationSeen)
+        FederationNativeCloneRemote remote, string pin, string secret, Guid requestId, Task preparationSeen, Task? droppedReply)
     {
         var settings = NativeWorkerSettings(route, remote, pin, secret);
+        var issuer = new LocalTokenIssuer($"fed.project.{route.ProjectId:D}.read fed.project.{route.ProjectId:D}.publish");
         await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", editingSession: route.OwnerSubjectId,
-            issuer: new LocalTokenIssuer(), settings: settings, externalProject: connection);
+            issuer: issuer, settings: settings, externalProject: connection);
         await node.PrepareAsync();
-        return await node.CommitPhase5CandidateAsync(requestId, preparationSeen);
+        var committed = await node.CommitPhase5CandidateAsync(requestId, preparationSeen, droppedReply);
+        await node.VerifyPublishedOperationAsync(requestId, committed, issuer.Issue(route.OwnerSubjectId), droppedReply is not null);
+        return committed;
     }
 
     /// <summary>Lets the normal polling worker restore an exact observation through pinned native transport.</summary>
@@ -498,6 +515,22 @@ public sealed partial class FederationLocalExecutionBindingTests
                 await Task.Delay(100, token);
             }
 
+            var owner = Assert.IsType<LocalTokenIssuer>(issuer).Issue(Route.OwnerSubjectId);
+            await using var mcp = await OpenMcpClientAsync(false, true, null, token, owner);
+            var replay = await CallAsync(mcp, "federation_sync_request", new
+            {
+                workspacePath = _workspace, projectId = Route.ProjectId, branch = Route.Branch, requestId,
+            });
+            Assert.Equal(Route.ProjectId, replay.GetProperty("projectId").GetGuid());
+            Assert.Equal(Route.Branch, replay.GetProperty("branch").GetString());
+            var replayDetails = replay.GetProperty("details");
+            SchemaContract.VerifySyncConflict(
+                new(409, "incompatible_schema", requestId, demand.ReceiptId, expectedEpoch, demand.ObservedGeneration!.Value,
+                    target, version, releaseHead),
+                new(409, replay.GetProperty("code").GetString()!, replay.GetProperty("requestId").GetGuid(),
+                    replayDetails.GetProperty("receiptId").GetGuid(), replayDetails.GetProperty("hubEpoch").GetGuid(),
+                    replayDetails.GetProperty("desiredGeneration").GetInt64(), replayDetails.GetProperty("incomingTarget").GetString()!,
+                    replayDetails.GetProperty("requiredSchemaVersion").GetString()!, replayDetails.GetProperty("requiredSchemaCommit").GetString()!));
             Assert.Equal(before, (await CommitHistory.StatusAsync(Route, token)).Local);
             Assert.Equal(demand, await readDemand(requestId, token));
         }
@@ -590,7 +623,7 @@ public sealed partial class FederationLocalExecutionBindingTests
 
         /// <summary>Uses the normal commit endpoint and observes its worker acknowledgement without driving transport from the fixture.</summary>
         /// <remarks>2026-12-11: TASK-FEDPH5-003, TEST-MCP-226/229.</remarks>
-        internal async Task<string> CommitPhase5CandidateAsync(Guid requestId, Task preparationSeen)
+        internal async Task<string> CommitPhase5CandidateAsync(Guid requestId, Task preparationSeen, Task? droppedReply)
         {
             Assert.True(Host.Services.GetRequiredService<FederationNodeControlClient>().HasPublicationTransport(Route.ProjectId));
             var diagnostics = new PublicationWorkerDiagnostics();
@@ -619,6 +652,14 @@ public sealed partial class FederationLocalExecutionBindingTests
                 Assert.Fail($"The worker did not initiate publication after the commit. Worker outcomes: {diagnostics.Read()}");
             }
 
+            if (droppedReply is not null)
+            {
+                await droppedReply.WaitAsync(TimeSpan.FromSeconds(90), CommitToken);
+                Assert.False(await store.IsAcknowledgedAsync(intent, CommitToken));
+                Assert.Equal(commit, (await CommitHistory.StatusAsync(Route, CommitToken)).Local.Head);
+                return commit;
+            }
+
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CommitToken);
             deadline.CancelAfter(TimeSpan.FromSeconds(90));
             try
@@ -634,6 +675,137 @@ public sealed partial class FederationLocalExecutionBindingTests
             Assert.Equal(commit, (await CommitHistory.StatusAsync(Route, CommitToken)).Local.Head);
             Assert.Equal(edit.Title, await ReadTitleAsync(edit));
             return commit;
+        }
+
+        /// <summary>Uses the plugin's typed REPL commands to read, resume and cancel the same confirmed native publication.</summary>
+        /// <remarks>2026-12-17: FR-MCP-181 ac-PluginRecoveryControls, TR-MCP-FEDERATION-008 and TEST-MCP-229.
+        /// The hub fixture independently checks its public head and publication generation after all calls return.</remarks>
+        internal async Task VerifyPublishedOperationAsync(Guid requestId, string publishedHead, string bearer, bool expectPending)
+        {
+            var before = (await CommitHistory.StatusAsync(Route, CommitToken)).Local;
+            var client = new QBrainAi.Client.QBrainAiClient(Client, new QBrainAi.Client.QBrainAiClientOptions
+            {
+                BaseUrl = Client.BaseAddress!,
+                WorkspacePath = Route.LocalPath,
+                BearerToken = bearer,
+            });
+            var repl = new QBrainAi.Repl.Core.GenericClientPassthrough(client);
+            var arguments = new Dictionary<string, object?>
+            {
+                ["projectId"] = Route.ProjectId.ToString("D"),
+                ["branch"] = Route.Branch,
+                ["requestId"] = requestId.ToString("D"),
+            };
+            var status = await InvokeAsync(nameof(QBrainAi.Client.FederationClient.GetAuthoredPublicationStatusAsync));
+            Assert.Equal((Route.ProjectId, Route.Branch, requestId, publishedHead, "published"),
+                (status.ProjectId, status.Branch, status.RequestId, status.PublishedHead, status.Outcome));
+            Assert.NotNull(status.ReceiptId);
+            Assert.Null(status.CancellationReceiptId);
+            var intent = new FederationPublicationIntent(Route.Scope, publishedHead, requestId, Route.OwnerSubjectId);
+            var store = Host.Services.GetRequiredService<FederationCommitIntentStore>();
+            Assert.Equal(!expectPending, await store.IsAcknowledgedAsync(intent, CommitToken));
+            Assert.Equal(status, await InvokeAsync(nameof(QBrainAi.Client.FederationClient.ResumeAuthoredPublicationAsync)));
+            Assert.True(await store.IsAcknowledgedAsync(intent, CommitToken));
+
+            var cancellation = await InvokeAsync(nameof(QBrainAi.Client.FederationClient.CancelAuthoredPublicationAsync));
+            Assert.Equal("no_remaining_work", cancellation.CancellationOutcome);
+            Assert.NotNull(cancellation.CancellationReceiptId);
+            Assert.Equal(status, cancellation with { CancellationOutcome = null, CancellationReceiptId = null });
+            Assert.Equal(cancellation, await InvokeAsync(nameof(QBrainAi.Client.FederationClient.GetAuthoredPublicationStatusAsync)));
+            Assert.Equal(cancellation, await InvokeAsync(nameof(QBrainAi.Client.FederationClient.CancelAuthoredPublicationAsync)));
+            Assert.Equal(before, (await CommitHistory.StatusAsync(Route, CommitToken)).Local);
+
+            async Task<QBrainAi.Client.Models.FederationAuthoredPublicationStatus> InvokeAsync(string operation) =>
+                Assert.IsType<QBrainAi.Client.Models.FederationAuthoredPublicationStatus>(
+                    await repl.InvokeAsync("federation", operation, arguments, CommitToken));
+        }
+
+        /// <summary>Checks offline, locally authored, published, and restored observations without dispatching publication.</summary>
+        /// <remarks>2026-12-17: FR-MCP-175 ac-VersionCommitTriggersSync, FR-MCP-183 ac-EveryPluginUsesSameContract and TEST-MCP-223/231.
+        /// FR-MCP-188 ac-PluginEffectBoundary and TEST-MCP-236: a published local commit is not an incoming apply.</remarks>
+        internal async Task VerifyBranchPublicationStatusAsync()
+        {
+            var baseline = CommitNative.ReadNativeHeads();
+            var epoch = Guid.NewGuid();
+            await AssertStatusAsync(expected: null, baseline.Local, baseline.Remote, dirty: false);
+
+            await CommitHistory.ObservePublishedHeadAsync(Route, baseline.Remote, epoch, CommitToken);
+            await SaveAsync("Local publication witness");
+            await AssertStatusAsync("published", baseline.Local, baseline.Remote, dirty: true);
+
+            var preview = await PreviewAsync();
+            Assert.Equal(200, preview.Status);
+            var reply = await CommitAsync(FederationCommitContract.RequestId, preview.Head!, preview.WorkingSet!, 4);
+            Assert.Equal(new CommitContractReply(201, "committed_locally", "A1"), reply);
+            var committed = CommitNative.ReadNativeHeads();
+            Assert.NotEqual(baseline.Local, committed.Local);
+            Assert.Equal(baseline.Remote, committed.Remote);
+            var working = CommitNative.ReadWorkingRoot();
+            await AssertStatusAsync("committed_locally", committed.Local, baseline.Remote, dirty: false);
+
+            await CommitHistory.ObservePublishedHeadAsync(Route, committed.Local, epoch, CommitToken);
+            await AssertStatusAsync("published", committed.Local, committed.Local, dirty: false);
+
+            await CommitHistory.ObservePublishedHeadAsync(Route, baseline.Remote, Guid.NewGuid(), CommitToken);
+            await AssertStatusAsync("committed_locally", committed.Local, baseline.Remote, dirty: false);
+            Assert.Equal(committed, CommitNative.ReadNativeHeads());
+            Assert.Equal(working, CommitNative.ReadWorkingRoot());
+
+            async Task AssertStatusAsync(string? expected, string local, string published, bool dirty)
+            {
+                var status = await ReadTransportEditingStatusAsync(Route.OwnerSubjectId);
+                Assert.Equal(local, status.GetProperty("localHead").GetString());
+                Assert.Equal(published, status.GetProperty("publishedHead").GetString());
+                Assert.Equal(dirty, status.GetProperty("dirty").GetBoolean());
+                Assert.Equal(expected, status.TryGetProperty("publicationState", out var state) ? state.GetString() : null);
+                Assert.False(status.TryGetProperty("syncOutcome", out var receipt) && receipt.ValueKind != JsonValueKind.Null);
+                Assert.False(status.TryGetProperty("dataReceivedHead", out var received) && received.ValueKind != JsonValueKind.Null);
+                Assert.False(status.TryGetProperty("externalOperationsExecuted", out var operations) &&
+                    operations.ValueKind != JsonValueKind.Null);
+            }
+        }
+
+        /// <summary>Reads both native server endpoints through owner authentication while escalating one unresolved review.</summary>
+        /// <remarks>2026-12-17: FR-MCP-180 ac-ReviewAgeVisible and TEST-MCP-228.</remarks>
+        internal async Task VerifyReviewEscalationAsync()
+        {
+            var clock = Assert.IsType<LeaseClock>(_commitClock);
+            var opened = clock.GetUtcNow();
+            var store = Host.Services.GetRequiredService<FederationReviewControlStore>();
+            var reviewId = Guid.NewGuid();
+            var before = (await CommitHistory.StatusAsync(Route, CommitToken)).Local;
+            await store.RecordAsync(Route.Scope, new FederationArchivedConflict(reviewId, before.Head,
+                new('b', 32), new('c', 32), $"review/{reviewId:D}/candidate", new('d', 32)), CommitToken);
+
+            await AssertReviewAsync(899, "needs_review", [0]);
+            await AssertReviewAsync(900, "warning", [0, 900]);
+            await AssertReviewAsync(86_400, "critical", [0, 900, 86_400]);
+            await AssertReviewAsync(89_999, "critical", [0, 900, 86_400]);
+            await AssertReviewAsync(90_000, "critical", [0, 900, 86_400, 90_000]);
+            Assert.Equal(before, (await CommitHistory.StatusAsync(Route, CommitToken)).Local);
+
+            async Task AssertReviewAsync(int age, string severity, int[] noticeAges)
+            {
+                clock.Set(opened.AddSeconds(age));
+                await store.ObserveProjectAsync(Route, CommitToken);
+
+                var status = await ReadTransportEditingStatusAsync(Route.OwnerSubjectId);
+                Assert.Equal(1, status.GetProperty("reviewCount").GetInt32());
+                var review = Assert.Single(status.GetProperty("reviews").EnumerateArray());
+                Assert.Equal(reviewId, review.GetProperty("reviewId").GetGuid());
+                Assert.Equal(age, review.GetProperty("ageSeconds").GetInt32());
+                Assert.Equal(severity, review.GetProperty("severity").GetString());
+
+                using var request = CommitHttpRequest(HttpMethod.Get, "conflicts/inbox?branch=main");
+                using var response = await Client.SendAsync(request, CommitToken);
+                var inbox = await RequireCommitSuccessAsync(response);
+                Assert.Equal(Route.ProjectId, inbox.GetProperty("projectId").GetGuid());
+                Assert.Equal(Route.Branch, inbox.GetProperty("branch").GetString());
+                var notices = inbox.GetProperty("items").EnumerateArray().ToArray();
+                Assert.Equal(noticeAges, notices.Select(notice => notice.GetProperty("ageSeconds").GetInt32()));
+                Assert.All(notices, notice => Assert.Equal(reviewId, notice.GetProperty("id").GetGuid()));
+                Assert.Equal(severity, notices[^1].GetProperty("severity").GetString());
+            }
         }
 
         /// <summary>Establishes the literal fence and persists an independently observed public baseline.</summary>

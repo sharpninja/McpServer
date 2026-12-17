@@ -9,6 +9,14 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 /// Keep host control scopes independent and apply the existing fence only to explicitly bound project contexts.</remarks>
 public sealed record FederationProjectRequest(FederationProjectRoute Route, FederationBranchEditToken? Token, string? Actor)
 {
+    /// <summary>Gets the takeover permission verified by the request transport.</summary>
+    /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+    internal bool CanReviewEditTakeover { get; init; }
+
+    /// <summary>Gets whether the authenticated principal holds the publish grant for this project.</summary>
+    /// <remarks>2026-12-16: FR-MCP-177 ac-BranchMergeRequiresExpectedHeads and FR-MCP-183 ac-EveryPluginUsesSameContract, TEST-MCP-225/231.</remarks>
+    internal bool CanPublish { get; init; }
+
     /// <summary>Tracks the authenticated route across asynchronous domain calls in the current invocation.</summary>
     private static readonly AsyncLocal<Invocation?> s_invocation = new();
 
@@ -54,6 +62,11 @@ public sealed record FederationProjectRequest(FederationProjectRoute Route, Fede
         long.TryParse(fence, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0
             ? new FederationBranchEditToken(session, number)
             : null;
+
+    /// <summary>Bindings for ordinary transports take the subject from authentication independently of headers.</summary>
+    /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+    internal static FederationBranchEditToken? ParseToken(string? session, string? fence, string? subjectId) =>
+        ParseToken(session, fence) is { } token ? token with { SubjectId = subjectId } : null;
 
     /// <summary>Clears inherited copies when the calling transport finishes.</summary>
     private sealed class Invocation(FederationProjectRequest request, Invocation? previous) : IDisposable

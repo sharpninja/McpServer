@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using QBrainAi.Repl.Host;
+using QBrainAi.Repl.Core;
 using QBrainAi.Client;
 using QBrainAi.TransactionSecurity.Services;
 
@@ -91,7 +92,7 @@ static IHost CreateHost(string? workspacePathOverride, string? markerFileOverrid
             services.AddInProcessTransactionSecurity(context.Configuration);
             services.AddReplCoreServices(workspacePathOverride, agentOverride);
 
-            services.AddSingleton(sp =>
+            services.AddSingleton<QBrainAiClientOptions>(sp =>
             {
                 var ok = MarkerFileClientOptionsResolver.TryResolveWithDiagnostics(
                     workspacePathOverride,
@@ -117,9 +118,28 @@ static IHost CreateHost(string? workspacePathOverride, string? markerFileOverrid
                     legacy.CredentialDiagnostic = error;
                     options = legacy;
                 }
-                var httpClient = new HttpClient();
-                return new QBrainAiClient(httpClient, options);
+                // 2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract, TEST-MCP-231.
+                // Use the first-party wrapper's explicit label. Ambient cache labels carry no request identity.
+                if (Enum.TryParse<FederationAgentSource>(agentOverride, out var source) &&
+                    string.Equals(Enum.GetName(source), agentOverride, StringComparison.Ordinal))
+                    options.FederationAgent = source;
+
+                return options;
             });
+
+            services.AddSingleton(sp => new QBrainAiClient(new HttpClient(), sp.GetRequiredService<QBrainAiClientOptions>()));
+            if (suppressConsoleLogging)
+            {
+                services.AddSingleton<IGenericClientPassthrough>(sp =>
+                {
+                    var options = sp.GetRequiredService<QBrainAiClientOptions>();
+                    var policy = sp.GetRequiredService<IClientMutationPolicy>();
+                    var ordinary = new GenericClientPassthrough(sp.GetRequiredService<QBrainAiClient>(), policy);
+                    return new OperatorMigrationPassthrough(ordinary, () =>
+                        OperatorMigrationPassthrough.CreateOperatorClient(options,
+                            sp.GetRequiredService<LoginHandler>().ReadOperatorAccessToken, policy));
+                });
+            }
 
             services.AddTransient<AgentStdioHandler>();
             services.AddTransient<LoginHandler>();

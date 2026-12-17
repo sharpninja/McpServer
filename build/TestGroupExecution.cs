@@ -32,6 +32,7 @@ internal static class TestGroupExecution
     /// <param name="groups">The <c>--test-groups</c> values, in order.</param>
     /// <param name="projects">The solution's project names and paths.</param>
     /// <param name="host">The host the runs execute on.</param>
+    /// <param name="excludeOllamaTests">Whether to apply the operator's Ollama exclusion within the named classes.</param>
     /// <returns>One run per selected project, in the order the groups first name them.</returns>
     /// <exception cref="InvalidOperationException">No group, a malformed group, an unknown or blank project, or a class
     /// name that is empty or not a plain class name.</exception>
@@ -42,7 +43,8 @@ internal static class TestGroupExecution
     /// <item><term>2026-11-02</term><description>FR-MCP-BUILD-001; TR-MCP-NUKE-020 AC-4: added the host parameter and the platform clause so other-platform cases never run.</description></item>
     /// </list>
     /// </remarks>
-    internal static IReadOnlyList<TestGroupRun> Compose(IReadOnlyList<string> groups, IReadOnlyList<(string Name, string Path)> projects, IntegrationLaneHost host)
+    internal static IReadOnlyList<TestGroupRun> Compose(IReadOnlyList<string> groups,
+        IReadOnlyList<(string Name, string Path)> projects, IntegrationLaneHost host, bool excludeOllamaTests = false)
     {
         ArgumentNullException.ThrowIfNull(groups);
         ArgumentNullException.ThrowIfNull(projects);
@@ -94,7 +96,8 @@ internal static class TestGroupExecution
         return order.Select(name =>
         {
             var path = projects.First(entry => string.Equals(entry.Name, name, StringComparison.Ordinal)).Path;
-            var filter = platform + "&" + IntegrationLaneClassFilter.ClassClause(classes[name]);
+            var filter = OllamaTestScope.Apply(platform + "&" + IntegrationLaneClassFilter.ClassClause(classes[name]),
+                excludeOllamaTests);
             return new TestGroupRun(
                 new IntegrationLaneRun(name, path, filter, $"Test group filter for {name}: {filter}", name + ".trx"),
                 classes[name].ToArray());

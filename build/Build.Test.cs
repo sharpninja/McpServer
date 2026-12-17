@@ -49,11 +49,12 @@ partial class Build
                         SessionLifeUnitGateReports.RelativePath(RootDirectory, project.Path))));
             }
 
+            var filter = OllamaTestScope.Apply(UnitTestFilter.Filter, ExcludeOllamaTests);
             var failures = new List<string>();
             foreach (var project in testProjects)
             {
                 // TR-MCP-NUKE-019 AC-8: the log names the filter, quarantine exclusion included, before the project runs.
-                Log.Information("{UnitTestFilter}", UnitTestFilter.LogLine(project.Name));
+                Log.Information("{UnitTestFilter}", UnitTestFilter.LogLine(project.Name, filter));
                 try
                 {
                     if (runId is null)
@@ -62,7 +63,7 @@ partial class Build
                             .SetProjectFile(project)
                             .SetConfiguration(Configuration)
                             .EnableNoBuild()
-                            .SetFilter(UnitTestFilter.Filter)
+                            .SetFilter(filter)
                             .SetResultsDirectory(RootDirectory / "TestResults"));
                     }
                     else
@@ -75,7 +76,7 @@ partial class Build
                             .SetProjectFile(project)
                             .SetConfiguration(Configuration)
                             .EnableNoBuild()
-                            .SetFilter(UnitTestFilter.Filter)
+                            .SetFilter(filter)
                             .SetResultsDirectory(directory)
                             .SetLoggers(
                                 $"trx;LogFileName={project.Name}.trx",
@@ -115,5 +116,8 @@ internal static class UnitTestFilter
     /// <summary>The line Test logs before it runs <paramref name="project"/>.</summary>
     /// <param name="project">The test project name.</param>
     /// <returns>The log line naming the project and the whole filter.</returns>
-    internal static string LogLine(string project) => $"Unit test filter for {project}: {Filter}";
+    internal static string LogLine(string project) => LogLine(project, Filter);
+
+    /// <summary>Logs the invocation filter including explicit operator exclusions.</summary>
+    internal static string LogLine(string project, string filter) => $"Unit test filter for {project}: {filter}";
 }

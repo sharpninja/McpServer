@@ -43,8 +43,75 @@ public sealed partial class FederationLocalExecutionBindingTests
         await probe.VerifyRequirementsAndMemoryAsync();
     }
 
+    /// <summary>Compares authenticated REST and MCP capabilities and verifies denial before touching native history.</summary>
+    /// <remarks>2026-12-16: FR-MCP-185 ac-PluginLeastPrivilegeDenial, FR-MCP-183 ac-EveryPluginUsesSameContract,
+    /// TR-MCP-FEDERATION-010/012, TEST-MCP-231/233.</remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProjectCapabilitiesMatchPublishScope(bool publisher)
+    {
+        var project = FederationLocalExecutionContract.Atlas;
+        var read = $"fed.project.{project:D}.read";
+        var grant = publisher ? $"{read} fed.project.{project:D}.publish" : read;
+        var issuer = new LocalTokenIssuer(grant);
+        await using var probe = new NativeLocalExecutionProbe("LG", "LocalProxy", issuer: issuer);
+        await probe.PrepareAsync();
+        await probe.VerifyCapabilitiesAsync(issuer.Issue(FederationLocalExecutionContract.AuthorizedOwner), publisher);
+    }
+
     private sealed partial class NativeLocalExecutionProbe
     {
+        /// <summary>Uses the real catalog, authentication middleware, controller, MCP tool mux and native head observations.</summary>
+        internal async Task VerifyCapabilitiesAsync(string bearer, bool publisher)
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var before = ReadBranchState();
+            var projectId = Route.ProjectId;
+            var requestId = Guid.NewGuid();
+            var client = new QBrainAi.Client.FederationClient(Client, new QBrainAi.Client.QBrainAiClientOptions
+            {
+                BaseUrl = Client.BaseAddress!,
+                WorkspacePath = _workspace,
+                BearerToken = bearer,
+            });
+            var advertised = await client.GetProjectCapabilitiesAsync(projectId, ct);
+            Assert.Equal(1, advertised.ContractVersion);
+            string[] expected = publisher ? ["read", "publish"] : ["read"];
+            Assert.Equal(expected, advertised.Capabilities);
+            await using var mcp = await OpenMcpClientAsync(stdio: false, authorized: true, token: null, ct, bearer);
+            var capabilities = await CallAsync("federation_capabilities", new { workspacePath = _workspace, projectId });
+            Assert.Equal(1, capabilities.GetProperty("contractVersion").GetInt32());
+            Assert.Equal(expected, capabilities.GetProperty("capabilities").EnumerateArray().Select(item => item.GetString()));
+
+            if (!publisher)
+            {
+                var rest = await Assert.ThrowsAsync<QBrainAi.Client.QBrainAiException>(
+                    () => client.ResumeAuthoredPublicationAsync(projectId, "main", requestId, ct));
+                Assert.Equal(403, rest.StatusCode);
+                Assert.Equal("unauthorized_project", rest.ErrorCode);
+                var denial = await CallAsync("federation_publication_resume",
+                    new { workspacePath = _workspace, projectId, branch = "main", requestId });
+                Assert.Equal("unauthorized_project", denial.GetProperty("code").GetString());
+            }
+
+            Assert.Equal(before, ReadBranchState());
+            Assert.Equal(0, _upstream.Count);
+
+            async Task<JsonElement> CallAsync(string name, object arguments)
+            {
+                var response = await mcp.SendRequestAsync(new JsonRpcRequest
+                {
+                    Id = new RequestId(Guid.NewGuid().ToString("D")),
+                    Method = RequestMethods.ToolsCall,
+                    Params = new JsonObject { ["name"] = name, ["arguments"] = JsonSerializer.SerializeToNode(arguments) },
+                }, ct);
+                var result = Assert.IsType<CallToolResult>(response.Result?.Deserialize<CallToolResult>(McpJsonUtilities.DefaultOptions));
+                using var json = JsonDocument.Parse(Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text);
+                return json.RootElement.Clone();
+            }
+        }
+
         /// <summary>Invokes the same TODO tool with admitted, missing, stale, busy, and unauthorized requests.</summary>
         /// <remarks>2026-12-07: TASK-FEDPH2-011, FR-MCP-185 ac-OfflineLocalAuthorizationStillApplies and FR-MCP-189 ac-ExpiredLeaseFenced.</remarks>
         internal async Task VerifyExistingTodoToolAsync(bool stdio)
@@ -103,7 +170,8 @@ public sealed partial class FederationLocalExecutionBindingTests
         /// <summary>Connects to the application's actual stdio process or TestServer's streamable HTTP route.</summary>
         /// <remarks>2026-12-07: TASK-FEDPH2-011, FR-MCP-174 ac-OfflineLocalReadAfterWrite.</remarks>
         private Task<McpClient> OpenMcpClientAsync(
-            bool stdio, bool authorized, FederationBranchEditToken? token, CancellationToken cancellationToken)
+            bool stdio, bool authorized, FederationBranchEditToken? token, CancellationToken cancellationToken,
+            string? bearer = null)
         {
             IClientTransport transport;
             if (stdio)
@@ -145,6 +213,11 @@ public sealed partial class FederationLocalExecutionBindingTests
                 headers["X-Api-Key"] = authorized
                     ? keys.GetToken(_workspace) ?? keys.GenerateToken(_workspace)
                     : keys.GenerateDefaultToken(_workspace);
+                if (bearer is not null)
+                {
+                    headers["Authorization"] = "Bearer " + bearer;
+                    headers["X-Workspace-Path"] = _workspace;
+                }
                 transport = new HttpClientTransport(new HttpClientTransportOptions
                 {
                     Endpoint = new Uri(Client.BaseAddress!, "/mcp-transport"),

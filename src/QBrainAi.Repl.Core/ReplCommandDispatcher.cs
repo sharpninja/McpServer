@@ -1,3 +1,4 @@
+using System.Net;
 // FR-MCP-REPL-001: YAML Protocol STDIO REPL Host - Server-side command dispatcher
 // FR-MCP-REPL-003: Command Namespace Parity - Request routing to client passthrough
 // TR-MCP-REPL-004: Command Registry and Dispatcher - Envelope-to-handler routing
@@ -2055,6 +2056,20 @@ public sealed class ReplCommandDispatcher : IStreamingReplCommandDispatcher
         catch (OperationCanceledException)
         {
             throw;
+        }
+        catch (McpClientException ex) when (string.Equals(clientName, "federation", StringComparison.OrdinalIgnoreCase) &&
+            (!string.IsNullOrWhiteSpace(ex.ErrorCode) || ex.StatusCode is (int)HttpStatusCode.Unauthorized or (int)HttpStatusCode.Forbidden))
+        {
+            // 2026-12-16: FR-MCP-183 ac-EveryPluginUsesSameContract, TR-MCP-FEDERATION-010 and TEST-MCP-231.
+            // 2026-12-17: FR-MCP-185 ac-PluginLeastPrivilegeDenial, TR-MCP-FEDERATION-012 and TEST-MCP-233.
+            // JWT authentication and role middleware can return a denial without a response body.
+            var diagnostic = new Dictionary<string, object?> { ["httpStatus"] = ex.StatusCode };
+            if (ex.ErrorDetails is { } serverDetails)
+                diagnostic["serverDetails"] = NormalizeJsonElement(serverDetails);
+            var code = string.IsNullOrWhiteSpace(ex.ErrorCode)
+                ? ex.StatusCode == (int)HttpStatusCode.Unauthorized ? "invalid_token" : "unauthorized_project"
+                : ex.ErrorCode;
+            return BuildError(request.RequestId, code, ex.Message, diagnostic, ex.Retryable is true);
         }
         catch (Exception ex)
         {

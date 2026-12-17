@@ -22,6 +22,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using QBrainAi.Support.Mcp.Identity;
+using QBrainAi.Support.Mcp.Options;
 
 namespace QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 
@@ -81,6 +82,7 @@ internal sealed class Phase0IdentityNativeFixture : IDisposable
     private const string RevocationControlType = "task005-fixture-control";
     private readonly Phase0IdentityFixturePlan plan;
     private readonly IClock? referenceTokenClock;
+    private readonly FederationOptions? ownerManagement;
     private readonly string serverConnection;
     private readonly string configurationDatabase;
     private readonly string operationalDatabase;
@@ -99,11 +101,15 @@ internal sealed class Phase0IdentityNativeFixture : IDisposable
     /// <summary>Creates one run-scoped fixture and starts the native IdentityServer host.</summary>
     /// <param name="plan">Non-secret client, claim and entitlement configuration.</param>
     /// <param name="referenceTokenClock">Optional Duende clock for the isolated reference-token boundary diagnostic.</param>
-    /// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, exact expiry fixture boundary. Supply the provider's clock only for the diagnostic.</remarks>
-    internal Phase0IdentityNativeFixture(Phase0IdentityFixturePlan plan, IClock? referenceTokenClock = null)
+    /// <param name="ownerManagement">Optional approved memberships for binding the real owner-management service.</param>
+    /// <remarks>2026-11-24: TASK-FEDPH0-005 B5, TR-MCP-FEDERATION-012 and TEST-MCP-233, exact expiry fixture boundary. Supply the provider's clock only for the diagnostic.
+    /// 2026-12-17: TASK-FEDPH7-002, FR-MCP-185 ac-PluginLeastPrivilegeDenial, TEST-MCP-233. Reuse the three isolated stores for the protected service binding.</remarks>
+    internal Phase0IdentityNativeFixture(Phase0IdentityFixturePlan plan, IClock? referenceTokenClock = null,
+        FederationOptions? ownerManagement = null)
     {
         this.plan = plan;
         this.referenceTokenClock = referenceTokenClock;
+        this.ownerManagement = ownerManagement;
         var runId = Guid.NewGuid().ToString("N");
         serverConnection = BuildAdminConnection(SqlServerTestConnection.Server);
         configurationDatabase = "QBrainFedPh0_Configuration_" + runId;
@@ -131,6 +137,25 @@ internal sealed class Phase0IdentityNativeFixture : IDisposable
             signingCertificate.Dispose();
             throw;
         }
+    }
+
+    /// <summary>Opens an isolated scope over the real protected Identity and Duende contexts.</summary>
+    /// <remarks>2026-12-17: TASK-FEDPH7-002, FR-MCP-185 ac-PluginLeastPrivilegeDenial, TEST-MCP-233.</remarks>
+    internal IServiceScope OpenOwnerManagementScope() => RequiredApplication.Services.CreateScope();
+
+    /// <summary>Stages a digest in fixture-only configuration while keeping the raw value private.</summary>
+    /// <remarks>2026-12-17: TASK-FEDPH7-002, FR-MCP-185 ac-PluginLeastPrivilegeDenial, TEST-MCP-233.</remarks>
+    internal void ConfigureOwnerManagementCredential(bool rotate)
+    {
+        var slots = credentials["A"];
+        if (rotate)
+            slots.Rotate();
+
+        var prefix = IdentityServerOptions.SectionName + ":FederationClients:0:";
+        RequiredApplication.Configuration[prefix + "NodeId"] = "A";
+        RequiredApplication.Configuration[prefix + "OwnerSubjectId"] = plan.NodeAOwner;
+        RequiredApplication.Configuration[prefix + "AllowedScopes:0"] = ScopeName("A");
+        RequiredApplication.Configuration[prefix + "SecretHash"] = slots.Current.Sha256();
     }
 
     /// <summary>Returns exact package versions observed from loaded runtime assemblies.</summary>
@@ -487,6 +512,12 @@ internal sealed class Phase0IdentityNativeFixture : IDisposable
             .AddAspNetIdentity<McpUser>();
         identity.AddSigningCredential(signingCertificate);
         if (referenceTokenClock is not null) builder.Services.AddSingleton(referenceTokenClock);
+        if (ownerManagement is { } memberships)
+        {
+            builder.Services.AddSingleton(new FederationIdentityStores(new IdentityServerOptions(), memberships,
+                configurationConnection, operationalConnection));
+        }
+
         application = builder.Build();
         application.UseIdentityServer();
         EnsureStores();
@@ -523,7 +554,7 @@ internal sealed class Phase0IdentityNativeFixture : IDisposable
         if (configuration.Clients.Any()) return;
 
         var scopes = new HashSet<string>(StringComparer.Ordinal) { ScopeName("B") };
-        if (plan.IncludeNodeA) scopes.Add(ScopeName("A"));
+        if (plan.IncludeNodeA || ownerManagement is not null) scopes.Add(ScopeName("A"));
         foreach (var scopeName in scopes) configuration.ApiScopes.Add(new ApiScope(scopeName).ToEntity());
         var resource = new ApiResource(plan.Audience)
         {

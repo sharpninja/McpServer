@@ -20,6 +20,52 @@ internal static class FederationPublicationEndpoint
     {
         app.MapPost("qbrainai/federation/publication/prepare", PrepareAsync).WithMetadata(new FederationNodeEndpoint());
         app.MapPost("qbrainai/federation/publication/accept", AcceptAsync).WithMetadata(new FederationNodeEndpoint());
+        app.MapPost("qbrainai/federation/publication/status", StatusAsync).WithMetadata(new FederationNodeEndpoint());
+    }
+
+    /// <summary>Reads proof for one exact publication without allocating upload work or moving any refs.</summary>
+    /// <remarks>2026-12-16: FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit and ac-PluginRecoveryControls,
+    /// TR-MCP-FEDERATION-008 and TEST-MCP-229. An absent receipt leaves the outcome unconfirmed.</remarks>
+    private static async Task<IResult> StatusAsync(HttpContext context, FederationReferenceTokenAdmission admission,
+        FederationHubEnrollmentStore store, FederationBranchEditLeaseStore gates)
+    {
+        FederationPublicationRequest? request = null;
+        var token = context.RequestAborted;
+        try
+        {
+            var node = await admission.AuthenticateAsync(context).ConfigureAwait(false);
+            var query = context.Request.HasJsonContentType() ? await context.Request.ReadFromJsonAsync(
+                FederationPublicationJsonContext.Default.FederationPublicationLookup, token).ConfigureAwait(false) : null;
+            if (query is null || query.ProjectId == Guid.Empty || query.RequestId == Guid.Empty ||
+                !FederationBranchLifecycleService.IsOrdinaryBranch(query.Branch) || !FederationHistorySql.IsHash(query.CandidateHead))
+                return Failure("invalid_request", null);
+
+            request = new(query.ProjectId, query.Branch, query.RequestId, query.CandidateHead, "", Guid.Empty);
+            await EnsureAuthorizedAsync(store, request, node, token).ConfigureAwait(false);
+            await using var gate = await gates.EnterAsync(FederationHubPublicRepositories.Scope(query.ProjectId, query.Branch), token)
+                .ConfigureAwait(false);
+            var epoch = await store.GetCurrentHubEpochAsync(token).ConfigureAwait(false);
+            var prepared = await store.ReadPreparedPublicationAsync(node.NodeId, query.ProjectId, query.Branch,
+                query.RequestId, query.CandidateHead, token).ConfigureAwait(false);
+            var receipt = prepared is not null && prepared.HubEpoch == epoch
+                ? await store.ReadPublicationReceiptAsync(node.NodeId, prepared, token).ConfigureAwait(false)
+                : null;
+            var status = new FederationPublicationLookupResult(1, query.ProjectId, node.NodeId, query.Branch, query.RequestId,
+                query.CandidateHead, epoch, receipt);
+            return Results.Json(status, FederationPublicationJsonContext.Default.FederationPublicationLookupResult);
+        }
+        catch (FederationHistoryException exception)
+        {
+            return Failure(exception.Code, request);
+        }
+        catch (Exception exception) when (exception is JsonException or BadHttpRequestException)
+        {
+            return Failure("invalid_request", null);
+        }
+        catch (Exception exception) when (exception is DbException or DbUpdateException or TimeoutException or IOException)
+        {
+            return Failure("remote_unavailable", request);
+        }
     }
 
     /// <summary>Returns the authorized request's isolated wire selector or exact durable acknowledgement.</summary>
@@ -253,9 +299,20 @@ internal sealed record FederationRestoredPublicationTarget(Guid HubEpoch, string
 internal sealed record FederationPreparedPublication(FederationPublicationRequest Command, string? WirePath,
     FederationHubPublicationReceipt? Receipt, int ContractVersion = 1);
 
+/// <summary>Identifies the exact authored candidate to inspect without preparing or submitting it.</summary>
+/// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls and TEST-MCP-229.</remarks>
+internal sealed record FederationPublicationLookup(Guid ProjectId, string Branch, Guid RequestId, string CandidateHead);
+
+/// <summary>Reports an exact current-epoch publication receipt when one is present.</summary>
+/// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls and TEST-MCP-229.</remarks>
+internal sealed record FederationPublicationLookupResult(int ContractVersion, Guid ProjectId, string NodeId, string Branch,
+    Guid RequestId, string CandidateHead, Guid HubEpoch, FederationHubPublicationReceipt? Receipt);
+
 /// <summary>Serializes guarded publication requests and durable receipts.</summary>
 /// <remarks>2026-12-11: TASK-FEDPH5-003, TR-MCP-FEDERATION-005/008/010 and TEST-MCP-226/229.</remarks>
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+[JsonSerializable(typeof(FederationPublicationLookup))]
+[JsonSerializable(typeof(FederationPublicationLookupResult))]
 [JsonSerializable(typeof(FederationPublicationRequest))]
 [JsonSerializable(typeof(FederationPublicationProposal))]
 [JsonSerializable(typeof(FederationPreparedPublication))]

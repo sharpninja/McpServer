@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json;
 
 namespace QBrainAi.Client;
 
@@ -25,6 +26,11 @@ public class McpClientException : Exception
 
     /// <summary>Envelope <c>retryable</c> from the server body when present.</summary>
     public bool? Retryable { get; }
+
+    /// <summary>Structured diagnostic fields for recognized server errors that expose an operation receipt.</summary>
+    /// <remarks>2026-12-16: Preserve FR-MCP-181 ac-IncompatibleSchemaDoesNotApply and FR-MCP-186
+    /// ac-DirtyDraftBlocksBinaryUpgrade diagnostics through the typed client and REPL; TEST-MCP-229/234.</remarks>
+    public JsonElement? ErrorDetails { get; internal set; }
 
     /// <summary>
     /// Initializes a new <see cref="McpClientException"/> with the server error

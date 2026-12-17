@@ -23,6 +23,12 @@ public static class FederationProjectAuthorization
         return subjects.Length == 1 && string.Equals(subjects[0], route.OwnerSubjectId, StringComparison.Ordinal);
     }
 
+    /// <summary>Requires the enrolled authenticated subject and the existing local federation admin role for explicit takeover.</summary>
+    /// <remarks>2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.</remarks>
+    public static bool CanReviewEditTakeover(FederationProjectRoute route, ClaimsPrincipal user) =>
+        CanAccessLocal(route, user, fullWorkspaceKey: false) &&
+        user.Identities.Any(identity => identity.IsAuthenticated && identity.HasClaim(identity.RoleClaimType, "admin"));
+
     /// <summary>Checks an authenticated peer's exact project read scope before resolving remote objects.</summary>
     /// <remarks>Callers validate token identity, audience, and its current durable membership first.</remarks>
     public static bool HasReadScope(Guid projectId, ClaimsPrincipal peer) => HasScope(projectId, peer, "read");

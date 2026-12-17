@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -16,8 +17,25 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
     FederationMaintenanceReadiness? maintenance = null, FederationJoinIntegration? migrations = null, IConfiguration? configuration = null)
     : BackgroundService
 {
-    private readonly Dictionary<FederationBranchScope, WorkerFence> _fences = [];
+    private readonly ConcurrentDictionary<FederationBranchScope, WorkerFence> _fences = new();
+    private readonly ConcurrentDictionary<(Guid Project, string Node), Guid> _controlPollEpochs = new();
     private readonly Dictionary<Guid, Guid> _reconciledAuditEpochs = [];
+
+    /// <summary>Returns the last authenticated control poll and matching local claim for one branch.</summary>
+    /// <remarks>2026-12-17: FR-MCP-183 ac-EveryPluginUsesSameContract, FR-MCP-181 ac-OldWorkerEpochCannotReportSuccess,
+    /// TR-MCP-FEDERATION-008/010 and TEST-MCP-229/231. Status never sends a probe or claims work.</remarks>
+    internal (string? Connectivity, long? WorkerEpoch) ReadControlStatus(FederationBranchScope scope, Guid? observedHubEpoch)
+    {
+        if (!_controlPollEpochs.TryGetValue((scope.ProjectId, scope.NodeId), out var epoch))
+            return (null, null);
+        if (epoch == Guid.Empty)
+            return ("unavailable", null);
+
+        var workerEpoch = epoch == observedHubEpoch && _fences.TryGetValue(scope, out var fence) && fence.HubEpoch == epoch
+            ? (long?)fence.Epoch
+            : null;
+        return ("connected", workerEpoch);
+    }
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -210,6 +228,14 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
                 !FederationBranchLifecycleService.IsOrdinaryBranch(work.Branch) || !FederationHistorySql.IsHash(work.PublishedHead)))
                 throw new FederationHistoryException("remote_unavailable");
 
+            foreach (var work in poll.Subscriptions)
+            {
+                var scope = project.ForBranch(work.Branch).Scope;
+                if (_fences.TryGetValue(scope, out var fence) &&
+                    (fence.HubEpoch != poll.HubEpoch || fence.Epoch != work.WorkerEpoch))
+                    _fences.TryRemove(scope, out _);
+            }
+            _controlPollEpochs[(project.ProjectId, project.NodeId)] = poll.HubEpoch;
             var transient = false;
             foreach (var work in poll.Subscriptions)
             {
@@ -225,7 +251,7 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
                 }
                 catch (FederationHistoryException error) when (error.Code != "hub_epoch_changed")
                 {
-                    _fences.Remove(route.Scope);
+                    _fences.TryRemove(route.Scope, out _);
                     var retryable = error.Code is "remote_unavailable" or "identity_unavailable";
                     transient |= retryable;
                     if (error.Code == "stale_worker_epoch")
@@ -234,7 +260,7 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
                 }
                 catch (Exception error) when (IsTransientTransportError(error, cancellationToken))
                 {
-                    _fences.Remove(route.Scope);
+                    _fences.TryRemove(route.Scope, out _);
                     transient = true;
                     LogPollFailure(logger, project.ProjectId, "remote_unavailable");
                 }
@@ -244,6 +270,7 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
         }
         catch (FederationHistoryException exception)
         {
+            _controlPollEpochs[(project.ProjectId, project.NodeId)] = Guid.Empty;
             Invalidate(project);
             var transient = exception.Code is "remote_unavailable" or "identity_unavailable";
             if (exception.Code is "hub_epoch_changed" or "stale_worker_epoch")
@@ -253,6 +280,7 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
         }
         catch (Exception error) when (IsTransientTransportError(error, cancellationToken))
         {
+            _controlPollEpochs[(project.ProjectId, project.NodeId)] = Guid.Empty;
             Invalidate(project);
             LogPollFailure(logger, project.ProjectId, "remote_unavailable");
             return true;
@@ -429,7 +457,7 @@ internal sealed partial class FederationNodePollingWorker(FederationProjectCatal
     private void Invalidate(FederationProjectRoute project)
     {
         foreach (var scope in _fences.Keys.Where(scope => scope.ProjectId == project.ProjectId && scope.NodeId == project.NodeId).ToArray())
-            _fences.Remove(scope);
+            _fences.TryRemove(scope, out _);
     }
 
     /// <summary>Identifies a worker's generation namespace and current fence for a branch.</summary>

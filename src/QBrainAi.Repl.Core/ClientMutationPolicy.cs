@@ -146,6 +146,38 @@ public sealed class KnownUnsafeClientMutationPolicy : IClientMutationPolicy
                 "GetAdapterCoverageAsync",
                 "GetSyncItemsAsync",
                 "ListTargetsAsync",
+                // 2026-12-16: FR-MCP-183 ac-EveryPluginUsesSameContract, TR-MCP-FEDERATION-010 and TEST-MCP-231.
+                // These branch reads reach only scoped read endpoints and are safe during required transactions.
+                nameof(QBrainAi.Client.FederationClient.GetProjectBranchStatusAsync),
+                // 2026-12-16: FR-MCP-185 ac-PluginLeastPrivilegeDenial and TEST-MCP-233.
+                nameof(QBrainAi.Client.FederationClient.GetProjectCapabilitiesAsync),
+                // 2026-12-16: FR-MCP-176 ac-PluginEnrollmentDiagnostics, TEST-MCP-224. Discovery is a read.
+                nameof(QBrainAi.Client.FederationClient.GetWorkspaceEnrollmentAsync),
+                // 2026-12-17: FR-MCP-184 ac-AuditReachesHub, TR-MCP-AUDIT-004 and TEST-MCP-232. Status only reads local receipts.
+                nameof(QBrainAi.Client.FederationClient.GetProjectAuditDeliveryStatusAsync),
+                nameof(QBrainAi.Client.FederationClient.ListProjectBranchesAsync),
+                nameof(QBrainAi.Client.FederationClient.GetBranchDiffAsync),
+                nameof(QBrainAi.Client.FederationClient.GetBranchHistoryAsync),
+                nameof(QBrainAi.Client.FederationClient.GetBranchCommitPreviewAsync),
+                nameof(QBrainAi.Client.FederationClient.PreviewEditTakeoverAsync),
+                nameof(QBrainAi.Client.FederationClient.GetAuthoredPublicationStatusAsync),
+                nameof(QBrainAi.Client.FederationClient.ListProjectReviewsAsync),
+                nameof(QBrainAi.Client.FederationClient.GetProjectReviewAsync),
+                nameof(QBrainAi.Client.FederationClient.PreviewProjectReviewAsync),
+                nameof(QBrainAi.Client.FederationClient.GetProjectReviewInboxAsync),
+                // 2026-12-16: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade, TEST-MCP-234. Preflight is a read.
+                nameof(QBrainAi.Client.FederationClient.GetMaintenanceStatusAsync),
+                // 2026-12-16: FR-MCP-187 ac-ChangedSnapshotRejected, TEST-MCP-235. These endpoints only plan.
+                nameof(QBrainAi.Client.FederationClient.PlanSeedMigrationAsync),
+                nameof(QBrainAi.Client.FederationClient.PlanJoinMigrationAsync),
+                // 2026-12-17: FR-MCP-182 ac-PluginIdentityDiagnostics, TR-MCP-FEDERATION-009 and TEST-MCP-229.
+                nameof(QBrainAi.Client.FederationClient.ResolveProjectAliasAsync),
+                nameof(QBrainAi.Client.FederationClient.ReadMigrationIdentityReviewAsync),
+                // 2026-12-16: FR-MCP-187 ac-ResumeAfterBatchCommit and ac-JoinCutoverRequiresReviewedMain; TEST-MCP-235.
+                // Status and readiness are reads. Seed verification can write evidence, so execution remains mutation-gated.
+                nameof(QBrainAi.Client.FederationClient.GetSeedMigrationStatusAsync),
+                nameof(QBrainAi.Client.FederationClient.CheckJoinCutoverReadinessAsync),
+                nameof(QBrainAi.Client.FederationClient.PreflightMaintenanceAsync),
             },
             ["keyServer"] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {

@@ -61,11 +61,49 @@ public sealed partial class FederationHubEnrollmentStore
     public async Task<bool> HasHumanIdReservationAsync(Guid projectId, string entityKind, string humanId,
         string nodeId, CancellationToken cancellationToken)
     {
-        var key = HumanIdKey(projectId, entityKind, humanId);
         await using var db = FederationHubControlDbContext.Open(provider);
-        var row = await db.Set<FederationHubHumanIdReservation>().AsNoTracking()
-            .SingleOrDefaultAsync(item => item.Key == key, cancellationToken).ConfigureAwait(false);
-        return row is not null && string.Equals(row.NodeId, nodeId, StringComparison.Ordinal);
+        return await ReadReservationOutcomeAsync(db, projectId, entityKind, humanId, nodeId, cancellationToken)
+            .ConfigureAwait(false) == "reserved";
+    }
+
+    /// <summary>Reads the reservation relative to an authenticated project member without disclosing another holder.</summary>
+    /// <remarks>2026-12-16: FR-MCP-182 ac-PluginIdentityDiagnostics; TR-MCP-FEDERATION-009; TEST-MCP-230.</remarks>
+    /// <param name="projectId">Authorized logical project.</param>
+    /// <param name="entityKind">Entity family for the human ID.</param>
+    /// <param name="humanId">The requested human ID.</param>
+    /// <param name="nodeId">Node bound to the authenticated reference token.</param>
+    /// <param name="ownerSubjectId">Owner bound to the authenticated reference token.</param>
+    /// <param name="cancellationToken">Cancels the control store reads.</param>
+    /// <returns>The reservation state relative to the current member.</returns>
+    /// <exception cref="FederationHistoryException">The identity is invalid or the node's bound owner does not match.</exception>
+    internal async Task<string> ReadHumanIdReservationOutcomeAsync(Guid projectId, string entityKind, string humanId,
+        string nodeId, string ownerSubjectId, CancellationToken cancellationToken)
+    {
+        if (!FederationHumanIdReservationRequest.IsValidIdentity(projectId, entityKind, humanId, nodeId))
+            throw new FederationHistoryException("invalid_request");
+
+        await using var db = FederationHubControlDbContext.Open(provider);
+        var membership = await ReadMembershipAsync(db, Fingerprint(projectId.ToString("D"), nodeId), cancellationToken)
+            .ConfigureAwait(false);
+        if (membership is null || !string.Equals(membership.OwnerSubjectId, ownerSubjectId, StringComparison.Ordinal))
+            throw new FederationHistoryException("unauthorized_project");
+
+        return await ReadReservationOutcomeAsync(db, projectId, entityKind, humanId, nodeId, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Uses the same project identity key as reservation and returns only its state relative to the caller.</summary>
+    private static async Task<string> ReadReservationOutcomeAsync(FederationHubControlDbContext db, Guid projectId,
+        string entityKind, string humanId, string nodeId, CancellationToken cancellationToken)
+    {
+        var key = HumanIdKey(projectId, entityKind, humanId);
+        var holder = await db.Set<FederationHubHumanIdReservation>().AsNoTracking().Where(item => item.Key == key)
+            .Select(item => item.NodeId).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+
+        if (holder is null)
+            return "human_id_unreserved";
+
+        return string.Equals(holder, nodeId, StringComparison.Ordinal) ? "reserved" : "human_id_reserved";
     }
 
     /// <summary>Checks immutable request replay before checking the independently unique human ID.</summary>
@@ -104,12 +142,16 @@ public sealed record FederationHumanIdReservationRequest(Guid RequestId, Guid Pr
 {
     /// <summary>Accepts canonical identity components that cannot alias a generated ID or a different ledger key.</summary>
     internal bool IsValid() =>
-        RequestId != Guid.Empty && ProjectId != Guid.Empty && !string.IsNullOrWhiteSpace(NodeId) &&
-        EntityKind is { Length: > 0 and <= 64 } &&
-        EntityKind.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_') &&
-        HumanId is { Length: > 0 and <= 256 } &&
-        HumanId.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.') &&
-        !FederationGeneratedIdentity.TryParse(HumanId, out _);
+        RequestId != Guid.Empty && IsValidIdentity(ProjectId, EntityKind, HumanId, NodeId);
+
+    /// <summary>Validates the shared identity tuple for reservation and read-only diagnostics.</summary>
+    internal static bool IsValidIdentity(Guid projectId, string entityKind, string humanId, string nodeId) =>
+        projectId != Guid.Empty && !string.IsNullOrWhiteSpace(nodeId) &&
+        entityKind is { Length: > 0 and <= 64 } &&
+        entityKind.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_') &&
+        humanId is { Length: > 0 and <= 256 } &&
+        humanId.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.') &&
+        !FederationGeneratedIdentity.TryParse(humanId, out _);
 }
 
 /// <summary>Returns the original identity and tuple for a durable reservation.</summary>
