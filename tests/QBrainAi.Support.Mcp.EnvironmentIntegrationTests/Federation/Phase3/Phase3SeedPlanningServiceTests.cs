@@ -32,6 +32,8 @@ using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Storage.Entities;
 
+using QBrainAi.Support.Mcp.Tests.Federation.Phase3;
+
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase3;
 
 /// <summary>Verifies the shared seed planning service against the real legacy schema and project model.</summary>
@@ -628,7 +630,7 @@ public sealed class Phase3SeedPlanningServiceTests
             var toolName = "federation_migration_" + operation;
             var ownerToken = IssueToken(route.OwnerSubjectId, "admin");
             using var planResult = JsonDocument.Parse(await CallMigrationMcpAsync(toolName, request, ownerToken));
-            FederationSeedMcpLifecycleContractTests.AssertSamePlan(manifest.RootElement, planResult.RootElement);
+            FederationSeedMcpLifecycleContract.AssertSamePlan(manifest.RootElement, planResult.RootElement);
             AssertMigrationStatusDenial(await CallMigrationMcpAsync(toolName, request, null),
                 "invalid_token", request.ProjectId);
             AssertMigrationStatusDenial(await CallMigrationMcpAsync(toolName, request, IssueToken(route.OwnerSubjectId, "user")),

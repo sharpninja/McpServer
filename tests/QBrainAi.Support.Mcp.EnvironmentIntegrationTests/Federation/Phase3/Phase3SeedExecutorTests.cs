@@ -307,7 +307,7 @@ public sealed class Phase3SeedExecutorTests
                     foreach (var operation in new[] { "run", "resume" })
                     {
                         using var replay = JsonDocument.Parse(await callSeedMcp(operation, execution));
-                        FederationSeedMcpLifecycleContractTests.AssertTransition(replay.RootElement, project,
+                        FederationSeedMcpLifecycleContract.AssertTransition(replay.RootElement, project,
                             migration, hash, "copied");
                         Assert.Equal(appliedBatches,
                             replay.RootElement.GetProperty("recognizedBatches").GetInt64());
@@ -451,7 +451,7 @@ public sealed class Phase3SeedExecutorTests
                     await AssertMigrationProtocolAsync(sdk, typedRequest, typedStatus, cancellationToken);
                     Assert.Equal(firstAudit, await ReadVerifiedOperatorAuditAsync());
                     using var mcpAbort = JsonDocument.Parse(await callSeedMcp("abort", execution));
-                    FederationSeedMcpLifecycleContractTests.AssertTransition(mcpAbort.RootElement, project,
+                    FederationSeedMcpLifecycleContract.AssertTransition(mcpAbort.RootElement, project,
                         migration, hash, "aborted");
                     Assert.Equal(typedStatus.TargetHead, mcpAbort.RootElement.GetProperty("targetHead").GetString());
                     var aborted = await sdk.Federation.ExecuteMigrationAsync(QBrainAi.Client.Models.FederationMigrationOperation.Abort,

@@ -133,7 +133,7 @@ public sealed partial class FederationHubIdentityBindingTests
                 Assert.False(outcome.IsError == true, tool);
                 var content = Assert.IsType<TextContentBlock>(Assert.Single(outcome.Content)).Text;
                 var observed = JsonSerializer.Deserialize<JsonElement>(content);
-                FederationSeedMcpLifecycleContractTests.AssertSamePlan(expected, observed);
+                FederationSeedMcpLifecycleContract.AssertSamePlan(expected, observed);
             }
         }
 
@@ -271,7 +271,7 @@ public sealed partial class FederationHubIdentityBindingTests
             Assert.Equal("remote_unavailable", (await call("run", request)).GetProperty("code").GetString());
             var staged = await FederationMigrationAdministration.ExecuteJoinAsync("verify", request, route, settings,
                 ledger, integration, Owner, token);
-            FederationSeedMcpLifecycleContractTests.AssertSamePlan(
+            FederationSeedMcpLifecycleContract.AssertSamePlan(
                 JsonSerializer.SerializeToElement(staged, JsonSerializerOptions.Web), await call("verify", request));
             Assert.Null(staged.ReviewedMain);
             Assert.NotEqual(seed, staged.ImportedHead);
@@ -333,9 +333,9 @@ public sealed partial class FederationHubIdentityBindingTests
             var verified = await FederationMigrationAdministration.ExecuteJoinAsync("verify", request, route, settings, ledger,
                 integration, Owner, token);
             Assert.Equal(receipt, verified);
-            FederationSeedMcpLifecycleContractTests.AssertSamePlan(
+            FederationSeedMcpLifecycleContract.AssertSamePlan(
                 JsonSerializer.SerializeToElement(verified, JsonSerializerOptions.Web), await call("verify", request));
-            FederationSeedMcpLifecycleContractTests.AssertSamePlan(
+            FederationSeedMcpLifecycleContract.AssertSamePlan(
                 JsonSerializer.SerializeToElement(readiness, JsonSerializerOptions.Web), await call("cutover_readiness", request));
             Assert.Equal(main, await ReadHeadAsync(published, "main", token));
             var decisionAudit = Assert.Single(await ledger.ReadHistoricalAsync(Atlas, Node, token),

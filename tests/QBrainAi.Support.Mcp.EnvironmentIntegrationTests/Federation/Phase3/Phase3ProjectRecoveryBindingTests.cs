@@ -23,6 +23,8 @@ using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Storage.Entities;
 using QBrainAi.Support.Mcp.Tests.Storage;
 
+using QBrainAi.Support.Mcp.Tests.Federation.Phase3;
+
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase3;
 
 /// <summary>Exercises the real project recovery command across both ref histories and the operational stores.</summary>
@@ -147,7 +149,7 @@ public sealed class Phase3ProjectRecoveryBindingTests
             Assert.Equal(boundary, manifest.GetProperty("operational").GetProperty("boundary").GetString());
 
             using var retained = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "manifest.json"), token));
-            FederationSeedMcpLifecycleContractTests.AssertSamePlan(retained.RootElement, manifest);
+            FederationSeedMcpLifecycleContract.AssertSamePlan(retained.RootElement, manifest);
             var branches = manifest.GetProperty("branches").EnumerateArray().ToArray();
             Assert.Equal(new[] { "feature", "main" }, branches.Select(branch => branch.GetProperty("branch").GetString()));
             await AssertRecoveredGraphAsync(branches[0], project, featureHead, featureRoot, "draft", token);

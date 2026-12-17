@@ -24,6 +24,8 @@ using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Storage.Entities;
 
+using QBrainAi.Support.Mcp.Tests.Federation.Phase6;
+
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase6;
 
 public sealed partial class FederationIncomingOwnerApplyTests
@@ -170,15 +172,15 @@ public sealed partial class FederationIncomingOwnerApplyTests
             }
 
             var attestedBody = await attested.Content.ReadFromJsonAsync<JsonNode>(cancellation);
-            FederationMaintenanceMcpContractTests.AssertExact(statusBody!, await CallMaintenanceMcpAsync("status", null, owner));
-            FederationMaintenanceMcpContractTests.AssertExact(attestedBody!, await CallMaintenanceMcpAsync("attest", request, owner));
-            FederationMaintenanceMcpContractTests.AssertExact(attestedBody!, await CallMaintenanceMcpAsync("preflight", request, owner));
+            FederationMaintenanceMcpContract.AssertExact(statusBody!, await CallMaintenanceMcpAsync("status", null, owner));
+            FederationMaintenanceMcpContract.AssertExact(attestedBody!, await CallMaintenanceMcpAsync("attest", request, owner));
+            FederationMaintenanceMcpContract.AssertExact(attestedBody!, await CallMaintenanceMcpAsync("preflight", request, owner));
 
             var newTarget = request with { RequestId = Guid.NewGuid(), MaintenanceEpoch = Guid.NewGuid() };
             var mcpCreated = await CallMaintenanceMcpAsync("attest", newTarget, owner);
             using var independentlyRetained = await SendAsync("preflight", HttpMethod.Post, newTarget, owner);
             Assert.Equal(HttpStatusCode.OK, independentlyRetained.StatusCode);
-            FederationMaintenanceMcpContractTests.AssertExact(
+            FederationMaintenanceMcpContract.AssertExact(
                 (await independentlyRetained.Content.ReadFromJsonAsync<JsonNode>(cancellation))!, mcpCreated);
 
             var keyOnly = new FederationClient(http, new QBrainAiClientOptions
@@ -213,7 +215,7 @@ public sealed partial class FederationIncomingOwnerApplyTests
             Assert.Equal("main", typedRefusal.ErrorDetails?.GetProperty("blockedBranch").GetString());
             var mcpRefusal = await CallMaintenanceMcpAsync("preflight", request, owner);
             foreach (var field in new[] { "code", "requestId", "projectId", "branch", "retryable", "details" })
-                FederationMaintenanceMcpContractTests.AssertExact(JsonNode.Parse(failure.GetProperty(field).GetRawText())!,
+                FederationMaintenanceMcpContract.AssertExact(JsonNode.Parse(failure.GetProperty(field).GetRawText())!,
                     mcpRefusal.GetProperty(field));
             using var foreign = await SendAsync("begin", HttpMethod.Post, request, "another-owner");
             Assert.Equal(HttpStatusCode.Forbidden, foreign.StatusCode);
