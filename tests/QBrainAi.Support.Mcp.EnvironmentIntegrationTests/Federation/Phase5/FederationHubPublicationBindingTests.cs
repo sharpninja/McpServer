@@ -97,11 +97,13 @@ public sealed partial class FederationHubIdentityBindingTests
     /// 2026-12-16: TASK-FEDPH6-004, FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit, TEST-MCP-229. Enable
     /// the hub restart in the recovery case while preserving the other publication cases' fixture lifecycle.
     /// 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227. Bind ledger recovery to the same epoch rotation
-    /// and let the ordinary worker deliver through native remotesapi when given the pinned recovery fixture.</remarks>
+    /// and let the ordinary worker deliver through native remotesapi when given the pinned recovery fixture.
+    /// 2026-12-18: TEST-MCP-229. Reuse the hub assertions when an installed wrapper drives the recovery commands.</remarks>
     internal static async Task RunPublicationAcceptanceAsync(string publicationCase, bool nativeUpload,
         bool ordinaryUpload = false, string controlProviderKey = "sqlite", bool ordinaryReceive = false,
         bool restartAfterLostAck = false, bool reconcileRestoreAudit = false, bool verifyRestoreHistory = false,
-        string? recoveryBackend = null, bool verifyRecoveryReview = false, bool loseOrdinaryReply = false)
+        string? recoveryBackend = null, bool verifyRecoveryReview = false, bool loseOrdinaryReply = false,
+        bool holdOrdinaryReply = false, (string Script, string Layout)? wrapper = null)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var directory = Directory.CreateTempSubdirectory("phase5-native-accept-");
@@ -410,7 +412,16 @@ public sealed partial class FederationHubIdentityBindingTests
             }
 
             var preparationSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var droppedOrdinaryReply = loseOrdinaryReply ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+            // 2026-12-18: TEST-MCP-229/ac-PluginRecoveryControls. Separate hub acceptance, delayed reply, and the node's next poll.
+            var acceptedOrdinaryReply = loseOrdinaryReply || holdOrdinaryReply
+                ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+                : null;
+            var releaseOrdinaryReply = holdOrdinaryReply
+                ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+                : null;
+            var polledAfterOrdinaryReply = holdOrdinaryReply
+                ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+                : null;
             var recoveryWriteInterrupted = 0;
             string? recoveryHeadAtFailure = null;
             long recoveryGenerationAtFailure = 0;
@@ -483,10 +494,14 @@ public sealed partial class FederationHubIdentityBindingTests
                     {
                         host.Use(async (context, next) =>
                         {
+                            if (context.Request.Path == "/qbrainai/federation/control/poll" &&
+                                releaseOrdinaryReply?.Task.IsCompletedSuccessfully == true)
+                                polledAfterOrdinaryReply?.TrySetResult();
+
                             if (context.Request.Path == "/qbrainai/federation/publication/prepare")
                             {
                                 preparationSeen.TrySetResult();
-                                if (droppedOrdinaryReply?.Task.IsCompleted == true)
+                                if (acceptedOrdinaryReply?.Task.IsCompleted == true)
                                 {
                                     // Keep worker retries from recovering the receipt before the plugin's resume command.
                                     context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
@@ -494,7 +509,7 @@ public sealed partial class FederationHubIdentityBindingTests
                                 }
                             }
 
-                            if (droppedOrdinaryReply is null || context.Request.Path != "/qbrainai/federation/publication/accept")
+                            if (acceptedOrdinaryReply is null || context.Request.Path != "/qbrainai/federation/publication/accept")
                             {
                                 await next(context);
                                 return;
@@ -516,9 +531,15 @@ public sealed partial class FederationHubIdentityBindingTests
 
                             if (context.Response.StatusCode == StatusCodes.Status200OK)
                             {
-                                context.Abort();
-                                droppedOrdinaryReply.TrySetResult();
-                                return;
+                                if (releaseOrdinaryReply is null)
+                                {
+                                    context.Abort();
+                                    acceptedOrdinaryReply.TrySetResult();
+                                    return;
+                                }
+
+                                acceptedOrdinaryReply.TrySetResult();
+                                await releaseOrdinaryReply.Task.WaitAsync(context.RequestAborted);
                             }
 
                             buffered.Position = 0;
@@ -783,7 +804,8 @@ public sealed partial class FederationHubIdentityBindingTests
                 var route = new FederationProjectRoute(Atlas, Node, Owner, directory.FullName,
                     FederationProjectRoute.SeedRecoverySchema, "main", uploadConnection, "AA");
                 var committed = await FederationLocalExecutionBindingTests.VerifyPhase5PublicationOriginAsync(route, uploadConnection,
-                    native.Remote, certificate.GetCertHashString(HashAlgorithmName.SHA256), secret, RequestA, preparationSeen.Task, droppedOrdinaryReply?.Task);
+                    native.Remote, certificate.GetCertHashString(HashAlgorithmName.SHA256), secret, RequestA, preparationSeen.Task,
+                    acceptedOrdinaryReply?.Task, releaseOrdinaryReply, polledAfterOrdinaryReply?.Task, wrapper);
                 var accepted = new FederationPublicationRequest(Atlas, "main", RequestA, committed, expectedHead, target.HubEpoch);
                 var receipt = Assert.IsType<FederationHubPublicationReceipt>(
                     await enrollment.ReadPublicationReceiptAsync(Node, accepted, cancellationToken));
@@ -849,7 +871,8 @@ public sealed partial class FederationHubIdentityBindingTests
                         Assert.Equal(expectedHead, work.PublishedHead);
                         Assert.Null(work.AcceptedHead);
                         return work.Outcome == "needs_review";
-                    }, AdvanceHubAsync, () => DescribeHubWork(latestReviewWork));
+                    }, AdvanceHubAsync, () => DescribeHubWork(latestReviewWork),
+                    Environment.GetEnvironmentVariable(InstalledDiagnosticWrapper.ScriptVariable));
                 Assert.Equal((receiverBase, candidateHead, expectedHead),
                     (archived.BaseHead, archived.LocalHead, archived.IncomingHead));
                 Assert.Equal(candidateHead, await ReadHeadAsync(uploadConnection, "main", cancellationToken));

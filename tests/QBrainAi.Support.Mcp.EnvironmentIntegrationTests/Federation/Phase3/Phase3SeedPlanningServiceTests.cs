@@ -145,7 +145,7 @@ public sealed class Phase3SeedPlanningServiceTests
             var options = McpDatabaseProviderFactory.CreateOptions("sqlite", connectionString);
             var contextOptions = new DbContextOptionsBuilder<McpDbContext>();
             McpDatabaseProviderFactory.Configure(contextOptions, options);
-            const string workspace = "F:/Fixture/Atlas";
+            var workspace = Directory.CreateDirectory(Path.Combine(directory.FullName, "atlas-workspace")).FullName;
             var workspaceId = WorkspaceIdentity.GetStorageKey(workspace);
             var installed = await CreateSourceAsync(contextOptions.Options, workspace, "TODO-7", "Reviewed legacy fixture",
                 cancellationToken);
@@ -413,7 +413,8 @@ public sealed class Phase3SeedPlanningServiceTests
 
     /// <summary>Exercises the actual administration route and JWT authorization against the same frozen sources.</summary>
     /// <remarks>2026-12-16: FR-MCP-182 ac-DifferentIdsSameTodoDetected and FR-MCP-187 ac-ChangedSnapshotRejected,
-    /// TEST-MCP-230/235. Bind the typed client to the authenticated host and verify exact source and duplicate evidence.</remarks>
+    /// TEST-MCP-230/235. Bind the typed client to the authenticated host and verify exact source and duplicate evidence.
+    /// 2026-12-18: ac-PluginIdentityDiagnostics. Compare the installed signed-in wrapper to the same frozen fixture.</remarks>
     internal static async Task AssertHostedPlanAsync(
         string directory, Dictionary<string, string?> settings, FederationProjectRoute route,
         FederationMigrationPlanRequest request, string expectedHash, CancellationToken cancellationToken,
@@ -454,7 +455,14 @@ public sealed class Phase3SeedPlanningServiceTests
                 route.OwnerSubjectId, cancellationToken);
         }
         await using var host = new SeedPlanningHost(settings, key, hub);
+        var wrapperScript = verifyIdentityReview
+            ? Environment.GetEnvironmentVariable(InstalledDiagnosticWrapper.ScriptVariable)
+            : null;
+        if (!string.IsNullOrWhiteSpace(wrapperScript))
+            host.UseKestrel(0);
         using var client = host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        if (!string.IsNullOrWhiteSpace(wrapperScript))
+            client.BaseAddress = InstalledDiagnosticWrapper.GetSocketOrigin(host.Services);
         await using (var scope = host.Services.CreateAsyncScope())
         {
             var control = scope.ServiceProvider.GetRequiredService<McpDbContext>();
@@ -672,7 +680,7 @@ public sealed class Phase3SeedPlanningServiceTests
             var aliases = host.Services.GetRequiredService<FederationIdentityStore>();
             await aliases.AddAliasAsync(route.ProjectId, originNodeId: route.NodeId, family: "EXEC-TODO", legacyId: "TODO-7",
                 canonicalId: CanonicalId, cancellationToken: cancellationToken);
-                        var review = await authorized.Federation.ReadMigrationIdentityReviewAsync(request.ProjectId, request.MigrationId,
+            var review = await authorized.Federation.ReadMigrationIdentityReviewAsync(request.ProjectId, request.MigrationId,
                 request.Source, expectedHash, cancellationToken);
             var workspaceReader = new FederationClient(client, new QBrainAiClientOptions
             {
@@ -711,6 +719,54 @@ public sealed class Phase3SeedPlanningServiceTests
             using var mcpEvidence = JsonDocument.Parse(await ReadMcpIdentityAsync(workspaceKey, request.ProjectId, expectedHash));
             var expectedEvidence = JsonSerializer.SerializeToElement(workspaceReview, JsonSerializerOptions.Web);
             Assert.True(JsonElement.DeepEquals(expectedEvidence, mcpEvidence.RootElement));
+            if (!string.IsNullOrWhiteSpace(wrapperScript))
+            {
+                var wrapper = await InstalledDiagnosticWrapper.CreateAsync(wrapperScript, route.LocalPath,
+                    Path.Combine(directory, "wrapper-home"), client.BaseAddress!, workspaceKey,
+                    IssueToken(route.OwnerSubjectId, "admin"), cancellationToken);
+                // The REPL's production YAML serializer omits null fields. Compare every emitted field
+                // to the typed response using that same wire convention, including the reserved IDs and outcomes.
+                var wrapperIdentityOptions = new JsonSerializerOptions(JsonSerializerOptions.Web)
+                {
+                    DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+                };
+                var expectedWrapperEvidence = JsonSerializer.SerializeToElement(workspaceReview, wrapperIdentityOptions);
+                foreach (var layout in InstalledDiagnosticWrapper.SelectLayouts())
+                {
+                    var plan = await wrapper.InvokeAsync(layout, "Plan", route.ProjectId, cancellationToken, "-MigrationId",
+                        request.MigrationId.ToString("D"), "-Source", request.Source);
+                    Assert.Equal("result", plan.GetProperty("type").GetString());
+                    FederationSeedMcpLifecycleContract.AssertSamePlan(manifest.RootElement, plan.GetProperty("result"));
+                    Assert.Equal(typed.ManifestHash, plan.GetProperty("result").GetProperty("manifestHash").GetString());
+                    var observed = await ReadWrapperAsync(layout, expectedHash);
+                    Assert.Equal("result", observed.GetProperty("type").GetString());
+                    var observedEvidence = observed.GetProperty("result");
+                    Assert.True(JsonElement.DeepEquals(expectedWrapperEvidence, observedEvidence),
+                        $"Expected typed identity {expectedWrapperEvidence}. Observed installed {layout} identity {observedEvidence}.");
+                    var rejected = await ReadWrapperAsync(layout, new string('0', 64));
+                    Assert.Equal("error", rejected.GetProperty("type").GetString());
+                    Assert.Equal("migration_source_changed", rejected.GetProperty("code").GetString());
+                    Assert.Equal(409, rejected.GetProperty("httpStatus").GetInt32());
+                    Assert.Null(await aliases.ResolveAliasAsync(route.ProjectId, "EXEC-TODO", ProvisionalId, "LB", cancellationToken));
+                    Assert.Equal(CanonicalId, await aliases.ResolveAliasAsync(route.ProjectId, "EXEC-TODO", "TODO-7",
+                        route.NodeId, cancellationToken));
+                    TestContext.Current.TestOutputHelper?.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        layout,
+                        evidence = observed.GetProperty("result"),
+                        staleRefusal = rejected.GetProperty("code").GetString(),
+                        migration = request.MigrationId,
+                        manifest = typed.ManifestHash,
+                        agent = plan.GetProperty("agent").GetString(),
+                        aliasesUnchanged = true,
+                    }));
+                }
+
+                Task<JsonElement> ReadWrapperAsync(string layout, string manifestHash) =>
+                    wrapper.InvokeAsync(layout, "Identity", route.ProjectId, cancellationToken, "-MigrationId",
+                        request.MigrationId.ToString("D"), "-Source", request.Source, "-ManifestHash", manifestHash);
+            }
+
             using var foreignMcp = JsonDocument.Parse(await ReadMcpIdentityAsync(workspaceKey, Guid.NewGuid(), expectedHash));
             Assert.Equal("unauthorized_project", foreignMcp.RootElement.GetProperty("code").GetString());
             using var staleMcp = JsonDocument.Parse(await ReadMcpIdentityAsync(workspaceKey, request.ProjectId, new string('0', 64)));

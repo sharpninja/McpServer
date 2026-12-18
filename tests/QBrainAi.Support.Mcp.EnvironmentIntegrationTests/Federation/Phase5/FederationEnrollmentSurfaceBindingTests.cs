@@ -28,7 +28,8 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase5;
 [Trait("Category", "Integration")]
 public sealed class FederationEnrollmentSurfaceBindingTests
 {
-    /// <summary>Discovers the exact project, refuses both clone surfaces, and rereads the unchanged target bytes.</summary>
+    /// <summary>Discovers the exact project, refuses clone through the supported surfaces, and rereads the unchanged target.</summary>
+    /// <remarks>2026-12-18: TEST-MCP-224. The opt-in installed wrapper run uses the same occupied directory and server.</remarks>
     [Fact]
     public async Task WorkspaceDiscoveryAndCloneUseExactProjectAndProtectTheDestination()
     {
@@ -66,7 +67,12 @@ public sealed class FederationEnrollmentSurfaceBindingTests
             };
             var signingKey = new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32));
             await using var host = new Phase3SeedPlanningServiceTests.SeedPlanningHost(settings, signingKey);
+            var wrapperScript = Environment.GetEnvironmentVariable(InstalledDiagnosticWrapper.ScriptVariable);
+            if (!string.IsNullOrWhiteSpace(wrapperScript))
+                host.UseKestrel(0);
             using var http = host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+            if (!string.IsNullOrWhiteSpace(wrapperScript))
+                http.BaseAddress = InstalledDiagnosticWrapper.GetSocketOrigin(host.Services);
             await using (var scope = host.Services.CreateAsyncScope())
             {
                 var control = scope.ServiceProvider.GetRequiredService<McpDbContext>();
@@ -118,6 +124,46 @@ public sealed class FederationEnrollmentSurfaceBindingTests
             Assert.Equal(requestId, result.GetProperty("requestId").GetGuid());
             Assert.Equal("TODO-X"u8.ToArray(), await File.ReadAllBytesAsync(original, ct));
             Assert.Equal(original, Assert.Single(Directory.EnumerateFileSystemEntries(target.FullName)));
+
+            if (!string.IsNullOrWhiteSpace(wrapperScript))
+            {
+                var wrapper = await InstalledDiagnosticWrapper.CreateAsync(wrapperScript, target.FullName,
+                    Path.Combine(root.FullName, "wrapper-home"), http.BaseAddress!, fullKey, bearer: null, ct);
+                var targetEntries = Directory.GetFileSystemEntries(target.FullName).OrderBy(path => path, StringComparer.Ordinal).ToArray();
+                var expectedSelection = JsonSerializer.SerializeToElement(selection, JsonSerializerOptions.Web);
+                await using var scope = host.Services.CreateAsyncScope();
+                var control = scope.ServiceProvider.GetRequiredService<McpDbContext>();
+                var before = await ReadWorkspaceRowsAsync();
+                foreach (var layout in InstalledDiagnosticWrapper.SelectLayouts())
+                {
+                    var first = await wrapper.InvokeAsync(layout, "Enrollment", projectId, ct);
+                    Assert.Equal("result", first.GetProperty("type").GetString());
+                    Assert.True(JsonElement.DeepEquals(expectedSelection, first.GetProperty("result")));
+                    var refusal = await wrapper.InvokeAsync(layout, "Clone", projectId, ct, "-Branch", branch,
+                        "-RequestId", requestId.ToString("D"));
+                    Assert.Equal("error", refusal.GetProperty("type").GetString());
+                    Assert.Equal("target_not_empty", refusal.GetProperty("code").GetString());
+                    Assert.Equal(409, refusal.GetProperty("httpStatus").GetInt32());
+                    AssertDiagnostic(refusal.GetProperty("details"), projectId, branch);
+                    var after = await wrapper.InvokeAsync(layout, "Enrollment", projectId, ct);
+                    Assert.Equal("result", after.GetProperty("type").GetString());
+                    Assert.True(JsonElement.DeepEquals(expectedSelection, after.GetProperty("result")));
+                    Assert.Equal("TODO-X"u8.ToArray(), await File.ReadAllBytesAsync(original, ct));
+                    Assert.Equal(targetEntries, Directory.GetFileSystemEntries(target.FullName).OrderBy(path => path, StringComparer.Ordinal));
+                    Assert.Equal(before, await ReadWorkspaceRowsAsync());
+                    TestContext.Current.TestOutputHelper?.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        layout,
+                        selection,
+                        refused = refusal.GetProperty("code").GetString(),
+                        filesUnchanged = true,
+                        workspaceRowsUnchanged = true,
+                    }));
+                }
+
+                Task<string[]> ReadWorkspaceRowsAsync() => control.Workspaces.AsNoTracking().OrderBy(row => row.WorkspaceId)
+                    .Select(row => row.WorkspaceId + "|" + row.WorkspacePath + "|" + row.Name).ToArrayAsync(ct);
+            }
 
             var initialAudit = await sdk.GetProjectAuditDeliveryStatusAsync(projectId, ct);
             Assert.Equal((projectId, "LG", 0, 0), (initialAudit.ProjectId, initialAudit.NodeId,

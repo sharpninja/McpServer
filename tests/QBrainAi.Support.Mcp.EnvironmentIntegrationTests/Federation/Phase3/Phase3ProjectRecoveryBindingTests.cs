@@ -196,7 +196,12 @@ public sealed class Phase3ProjectRecoveryBindingTests
         settings["Mcp:Auth:Audience"] = Phase3SeedPlanningServiceTests.SeedPlanningHost.Audience;
         var signingKey = new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32));
         await using var host = new Phase3SeedPlanningServiceTests.SeedPlanningHost(settings, signingKey);
+        var wrapperScript = Environment.GetEnvironmentVariable(InstalledDiagnosticWrapper.ScriptVariable);
+        if (!string.IsNullOrWhiteSpace(wrapperScript))
+            host.UseKestrel(0);
         using var http = host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        if (!string.IsNullOrWhiteSpace(wrapperScript))
+            http.BaseAddress = InstalledDiagnosticWrapper.GetSocketOrigin(host.Services);
         await using (var initialize = host.Services.CreateAsyncScope())
         {
             var control = initialize.ServiceProvider.GetRequiredService<McpDbContext>();
@@ -263,6 +268,67 @@ public sealed class Phase3ProjectRecoveryBindingTests
         using var refused = JsonDocument.Parse(await CallAsync("todos", todoPath, bearer));
         Assert.Equal("export_destination_exists", refused.RootElement.GetProperty("code").GetString());
         Assert.Equal(sqliteHash, await FileHashAsync(sqlitePath, token));
+
+        // 2026-12-18: TEST-MCP-231. Compare native installed R3 exports with the authorized typed export.
+        if (!string.IsNullOrWhiteSpace(wrapperScript))
+        {
+            var typed = new QBrainAi.Client.FederationClient(http, new QBrainAi.Client.QBrainAiClientOptions
+            {
+                BaseUrl = http.BaseAddress!,
+                WorkspacePath = route.LocalPath,
+                BearerToken = bearer,
+            });
+            var typedReceipt = await typed.ExportMigrationTodosAsync(
+                new QBrainAi.Client.Models.FederationRecoveryExportRequest(route.ProjectId,
+                    Path.Combine(root.FullName, "todos-recovery-typed")), token);
+            Assert.Equal(retainedHash, typedReceipt.RetainedSourceSha256);
+            Assert.Equal(mainHead, Assert.Single(typedReceipt.Branches).Head);
+            var wrapper = await InstalledDiagnosticWrapper.CreateAsync(wrapperScript, route.LocalPath,
+                Path.Combine(root.FullName, "export-wrapper-home"), http.BaseAddress!, workspaceKey, bearer, token);
+            foreach (var layout in InstalledDiagnosticWrapper.SelectLayouts())
+            {
+                var destination = Path.Combine(root.FullName, "todos-recovery-" + layout);
+                var response = await wrapper.InvokeAsync(layout, "Export", route.ProjectId, token,
+                    "-Destination", destination);
+                Assert.Equal("result", response.GetProperty("type").GetString());
+                var receipt = Assert.IsType<QBrainAi.Client.Models.FederationRecoveryExportReceipt>(
+                    response.GetProperty("result").Deserialize<QBrainAi.Client.Models.FederationRecoveryExportReceipt>(
+                        JsonSerializerOptions.Web));
+                Assert.Equal((typedReceipt.ProjectId, typedReceipt.Mode, typedReceipt.SchemaVersion,
+                    typedReceipt.RetainedSourceSha256), (receipt.ProjectId, receipt.Mode, receipt.SchemaVersion,
+                    receipt.RetainedSourceSha256));
+                Assert.False(string.IsNullOrWhiteSpace(receipt.Boundary));
+                var typedBranch = Assert.Single(typedReceipt.Branches);
+                var observed = Assert.Single(receipt.Branches);
+                Assert.Equal((typedBranch.Branch, typedBranch.Head, typedBranch.WorkingRoot),
+                    (observed.Branch, observed.Head, observed.WorkingRoot));
+                Assert.Equal(observed.SqliteSha256, await FileHashAsync(observed.SqlitePath, token));
+                await using var recovered = new SqliteConnection(new SqliteConnectionStringBuilder
+                {
+                    DataSource = observed.SqlitePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false,
+                }.ConnectionString);
+                await recovered.OpenAsync(token);
+                Assert.Equal("post-cutover", await ReadAsync(recovered, "SELECT Title FROM TodoItems WHERE Id='TODO-7'", token));
+                var retry = await wrapper.InvokeAsync(layout, "Export", route.ProjectId, token, "-Destination", destination);
+                Assert.Equal("error", retry.GetProperty("type").GetString());
+                Assert.Equal("export_destination_exists", retry.GetProperty("code").GetString());
+                Assert.Equal(observed.SqliteSha256, await FileHashAsync(observed.SqlitePath, token));
+                TestContext.Current.TestOutputHelper?.WriteLine(JsonSerializer.Serialize(new
+                {
+                    fixture = "R3Export",
+                    layout,
+                    agent = response.GetProperty("agent").GetString(),
+                    receipt.ProjectId,
+                    receipt.Boundary,
+                    receipt.RetainedSourceSha256,
+                    observed.Head,
+                    observed.WorkingRoot,
+                    observed.SqliteSha256,
+                    retry = retry.GetProperty("code").GetString(),
+                }));
+            }
+        }
+
         return await CallAsync("project", output, bearer);
     }
 

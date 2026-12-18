@@ -16,6 +16,7 @@ using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Storage.Entities;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase2;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase4;
+using QBrainAi.Support.Mcp.Tests.Federation.Phase7;
 using SchemaContract = QBrainAi.Support.Mcp.Tests.Federation.Phase6.FederationMergeReviewContract;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase2;
@@ -58,18 +59,29 @@ public sealed partial class FederationLocalExecutionBindingTests
 
     /// <summary>Commits an ordinary authenticated node edit and waits for its independently persisted delivery receipt.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-175 ac-VersionCommitTriggersSync, FR-MCP-178,
-    /// TR-MCP-FEDERATION-002/005/008 and TEST-MCP-223/226/229.</remarks>
+    /// TR-MCP-FEDERATION-002/005/008 and TEST-MCP-223/226/229.
+    /// 2026-12-18: Bind the same publication assertions to an installed wrapper when a fixture is supplied.</remarks>
     internal static async Task<string> VerifyPhase5PublicationOriginAsync(FederationProjectRoute route, string connection,
-        FederationNativeCloneRemote remote, string pin, string secret, Guid requestId, Task preparationSeen, Task? droppedReply)
+        FederationNativeCloneRemote remote, string pin, string secret, Guid requestId, Task preparationSeen,
+        Task? missingReply, TaskCompletionSource? releaseOrdinaryReply, Task? polledAfterOrdinaryReply,
+        (string Script, string Layout)? wrapper)
     {
         var settings = NativeWorkerSettings(route, remote, pin, secret);
         var issuer = new LocalTokenIssuer($"fed.project.{route.ProjectId:D}.read fed.project.{route.ProjectId:D}.publish");
         await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", editingSession: route.OwnerSubjectId,
-            issuer: issuer, settings: settings, externalProject: connection);
+            issuer: issuer, settings: settings, externalProject: connection, exposeWrapperFixture: wrapper.HasValue);
         await node.PrepareAsync();
-        var committed = await node.CommitPhase5CandidateAsync(requestId, preparationSeen, droppedReply);
-        await node.VerifyPublishedOperationAsync(requestId, committed, issuer.Issue(route.OwnerSubjectId), droppedReply is not null);
-        return committed;
+        try
+        {
+            var committed = await node.CommitPhase5CandidateAsync(requestId, preparationSeen, missingReply);
+            await node.VerifyPublishedOperationAsync(requestId, committed, issuer.Issue(route.OwnerSubjectId),
+                missingReply is not null, releaseOrdinaryReply, polledAfterOrdinaryReply, wrapper);
+            return committed;
+        }
+        finally
+        {
+            releaseOrdinaryReply?.TrySetResult();
+        }
     }
 
     /// <summary>Lets the normal polling worker restore an exact observation through pinned native transport.</summary>
@@ -136,19 +148,23 @@ public sealed partial class FederationLocalExecutionBindingTests
     /// <summary>Observes a conflict opened by the ordinary node worker and its authenticated project route.</summary>
     /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview, TR-MCP-FEDERATION-007 and TEST-MCP-228.
     /// 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227. Verify a stale resolution only when the case
-    /// supplies an independent next hub publication.</remarks>
+    /// supplies an independent next hub publication.
+    /// 2026-12-18: TEST-MCP-231 R2. With an installed wrapper fixture, check the exact stale review over loopback.</remarks>
     internal static async Task<FederationArchivedConflict> VerifyPhase6ReviewOriginAsync(FederationProjectRoute route,
         string connection, FederationNativeCloneRemote remote, string pin, string secret,
-        Func<CancellationToken, Task<bool>> reviewReported, Func<CancellationToken, Task<string>>? advanceHub, Func<string> readHubWork)
+        Func<CancellationToken, Task<bool>> reviewReported, Func<CancellationToken, Task<string>>? advanceHub, Func<string> readHubWork,
+        string? wrapperScript = null)
     {
         var settings = NativeWorkerSettings(route, remote, pin, secret);
         settings[$"Mcp:Federation:InitialClone:{route.ProjectId:D}:Endpoint"] = remote.Endpoint.AbsoluteUri;
+        var tokenIssuer = new LocalTokenIssuer($"fed.project.{route.ProjectId:D}.publish");
         await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", editingSession: null,
-            issuer: new LocalTokenIssuer($"fed.project.{route.ProjectId:D}.publish"), settings: settings, externalProject: connection);
+            issuer: tokenIssuer, settings: settings, externalProject: connection,
+            exposeWrapperFixture: !string.IsNullOrWhiteSpace(wrapperScript));
         await node.PrepareAsync();
         var archive = await node.ObservePhase6ReviewAsync(reviewReported, readHubWork);
         if (advanceHub is not null)
-            await node.VerifyStalePhase6ReviewAsync(archive, advanceHub);
+            await node.VerifyStalePhase6ReviewAsync(archive, advanceHub, wrapperScript, tokenIssuer.Issue(route.OwnerSubjectId));
         return archive;
     }
 
@@ -590,8 +606,10 @@ public sealed partial class FederationLocalExecutionBindingTests
         }
 
         /// <summary>Previews the exact review, advances the authoritative hub ref and calls the actual resolution endpoint.</summary>
-        /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-StaleReviewRejected, TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
-        internal async Task VerifyStalePhase6ReviewAsync(FederationArchivedConflict archive, Func<CancellationToken, Task<string>> advanceHub)
+        /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-StaleReviewRejected, TR-MCP-FEDERATION-007 and TEST-MCP-228.
+        /// 2026-12-18: FR-MCP-183 ac-EveryPluginUsesSameContract and TEST-MCP-231 R2. Preserve the REST refusal and compare the installed wrapper.</remarks>
+        internal async Task VerifyStalePhase6ReviewAsync(FederationArchivedConflict archive, Func<CancellationToken, Task<string>> advanceHub,
+            string? wrapperScript, string bearer)
         {
             var path = $"conflicts/{archive.Id:D}";
             using var previewRequest = CommitHttpRequest(HttpMethod.Get, $"{path}/preview?branch=main");
@@ -615,6 +633,47 @@ public sealed partial class FederationLocalExecutionBindingTests
             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
             using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(CommitToken));
             Assert.Equal("stale_review", body.RootElement.GetProperty("code").GetString());
+            if (!string.IsNullOrWhiteSpace(wrapperScript))
+            {
+                var typed = new QBrainAi.Client.FederationClient(Client, new QBrainAi.Client.QBrainAiClientOptions
+                {
+                    BaseUrl = Client.BaseAddress!,
+                    WorkspacePath = _workspace,
+                    BearerToken = bearer,
+                });
+                var session = new QBrainAi.Client.Models.FederationBranchSession(Route.ProjectId, Route.Branch,
+                    lease.OwnerSessionId, lease.Fence);
+                var resolution = new QBrainAi.Client.Models.FederationProjectReviewResolution(Guid.NewGuid(),
+                    archive.LocalHead, archive.IncomingHead, "keep_local");
+                var rejected = await Assert.ThrowsAsync<QBrainAi.Client.McpConflictException>(() =>
+                    typed.ResolveProjectReviewAsync(session, archive.Id, resolution, CommitToken));
+                Assert.Equal("stale_review", rejected.ErrorCode);
+                Assert.Equal(409, rejected.StatusCode);
+
+                await WriteInstalledWrapperMarkerAsync();
+                var home = await WriteInstalledWrapperSessionAsync("review-parity", bearer);
+                var arguments = JsonSerializer.Serialize(new { session, reviewId = archive.Id, resolution }, JsonSerializerOptions.Web);
+                foreach (var layout in InstalledDiagnosticWrapper.SelectLayouts())
+                {
+                    var observed = await RunInstalledWrapperProbeAsync(wrapperScript, home, "-Cache", Path.Combine(home, "cache-" + layout),
+                        "-Layout", layout, "-Operation", "Review", "-TypedArguments", arguments);
+                    Assert.Equal("error", observed.GetProperty("type").GetString());
+                    Assert.Equal(rejected.ErrorCode, observed.GetProperty("code").GetString());
+                    Assert.Equal(rejected.StatusCode, observed.GetProperty("httpStatus").GetInt32());
+                    Assert.Equal(status.Local, (await CommitHistory.StatusAsync(Route, CommitToken)).Local);
+                    TestContext.Current.TestOutputHelper?.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        fixture = "R2",
+                        layout,
+                        agent = observed.GetProperty("agent").GetString(),
+                        reviewId = archive.Id,
+                        resolution.RequestId,
+                        status = rejected.StatusCode,
+                        code = rejected.ErrorCode,
+                        localUnchanged = true,
+                    }));
+                }
+            }
             Assert.Equal(status.Local, (await CommitHistory.StatusAsync(Route, CommitToken)).Local);
             var stored = await Host.Services.GetRequiredService<FederationReviewControlStore>()
                 .ReadReviewsAsync(Route.Scope, archive.Id, CommitToken);
@@ -679,10 +738,20 @@ public sealed partial class FederationLocalExecutionBindingTests
 
         /// <summary>Uses the plugin's typed REPL commands to read, resume and cancel the same confirmed native publication.</summary>
         /// <remarks>2026-12-17: FR-MCP-181 ac-PluginRecoveryControls, TR-MCP-FEDERATION-008 and TEST-MCP-229.
-        /// The hub fixture independently checks its public head and publication generation after all calls return.</remarks>
-        internal async Task VerifyPublishedOperationAsync(Guid requestId, string publishedHead, string bearer, bool expectPending)
+        /// The hub fixture independently checks its public head and publication generation after all calls return.
+        /// 2026-12-18: Cancel while the native reply is held, then wait for the next poll before verifying the same receipt.
+        /// An installed wrapper can drive the same commands using a private, signed-in project fixture.</remarks>
+        internal async Task VerifyPublishedOperationAsync(Guid requestId, string publishedHead, string bearer, bool expectPending,
+            TaskCompletionSource? releaseOrdinaryReply, Task? polledAfterOrdinaryReply, (string Script, string Layout)? wrapper)
         {
             var before = (await CommitHistory.StatusAsync(Route, CommitToken)).Local;
+            string? home = null;
+            if (wrapper.HasValue)
+            {
+                await WriteInstalledWrapperMarkerAsync();
+                home = await WriteInstalledWrapperSessionAsync("publication", bearer);
+            }
+
             var client = new QBrainAi.Client.QBrainAiClient(Client, new QBrainAi.Client.QBrainAiClientOptions
             {
                 BaseUrl = Client.BaseAddress!,
@@ -703,7 +772,23 @@ public sealed partial class FederationLocalExecutionBindingTests
             Assert.Null(status.CancellationReceiptId);
             var intent = new FederationPublicationIntent(Route.Scope, publishedHead, requestId, Route.OwnerSubjectId);
             var store = Host.Services.GetRequiredService<FederationCommitIntentStore>();
-            Assert.Equal(!expectPending, await store.IsAcknowledgedAsync(intent, CommitToken));
+            var pending = !await store.IsAcknowledgedAsync(intent, CommitToken);
+            Assert.Equal(expectPending, pending);
+            if (releaseOrdinaryReply is not null)
+            {
+                var pendingCancellation = await InvokeAsync(nameof(QBrainAi.Client.FederationClient.CancelAuthoredPublicationAsync));
+                releaseOrdinaryReply.TrySetResult();
+                Assert.NotNull(polledAfterOrdinaryReply);
+                await polledAfterOrdinaryReply.WaitAsync(TimeSpan.FromSeconds(90), CommitToken);
+                var afterLateReply = await InvokeAsync(nameof(QBrainAi.Client.FederationClient.GetAuthoredPublicationStatusAsync));
+                FederationPendingDeliveryContract.AssertCancellation(status, pending, pendingCancellation, afterLateReply);
+                Assert.Equal(pendingCancellation, await InvokeAsync(nameof(QBrainAi.Client.FederationClient.CancelAuthoredPublicationAsync)));
+                Assert.True(await store.IsAcknowledgedAsync(intent, CommitToken));
+                Assert.Equal(before, (await CommitHistory.StatusAsync(Route, CommitToken)).Local);
+                RecordWrapperEvidence("held-original-reply", pendingCancellation);
+                return;
+            }
+
             Assert.Equal(status, await InvokeAsync(nameof(QBrainAi.Client.FederationClient.ResumeAuthoredPublicationAsync)));
             Assert.True(await store.IsAcknowledgedAsync(intent, CommitToken));
 
@@ -715,9 +800,39 @@ public sealed partial class FederationLocalExecutionBindingTests
             Assert.Equal(cancellation, await InvokeAsync(nameof(QBrainAi.Client.FederationClient.CancelAuthoredPublicationAsync)));
             Assert.Equal(before, (await CommitHistory.StatusAsync(Route, CommitToken)).Local);
 
-            async Task<QBrainAi.Client.Models.FederationAuthoredPublicationStatus> InvokeAsync(string operation) =>
-                Assert.IsType<QBrainAi.Client.Models.FederationAuthoredPublicationStatus>(
+            RecordWrapperEvidence("lost-original-reply", cancellation);
+
+            async Task<QBrainAi.Client.Models.FederationAuthoredPublicationStatus> InvokeAsync(string operation)
+            {
+                if (wrapper is { } installed && home is not null)
+                {
+                    var result = await RunInstalledWrapperProbeAsync(installed.Script, home, "-Layout", installed.Layout,
+                        "-Operation", operation, "-Branch", Route.Branch, "-RequestId", requestId.ToString("D"));
+                    return Assert.IsType<QBrainAi.Client.Models.FederationAuthoredPublicationStatus>(
+                        result.Deserialize<QBrainAi.Client.Models.FederationAuthoredPublicationStatus>(JsonSerializerOptions.Web));
+                }
+
+                return Assert.IsType<QBrainAi.Client.Models.FederationAuthoredPublicationStatus>(
                     await repl.InvokeAsync("federation", operation, arguments, CommitToken));
+            }
+
+            void RecordWrapperEvidence(string scenario, QBrainAi.Client.Models.FederationAuthoredPublicationStatus result)
+            {
+                if (wrapper is { } installed)
+                    TestContext.Current.TestOutputHelper?.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        installed.Layout,
+                        scenario,
+                        result.ProjectId,
+                        result.Branch,
+                        result.RequestId,
+                        result.PublishedHead,
+                        result.ReceiptId,
+                        result.CancellationOutcome,
+                        result.CancellationReceiptId,
+                        LegacyOutboundInvocations,
+                    }));
+            }
         }
 
         /// <summary>Checks offline, locally authored, published, and restored observations without dispatching publication.</summary>

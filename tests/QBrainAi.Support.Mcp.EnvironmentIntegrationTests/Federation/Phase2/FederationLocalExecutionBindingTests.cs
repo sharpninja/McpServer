@@ -662,7 +662,7 @@ public sealed partial class FederationLocalExecutionBindingTests
     private sealed partial class NativeLocalExecutionProbe(
         string node, string role, LeaseClock? clock = null, string? editingSession = "fixture-author",
         LocalTokenIssuer? issuer = null, ObservedEffectDependencies? effects = null,
-        IReadOnlyDictionary<string, string?>? settings = null, string? externalProject = null) : ILocalExecutionProbe, IAsyncDisposable
+        IReadOnlyDictionary<string, string?>? settings = null, string? externalProject = null, bool exposeWrapperFixture = false) : ILocalExecutionProbe, IAsyncDisposable
     {
         private readonly string _workspace = Directory.CreateTempSubdirectory("phase2-local-").FullName;
         private readonly bool _directProxy = string.Equals(role, "DirectProxy", StringComparison.Ordinal);
@@ -1282,8 +1282,12 @@ public sealed partial class FederationLocalExecutionBindingTests
         private async Task OpenApplicationAsync()
         {
             var projectConnection = externalProject ?? _dolt?.ProjectConnection;
-            _host = new LocalProjectHost(_workspace, node, role, _branch, projectConnection, _upstream, clock, issuer, effects, settings);
-            _client = _host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+            _host = new LocalProjectHost(_workspace, node, role, _branch, projectConnection, _upstream, clock, issuer, effects, settings, exposeWrapperFixture);
+            // 2026-12-18: TEST-MCP-236. Only explicitly selected installed wrapper fixtures need a real loopback socket.
+            if (exposeWrapperFixture)
+                _host.UseKestrel(kestrel => kestrel.Listen(System.Net.IPAddress.Loopback, 0));
+            _host.ClientOptions.AllowAutoRedirect = false;
+            _client = _host.CreateClient();
             await using var scope = _host.Services.CreateAsyncScope();
             var database = scope.ServiceProvider.GetRequiredService<McpDbContext>();
             var cancellation = TestContext.Current.CancellationToken;
@@ -1328,7 +1332,7 @@ public sealed partial class FederationLocalExecutionBindingTests
     private sealed class LocalProjectHost(
         string workspace, string node, string role, string branch, string? dolt, UpstreamObservation upstream,
         LeaseClock? clock, LocalTokenIssuer? issuer, ObservedEffectDependencies? effects,
-        IReadOnlyDictionary<string, string?>? additionalSettings)
+        IReadOnlyDictionary<string, string?>? additionalSettings, bool exposeWrapperFixture)
         : WebApplicationFactory<McpApiEntryPoint>
     {
         /// <inheritdoc />
@@ -1400,7 +1404,7 @@ public sealed partial class FederationLocalExecutionBindingTests
             builder.ConfigureTestServices(services =>
             {
                 services.AddHttpClient(FederationProxyService.HttpClientName)
-                    .ConfigurePrimaryHttpMessageHandler(() => new UpstreamHandler(upstream));
+                    .ConfigurePrimaryHttpMessageHandler(() => new UpstreamHandler(upstream, exposeWrapperFixture));
                 if (clock is not null)
                     services.AddSingleton<TimeProvider>(clock);
                 if (issuer is not null)
@@ -1590,11 +1594,19 @@ public sealed partial class FederationLocalExecutionBindingTests
     }
 
     /// <summary>Observes only the upstream client while the rest of the request runs against the real host.</summary>
-    private sealed class UpstreamHandler(UpstreamObservation observation) : HttpMessageHandler
+    private sealed class UpstreamHandler(UpstreamObservation observation, bool allowFixtureHealth) : HttpMessageHandler
     {
-        /// <inheritdoc />
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(observation.Send());
+        /// <summary>Answers only the isolated host liveness check independently of legacy business calls.</summary>
+        /// <remarks>2026-12-18: TEST-MCP-236 ac-PluginEffectBoundary. Keeps real marker nonce checks active while
+        /// preserving the refusal and call counter for every legacy business request in the installed-wrapper fixture.</remarks>
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (allowFixtureHealth && request.Method == HttpMethod.Get &&
+                request.RequestUri is { Host: "unavailable.invalid", AbsolutePath: "/health" })
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+
+            return Task.FromResult(observation.Send());
+        }
     }
 
     /// <summary>Title returned by the ordinary TODO GET.</summary>

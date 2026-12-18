@@ -131,6 +131,7 @@
     <!-- 2026-12-17, TR-MCP-NUKE-019 AC-7 and TEST-MCP-231. Native bindings share the assertion helpers.
          The mock-only cases compile and run with the unit project. -->
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationMaintenanceMcpContract.cs" Link="Shared/Federation/Phase6/FederationMaintenanceMcpContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase7/FederationPendingDeliveryContract.cs" Link="Shared/Federation/Phase7/FederationPendingDeliveryContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase3/FederationSeedMcpLifecycleContract.cs" Link="Shared/Federation/Phase3/FederationSeedMcpLifecycleContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase1/ConfiguredProviderResolutionProbe.cs" Link="Shared/Federation/Phase1/ConfiguredProviderResolutionProbe.cs" />
     <!-- The desired schema pin supplies the independent expectation for the live Phase 1 fixture. -->
