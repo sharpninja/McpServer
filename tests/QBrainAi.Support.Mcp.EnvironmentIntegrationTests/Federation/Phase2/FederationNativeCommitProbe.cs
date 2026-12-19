@@ -552,7 +552,9 @@ public sealed partial class FederationLocalExecutionBindingTests
         }
 
         /// <summary>Checks the user-visible review and independently reads the persisted node archive and hub receipt.</summary>
-        /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview and TEST-MCP-228.</remarks>
+        /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview and TEST-MCP-228.
+        /// <para>2026-12-18: FR-MCP-180 ac-SameCellConflictNeedsReview and TEST-MCP-228. On Legion 2, allow the four
+        /// authenticated archive pushes to complete while observing the same durable review receipt.</para></remarks>
         internal async Task<FederationArchivedConflict> ObservePhase6ReviewAsync(Func<CancellationToken, Task<bool>> reviewReported, Func<string> readHubWork)
         {
             Assert.Null(await Leases.ReadAsync(Route.Scope, CommitToken));
@@ -560,7 +562,7 @@ public sealed partial class FederationLocalExecutionBindingTests
             Host.Services.GetRequiredService<ILoggerFactory>().AddProvider(diagnostics);
             Host.Services.GetRequiredService<FederationNodePollCadence>().Wake();
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CommitToken);
-            deadline.CancelAfter(TimeSpan.FromSeconds(120));
+            deadline.CancelAfter(TimeSpan.FromMinutes(4));
             try
             {
                 while (!await reviewReported(deadline.Token))
