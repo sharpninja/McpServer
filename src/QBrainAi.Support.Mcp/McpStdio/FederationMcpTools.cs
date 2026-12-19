@@ -594,6 +594,11 @@ public sealed class FederationMcpTools(IServiceProvider services)
             var token = binding.Token ?? throw new FederationHistoryException("lease_lost");
             var resolution = services.GetService<FederationReviewResolution>()
                 ?? throw new FederationHistoryException("remote_unavailable");
+            // 2026-12-19: TEST-MCP-231, ac-EveryPluginUsesSameContract. Audit the admitted invocation independently.
+            var http = services.GetService<IHttpContextAccessor>()?.HttpContext;
+            if (http is not null)
+                await FederationHistoryInvocationAudit.RecordAsync(services, route, actor,
+                    http.Request.Headers["X-Federation-Agent"], request.RequestId, reviewId, cancellationToken).ConfigureAwait(false);
             var result = await resolution.ResolveAsync(route, reviewId, token, actor, request, cancellationToken).ConfigureAwait(false);
             return new { contractVersion = 1, projectId, branch = route.Branch, reviewId, result.CommitHash, result.PublicationState };
         });
@@ -810,6 +815,11 @@ public sealed class FederationMcpTools(IServiceProvider services)
         {
             var actor = binding.Actor ?? throw new FederationHistoryException("invalid_token");
             var token = binding.Token ?? throw new FederationHistoryException("lease_lost");
+            // 2026-12-19: TEST-MCP-231, ac-EveryPluginUsesSameContract. Audit the admitted invocation independently.
+            var http = services.GetService<IHttpContextAccessor>()?.HttpContext;
+            if (http is not null)
+                await FederationHistoryInvocationAudit.RecordAsync(services, route, actor,
+                    http.Request.Headers["X-Federation-Agent"], request.RequestId, null, cancellationToken).ConfigureAwait(false);
             var result = await services.GetRequiredService<FederationLocalHistoryService>()
                 .CommitAsync(route, token, actor, request, cancellationToken).ConfigureAwait(false);
             return new

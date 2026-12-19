@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using QBrainAi.Client;
 using QBrainAi.Client.Models;
 using QBrainAi.Support.Mcp.Storage.Database;
@@ -41,13 +42,10 @@ public sealed partial class FederationLocalExecutionBindingTests
             var session = new FederationBranchSession(Route.ProjectId, Route.Branch, lease.SessionId, lease.Fence);
             var commit = new FederationBranchCommit(FederationCommitContract.RequestId, preview.Head, preview.WorkingSet,
                 Route.OwnerSubjectId, "Wrapper parity authored commit");
-            var typed = new FederationClient(Client, new QBrainAiClientOptions
-            {
-                BaseUrl = Client.BaseAddress!,
-                WorkspacePath = _workspace,
-                BearerToken = bearer,
-            });
+            var typed = CreateHistoryParityClient(bearer, FederationAgentSource.Codex);
+            var beforeAudit = await ReadHistoryParityAuditAsync();
             var result = await typed.CommitBranchAsync(session, commit, CommitToken);
+            await ReadNewHistoryParityAuditAsync(beforeAudit, FederationAgentSource.Codex, commit.RequestId, reviewId: null);
             var after = CommitNative.ReadNativeHeads();
             Assert.Equal((1, Route.ProjectId, Route.Branch, after.Local, "committed_locally"),
                 (result.ContractVersion, result.ProjectId, result.Branch, result.CommitHash, result.PublicationState));
@@ -63,17 +61,25 @@ public sealed partial class FederationLocalExecutionBindingTests
                 var arguments = JsonSerializer.Serialize(new { session, commit }, JsonSerializerOptions.Web);
                 foreach (var layout in InstalledDiagnosticWrapper.SelectLayouts())
                 {
+                    var source = HistoryParitySource(layout);
+                    beforeAudit = await ReadHistoryParityAuditAsync();
+                    Assert.Equal(result, await CreateHistoryParityClient(bearer, source).CommitBranchAsync(session, commit, CommitToken));
+                    var typedAudit = await ReadNewHistoryParityAuditAsync(beforeAudit, source, commit.RequestId, reviewId: null);
+                    beforeAudit = await ReadHistoryParityAuditAsync();
                     var observed = await RunInstalledWrapperProbeAsync(script, home, "-Cache", Path.Combine(home, "cache-" + layout),
                         "-Layout", layout, "-Operation", "Commit", "-TypedArguments", arguments);
                     Assert.Equal("result", observed.GetProperty("type").GetString());
                     Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(result, JsonSerializerOptions.Web),
                         observed.GetProperty("result")));
                     Assert.Equal(after, CommitNative.ReadNativeHeads());
+                    var wrapperAudit = await ReadNewHistoryParityAuditAsync(beforeAudit, source, commit.RequestId, reviewId: null);
+                    Assert.Equal(typedAudit, wrapperAudit);
                     TestContext.Current.TestOutputHelper?.WriteLine(JsonSerializer.Serialize(new
                     {
                         fixture = "R1",
                         layout,
-                        agent = observed.GetProperty("agent").GetString(),
+                        agent = wrapperAudit.Agent,
+                        actor = wrapperAudit.Actor,
                         commit.RequestId,
                         result,
                         nativeHeadsUnchangedOnReplay = true,
@@ -82,6 +88,63 @@ public sealed partial class FederationLocalExecutionBindingTests
                 Assert.Equal(0, LegacyOutboundInvocations);
             }
         }
+
+        /// <summary>Creates the typed comparison client with the independently expected layout source.</summary>
+        /// <remarks>2026-12-19: TEST-MCP-231 ac-EveryPluginUsesSameContract, R1 and R2.</remarks>
+        private FederationClient CreateHistoryParityClient(string bearer, FederationAgentSource source) =>
+            new(Client, new QBrainAiClientOptions
+            {
+                BaseUrl = Client.BaseAddress!,
+                WorkspacePath = _workspace,
+                BearerToken = bearer,
+                FederationAgent = source,
+            });
+
+        /// <summary>Reads the existing control ledger before or after a single invocation.</summary>
+        /// <remarks>2026-12-19: TEST-MCP-231 ac-EveryPluginUsesSameContract, R1 and R2.</remarks>
+        private Task<IReadOnlyList<FederationAuditRecord>> ReadHistoryParityAuditAsync() =>
+            Host.Services.GetRequiredService<FederationAuditLedger>()
+                .ReadHistoricalAsync(Route.ProjectId, Route.NodeId, CommitToken);
+
+        /// <summary>Checks fresh server-side evidence for the exact request and returns its normalized identity.</summary>
+        /// <remarks>2026-12-19: TEST-MCP-231 ac-EveryPluginUsesSameContract, R1 and R2.
+        /// The expected source is independent of the wrapper output and a preceding typed record cannot satisfy this check.</remarks>
+        private async Task<(string Actor, string Agent)> ReadNewHistoryParityAuditAsync(
+            IReadOnlyList<FederationAuditRecord> before, FederationAgentSource source, Guid requestId, Guid? reviewId)
+        {
+            var previous = before.Select(item => item.RecordId).ToHashSet();
+            var after = await ReadHistoryParityAuditAsync();
+            var record = Assert.Single(after, item => item.Action == "history_invoked" && !previous.Contains(item.RecordId));
+            Assert.True(record.OriginSequence > 0);
+            Assert.Equal((Route.ProjectId, Route.NodeId, Route.OwnerSubjectId), (record.ProjectId, record.OriginNodeId, record.Actor));
+            Assert.Equal((reviewId is null ? "commit" : "review", (reviewId ?? requestId).ToString("D")),
+                (record.EntityKind, record.EntityId));
+            Assert.Equal(FederationAuditRecord.HashPayload(record.Payload), record.PayloadHash);
+            using var payload = JsonDocument.Parse(record.Payload);
+            var invocation = payload.RootElement;
+            Assert.Equal(Route.Branch, invocation.GetProperty("branch").GetString());
+            Assert.Equal(requestId, invocation.GetProperty("requestId").GetGuid());
+            Assert.Equal(reviewId, invocation.GetProperty("reviewId").ValueKind == JsonValueKind.Null
+                ? null : invocation.GetProperty("reviewId").GetGuid());
+            var agent = Assert.IsType<string>(invocation.GetProperty("agentSource").GetString());
+            Assert.Equal(source.ToString(), agent);
+            return (record.Actor, agent);
+        }
+
+        /// <summary>Names the typed source expected for each installed layout independently of its output.</summary>
+        /// <remarks>2026-12-19: TEST-MCP-231 ac-EveryPluginUsesSameContract. Both Cline layouts use the same declared source.</remarks>
+        private static FederationAgentSource HistoryParitySource(string layout) => layout switch
+        {
+            "claude-code" => FederationAgentSource.ClaudeCode,
+            "claude-cowork" => FederationAgentSource.ClaudeCowork,
+            "cline" or "cline-v2" => FederationAgentSource.Cline,
+            "codex" => FederationAgentSource.Codex,
+            "copilot" => FederationAgentSource.Copilot,
+            "grok-bot" => FederationAgentSource.GrokBot,
+            "grok" => FederationAgentSource.GrokCode,
+            "opencode" => FederationAgentSource.OpenCode,
+            _ => throw new ArgumentOutOfRangeException(nameof(layout)),
+        };
     }
 }
 

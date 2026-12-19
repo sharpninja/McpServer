@@ -186,6 +186,9 @@ public sealed class FederationHistoryController(
                 return Failure("lease_lost", projectId, route.Branch, request.RequestId);
             var resolution = HttpContext.RequestServices.GetService<FederationReviewResolution>()
                 ?? throw new FederationHistoryException("remote_unavailable");
+            // 2026-12-19: TEST-MCP-231, ac-EveryPluginUsesSameContract. Audit the admitted invocation independently.
+            await FederationHistoryInvocationAudit.RecordAsync(HttpContext.RequestServices, route, actor,
+                Request.Headers["X-Federation-Agent"], request.RequestId, reviewId, cancellationToken).ConfigureAwait(false);
             var result = await resolution.ResolveAsync(route, reviewId, token, actor, request, cancellationToken).ConfigureAwait(false);
             return StatusCode(result.AlreadyApplied ? StatusCodes.Status200OK : StatusCodes.Status201Created,
                 new { contractVersion = 1, projectId, branch = route.Branch, reviewId, result.CommitHash, result.PublicationState });
@@ -235,6 +238,9 @@ public sealed class FederationHistoryController(
             if (token is null)
                 return Failure("lease_lost", projectId, route.Branch, request.RequestId);
 
+            // 2026-12-19: TEST-MCP-231, ac-EveryPluginUsesSameContract. Audit the admitted invocation independently.
+            await FederationHistoryInvocationAudit.RecordAsync(HttpContext.RequestServices, route, actor,
+                Request.Headers["X-Federation-Agent"], request.RequestId, null, cancellationToken).ConfigureAwait(false);
             var result = await history.CommitAsync(route, token, actor, request, cancellationToken).ConfigureAwait(false);
             var response = new { contractVersion = 1, projectId, branch = route.Branch, result.CommitHash, result.PublicationState };
             return StatusCode(result.AlreadyApplied ? StatusCodes.Status200OK : StatusCodes.Status201Created, response);

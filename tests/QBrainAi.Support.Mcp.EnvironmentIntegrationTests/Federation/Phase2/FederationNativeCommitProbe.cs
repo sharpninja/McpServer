@@ -637,37 +637,42 @@ public sealed partial class FederationLocalExecutionBindingTests
             Assert.Equal("stale_review", body.RootElement.GetProperty("code").GetString());
             if (!string.IsNullOrWhiteSpace(wrapperScript))
             {
-                var typed = new QBrainAi.Client.FederationClient(Client, new QBrainAi.Client.QBrainAiClientOptions
-                {
-                    BaseUrl = Client.BaseAddress!,
-                    WorkspacePath = _workspace,
-                    BearerToken = bearer,
-                });
                 var session = new QBrainAi.Client.Models.FederationBranchSession(Route.ProjectId, Route.Branch,
                     lease.OwnerSessionId, lease.Fence);
                 var resolution = new QBrainAi.Client.Models.FederationProjectReviewResolution(Guid.NewGuid(),
                     archive.LocalHead, archive.IncomingHead, "keep_local");
-                var rejected = await Assert.ThrowsAsync<QBrainAi.Client.McpConflictException>(() =>
-                    typed.ResolveProjectReviewAsync(session, archive.Id, resolution, CommitToken));
-                Assert.Equal("stale_review", rejected.ErrorCode);
-                Assert.Equal(409, rejected.StatusCode);
-
+                var control = Host.Services.GetRequiredService<FederationNodeControlClient>();
+                Assert.Equal(incoming, await control.ReadReviewIncomingHeadAsync(Route, CommitToken));
                 await WriteInstalledWrapperMarkerAsync();
                 var home = await WriteInstalledWrapperSessionAsync("review-parity", bearer);
                 var arguments = JsonSerializer.Serialize(new { session, reviewId = archive.Id, resolution }, JsonSerializerOptions.Web);
                 foreach (var layout in InstalledDiagnosticWrapper.SelectLayouts())
                 {
+                    var source = HistoryParitySource(layout);
+                    var typed = CreateHistoryParityClient(bearer, source);
+                    var beforeAudit = await ReadHistoryParityAuditAsync();
+                    var rejected = await Assert.ThrowsAsync<QBrainAi.Client.McpConflictException>(() =>
+                        typed.ResolveProjectReviewAsync(session, archive.Id, resolution, CommitToken));
+                    Assert.Equal("stale_review", rejected.ErrorCode);
+                    Assert.Equal(409, rejected.StatusCode);
+                    Assert.Equal(incoming, await control.ReadReviewIncomingHeadAsync(Route, CommitToken));
+                    var typedAudit = await ReadNewHistoryParityAuditAsync(beforeAudit, source, resolution.RequestId, archive.Id);
+                    beforeAudit = await ReadHistoryParityAuditAsync();
                     var observed = await RunInstalledWrapperProbeAsync(wrapperScript, home, "-Cache", Path.Combine(home, "cache-" + layout),
                         "-Layout", layout, "-Operation", "Review", "-TypedArguments", arguments);
                     Assert.Equal("error", observed.GetProperty("type").GetString());
                     Assert.Equal(rejected.ErrorCode, observed.GetProperty("code").GetString());
                     Assert.Equal(rejected.StatusCode, observed.GetProperty("httpStatus").GetInt32());
                     Assert.Equal(status.Local, (await CommitHistory.StatusAsync(Route, CommitToken)).Local);
+                    Assert.Equal(incoming, await control.ReadReviewIncomingHeadAsync(Route, CommitToken));
+                    var wrapperAudit = await ReadNewHistoryParityAuditAsync(beforeAudit, source, resolution.RequestId, archive.Id);
+                    Assert.Equal(typedAudit, wrapperAudit);
                     TestContext.Current.TestOutputHelper?.WriteLine(JsonSerializer.Serialize(new
                     {
                         fixture = "R2",
                         layout,
-                        agent = observed.GetProperty("agent").GetString(),
+                        agent = wrapperAudit.Agent,
+                        actor = wrapperAudit.Actor,
                         reviewId = archive.Id,
                         resolution.RequestId,
                         status = rejected.StatusCode,

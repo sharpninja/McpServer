@@ -12,6 +12,7 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase7;
 /// TR-MCP-FEDERATION-010, TEST-MCP-231.
 /// 2026-12-11: Verify the contract version, stale-error retryability, and the
 /// initial-versus-replayed commit reply through each adapter.
+/// 2026-12-19: Distinguish the durable action audit from the agent label in the reply, and reject audit drift independently.
 /// </remarks>
 public sealed class FederationMcpToolTests
 {
@@ -41,6 +42,9 @@ public sealed class FederationMcpToolTests
     [InlineData("rest", "conflict", "both-retryable")]
     [InlineData("mcp", "commit-replay", "extra-mutation")]
     [InlineData("mcp", "commit-replay", "both-wrong-status")]
+    [InlineData("rest", "commit-replay", "wrong-audit-agent")]
+    [InlineData("mcp", "conflict", "wrong-audit-request")]
+    [InlineData("mcp", "migration", "missing-audit")]
     public Task IncorrectServerEnvelopeIsRejected(string transport, string operation, string fault) =>
         Assert.ThrowsAnyAsync<Xunit.Sdk.XunitException>(() =>
             FederationWorkflowFixture.VerifyAsync(transport, operation, new FederationWorkflowFixture.ScriptedWorkflow(fault)));
@@ -67,6 +71,8 @@ public sealed class FederationReplContractTests
     [InlineData("migration", "wrong-agent")]
     [InlineData("conflict", "both-retryable")]
     [InlineData("commit-replay", "both-wrong-status")]
+    [InlineData("conflict", "wrong-audit-agent")]
+    [InlineData("migration", "missing-audit")]
     public async Task IncorrectReplEnvelopeIsRejected(string operation, string fault)
     {
         await AssertRejectedAsync(fault);
@@ -1068,6 +1074,9 @@ internal static class FederationWorkflowFixture
         Assert.Equal(1, observed.Typed.ContractVersion);
         Assert.False(observed.Typed.Retryable);
         Assert.Equal(observed.Typed, observed.Adapter);
+        var expectedAudit = new WorkflowAuditIdentity(fixture.RequestId, fixture.Project, fixture.Branch, "agent-A");
+        Assert.Equal(expectedAudit, observed.TypedAudit);
+        Assert.Equal(expectedAudit, observed.AdapterAudit);
         Assert.Equal(operation == "commit" ? 1 : 0, observed.Commits);
         Assert.Equal(0, observed.ShellFallbacks);
         Assert.Equal(0, observed.SqlFallbacks);
@@ -1105,8 +1114,13 @@ internal static class FederationWorkflowFixture
     internal sealed record WorkflowResult(string RequestId, string Project, string Branch, string AuditAgent, int Status,
         string? Diagnostic, string AcceptedHead, string? Receipt, int ContractVersion = 1, bool Retryable = false);
 
+    /// <summary>Identifies the agent on the independently observed audit entry for a scoped operation.</summary>
+    /// <remarks>2026-12-19: FR-MCP-183 ac-EveryPluginUsesSameContract, TR-MCP-FEDERATION-010 and TEST-MCP-231.</remarks>
+    internal sealed record WorkflowAuditIdentity(string RequestId, string Project, string Branch, string Agent);
+
     internal sealed record WorkflowObservation(WorkflowResult Typed, WorkflowResult Adapter,
-        string ResolvedSession, int Commits, int ShellFallbacks, int SqlFallbacks);
+        string ResolvedSession, int Commits, int ShellFallbacks, int SqlFallbacks,
+        WorkflowAuditIdentity TypedAudit, WorkflowAuditIdentity? AdapterAudit);
 
     /// <summary>Supplies scripted typed and adapter observations and independently varies the adapter result.</summary>
     internal sealed class ScriptedWorkflow(string? fault = null) : IWorkflowProbe
@@ -1153,8 +1167,16 @@ internal static class FederationWorkflowFixture
             };
             var commits = input.Operation == "commit" || fault == "extra-mutation" ? 1 : 0;
             var resolvedSession = fault == "wrong-session" ? "session-B" : "session-A";
+            var typedAudit = new WorkflowAuditIdentity(expected.RequestId, expected.Project, expected.Branch, "agent-A");
+            var adapterAudit = fault switch
+            {
+                "wrong-audit-agent" => typedAudit with { Agent = "agent-B" },
+                "wrong-audit-request" => typedAudit with { RequestId = "R9" },
+                "missing-audit" => null,
+                _ => typedAudit,
+            };
             return Task.FromResult(new WorkflowObservation(typed, adapter, resolvedSession, commits,
-                ShellFallbacks: 0, SqlFallbacks: 0));
+                ShellFallbacks: 0, SqlFallbacks: 0, typedAudit, adapterAudit));
         }
     }
 }
