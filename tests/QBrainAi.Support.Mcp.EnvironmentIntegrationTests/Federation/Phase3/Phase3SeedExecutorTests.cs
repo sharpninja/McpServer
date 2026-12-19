@@ -166,7 +166,20 @@ public sealed class Phase3SeedExecutorTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task AdministrativeEntryPointsShareTheIsolatedSeedAndRefuseInvalidVerification(bool seedOverMcp)
+    public Task AdministrativeEntryPointsShareTheIsolatedSeedAndRefuseInvalidVerification(bool seedOverMcp) =>
+        ExerciseAdministrativeSeedAsync(seedOverMcp, verifyAuditParity: false);
+
+    /// <summary>Compares typed and installed verification receipts and independent persisted audits for the same seed.</summary>
+    /// <remarks>2026-12-19: TASK-FEDPH7-007, FR-MCP-183 ac-EveryPluginUsesSameContract,
+    /// TR-MCP-FEDERATION-010, TEST-MCP-231. The installed witness requires the pinned native wrapper probe.</remarks>
+    [Fact]
+    public Task InstalledFirstPartyWrappers_R3VerificationAuditMatchesTypedClient() =>
+        ExerciseAdministrativeSeedAsync(seedOverMcp: false, verifyAuditParity: true);
+
+    /// <summary>Creates one frozen source and isolated Dolt target for lifecycle and verification cases.</summary>
+    /// <remarks>2026-12-19: TASK-FEDPH7-007, FR-MCP-183 ac-EveryPluginUsesSameContract,
+    /// TR-MCP-FEDERATION-010, TEST-MCP-231. Both entry modes retain the same native seed setup.</remarks>
+    private static async Task ExerciseAdministrativeSeedAsync(bool seedOverMcp, bool verifyAuditParity)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var fixture = new DoltNativeMigrationProbe();
@@ -174,7 +187,9 @@ public sealed class Phase3SeedExecutorTests
         try
         {
             const string enrolledConnection = "Server=127.0.0.1;Port=1;Database=active_catalog;User ID=fixture;Connection Timeout=1";
-            const string workspace = "/phase3-admin-seed-source";
+            var workspace = verifyAuditParity
+                ? directory.CreateSubdirectory("atlas-workspace").FullName
+                : "/phase3-admin-seed-source";
             const string seedSource = "Mcp:Federation:Migration:Sources:legacy:";
             const string projectEntry = "Mcp:Federation:Projects:0:";
             var project = Guid.NewGuid();
@@ -266,6 +281,17 @@ public sealed class Phase3SeedExecutorTests
             Assert.Equal("migration_verification_failed", missing.Error.Trim());
             string[] approval = ["--manifest-hash", hash, "--source-fingerprint", fingerprint];
             var execution = new FederationMigrationExecutionRequest(migration, project, "legacy", hash, fingerprint);
+            if (verifyAuditParity)
+            {
+                var copied = await Phase3SeedPlanningServiceTests.RunMigrationCommandAsync(directory.FullName,
+                    settings, ["run", .. args, .. approval], cancellationToken);
+                Assert.True(copied.ExitCode == 0, copied.Error);
+                await Phase3SeedPlanningServiceTests.AssertVerificationAuditParityAsync(directory.FullName,
+                    settings, route, execution, cancellationToken);
+                Assert.Equal(fingerprint, await ReadFingerprintAsync(sourcePath, cancellationToken));
+                return;
+            }
+
             await using var observer = new MySqlConnection(fixture.ConnectionString);
             await observer.OpenAsync(cancellationToken);
             await using var edit = observer.CreateCommand();

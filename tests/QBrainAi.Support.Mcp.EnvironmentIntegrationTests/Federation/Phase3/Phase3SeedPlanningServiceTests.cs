@@ -46,9 +46,11 @@ public sealed class Phase3SeedPlanningServiceTests
     private const string ProvisionalId = "EXEC-TODO-LB-091";
     private const string CanonicalId = "EXEC-TODO-LG-007";
 
-    /// <summary>Proves that audit parity rejects wrong operators, agent labels, digests, and duplicate retry events.</summary>
+    /// <summary>Proves that the audit oracle detects missing, misattributed, mismatched, and duplicate records.</summary>
     /// <remarks>2026-12-17: TASK-FEDPH7-002/003, FR-MCP-183 ac-EveryPluginUsesSameContract,
-    /// FR-MCP-184 ac-AuditReachesHub, TR-MCP-FEDERATION-010/011, TEST-MCP-231/232.</remarks>
+    /// FR-MCP-184 ac-AuditReachesHub, TR-MCP-FEDERATION-010/011, TEST-MCP-231/232.
+    /// 2026-12-19: TASK-FEDPH7-007, FR-MCP-183 ac-EveryPluginUsesSameContract, TR-MCP-FEDERATION-010,
+    /// TEST-MCP-231. Rejects missing audit, incorrect project and attempt, and a different verified target head.</remarks>
     [Fact]
     public void SeedOperatorAuditMockGate()
     {
@@ -73,6 +75,17 @@ public sealed class Phase3SeedPlanningServiceTests
 
         var valid = MakeRecord("fixture-owner", "Codex", verificationHash);
         Check([valid]);
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Check([]));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Check([valid with { ProjectId = Guid.Empty }]));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Check([valid with { EntityId = Guid.Empty.ToString("D") }]));
+        var wrongHeadPayload = JsonSerializer.Serialize(new
+        {
+            migrationId = migration, manifestHash, targetHead = "another-seed-head", verificationHash, agentSource = "Codex",
+        });
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Check([valid with
+        {
+            Payload = wrongHeadPayload, PayloadHash = FederationAuditRecord.HashPayload(wrongHeadPayload),
+        }]));
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Check([MakeRecord("Codex", "Codex", verificationHash)]));
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Check([MakeRecord("fixture-owner", "GrokCode", verificationHash)]));
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Check([MakeRecord("fixture-owner", "Codex", new string('C', 64))]));
@@ -831,6 +844,139 @@ public sealed class Phase3SeedPlanningServiceTests
                 (operation, statusRequest) => CallSeedMcpAsync(operation, IssueToken(route.OwnerSubjectId, "admin"), statusRequest),
                 () => host.Services.GetRequiredService<FederationAuditLedger>()
                     .ReadHistoricalAsync(route.ProjectId, route.NodeId, cancellationToken));
+    }
+
+    /// <summary>Verifies the same frozen seed through separate authenticated typed and installed control hosts.</summary>
+    /// <remarks>2026-12-19: TASK-FEDPH7-007, FR-MCP-183 ac-EveryPluginUsesSameContract;
+    /// TR-MCP-FEDERATION-010, TEST-MCP-231. Each call must leave its own record in a newly created SQLite ledger.</remarks>
+    internal static async Task AssertVerificationAuditParityAsync(string directory, Dictionary<string, string?> settings,
+        FederationProjectRoute route, FederationMigrationExecutionRequest execution, CancellationToken cancellationToken)
+    {
+        var script = Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_PHASE7_SEED_VERIFY_PROBE");
+        if (string.IsNullOrWhiteSpace(script))
+        {
+            var first = await ObserveAsync("typed-only", FederationAgentSource.Codex, installed: false);
+            var second = await ObserveAsync("typed-only-retry", FederationAgentSource.Codex, installed: false);
+            Assert.Equal(first.Payload, second.Payload);
+            TestContext.Current.TestOutputHelper?.WriteLine("Typed control-ledger replay only. Installed seed verify probe absent.");
+            return;
+        }
+
+        (string Layout, FederationAgentSource Source)[] layouts =
+        [
+            ("claude-code", FederationAgentSource.ClaudeCode),
+            ("claude-cowork", FederationAgentSource.ClaudeCowork),
+            ("cline", FederationAgentSource.Cline),
+            ("cline-v2", FederationAgentSource.Cline),
+            ("codex", FederationAgentSource.Codex),
+            ("copilot", FederationAgentSource.Copilot),
+            ("grok-bot", FederationAgentSource.GrokBot),
+            ("grok", FederationAgentSource.GrokCode),
+            ("opencode", FederationAgentSource.OpenCode),
+        ];
+        foreach (var (layout, source) in layouts)
+        {
+            var typed = await ObserveAsync(layout, source, installed: false);
+            var installed = await ObserveAsync(layout, source, installed: true);
+            Assert.Equal(typed.Payload, installed.Payload);
+            Assert.Equal(typed.Actor, installed.Actor);
+            Assert.Equal(typed.RecordId, installed.RecordId);
+            TestContext.Current.TestOutputHelper?.WriteLine(JsonSerializer.Serialize(new
+            {
+                layout, agent = source.ToString(), project = route.ProjectId, actor = installed.Actor,
+                installed.EntityId, typed.PayloadHash, installed.Payload, independentLedgers = true,
+            }));
+        }
+
+        async Task<FederationAuditRecord> ObserveAsync(string layout, FederationAgentSource source, bool installed)
+        {
+            var side = Directory.CreateDirectory(Path.Combine(directory, layout + (installed ? "-installed" : "-typed"))).FullName;
+            var configured = new Dictionary<string, string?>(settings, StringComparer.OrdinalIgnoreCase)
+            {
+                [HostDefaults.EnvironmentKey] = "Test",
+                [HostDefaults.ContentRootKey] = side,
+                ["DataFolder"] = side,
+                ["Mcp:RepoRoot"] = side,
+                ["Mcp:DataDirectory"] = side,
+                ["Mcp:UseInMemoryDatabaseForTests"] = "false",
+                ["Mcp:Database:Sqlite:ConnectionString"] = new SqliteConnectionStringBuilder
+                {
+                    DataSource = Path.Combine(side, "verification-control.sqlite"), Pooling = false,
+                }.ConnectionString,
+                ["Mcp:Database:Provider"] = "sqlite",
+                ["Mcp:Database:Role"] = "control",
+                ["Mcp:GraphRag:Enabled"] = "false",
+                ["Mcp:Auth:Authority"] = SeedPlanningHost.Authority,
+                ["Mcp:Auth:Audience"] = SeedPlanningHost.Audience,
+            };
+            var key = new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32));
+            await using var host = new SeedPlanningHost(configured, key);
+            if (installed)
+                host.UseKestrel(0);
+            using var client = host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+            if (installed)
+                client.BaseAddress = InstalledDiagnosticWrapper.GetSocketOrigin(host.Services);
+            await using (var scope = host.Services.CreateAsyncScope())
+            {
+                var control = scope.ServiceProvider.GetRequiredService<McpDbContext>();
+                await control.Database.EnsureCreatedAsync(cancellationToken);
+                control.Workspaces.Add(new WorkspaceEntity
+                {
+                    WorkspaceId = WorkspaceIdentity.GetStorageKey(route.LocalPath), WorkspacePath = route.LocalPath,
+                    Name = "Seed verification fixture", IsPrimary = true,
+                });
+                await control.SaveChangesAsync(cancellationToken);
+            }
+
+            var token = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+            {
+                Issuer = SeedPlanningHost.Authority, Audience = SeedPlanningHost.Audience,
+                Subject = new ClaimsIdentity([new Claim("sub", route.OwnerSubjectId), new Claim("realm_roles", "admin")]),
+                Expires = DateTime.UtcNow.AddMinutes(5),
+                SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256),
+            });
+            var request = new QBrainAi.Client.Models.FederationMigrationExecutionRequest(execution.ProjectId,
+                execution.MigrationId, execution.Source, execution.ManifestHash, execution.SourceFingerprint);
+            var ledger = host.Services.GetRequiredService<FederationAuditLedger>();
+            Assert.DoesNotContain(await ledger.ReadHistoricalAsync(route.ProjectId, route.NodeId, cancellationToken),
+                record => record.Action == "seed_verification_recorded");
+
+            QBrainAi.Client.Models.FederationMigrationExecutionReceipt receipt;
+            if (installed)
+            {
+                var keys = host.Services.GetRequiredService<WorkspaceTokenService>();
+                var workspaceKey = keys.GetToken(route.LocalPath) ?? keys.GenerateToken(route.LocalPath);
+                var wrapper = await InstalledDiagnosticWrapper.CreateAsync(script!, route.LocalPath,
+                    Path.Combine(side, "wrapper-home"), client.BaseAddress!, workspaceKey, token, cancellationToken);
+                var response = await wrapper.InvokeAsync(layout, "Verify", route.ProjectId, cancellationToken,
+                    "-TypedArguments", JsonSerializer.Serialize(new { operation = "Verify", request }, JsonSerializerOptions.Web));
+                Assert.Equal("result", response.GetProperty("type").GetString());
+                Assert.Equal(source.ToString(), response.GetProperty("agent").GetString());
+                receipt = Assert.IsType<QBrainAi.Client.Models.FederationMigrationExecutionReceipt>(response.GetProperty("result")
+                    .Deserialize<QBrainAi.Client.Models.FederationMigrationExecutionReceipt>(JsonSerializerOptions.Web));
+            }
+            else
+            {
+                var typed = new FederationClient(client, new QBrainAiClientOptions
+                {
+                    BaseUrl = client.BaseAddress!, WorkspacePath = route.LocalPath, BearerToken = token, FederationAgent = source,
+                });
+                receipt = await typed.ExecuteMigrationAsync(QBrainAi.Client.Models.FederationMigrationOperation.Verify,
+                    request, cancellationToken);
+            }
+
+            Assert.Equal("verified", receipt.State);
+            Assert.Equal(request.ProjectId, receipt.ProjectId);
+            Assert.Equal(request.MigrationId, receipt.MigrationId);
+            Assert.Equal(request.ManifestHash, receipt.ManifestHash);
+            var head = Assert.IsType<string>(receipt.TargetHead);
+            var digest = Assert.IsType<string>(receipt.VerificationHash);
+            Assert.False(string.IsNullOrWhiteSpace(head));
+            Assert.False(string.IsNullOrWhiteSpace(digest));
+            return AssertSeedOperatorAudit(await ledger.ReadHistoricalAsync(route.ProjectId, route.NodeId, cancellationToken),
+                request.ProjectId, request.MigrationId, route.NodeId, route.OwnerSubjectId, source.ToString(),
+                request.ManifestHash, head, digest);
+        }
     }
 
     /// <summary>Starts normal HTTP routing with local fixture JWT discovery and an isolated control database.</summary>
