@@ -136,19 +136,22 @@ public sealed class Phase3RecoveryOperationalBackupTests
 
     /// <summary>Creates a control DI provider for standard SQLite ledger reads and writes.</summary>
     /// <remarks>2026-12-08: FR-MCP-187 ac-FullProjectRecoveryPreservesAllDomains; TEST-MCP-235.</remarks>
-    private static ServiceProvider BuildControl(string path)
+    /// <remarks>2026-12-21: TEST-MCP-235 ac-FullProjectRecoveryPreservesAllDomains. Reused for a manifest's restored working copy.</remarks>
+    internal static ServiceProvider BuildControl(string path)
     {
         var services = new ServiceCollection();
         var sqlite = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false };
         services.AddDbContext<McpDbContext>(options => McpDatabaseProviderFactory.Configure(options,
             McpDatabaseProviderFactory.CreateOptions("sqlite", sqlite.ConnectionString)));
         services.AddSingleton<FederationAuditLedger>();
+        services.AddSingleton<FederationIdentityStore>();
         return services.BuildServiceProvider();
     }
 
     /// <summary>Records an exact durable origin intent and its committed receipt.</summary>
     /// <remarks>2026-12-08: FR-MCP-187 ac-FullProjectRecoveryPreservesAllDomains; TEST-MCP-235.</remarks>
-    private static async Task<FederationAuditRecord> WriteAuditAsync(FederationAuditLedger ledger, Guid project, string entity,
+    /// <remarks>2026-12-21: TEST-MCP-235 ac-FullProjectRecoveryPreservesAllDomains. Reused by the complete manifest fixture.</remarks>
+    internal static async Task<FederationAuditRecord> WriteAuditAsync(FederationAuditLedger ledger, Guid project, string entity,
         CancellationToken token)
     {
         const string payload = """{"fixture":"retained exact payload"}""";
@@ -162,6 +165,16 @@ public sealed class Phase3RecoveryOperationalBackupTests
     /// <summary>Restores the native IdentityServer backup to a unique disposable catalog and reads typed rows.</summary>
     /// <remarks>2026-12-08: FR-MCP-187 ac-FullProjectRecoveryPreservesAllDomains; TEST-MCP-235.</remarks>
     private static async Task AssertIdentityRestoreAsync(string original, string path, string directory, CancellationToken token)
+    {
+        var value = await ReadRestoredIdentityAsync(original, path, directory,
+            "dbo.IdentityRecoveryFixture WHERE Id = 1 AND Reserved IS NULL", "Name", token);
+        Assert.Equal("Identité", value);
+    }
+
+    /// <summary>Restores a fixture-owned identity backup and returns the selected independently authored witness.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-235 ac-FullProjectRecoveryPreservesAllDomains. Reuse the native restore for the complete manifest.</remarks>
+    internal static async Task<object?> ReadRestoredIdentityAsync(string original, string path, string directory,
+        string tableAndCondition, string field, CancellationToken token)
     {
         var settings = new SqlConnectionStringBuilder(original) { InitialCatalog = "master", Pooling = false };
         await using var sql = new SqlConnection(settings.ConnectionString);
@@ -183,8 +196,7 @@ public sealed class Phase3RecoveryOperationalBackupTests
         await command.ExecuteNonQueryAsync(token);
         try
         {
-            Assert.Equal("Identité", await ReadAsync(sql,
-                $"SELECT Name FROM [{name}].dbo.IdentityRecoveryFixture WHERE Id = 1 AND Reserved IS NULL", token));
+            return await ReadAsync(sql, $"SELECT {field} FROM [{name}].{tableAndCondition}", token);
         }
         finally
         {

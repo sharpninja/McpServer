@@ -18,6 +18,7 @@ using MySqlConnector;
 using QBrainAi.Support.Mcp.Options;
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase1;
+using QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase8;
 using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Storage.Entities;
@@ -44,10 +45,17 @@ public sealed class Phase3ProjectRecoveryBindingTests
             (identity, open, toggle, token) => VerifyRecoveryCommandAsync(identity, open, toggle, useMcp, token),
             TestContext.Current.CancellationToken);
 
+    /// <summary>Runs the full project export and reopens every artifact from its one fixture manifest.</summary>
+    /// <remarks>2026-12-21: TASK-FEDPH8-007, TEST-MCP-235 ac-FullProjectRecoveryPreservesAllDomains.</remarks>
+    internal static Task VerifyWholeBackupAsync(CancellationToken cancellationToken) =>
+        Phase3FrozenServerSourceTests.WithSqlServerFixtureAsync(
+            (identity, open, toggle, token) => VerifyRecoveryCommandAsync(identity, open, toggle,
+                useMcp: false, token, reopenWholeBackup: true), cancellationToken);
+
     /// <summary>Seeds native source data, creates distinct branch histories, and verifies the normal export entry point.</summary>
     /// <remarks>2026-12-08: FR-MCP-187 ac-FullProjectRecoveryPreservesAllDomains; TEST-MCP-235.</remarks>
     private static async Task VerifyRecoveryCommandAsync(McpDatabaseProviderOptions identity, Func<DbConnection> openIdentity,
-        Func<bool, Task> _, bool useMcp, CancellationToken token)
+        Func<bool, Task> _, bool useMcp, CancellationToken token, bool reopenWholeBackup = false)
     {
         var directory = Directory.CreateTempSubdirectory("qbrain-phase3-full-project-");
         using var dolt = new DoltNativeMigrationProbe();
@@ -118,6 +126,7 @@ public sealed class Phase3ProjectRecoveryBindingTests
             services.AddDbContext<McpDbContext>(options => McpDatabaseProviderFactory.Configure(options,
                 McpDatabaseProviderFactory.CreateOptions("sqlite", controlSettings.ConnectionString)));
             services.AddSingleton<FederationIdentityStore>();
+            services.AddSingleton<FederationAuditLedger>();
             await using var dependencies = services.BuildServiceProvider();
             await using (var scope = dependencies.CreateAsyncScope())
                 await scope.ServiceProvider.GetRequiredService<McpDbContext>().Database.MigrateAsync(token);
@@ -126,6 +135,22 @@ public sealed class Phase3ProjectRecoveryBindingTests
                 .AddAliasAsync(project, "LA", "EXEC-TODO", "older-7", "TODO-7", token);
             var settings = Configure(route, identity.ConnectionString, dolt.ConnectionString, key, sourcePath, retainedHash,
                 controlSettings.ConnectionString);
+            await using var receiver = reopenWholeBackup
+                ? Phase3RecoveryOperationalBackupTests.BuildControl(Path.Combine(workspace, "isolated-audit-receiver.sqlite"))
+                : null;
+            var beforeArchive = reopenWholeBackup
+                ? await FederationRecoveryDoltArchive.InspectAsync(route, token)
+                : [];
+            if (receiver is not null)
+            {
+                await using (var receiverScope = receiver.CreateAsyncScope())
+                    await receiverScope.ServiceProvider.GetRequiredService<McpDbContext>().Database.MigrateAsync(token);
+                var origin = dependencies.GetRequiredService<FederationAuditLedger>();
+                var hub = receiver.GetRequiredService<FederationAuditLedger>();
+                var delivered = await Phase3RecoveryOperationalBackupTests.WriteAuditAsync(origin, project, "delivered", token);
+                await origin.AcknowledgeAsync(delivered, await hub.ReceiveAsync(delivered, token), token);
+                await Phase3RecoveryOperationalBackupTests.WriteAuditAsync(origin, project, "pending", token);
+            }
             var output = Path.Combine(workspace, "full-recovery");
             string[] arguments = ["export-project", "--workspace", workspace, "--project-id", project.ToString("D"),
                 "--output-directory", output];
@@ -164,6 +189,11 @@ public sealed class Phase3ProjectRecoveryBindingTests
             Assert.Equal(mainHead, restored[1].GetProperty("head").GetString());
             Assert.Equal(seeded.TargetHead, Assert.Single(restored[1].GetProperty("parents").EnumerateArray()).GetString());
             Assert.Equal(retainedHash, await FileHashAsync(sourcePath, token));
+
+            if (receiver is not null)
+                await Phase8FullProjectRecoveryBindingTests.AssertRestoredArtifactsAsync(route, beforeArchive,
+                    dolt.ConnectionString, settings["ConnectionStrings:RestoreDolt"]!, identity.ConnectionString, sourcePath, output,
+                    receiver.GetRequiredService<FederationAuditLedger>(), token);
 
             await using var observer = new MySqlConnection(dolt.ConnectionString);
             await observer.OpenAsync(token);
