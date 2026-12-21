@@ -25,8 +25,11 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase3;
 [Collection(DoltNativeCatalogCollection.Name)]
 public sealed class Phase3SeedExecutorTests
 {
-    /// <summary>Copies a migrated SQLite project and reads the reviewed mapped rows at the immutable Dolt commit.</summary>
-    /// <remarks>2026-12-08: FR-MCP-187 ac-ThreeSourceProviderRoundTrip and ac-FailedVerifyCannotCutover; TEST-MCP-235.</remarks>
+    /// <summary>Migrates test-authored SQLite rows and independently reads their expected values at the immutable Dolt commit.</summary>
+    /// <remarks>
+    /// 2026-12-08: FR-MCP-187 ac-ThreeSourceProviderRoundTrip and ac-FailedVerifyCannotCutover; TEST-MCP-235.
+    /// 2026-12-20: Define source rows and expected destination rows in the test and verify the remapped child link.
+    /// </remarks>
     [Fact]
     public async Task VerifiesExactMappedSqliteProjectAtDoltSeedCommit()
     {
@@ -41,7 +44,30 @@ public sealed class Phase3SeedExecutorTests
             var options = new DbContextOptionsBuilder<McpDbContext>();
             McpDatabaseProviderFactory.Configure(options, provider);
             const string workspace = "/phase3-native-migration-source";
-            await Phase3SeedPlanningServiceTests.CreateSourceAsync(options.Options, workspace, "TODO-7", "Native migration", cancellationToken);
+            var workspaceId = WorkspaceIdentity.GetStorageKey(workspace);
+            var sourceTodo = new TodoItemEntity
+            {
+                WorkspaceId = workspaceId, Id = "TODO-7", Title = "Native migration", Section = "fixture", Priority = "medium",
+            };
+            var sourceDescription = new TodoItemListItemEntity
+            {
+                WorkspaceId = workspaceId, TodoId = "TODO-7", ListType = "Description", Ordinal = 0,
+                Value = "Preserve the approved scope for TODO-7",
+            };
+            var expectedTodo = (Id: "EXEC-TODO-LG-007", Title: "Native migration", Section: "fixture", Priority: "medium");
+            var expectedDescription = (TodoId: "EXEC-TODO-LG-007", ListType: "Description", Ordinal: 0,
+                Value: "Preserve the approved scope for TODO-7");
+
+            await using (var source = new McpDbContext(options.Options))
+            {
+                await source.Database.MigrateAsync(cancellationToken);
+                source.Workspaces.Add(new WorkspaceEntity { WorkspaceId = workspaceId, WorkspacePath = workspace, Name = "Atlas" });
+                await source.SaveChangesAsync(cancellationToken);
+                source.TodoItems.Add(sourceTodo);
+                await source.SaveChangesAsync(cancellationToken);
+                source.TodoItemListItems.Add(sourceDescription);
+                await source.SaveChangesAsync(cancellationToken);
+            }
             var fingerprint = await ReadFingerprintAsync(sourcePath, cancellationToken);
             var projectId = Guid.NewGuid();
             var route = new FederationProjectRoute(projectId, "LG", "owner", workspace, "phase2", "main", fixture.ConnectionString);
@@ -144,11 +170,23 @@ public sealed class Phase3SeedExecutorTests
             await using var observer = new MySqlConnection(fixture.ConnectionString);
             await observer.OpenAsync(cancellationToken);
             await using var query = observer.CreateCommand();
-            query.CommandText = "SELECT Id FROM TodoItems AS OF @head";
+            query.CommandText = "SELECT Id, Title, Section, Priority FROM TodoItems AS OF @head";
             query.Parameters.AddWithValue("@head", verified.TargetHead);
-            Assert.Equal("EXEC-TODO-LG-007", await query.ExecuteScalarAsync(cancellationToken));
-            query.CommandText = "SELECT Value FROM TodoItemListItems AS OF @head";
-            Assert.Equal("Preserve the approved scope for TODO-7", await query.ExecuteScalarAsync(cancellationToken));
+            await using (var rows = await query.ExecuteReaderAsync(cancellationToken))
+            {
+                Assert.True(await rows.ReadAsync(cancellationToken));
+                Assert.Equal(expectedTodo, (rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetString(3)));
+                Assert.False(await rows.ReadAsync(cancellationToken));
+            }
+
+            query.CommandText = "SELECT TodoId, ListType, Ordinal, Value FROM TodoItemListItems AS OF @head";
+            await using (var rows = await query.ExecuteReaderAsync(cancellationToken))
+            {
+                Assert.True(await rows.ReadAsync(cancellationToken));
+                Assert.Equal(expectedDescription, (rows.GetString(0), rows.GetString(1), rows.GetInt32(2), rows.GetString(3)));
+                Assert.False(await rows.ReadAsync(cancellationToken));
+            }
+
             query.CommandText = "SELECT COUNT(*) FROM qbrain_seed_batch AS OF @head";
             await Assert.ThrowsAsync<MySqlException>(() => query.ExecuteScalarAsync(cancellationToken));
             Assert.Equal(fingerprint, await ReadFingerprintAsync(sourcePath, cancellationToken));

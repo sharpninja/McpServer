@@ -320,12 +320,23 @@ internal sealed class FederationNativeRemoteCatalog : IDisposable
             publish = true;
         }
 
-        if (backend.Recovery is { } recovery &&
-            (!backend.IsRecoveryReady ||
-             !await enrollment.HasBranchMembershipAsync(backend.ProjectId, recovery.Branch, node.NodeId, node.OwnerSubjectId,
-                cancellationToken).ConfigureAwait(false) ||
-             !await enrollment.HasActiveRecoveryUploadAsync(node.NodeId, recovery, cancellationToken).ConfigureAwait(false)))
-            throw Denied();
+        if (backend.Recovery is { } recovery)
+        {
+            if (!backend.IsRecoveryReady ||
+                !await enrollment.HasActiveRecoveryUploadAsync(node.NodeId, recovery, cancellationToken).ConfigureAwait(false))
+                throw Denied();
+
+            var subscribed = await enrollment.HasBranchMembershipAsync(backend.ProjectId, recovery.Branch, node.NodeId,
+                node.OwnerSubjectId, cancellationToken).ConfigureAwait(false);
+            // 2026-12-20: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.
+            // An exact first-share reservation has no feature subscription until publication commits.
+            if (!subscribed &&
+                (!FederationProjectAuthorization.HasControlScope(backend.ProjectId, node.Principal) ||
+                 !await enrollment.HasFirstShareReservationAsync(node.NodeId, recovery, cancellationToken).ConfigureAwait(false) ||
+                 !await enrollment.HasBranchMembershipAsync(backend.ProjectId, "main", node.NodeId, node.OwnerSubjectId,
+                     cancellationToken).ConfigureAwait(false)))
+                throw Denied();
+        }
 
         var scoped = publish ? FederationProjectAuthorization.HasPublishScope(backend.ProjectId, node.Principal) :
             FederationProjectAuthorization.HasReadScope(backend.ProjectId, node.Principal);

@@ -19,7 +19,8 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 /// TR-MCP-FEDERATION-012 and TEST-MCP-233. The remote client is Task003's pinned native R2 executable;
 /// the control client is a disposable .NET trust-policy fixture.
 /// 2026-12-04: FR-MCP-185 ac-UnknownCertificatePinRejected, TR-MCP-FEDERATION-012, TEST-MCP-233.
-/// Binds the same offered pin and SAN cases to the pinned Linux client and current-user socket.</remarks>
+/// Binds the same offered pin and SAN cases to the pinned Linux client and current-user socket.
+/// 2026-12-20: TASK-FEDPH8-002, TEST-MCP-233. Pin the installed Phase 8 broker runtimes separately from the historical fixtures.</remarks>
 [Trait("Category", "Integration")]
 public sealed class Phase0Task007WindowsTlsTrustTests(ITestOutputHelper output)
 {
@@ -29,6 +30,8 @@ public sealed class Phase0Task007WindowsTlsTrustTests(ITestOutputHelper output)
     private const string LinuxDoltSha256 = "17A1414D6887B6691E0D16CF344119FCEE47E050C961073BD1572101D0A75834";
     private const string LinuxHelperSha256 = "E3A065E1938786FF7C9D87A1AEC322BB2EFDFE834EBDC2105DC7868422F7B998";
     private const string LinuxPwshSha256 = "96B64E757C0005892C00793A0B0F1CC55E35AA6797D2BF0667443F2E06C5A9EC";
+    private const string Phase8WindowsPwshSha256 = "F2833E07A5A7D59153FFC63DB83BD6B62F6C63FFD8B5B5099A2FEADF6B605336";
+    private const string Phase8LinuxPwshSha256 = "879A4DB1AEFB97A15C4E6C350B13EE9520EEB219737361F288FD492B2F4322BA";
 
     /// <summary>Proves an accepted neighbor and then changes only the permitted pin or the expected SAN.</summary>
     [Theory]
@@ -91,7 +94,10 @@ public sealed class Phase0Task007WindowsTlsTrustTests(ITestOutputHelper output)
     {
         var windows = OperatingSystem.IsWindows();
         var doltHash = windows ? DoltSha256 : LinuxDoltSha256;
-        var pwshHash = windows ? PwshSha256 : LinuxPwshSha256;
+        var phase8 = Environment.GetEnvironmentVariable("QBRAIN_PHASE8_NATIVE_TLS") == "1";
+        var pwshHash = phase8
+            ? windows ? Phase8WindowsPwshSha256 : Phase8LinuxPwshSha256
+            : windows ? PwshSha256 : LinuxPwshSha256;
         var helperHash = windows ? HelperSha256 : LinuxHelperSha256;
         var dolt = PinnedFile("QBRAIN_PHASE0_TASK007_TLS_DOLT", doltHash);
         var pwsh = PinnedFile("QBRAIN_PHASE0_TASK007_TLS_PWSH", pwshHash);

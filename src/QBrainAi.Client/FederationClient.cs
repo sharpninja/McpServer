@@ -506,6 +506,32 @@ public sealed class FederationClient : McpClientBase
         return result;
     }
 
+    /// <summary>Requests first publication of an exact authored feature under the current editing lease.</summary>
+    /// <remarks>2026-12-20: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.
+    /// Admission is local. The ordinary worker publishes the authored request and obtains the hub receipt.</remarks>
+    /// <param name="session">The selected project and branch with the server-issued editing lease.</param>
+    /// <param name="requestId">The original authored publication identifier.</param>
+    /// <param name="expectedHead">The committed head the caller explicitly intends to share.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Admission of the exact request for worker delivery.</returns>
+    public async Task<FederationFirstShareAdmission> ShareAuthoredPublicationAsync(
+        FederationBranchSession session, Guid requestId, string expectedHead, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedHead);
+        if (requestId == Guid.Empty)
+            throw new ArgumentException("An authored publication request identifier is required.", nameof(requestId));
+
+        await RevalidateBranchSessionAsync(session, cancellationToken).ConfigureAwait(false);
+        var path = $"qbrainai/federation/projects/{session.ProjectId:D}/branches/{Encode(session.Branch)}/publication/{requestId:D}/share";
+        var admission = await PostAsync<FederationFirstShareAdmission>(path, new FederationFirstShareBody(expectedHead),
+            headers => AddBranchLeaseHeaders(headers, session), cancellationToken).ConfigureAwait(false);
+        ValidateBranchResponse(admission.ContractVersion, admission.ProjectId, admission.Branch, session.ProjectId, session.Branch);
+        if (admission.RequestId != requestId || !string.Equals(admission.ExpectedHead, expectedHead, StringComparison.Ordinal))
+            throw new McpConflictException("The first-share admission did not match the authored request.", "invalid_request", false);
+
+        return admission;
+    }
+
     /// <summary>Queues synchronization for an exact branch using a stable demand identifier.</summary>
     /// <remarks>2026-12-16: FR-MCP-179 ac-AckOldGenerationPreservesNewRequest, FR-MCP-181 ac-IncompatibleSchemaDoesNotApply,
     /// and FR-MCP-183 ac-EveryPluginUsesSameContract. TR-MCP-FEDERATION-006/008/010 and TEST-MCP-227/229/231.</remarks>

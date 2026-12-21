@@ -16,6 +16,7 @@ using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Storage.Entities;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase2;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase4;
+using QBrainAi.Support.Mcp.Tests.Federation.Phase6;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase7;
 using SchemaContract = QBrainAi.Support.Mcp.Tests.Federation.Phase6.FederationMergeReviewContract;
 
@@ -60,11 +61,13 @@ public sealed partial class FederationLocalExecutionBindingTests
     /// <summary>Commits an ordinary authenticated node edit and waits for its independently persisted delivery receipt.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-003, FR-MCP-175 ac-VersionCommitTriggersSync, FR-MCP-178,
     /// TR-MCP-FEDERATION-002/005/008 and TEST-MCP-223/226/229.
-    /// 2026-12-18: Bind the same publication assertions to an installed wrapper when a fixture is supplied.</remarks>
+    /// 2026-12-18: Bind the same publication assertions to an installed wrapper when a fixture is supplied.
+    /// 2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Observe the persisted intent during a publication outage.</remarks>
     internal static async Task<string> VerifyPhase5PublicationOriginAsync(FederationProjectRoute route, string connection,
         FederationNativeCloneRemote remote, string pin, string secret, Guid requestId, Task preparationSeen,
         Task? missingReply, TaskCompletionSource? releaseOrdinaryReply, Task? polledAfterOrdinaryReply,
-        (string Script, string Layout)? wrapper)
+        (string Script, string Layout)? wrapper, Func<string, Task>? observeClosedNode = null,
+        Func<FederationPublicationIntent, Task>? observeBeforePublication = null)
     {
         var settings = NativeWorkerSettings(route, remote, pin, secret);
         var issuer = new LocalTokenIssuer($"fed.project.{route.ProjectId:D}.read fed.project.{route.ProjectId:D}.publish");
@@ -73,15 +76,79 @@ public sealed partial class FederationLocalExecutionBindingTests
         await node.PrepareAsync();
         try
         {
-            var committed = await node.CommitPhase5CandidateAsync(requestId, preparationSeen, missingReply);
-            await node.VerifyPublishedOperationAsync(requestId, committed, issuer.Issue(route.OwnerSubjectId),
-                missingReply is not null, releaseOrdinaryReply, polledAfterOrdinaryReply, wrapper);
+            if (observeClosedNode is not null)
+            {
+                await node.SeedPhase8ProtectedStoresAsync();
+                await node.VerifyPhase8ProtectedStoresAsync(secret, "before-command");
+            }
+            var committed = await node.CommitPhase5CandidateAsync(requestId, preparationSeen, missingReply, observeBeforePublication);
+            if (observeClosedNode is not null)
+            {
+                await node.VerifyPhase8ProtectedStoresAsync(secret, "acceptance-reply-lost");
+                await node.RestartPhase8PublisherAsync(requestId, committed, observeClosedNode);
+                await node.VerifyPhase8ProtectedStoresAsync(secret, "after-retry");
+            }
+            else
+                await node.VerifyPublishedOperationAsync(requestId, committed, issuer.Issue(route.OwnerSubjectId),
+                    missingReply is not null, releaseOrdinaryReply, polledAfterOrdinaryReply, wrapper);
             return committed;
         }
         finally
         {
             releaseOrdinaryReply?.TrySetResult();
         }
+    }
+
+    /// <summary>Reopens the node application on its existing Dolt catalog around an uncommitted draft.</summary>
+    /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-174 and FR-MCP-175 ac-SaveDoesNotPublish,
+    /// TR-MCP-FEDERATION-002 and TEST-MCP-223. No hub transport is needed to observe local work.</remarks>
+    internal static async Task VerifyPhase8DraftRestartAsync(FederationProjectRoute route, string connection,
+        string baseline, Func<Task> save)
+    {
+        var settings = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["Mcp:Federation:Projects:0:ProjectId"] = route.ProjectId.ToString("D"),
+            ["Mcp:Federation:Projects:0:OwnerSubjectId"] = route.OwnerSubjectId,
+            ["Mcp:Federation:Projects:0:CreatorTag"] = route.CreatorTag,
+            ["Mcp:Federation:Projects:0:SchemaVersion"] = route.SchemaVersion,
+        };
+        await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", editingSession: null,
+            issuer: new LocalTokenIssuer(), settings: settings, externalProject: connection);
+        await node.PrepareAsync();
+        await node.ObservePhase8DraftRestartAsync(baseline, save);
+    }
+
+    /// <summary>Restarts a node on its existing Dolt catalog and observes delivery of an authored intent.</summary>
+    /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart,
+    /// FR-MCP-178, TR-MCP-FEDERATION-002/005 and TEST-MCP-223/226.
+    /// TEST-MCP-225 ac-FeaturePublicationLeavesMainUnchanged: the node starts on its normal main route.</remarks>
+    internal static async Task VerifyPhase8PublicationWorkerAsync(FederationProjectRoute route,
+        string connection, FederationNativeCloneRemote remote, string pin, string secret, FederationPublicationIntent intent,
+        bool firstShare = false)
+    {
+        var settings = NativeWorkerSettings(route, remote, pin, secret);
+        var tokens = new LocalTokenIssuer($"fed.project.{route.ProjectId:D}.read fed.project.{route.ProjectId:D}.publish");
+        await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", editingSession: null,
+            issuer: tokens, settings: settings, externalProject: connection);
+        await node.PrepareAsync();
+        if (firstShare)
+            await node.RequestPhase8FirstShareAsync(intent, tokens.Issue(route.OwnerSubjectId));
+        await node.ObservePhase8PublicationAsync(intent);
+    }
+
+    /// <summary>Waits for an integration commit produced and delivered by the ordinary worker.</summary>
+    /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-178 ac-ThreeWriterCleanConvergence,
+    /// TR-MCP-FEDERATION-005 and TEST-MCP-226.</remarks>
+    internal static async Task<FederationHubPublicationReceipt> VerifyPhase8MergeWorkerAsync(FederationProjectRoute route,
+        string connection, FederationNativeCloneRemote remote, string pin, string secret,
+        Func<CancellationToken, Task<FederationHubPublicationReceipt?>> readReceipt)
+    {
+        var settings = NativeWorkerSettings(route, remote, pin, secret);
+        settings[$"Mcp:Federation:InitialClone:{route.ProjectId:D}:Endpoint"] = remote.Endpoint.AbsoluteUri;
+        await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", editingSession: null,
+            issuer: new LocalTokenIssuer(), settings: settings, externalProject: connection);
+        await node.PrepareAsync();
+        return await node.ObservePhase8MergePublicationAsync(readReceipt);
     }
 
     /// <summary>Lets the normal polling worker restore an exact observation through pinned native transport.</summary>
@@ -102,14 +169,18 @@ public sealed partial class FederationLocalExecutionBindingTests
     /// <remarks>2026-12-13: TASK-FEDPH6-001, FR-MCP-178 ac-ThreeWriterCleanConvergence and TEST-MCP-226.</remarks>
     internal static async Task VerifyPhase6IncomingOriginAsync(FederationProjectRoute route,
         string connection, FederationNativeCloneRemote remote, string pin, string secret, string expectedHead,
-        Func<CancellationToken, Task<bool>> acknowledged, Func<string> readHubWork)
+        Func<CancellationToken, Task<bool>> acknowledged, Func<string> readHubWork, Uri? controlOrigin = null)
     {
         var settings = NativeWorkerSettings(route, remote, pin, secret);
         settings[$"Mcp:Federation:InitialClone:{route.ProjectId:D}:Endpoint"] = remote.Endpoint.AbsoluteUri;
+        // 2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. The isolated gateway fixture hands
+        // native history and already-pinned identity/control to separate listeners.
+        if (controlOrigin is not null)
+            settings["Mcp:Federation:HubGatewayOrigin"] = controlOrigin.GetLeftPart(UriPartial.Authority);
         await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", editingSession: null,
             issuer: new LocalTokenIssuer(), settings: settings, externalProject: connection);
         await node.PrepareAsync();
-        await node.ObservePhase6IncomingAsync(expectedHead, acknowledged, readHubWork);
+        await node.ObservePhase6IncomingAsync(expectedHead, acknowledged, readHubWork, route.Branch);
     }
 
     /// <summary>Hosts the ordinary poller through dirty deferral, explicit owner disposition, and clean recovery.</summary>
@@ -127,6 +198,26 @@ public sealed partial class FederationLocalExecutionBindingTests
             issuer: new LocalTokenIssuer(), settings: settings, externalProject: connection);
         await node.PrepareAsync();
         await node.ObservePhase6DirtyReceiveAsync(clock, originalHead, incomingHead, deferred, resolveDraft, acknowledged, readHubWork);
+    }
+
+    /// <summary>Observes dirty deferral and lets the owner commit the retained draft through the authenticated endpoint.</summary>
+    /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-181 ac-DirtyBranchDefersApply,
+    /// TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
+    internal static async Task<(string DraftCommit, FederationHubPublicationReceipt Publication)> VerifyPhase8DirtyDraftCommitAsync(FederationProjectRoute route, string connection,
+        FederationNativeCloneRemote remote, string pin, string secret, string originalHead, string incomingHead,
+        Func<CancellationToken, Task<bool>> deferred,
+        Func<string, CancellationToken, Task<FederationHubPublicationReceipt?>> readReceipt)
+    {
+        var clock = new LeaseClock();
+        var settings = NativeWorkerSettings(route, remote, pin, secret);
+        settings[$"Mcp:Federation:InitialClone:{route.ProjectId:D}:Endpoint"] = remote.Endpoint.AbsoluteUri;
+        await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", clock, editingSession: null,
+            issuer: new LocalTokenIssuer($"fed.project.{route.ProjectId:D}.publish"), settings: settings, externalProject: connection);
+        await node.PrepareAsync();
+        var draft = await node.ObserveDirtyDeferralAsync(clock, originalHead, incomingHead, deferred);
+        var committed = await node.CommitDeferredPhase8DraftAsync(draft);
+        var publication = await node.ObservePhase8MergePublicationAsync(token => readReceipt(committed, token));
+        return (committed, publication);
     }
 
     /// <summary>Hosts the ordinary node and inspects the authenticated schema requirement after its refusal.</summary>
@@ -168,6 +259,27 @@ public sealed partial class FederationLocalExecutionBindingTests
         return archive;
     }
 
+    /// <summary>Uses the ordinary worker, retained conflict preview and authorized resolution on a native node.</summary>
+    /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-180 ac-SameCellConflictNeedsReview and
+    /// ac-StaleReviewRejected, TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
+    internal static async Task<(Guid ReviewId, Guid ArchiveReceiptId, FederationHubPublicationReceipt Publication)> VerifyPhase8ReviewedMergeAsync(
+        FederationProjectRoute route, string connection, FederationNativeCloneRemote remote, string pin, string secret,
+        Func<CancellationToken, Task<bool>> reviewReported, Func<string> readHubWork,
+        string baseline, string localHead, string incomingHead, (string Base, string Local, string Incoming) titles,
+        Guid requestId, Func<CancellationToken, Task> verifyUnchanged,
+        Func<CancellationToken, Task<FederationHubPublicationReceipt?>> readReceipt)
+    {
+        var settings = NativeWorkerSettings(route, remote, pin, secret);
+        settings[$"Mcp:Federation:InitialClone:{route.ProjectId:D}:Endpoint"] = remote.Endpoint.AbsoluteUri;
+        await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", editingSession: null,
+            issuer: new LocalTokenIssuer($"fed.project.{route.ProjectId:D}.publish"), settings: settings, externalProject: connection);
+        await node.PrepareAsync();
+        var archive = await node.ObservePhase6ReviewAsync(reviewReported, readHubWork, "Requirements");
+        await node.ResolvePhase8ReviewAsync(archive, baseline, localHead, incomingHead, titles, requestId, verifyUnchanged);
+        var publication = await node.ObservePhase8MergePublicationAsync(readReceipt);
+        return (archive.Id, Assert.IsType<Guid>(archive.HubReceiptId), publication);
+    }
+
     /// <summary>Configures the actual worker with local enrollment and pinned native transport.</summary>
     /// <remarks>2026-12-13: TASK-FEDPH6-001, TEST-MCP-226; shared by the publication and incoming host bindings.</remarks>
     private static Dictionary<string, string?> NativeWorkerSettings(FederationProjectRoute route,
@@ -175,20 +287,25 @@ public sealed partial class FederationLocalExecutionBindingTests
     {
         var project = route.ProjectId.ToString("D");
         var prefix = $"Mcp:Federation:InitialClone:{project}";
-        return new(StringComparer.Ordinal)
-        {
-            ["Mcp:Federation:Projects:0:ProjectId"] = project,
-            ["Mcp:Federation:Projects:0:OwnerSubjectId"] = route.OwnerSubjectId,
-            ["Mcp:Federation:Projects:0:CreatorTag"] = route.CreatorTag,
-            ["Mcp:Federation:Projects:0:SchemaVersion"] = route.SchemaVersion,
-            ["Mcp:Federation:HubGatewayOrigin"] = remote.Endpoint.GetLeftPart(UriPartial.Authority),
-            ["Mcp:Federation:HubGatewayCertificateSha256"] = pin,
-            [$"Mcp:Federation:NodeCredentials:{route.NodeId}"] = secret,
-            [$"{prefix}:ExecutablePath"] = remote.ExecutablePath,
-            [$"{prefix}:ExecutableSha256"] = remote.ExecutableSha256,
-            [$"{prefix}:TransportPolicyPath"] = remote.TransportPolicyPath,
-        };
+        var settings = NativeProjectSettings(route);
+        settings["Mcp:Federation:HubGatewayOrigin"] = remote.Endpoint.GetLeftPart(UriPartial.Authority);
+        settings["Mcp:Federation:HubGatewayCertificateSha256"] = pin;
+        settings[$"Mcp:Federation:NodeCredentials:{route.NodeId}"] = secret;
+        settings[$"{prefix}:ExecutablePath"] = remote.ExecutablePath;
+        settings[$"{prefix}:ExecutableSha256"] = remote.ExecutableSha256;
+        settings[$"{prefix}:TransportPolicyPath"] = remote.TransportPolicyPath;
+        return settings;
     }
+
+    /// <summary>Preserves the fixture peer's enrolled project identity when starting a new local host.</summary>
+    /// <remarks>2026-12-20: TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge.</remarks>
+    private static Dictionary<string, string?> NativeProjectSettings(FederationProjectRoute route) => new(StringComparer.Ordinal)
+    {
+        ["Mcp:Federation:Projects:0:ProjectId"] = route.ProjectId.ToString("D"),
+        ["Mcp:Federation:Projects:0:OwnerSubjectId"] = route.OwnerSubjectId,
+        ["Mcp:Federation:Projects:0:CreatorTag"] = route.CreatorTag,
+        ["Mcp:Federation:Projects:0:SchemaVersion"] = route.SchemaVersion,
+    };
 
     /// <summary>Starts the normal node worker and exercises the exact owner-only binary completion through durable storage.</summary>
     /// <remarks>2026-12-16: FR-MCP-186 ac-OldSchemaUnpublishedCommitMergesAfterUpgrade and ac-FeatureBranchSchemaCatchUp,
@@ -390,12 +507,33 @@ public sealed partial class FederationLocalExecutionBindingTests
             Assert.Equal(before, (await CommitHistory.StatusAsync(Route, CommitToken)).Local);
         }
 
+        /// <summary>Checks that replacing the node application preserves its draft fingerprint and emits no intent.</summary>
+        /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-175 ac-SaveDoesNotPublish, TEST-MCP-223.</remarks>
+        internal async Task ObservePhase8DraftRestartAsync(string baseline, Func<Task> save)
+        {
+            var before = (await CommitHistory.StatusAsync(Route, CommitToken)).Local;
+            Assert.Equal(baseline, before.Head);
+            Assert.False(before.Dirty);
+
+            await save();
+            var draft = (await CommitHistory.StatusAsync(Route, CommitToken)).Local;
+            Assert.Equal(baseline, draft.Head);
+            Assert.True(draft.Dirty);
+            await CloseApplicationAsync();
+            await OpenApplicationAsync();
+
+            Assert.Equal(draft, (await CommitHistory.StatusAsync(Route, CommitToken)).Local);
+            Assert.Empty(await CommitHistory.RecoverPublicationIntentsAsync(Route, CommitToken));
+        }
+
         /// <summary>Waits for the normal background worker and independently checks the native owner state.</summary>
         /// <remarks>2026-12-13: TASK-FEDPH6-001, TEST-MCP-226.</remarks>
-        internal async Task ObservePhase6IncomingAsync(string expectedHead, Func<CancellationToken, Task<bool>> acknowledged, Func<string> readHubWork)
+        internal async Task ObservePhase6IncomingAsync(string expectedHead, Func<CancellationToken, Task<bool>> acknowledged,
+            Func<string> readHubWork, string? branch = null)
         {
-            Assert.True(Host.Services.GetRequiredService<FederationNodeControlClient>().HasIncomingTransport(Route.ProjectId));
-            Assert.Null(await Leases.ReadAsync(Route.Scope, CommitToken));
+            var selected = branch is null ? Route : Route.ForBranch(branch);
+            Assert.True(Host.Services.GetRequiredService<FederationNodeControlClient>().HasIncomingTransport(selected.ProjectId));
+            Assert.Null(await Leases.ReadAsync(selected.Scope, CommitToken));
             var diagnostics = new PublicationWorkerDiagnostics();
             Host.Services.GetRequiredService<ILoggerFactory>().AddProvider(diagnostics);
             Host.Services.GetRequiredService<FederationNodePollCadence>().Wake();
@@ -406,7 +544,7 @@ public sealed partial class FederationLocalExecutionBindingTests
                 while (!await acknowledged(deadline.Token))
                     await Task.Delay(TimeSpan.FromMilliseconds(100), deadline.Token);
 
-                await using var database = Route.CreateUntrackedContext();
+                await using var database = selected.CreateUntrackedContext();
                 await database.Database.OpenConnectionAsync(deadline.Token);
                 var state = await FederationHistorySql.ReadStateAsync((MySqlConnection)database.Database.GetDbConnection(), deadline.Token);
                 Assert.Equal(expectedHead, state.Head);
@@ -423,6 +561,18 @@ public sealed partial class FederationLocalExecutionBindingTests
         internal async Task ObservePhase6DirtyReceiveAsync(LeaseClock testClock, string originalHead, string incomingHead,
             Func<CancellationToken, Task<bool>> deferred, Func<CancellationToken, Task> resolveDraft,
             Func<CancellationToken, Task<bool>> acknowledged, Func<string> readHubWork)
+        {
+            await ObserveDirtyDeferralAsync(testClock, originalHead, incomingHead, deferred);
+            await resolveDraft(CommitToken);
+            await ObservePhase6IncomingAsync(incomingHead, acknowledged, readHubWork);
+            var inbox = Host.Services.GetRequiredService<FederationReviewControlStore>();
+            Assert.False(await inbox.HasWaitingTargetAsync(Route.Scope, incomingHead, CommitToken));
+        }
+
+        /// <summary>Verifies the worker's scoped waiting notice and the retained native working set before disposition.</summary>
+        /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-181 ac-DirtyBranchDefersApply, TEST-MCP-229.</remarks>
+        internal async Task<FederationHistoryState> ObserveDirtyDeferralAsync(LeaseClock testClock, string originalHead,
+            string incomingHead, Func<CancellationToken, Task<bool>> deferred)
         {
             var before = (await CommitHistory.StatusAsync(Route, CommitToken)).Local;
             Assert.True(before.Dirty);
@@ -458,9 +608,33 @@ public sealed partial class FederationLocalExecutionBindingTests
             Assert.Equal(testClock.GetUtcNow(), notice.ObservedAt);
             Assert.Equal(before, (await CommitHistory.StatusAsync(Route, CommitToken)).Local);
 
-            await resolveDraft(CommitToken);
-            await ObservePhase6IncomingAsync(incomingHead, acknowledged, readHubWork);
-            Assert.False(await inbox.HasWaitingTargetAsync(Route.Scope, incomingHead, CommitToken));
+            return before;
+        }
+
+        /// <summary>Commits the same retained working set under the owner's lease and releases the fence.</summary>
+        /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-181 ac-DirtyBranchDefersApply and FR-MCP-189
+        /// ac-PluginEditingOwnership, TR-MCP-FEDERATION-008/016 and TEST-MCP-229/237.</remarks>
+        internal async Task<string> CommitDeferredPhase8DraftAsync(FederationHistoryState draft)
+        {
+            var lease = await RequestTransportEditLeaseAsync(Route.OwnerSubjectId, Route.OwnerSubjectId, Guid.NewGuid());
+            _editToken = new(lease.SessionId, lease.LeaseFence);
+            var preview = await CommitHistory.PreviewAsync(Route, CommitToken);
+            Assert.Equal((draft.Head, draft.WorkingSet), (preview.Head, preview.WorkingSet));
+            var requestId = Guid.NewGuid();
+            using var commitRequest = CommitHttpRequest(HttpMethod.Post, "branches/main/commits");
+            commitRequest.Content = JsonContent.Create(new FederationLocalCommitRequest(requestId, preview.Head,
+                preview.WorkingSet, lease.LeaseFence, Route.OwnerSubjectId, "Commit retained Phase 8 draft"));
+            using var commitResponse = await Client.SendAsync(commitRequest, CommitToken);
+            Assert.Equal(HttpStatusCode.Created, commitResponse.StatusCode);
+            var body = await RequireCommitSuccessAsync(commitResponse);
+            var head = Assert.IsType<string>(body.GetProperty("commitHash").GetString());
+            Assert.NotEqual(draft.Head, head);
+            var intent = await CommitHistory.ReadPublicationIntentAsync(Route, requestId, CommitToken);
+            Assert.Equal((head, Route.OwnerSubjectId, false), (intent.Head, intent.Actor, intent.IncomingIntegration));
+
+            await ReleaseTransportEditLeaseAsync(Route.OwnerSubjectId, lease.ToBranchSession(), Guid.NewGuid());
+            _editToken = null;
+            return head;
         }
 
         /// <summary>Reads the durable refusal through authenticated status and compares native state before and after polling.</summary>
@@ -554,23 +728,32 @@ public sealed partial class FederationLocalExecutionBindingTests
         /// <summary>Checks the user-visible review and independently reads the persisted node archive and hub receipt.</summary>
         /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview and TEST-MCP-228.
         /// <para>2026-12-18: FR-MCP-180 ac-SameCellConflictNeedsReview and TEST-MCP-228. On Legion 2, allow the four
-        /// authenticated archive pushes to complete while observing the same durable review receipt.</para></remarks>
-        internal async Task<FederationArchivedConflict> ObservePhase6ReviewAsync(Func<CancellationToken, Task<bool>> reviewReported, Func<string> readHubWork)
+        /// authenticated archive pushes to complete while observing the same durable review receipt.</para>
+        /// <para>2026-12-20: TASK-FEDPH8-001, FR-MCP-180 ac-SameCellConflictNeedsReview and TEST-MCP-228.
+        /// Retain the worker task when the test host shuts down so diagnostics preserve the failure.</para></remarks>
+        internal async Task<FederationArchivedConflict> ObservePhase6ReviewAsync(Func<CancellationToken, Task<bool>> reviewReported,
+            Func<string> readHubWork, string expectedTable = "TodoItems")
         {
             Assert.Null(await Leases.ReadAsync(Route.Scope, CommitToken));
             var diagnostics = new PublicationWorkerDiagnostics();
             Host.Services.GetRequiredService<ILoggerFactory>().AddProvider(diagnostics);
+            var workerTask = Host.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>()
+                .OfType<FederationNodePollingWorker>().Single().ExecuteTask;
             Host.Services.GetRequiredService<FederationNodePollCadence>().Wake();
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CommitToken);
             deadline.CancelAfter(TimeSpan.FromMinutes(4));
             try
             {
                 while (!await reviewReported(deadline.Token))
+                {
+                    if (workerTask is { IsCompleted: true })
+                        Assert.Fail($"The ordinary worker stopped before reporting needs_review. {await DescribeWorkerAsync(diagnostics, readHubWork, workerTask)}");
                     await Task.Delay(TimeSpan.FromMilliseconds(100), deadline.Token);
+                }
             }
             catch (OperationCanceledException) when (!CommitToken.IsCancellationRequested)
             {
-                Assert.Fail($"The ordinary worker did not report needs_review. {await DescribeWorkerAsync(diagnostics, readHubWork)}");
+                Assert.Fail($"The ordinary worker did not report needs_review. {await DescribeWorkerAsync(diagnostics, readHubWork, workerTask)}");
             }
 
             using var request = CommitHttpRequest(HttpMethod.Get, "conflicts?branch=main");
@@ -584,27 +767,99 @@ public sealed partial class FederationLocalExecutionBindingTests
             Assert.Equal(archive.IncomingHead, item.GetProperty("incomingHead").GetString());
             Assert.Equal(archive.CandidateRef, item.GetProperty("candidateRef").GetString());
             var row = Assert.Single(item.GetProperty("conflictingRows").EnumerateArray());
-            Assert.Equal("TodoItems", row.GetProperty("table").GetString(), ignoreCase: true);
+            Assert.Equal(expectedTable, row.GetProperty("table").GetString(), ignoreCase: true);
             return archive;
         }
 
-        /// <summary>Reads exact local and independent hub state when an ordinary worker test exceeds its deadline.</summary>
-        /// <remarks>2026-12-13: TASK-FEDPH6-001/002, TEST-MCP-226/228. Only safe state and stable codes are logged.</remarks>
-        private async Task<string> DescribeWorkerAsync(PublicationWorkerDiagnostics diagnostics, Func<string> readHubWork)
+        /// <summary>Verifies the exact conflict alternatives and resolves the fresh preview with its owning lease.</summary>
+        /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-180 ac-SameCellConflictNeedsReview and
+        /// ac-StaleReviewRejected, TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
+        internal async Task ResolvePhase8ReviewAsync(FederationArchivedConflict archive, string baseline,
+            string localHead, string incomingHead, (string Base, string Local, string Incoming) titles, Guid requestId,
+            Func<CancellationToken, Task> verifyUnchanged)
         {
-            var worker = Host.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>()
-                .OfType<FederationNodePollingWorker>().SingleOrDefault();
-            var task = worker?.ExecuteTask;
-            var failureType = task?.Exception?.GetBaseException().GetType().Name ?? "none";
-            using var readback = CancellationTokenSource.CreateLinkedTokenSource(CommitToken);
-            readback.CancelAfter(TimeSpan.FromSeconds(5));
-            await using var database = Route.CreateUntrackedContext();
-            await database.Database.OpenConnectionAsync(readback.Token);
-            var state = await FederationHistorySql.ReadStateAsync((MySqlConnection)database.Database.GetDbConnection(), readback.Token);
-            var observations = Host.Services.GetRequiredService<FederationPublishedObservationStore>();
-            var observed = await observations.ReadAsync(Route.Scope, readback.Token);
-            var lease = await Leases.ReadAsync(Route.Scope, readback.Token);
-            return $"Local head={state.Head}, dirty={state.Dirty}, lease expiry={lease?.ExpiresUtc:O}, observed head={observed?.Head}, worker state={task?.Status}, failure type={failureType}, local outcomes={diagnostics.Read()}, hub={readHubWork()}";
+            var status = (await CommitHistory.StatusAsync(Route, CommitToken)).Local;
+            Assert.Equal((localHead, false), (status.Head, status.Dirty));
+            var path = $"conflicts/{archive.Id:D}";
+            using var previewRequest = CommitHttpRequest(HttpMethod.Get, $"{path}/preview?branch=main");
+            using var previewResponse = await Client.SendAsync(previewRequest, CommitToken);
+            var preview = await RequireCommitSuccessAsync(previewResponse);
+            var review = preview.GetProperty("review");
+            Assert.Equal((Route.ProjectId, Route.Branch, archive.Id),
+                (review.GetProperty("projectId").GetGuid(), review.GetProperty("branch").GetString(), review.GetProperty("reviewId").GetGuid()));
+            Assert.Equal(baseline, Assert.Single(review.GetProperty("baseHeads").EnumerateArray()).GetString());
+            Assert.Equal((localHead, incomingHead),
+                (review.GetProperty("localHead").GetString(), review.GetProperty("incomingHead").GetString()));
+            var cell = Assert.Single(review.GetProperty("conflictingCells").EnumerateArray());
+            var expectedKey = new Dictionary<string, string>
+            {
+                ["WorkspaceId"] = Route.ProjectId.ToString("D"),
+                ["Kind"] = "fr",
+                ["Id"] = "FR-ATLAS-001",
+            };
+            FederationConflictReviewContract.VerifyWireCell(cell, "Requirements", expectedKey, "Priority",
+                new(false, titles.Base), new(false, titles.Local), new(false, titles.Incoming));
+
+            var lease = await RequestLeaseAsync(Route.OwnerSubjectId);
+            _editToken = new(lease.OwnerSessionId, lease.Fence);
+            using var staleRequest = CommitHttpRequest(HttpMethod.Post, $"{path}/resolve?branch=main");
+            staleRequest.Content = JsonContent.Create(new FederationReviewResolveRequest(Guid.NewGuid(),
+                baseline, incomingHead, "keep_local"));
+            using var staleResponse = await Client.SendAsync(staleRequest, CommitToken);
+            Assert.Equal(HttpStatusCode.Conflict, staleResponse.StatusCode);
+            using var stale = JsonDocument.Parse(await staleResponse.Content.ReadAsStringAsync(CommitToken));
+            Assert.Equal("stale_review", stale.RootElement.GetProperty("code").GetString());
+            Assert.Equal(status, (await CommitHistory.StatusAsync(Route, CommitToken)).Local);
+
+            var store = Host.Services.GetRequiredService<FederationReviewControlStore>();
+            Assert.Null(Assert.Single(await store.ReadReviewsAsync(Route.Scope, archive.Id, CommitToken)).Resolution);
+            await verifyUnchanged(CommitToken);
+            using var resolution = CommitHttpRequest(HttpMethod.Post, $"{path}/resolve?branch=main");
+            resolution.Content = JsonContent.Create(new FederationReviewResolveRequest(requestId, localHead, incomingHead, "keep_local"));
+            using var response = await Client.SendAsync(resolution, CommitToken);
+            var result = await RequireCommitSuccessAsync(response);
+            var commitHash = result.GetProperty("commitHash").GetString();
+            var recorded = Assert.IsType<FederationReviewResolutionReceipt>(
+                Assert.Single(await store.ReadReviewsAsync(Route.Scope, archive.Id, CommitToken)).Resolution);
+            Assert.Equal(new(requestId, localHead, incomingHead, "keep_local", Route.OwnerSubjectId, commitHash!), recorded);
+        }
+
+        /// <summary>Reads exact local and independent hub state when an ordinary worker test exceeds its deadline.</summary>
+        /// <remarks>2026-12-13: TASK-FEDPH6-001/002, TEST-MCP-226/228. Only safe state and stable codes are logged.
+        /// <para>2026-12-20: TASK-FEDPH8-001, FR-MCP-180 ac-SameCellConflictNeedsReview and TEST-MCP-228.
+        /// Report disposed host or timed-out readback without masking the failed review observation.</para></remarks>
+        private async Task<string> DescribeWorkerAsync(PublicationWorkerDiagnostics diagnostics, Func<string> readHubWork, Task? workerTask = null)
+        {
+            try
+            {
+                workerTask ??= Host.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>()
+                    .OfType<FederationNodePollingWorker>().SingleOrDefault()?.ExecuteTask;
+                using var readback = CancellationTokenSource.CreateLinkedTokenSource(CommitToken);
+                readback.CancelAfter(TimeSpan.FromSeconds(5));
+                await using var database = Route.CreateUntrackedContext();
+                await database.Database.OpenConnectionAsync(readback.Token);
+                var state = await FederationHistorySql.ReadStateAsync((MySqlConnection)database.Database.GetDbConnection(), readback.Token);
+                var observations = Host.Services.GetRequiredService<FederationPublishedObservationStore>();
+                var observed = await observations.ReadAsync(Route.Scope, readback.Token);
+                var lease = await Leases.ReadAsync(Route.Scope, readback.Token);
+                return $"Local head={state.Head}, dirty={state.Dirty}, lease expiry={lease?.ExpiresUtc:O}, observed head={observed?.Head}, {DescribeTask()}";
+            }
+            catch (Exception error) when (error is ObjectDisposedException or OperationCanceledException or MySqlException)
+            {
+                return $"Local readback unavailable ({error.GetType().Name}), {DescribeTask()}";
+            }
+
+            string DescribeTask()
+            {
+                var fault = workerTask?.Exception?.GetBaseException();
+                var frames = fault is null ? [] : new System.Diagnostics.StackTrace(fault).GetFrames()
+                    .Select(frame => frame.GetMethod())
+                    .Where(method => method?.DeclaringType?.Namespace?.StartsWith("QBrainAi.", StringComparison.Ordinal) == true)
+                    .Take(8)
+                    .Select(method => $"{method!.DeclaringType!.Name}.{method.Name}")
+                    .ToArray();
+                return $"worker state={workerTask?.Status}, failure type={fault?.GetType().Name ?? "none"}, frames={string.Join(", ", frames)}, local outcomes={diagnostics.Read()}, hub={readHubWork()}";
+            }
         }
 
         /// <summary>Previews the exact review, advances the authoritative hub ref and calls the actual resolution endpoint.</summary>
@@ -687,25 +942,111 @@ public sealed partial class FederationLocalExecutionBindingTests
             Assert.Null(Assert.Single(stored).Resolution);
         }
 
+        /// <summary>Uses the typed signed-in endpoint to authorize an exact authored feature before the worker delivers it.</summary>
+        /// <remarks>2026-12-20: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+        internal async Task RequestPhase8FirstShareAsync(FederationPublicationIntent intent, string bearer)
+        {
+            var client = new QBrainAi.Client.FederationClient(Client, new QBrainAi.Client.QBrainAiClientOptions
+            {
+                BaseUrl = Client.BaseAddress!,
+                WorkspacePath = Route.LocalPath,
+                BearerToken = bearer,
+            });
+            var lease = await client.RequestEditLeaseAsync(intent.Scope.ProjectId, intent.Scope.Branch,
+                "phase8-feature-share", Guid.NewGuid(), CommitToken);
+            var session = lease.ToBranchSession();
+            try
+            {
+                var admission = await client.ShareAuthoredPublicationAsync(session, intent.RequestId, intent.Head, CommitToken);
+                Assert.Equal((intent.Scope.ProjectId, intent.Scope.Branch, intent.RequestId, intent.Head),
+                    (admission.ProjectId, admission.Branch, admission.RequestId, admission.ExpectedHead));
+                var store = Host.Services.GetRequiredService<FederationCommitIntentStore>();
+                Assert.Equal(lease.LeaseFence, await store.ReadFirstShareFenceAsync(intent, CommitToken));
+            }
+            finally
+            {
+                await client.ReleaseEditLeaseAsync(session, Guid.NewGuid(), CommitToken);
+            }
+        }
+
+        /// <summary>Waits for an independently persisted acknowledgement of the existing local commit.</summary>
+        /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart and TEST-MCP-223.</remarks>
+        internal async Task ObservePhase8PublicationAsync(FederationPublicationIntent intent)
+        {
+            var branchRoute = Route.ForBranch(intent.Scope.Branch);
+            Assert.Equal(branchRoute.Scope, intent.Scope);
+            Assert.True(Host.Services.GetRequiredService<FederationNodeControlClient>().HasPublicationTransport(Route.ProjectId));
+            var diagnostics = new PublicationWorkerDiagnostics();
+            Host.Services.GetRequiredService<ILoggerFactory>().AddProvider(diagnostics);
+            var store = Host.Services.GetRequiredService<FederationCommitIntentStore>();
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CommitToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(60));
+            try
+            {
+                while (!await store.IsAcknowledgedAsync(intent, deadline.Token))
+                    await Task.Delay(TimeSpan.FromMilliseconds(50), deadline.Token);
+            }
+            catch (OperationCanceledException) when (!CommitToken.IsCancellationRequested)
+            {
+                Assert.Fail($"The worker did not acknowledge the existing Atlas intent. Worker outcomes: {diagnostics.Read()}");
+            }
+            Assert.Equal(intent.Head, (await CommitHistory.StatusAsync(branchRoute, CommitToken)).Local.Head);
+        }
+
+        /// <summary>Verifies the new merge ref and node acknowledgment against the independent hub receipt.</summary>
+        /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-178 ac-ThreeWriterCleanConvergence, TEST-MCP-226.</remarks>
+        internal async Task<FederationHubPublicationReceipt> ObservePhase8MergePublicationAsync(
+            Func<CancellationToken, Task<FederationHubPublicationReceipt?>> readReceipt)
+        {
+            var diagnostics = new PublicationWorkerDiagnostics();
+            Host.Services.GetRequiredService<ILoggerFactory>().AddProvider(diagnostics);
+            var worker = Host.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>()
+                .OfType<FederationNodePollingWorker>().SingleOrDefault()?.ExecuteTask;
+            Host.Services.GetRequiredService<FederationNodePollCadence>().Wake();
+            var intents = Host.Services.GetRequiredService<FederationCommitIntentStore>();
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CommitToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(90));
+            var receiptObserved = false;
+            try
+            {
+                while (true)
+                {
+                    var receipt = await readReceipt(deadline.Token);
+                    if (receipt is not null)
+                    {
+                        receiptObserved = true;
+                        var intent = await CommitHistory.ReadPublicationIntentAsync(Route, receipt.RequestId, deadline.Token);
+                        Assert.Equal(receipt.PublishedHead, intent.Head);
+                        Assert.True(intent.IncomingIntegration);
+                        if (await intents.IsAcknowledgedAsync(intent, deadline.Token))
+                        {
+                            var state = (await CommitHistory.StatusAsync(Route, deadline.Token)).Local;
+                            Assert.Equal(receipt.PublishedHead, state.Head);
+                            Assert.False(state.Dirty);
+                            return receipt;
+                        }
+                    }
+                    await Task.Delay(100, deadline.Token);
+                }
+            }
+            catch (OperationCanceledException) when (!CommitToken.IsCancellationRequested)
+            {
+                var evidence = await DescribeWorkerAsync(diagnostics,
+                    () => receiptObserved ? "receipt observed" : "no matching receipt", worker);
+                throw new InvalidOperationException($"The integration worker did not acknowledge its merge. {evidence}");
+            }
+        }
+
         /// <summary>Uses the normal commit endpoint and observes its worker acknowledgement without driving transport from the fixture.</summary>
-        /// <remarks>2026-12-11: TASK-FEDPH5-003, TEST-MCP-226/229.</remarks>
-        internal async Task<string> CommitPhase5CandidateAsync(Guid requestId, Task preparationSeen, Task? droppedReply)
+        /// <remarks>2026-12-11: TASK-FEDPH5-003, TEST-MCP-226/229.
+        /// 2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Read back the untouched pending intent before reconnect.</remarks>
+        internal async Task<string> CommitPhase5CandidateAsync(Guid requestId, Task preparationSeen, Task? droppedReply,
+            Func<FederationPublicationIntent, Task>? observeBeforePublication)
         {
             Assert.True(Host.Services.GetRequiredService<FederationNodeControlClient>().HasPublicationTransport(Route.ProjectId));
             var diagnostics = new PublicationWorkerDiagnostics();
             Host.Services.GetRequiredService<ILoggerFactory>().AddProvider(diagnostics);
-            var edit = new LocalEdit(Route.NodeId, Route.ProjectId, Route.Branch, Route.OwnerSubjectId, "T1", "node candidate");
-            Assert.Equal(200, await EditAsync(edit));
-            var preview = await CommitHistory.PreviewAsync(Route, CommitToken);
-            var token = Assert.IsType<FederationBranchEditToken>(_editToken);
-            using var request = CommitHttpRequest(HttpMethod.Post, "branches/main/commits");
-            request.Content = JsonContent.Create(new FederationLocalCommitRequest(requestId, preview.Head, preview.WorkingSet,
-                token.Fence, Route.OwnerSubjectId, "Publish owned node candidate"));
-            using var response = await Client.SendAsync(request, CommitToken);
-            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-            var payload = await RequireCommitSuccessAsync(response);
-            var commit = payload.GetProperty("commitHash").GetString()!;
-            Assert.NotEqual(preview.Head, commit);
+            var commit = await CommitPhase5CandidateLocallyAsync(requestId);
             var intent = new FederationPublicationIntent(Route.Scope, commit, requestId, Route.OwnerSubjectId);
             var store = Host.Services.GetRequiredService<FederationCommitIntentStore>();
 
@@ -716,6 +1057,14 @@ public sealed partial class FederationLocalExecutionBindingTests
             catch (TimeoutException)
             {
                 Assert.Fail($"The worker did not initiate publication after the commit. Worker outcomes: {diagnostics.Read()}");
+            }
+
+            if (observeBeforePublication is not null)
+            {
+                Assert.False(await store.IsAcknowledgedAsync(intent, CommitToken));
+                Assert.Equal(commit, (await CommitHistory.StatusAsync(Route, CommitToken)).Local.Head);
+                Assert.Contains(intent, await CommitHistory.RecoverPublicationIntentsAsync(Route, CommitToken));
+                await observeBeforePublication(intent);
             }
 
             if (droppedReply is not null)
@@ -739,8 +1088,61 @@ public sealed partial class FederationLocalExecutionBindingTests
                 Assert.Fail($"No publication acknowledgement. Pending commits: {pending}. Worker outcomes: {diagnostics.Read()}");
             }
             Assert.Equal(commit, (await CommitHistory.StatusAsync(Route, CommitToken)).Local.Head);
+            var edit = new LocalEdit(Route.NodeId, Route.ProjectId, Route.Branch, Route.OwnerSubjectId, "T1", "node candidate");
             Assert.Equal(edit.Title, await ReadTitleAsync(edit));
             return commit;
+        }
+
+        /// <summary>Commits an authenticated node edit without waiting on a publication worker.</summary>
+        /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. The application restart fixture runs its
+        /// ordinary publication worker separately from the process that accepts this local edit and commit.</remarks>
+        internal async Task<string> CommitPhase5CandidateLocallyAsync(Guid requestId)
+        {
+            var edit = new LocalEdit(Route.NodeId, Route.ProjectId, Route.Branch, Route.OwnerSubjectId, "T1", "node candidate");
+            Assert.Equal(200, await EditAsync(edit));
+            var preview = await CommitHistory.PreviewAsync(Route, CommitToken);
+            var token = Assert.IsType<FederationBranchEditToken>(_editToken);
+            using var request = CommitHttpRequest(HttpMethod.Post, "branches/main/commits");
+            request.Content = JsonContent.Create(new FederationLocalCommitRequest(requestId, preview.Head, preview.WorkingSet,
+                token.Fence, Route.OwnerSubjectId, "Publish owned node candidate"));
+            using var response = await Client.SendAsync(request, CommitToken);
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            var payload = await RequireCommitSuccessAsync(response);
+            var commit = payload.GetProperty("commitHash").GetString()!;
+            Assert.NotEqual(preview.Head, commit);
+            return commit;
+        }
+
+        /// <summary>Reopens the same durable node stores and lets its ordinary worker recover a lost reply.</summary>
+        /// <remarks>2026-12-20: TASK-FEDPH8-001, U09, FR-MCP-181 ac-LostPushAckDoesNotDuplicateCommit,
+        /// TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
+        internal async Task RestartPhase8PublisherAsync(Guid requestId, string head, Func<string, Task> observeClosedNode)
+        {
+            var intent = await CommitHistory.ReadPublicationIntentAsync(Route, requestId, CommitToken);
+            Assert.Equal(head, intent.Head);
+            var before = (await CommitHistory.StatusAsync(Route, CommitToken)).Local;
+            var historyCount = await CountCommitsAsync();
+            var edit = new LocalEdit(Route.NodeId, Route.ProjectId, Route.Branch, Route.OwnerSubjectId, "T1", "node candidate");
+            Assert.Equal(edit.Title, await ReadTitleAsync(edit));
+
+            await CloseApplicationAsync();
+            await observeClosedNode(head);
+            await OpenApplicationAsync();
+            Host.Services.GetRequiredService<FederationNodePollCadence>().Wake();
+            await ObservePhase8PublicationAsync(intent);
+
+            Assert.Equal(before, (await CommitHistory.StatusAsync(Route, CommitToken)).Local);
+            Assert.Equal(historyCount, await CountCommitsAsync());
+            Assert.Equal(edit.Title, await ReadTitleAsync(edit));
+
+            async Task<long> CountCommitsAsync()
+            {
+                await using var database = Route.CreateUntrackedContext();
+                await database.Database.OpenConnectionAsync(CommitToken);
+                await using var command = database.Database.GetDbConnection().CreateCommand();
+                command.CommandText = "SELECT COUNT(*) FROM dolt_log";
+                return Convert.ToInt64(await command.ExecuteScalarAsync(CommitToken), CultureInfo.InvariantCulture);
+            }
         }
 
         /// <summary>Uses the plugin's typed REPL commands to read, resume and cancel the same confirmed native publication.</summary>

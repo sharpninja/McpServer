@@ -68,9 +68,12 @@ public sealed partial class FederationHubIdentityBindingTests
 
     /// <summary>Runs the same identity, audit and reservation scenario against an isolated control provider.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-005, FR-MCP-184 ac-AuditReachesHub/ac-AuditRetryIdempotent,
-    /// FR-MCP-182 ac-SimultaneousHumanIdReservation, TR-MCP-FEDERATION-009/011, TEST-MCP-230/232.</remarks>
+    /// FR-MCP-182 ac-SimultaneousHumanIdReservation, TR-MCP-FEDERATION-009/011, TEST-MCP-230/232.
+    /// 2026-12-21: TASK-FEDPH8-002/003, TEST-MCP-234 ac-RealHostAcceptanceMatrix. Audit-only route
+    /// or token issuance outage leaves the other routes and the same durable project heads readable.
+    /// A control outage preserves the durable desired generation until the exact request can succeed.</remarks>
     internal static async Task RunEnrollmentWithControlProviderAsync(string controlCase, string providerKey,
-        bool verifyReservationDiagnostics = false, bool verifyReservationAdapters = false)
+        bool verifyReservationDiagnostics = false, bool verifyReservationAdapters = false, PathString offlinePath = default)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var publicRepository = new DoltNativeMigrationProbe();
@@ -213,6 +216,23 @@ public sealed partial class FederationHubIdentityBindingTests
         try
         {
             await using var app = builder.Build();
+            var pathUnavailable = 0;
+            var pathRequestRefused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (offlinePath.HasValue)
+            {
+                app.Use(async (context, next) =>
+                {
+                    if (Volatile.Read(ref pathUnavailable) != 0 && context.Request.Path.StartsWithSegments(offlinePath))
+                    {
+                        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                        pathRequestRefused.TrySetResult();
+                        return;
+                    }
+
+                    await next(context);
+                });
+            }
+
             app.UseIdentityServer();
             FederationEnrollmentEndpoint.Map(app);
             FederationSyncEndpoint.Map(app);
@@ -282,9 +302,124 @@ public sealed partial class FederationHubIdentityBindingTests
 
             if (auditCase == AuditContract.ControlCase.OfflineAudit)
             {
+                var identityOffline = offlinePath == "/connect/token";
+                var controlOffline = offlinePath == "/qbrainai/federation/control";
+                var cachedControl = identityOffline ? await IssueAsync(client, controlScope, secret, cancellationToken) : null;
+                var beforeControlFault = controlOffline
+                    ? await enrollment.PollAsync(Atlas, "feature/search", Node, Owner, cancellationToken)
+                    : null;
+                if (offlinePath.HasValue)
+                    Interlocked.Exchange(ref pathUnavailable, 1);
+                var pin = certificate.GetCertHashString(HashAlgorithmName.SHA256);
                 await FederationLocalExecutionBindingTests.VerifyPhase5AuditOriginAsync(Atlas, Node, Owner,
-                    address, certificate.GetCertHashString(HashAlgorithmName.SHA256), secret,
-                    app.Services.GetRequiredService<FederationAuditLedger>(), cancellationToken);
+                    address, pin, secret, app.Services.GetRequiredService<FederationAuditLedger>(), cancellationToken,
+                    offlinePath.HasValue ? ObserveAndRestorePathAsync : null,
+                    auditDeliveryContinues: controlOffline);
+
+                async Task ObserveAndRestorePathAsync(FederationProjectRoute route, FederationAuditRecord pending,
+                    CancellationToken tokenDuringFault)
+                {
+                    await pathRequestRefused.Task.WaitAsync(tokenDuringFault);
+                    using var workerControl = new FederationNodeControlClient(new FederationOptions
+                    {
+                        HubGatewayOrigin = address,
+                        HubGatewayCertificateSha256 = pin,
+                    }, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        [$"Mcp:Federation:NodeCredentials:{route.NodeId}"] = secret,
+                    }).Build());
+
+                    if (controlOffline)
+                    {
+                        var target = route.ForBranch("feature/search");
+                        var requestId = Guid.NewGuid();
+                        var refusal = await Assert.ThrowsAsync<FederationHistoryException>(
+                            () => workerControl.RequestSyncAsync(target, requestId, tokenDuringFault));
+                        Assert.Equal("remote_unavailable", refusal.Code);
+                        var before = Assert.IsType<FederationSyncPoll>(beforeControlFault);
+                        var during = await enrollment.PollAsync(Atlas, target.Branch, Node, Owner, tokenDuringFault);
+                        Assert.Equal(before.HubEpoch, during.HubEpoch);
+                        var expected = Assert.Single(before.Subscriptions);
+                        Assert.Equal(expected, Assert.Single(during.Subscriptions));
+                        await using var observed = FederationHubControlDbContext.Open(provider);
+                        var rows = observed.Set<FederationSyncOperation>().AsNoTracking()
+                            .Where(row => row.RequestId == requestId.ToString("D"));
+                        Assert.Empty(await rows.ToArrayAsync(tokenDuringFault));
+
+                        var ledger = app.Services.GetRequiredService<FederationAuditLedger>();
+                        while ((await ledger.ReadAsync(Atlas, Node, tokenDuringFault)).Count == 0)
+                            await Task.Delay(TimeSpan.FromMilliseconds(50), tokenDuringFault);
+                        Assert.Equal(pending, Assert.Single(await ledger.ReadAsync(Atlas, Node, tokenDuringFault)));
+                        await VerifyHistoryAndForeignProjectAsync(
+                            await IssueAsync(client, readScope, secret, tokenDuringFault), tokenDuringFault);
+
+                        Interlocked.Exchange(ref pathUnavailable, 0);
+                        var accepted = await workerControl.RequestSyncAsync(target, requestId, tokenDuringFault);
+                        Assert.Equal((requestId, before.HubEpoch, expected.DesiredGeneration + 1),
+                            (accepted.RequestId, accepted.HubEpoch, accepted.ObservedGeneration.GetValueOrDefault()));
+                        Assert.Equal(accepted, await workerControl.RequestSyncAsync(target, requestId, tokenDuringFault));
+                        var durable = Assert.Single(await rows.ToArrayAsync(tokenDuringFault));
+                        Assert.Equal((accepted.ReceiptId.ToString("D"), accepted.ObservedGeneration),
+                            (durable.ReceiptId, durable.Generation));
+                        var work = await observed.Set<FederationSyncSubscription>().AsNoTracking()
+                            .SingleAsync(row => row.Key == durable.SubscriptionKey, tokenDuringFault);
+                        Assert.Equal(before.HubEpoch.ToString("D"), work.HubEpoch);
+                        Assert.Equal((expected.PublishedHead, expected.PublishedGeneration, accepted.ObservedGeneration.GetValueOrDefault()),
+                            (work.PublishedHead, work.PublishedGeneration, work.DesiredGeneration));
+                        TestContext.Current.TestOutputHelper?.WriteLine(
+                            "Control route refused the request without a durable receipt; identity, audit and history stayed available. Exact replay used one receipt.");
+                        return;
+                    }
+
+                    if (identityOffline)
+                    {
+                        var refusal = await Assert.ThrowsAsync<FederationHistoryException>(
+                            () => workerControl.IssueInitialCloneGrantAsync(route, tokenDuringFault));
+                        Assert.Equal("identity_unavailable", refusal.Code);
+                    }
+
+                    var controlGrant = cachedControl ?? await IssueAsync(client, controlScope, secret, tokenDuringFault);
+                    using var poll = new HttpRequestMessage(HttpMethod.Post, "/qbrainai/federation/control/poll")
+                    {
+                        Content = JsonContent.Create(new FederationSyncPollRequest(Atlas, "feature/search"),
+                            FederationSyncJsonContext.Default.FederationSyncPollRequest),
+                    };
+                    poll.Headers.Authorization = new AuthenticationHeaderValue("Bearer", controlGrant);
+                    using var polled = await client.SendAsync(poll, tokenDuringFault);
+                    Assert.Equal(HttpStatusCode.OK, polled.StatusCode);
+                    var state = Assert.IsType<FederationSyncPoll>(await polled.Content.ReadFromJsonAsync(
+                        FederationSyncJsonContext.Default.FederationSyncPoll, tokenDuringFault));
+                    Assert.Equal(await enrollment.GetCurrentHubEpochAsync(tokenDuringFault), state.HubEpoch);
+
+                    if (identityOffline)
+                    {
+                        var inventory = new FederationAuditHttpTransport(client, (_, _) => ValueTask.FromResult(auditToken),
+                            () => true, state.HubEpoch);
+                        var key = FederationAuditRecordKey.FromRecord(pending);
+                        Assert.Equal(key, Assert.Single(await inventory.RequestMissingAsync(Atlas, [key], tokenDuringFault)));
+                    }
+
+                    var grant = identityOffline ? firstReadGrant : await IssueAsync(client, readScope, secret, tokenDuringFault);
+                    await VerifyHistoryAndForeignProjectAsync(grant, tokenDuringFault);
+                    Assert.Empty(await app.Services.GetRequiredService<FederationAuditLedger>()
+                        .ReadAsync(Atlas, Node, tokenDuringFault));
+                    Assert.Equal(1, Volatile.Read(ref pathUnavailable));
+                    Interlocked.Exchange(ref pathUnavailable, 0);
+                    TestContext.Current.TestOutputHelper?.WriteLine(identityOffline
+                        ? "Identity route refused a worker grant before restore; existing grants retained control, audit and history access."
+                        : "Audit route refused a worker request before restore; issuer, control and history stayed available.");
+                }
+
+                async Task VerifyHistoryAndForeignProjectAsync(string grant, CancellationToken tokenDuringFault)
+                {
+                    using var historyChannel = GrpcChannel.ForAddress(address, new GrpcChannelOptions { HttpClient = client });
+                    var history = new ChunkStoreService.ChunkStoreServiceClient(historyChannel);
+                    using var root = history.RootAsync(new RootRequest { RepoPath = "atlas/public" },
+                        NativeHeaders(grant), cancellationToken: tokenDuringFault);
+                    Assert.Equal(ByteString.CopyFrom(SHA256.HashData(Encoding.ASCII.GetBytes(publicHead)), 0, 20),
+                        (await root.ResponseAsync).RootHash);
+                    Assert.Equal(foreignHead, await ReadHeadAsync(foreignRepository.ConnectionString, "HEAD", tokenDuringFault));
+                }
             }
             else
             {
@@ -346,9 +481,11 @@ public sealed partial class FederationHubIdentityBindingTests
             var foreign = new RootRequest { RepoPath = "foreign/public" };
             var conflicting = new RootRequest { RepoPath = "atlas/public", RepoId = new() { Org = "foreign", RepoName = "public" } };
             var expectedRoot = ByteString.CopyFrom(SHA256.HashData(Encoding.ASCII.GetBytes(publicHead)), 0, 20);
+            var earlierReads = backend.ReadCount;
+            Assert.Equal(offlinePath.HasValue ? 1 : 0, earlierReads);
             using var allowedCall = rpc.RootAsync(allowed, native, cancellationToken: cancellationToken);
             Assert.Equal(expectedRoot, (await allowedCall.ResponseAsync).RootHash);
-            Assert.Equal(1, backend.ReadCount);
+            Assert.Equal(earlierReads + 1, backend.ReadCount);
             await AssertRpcDenialAsync(() => rpc.RootAsync(foreign, native, cancellationToken: cancellationToken).ResponseAsync,
                 StatusCode.PermissionDenied, "unauthorized_project");
             await AssertRpcDenialAsync(() => rpc.RootAsync(conflicting, native, cancellationToken: cancellationToken).ResponseAsync,
@@ -358,7 +495,7 @@ public sealed partial class FederationHubIdentityBindingTests
                 StatusCode.PermissionDenied, "unauthorized_project");
             await AssertRpcDenialAsync(() => rpc.CommitAsync(mutation, publisher, cancellationToken: cancellationToken).ResponseAsync,
                 StatusCode.FailedPrecondition, "publication_required");
-            Assert.Equal(1, backend.ReadCount);
+            Assert.Equal(earlierReads + 1, backend.ReadCount);
 
             using (var stream = rpc.StreamDownloadLocations(native, cancellationToken: cancellationToken))
             {
@@ -368,7 +505,7 @@ public sealed partial class FederationHubIdentityBindingTests
                 var objectUrl = new Uri(Assert.Single(stream.ResponseStream.Current.Locs).HttpGetRange.Url);
                 var priorResponseHash = SHA256.HashData(stream.ResponseStream.Current.ToByteArray());
                 Assert.Equal(backend.StreamV1Hash, Convert.ToHexString(priorResponseHash));
-                Assert.Equal(2, backend.ReadCount);
+                Assert.Equal(earlierReads + 2, backend.ReadCount);
                 using var read = new HttpRequestMessage(HttpMethod.Get, objectUrl);
                 read.Headers.Add("Proxy-Authorization", "Bearer " + readToken);
                 read.Headers.Range = new RangeHeaderValue(0, 4);
@@ -381,7 +518,7 @@ public sealed partial class FederationHubIdentityBindingTests
                 await stream.RequestStream.WriteAsync(new GetDownloadLocsRequest { RepoPath = foreign.RepoPath }, cancellationToken);
                 await AssertRpcDenialAsync(() => stream.ResponseStream.MoveNext(cancellationToken),
                     StatusCode.PermissionDenied, "unauthorized_project");
-                Assert.Equal(2, backend.ReadCount);
+                Assert.Equal(earlierReads + 2, backend.ReadCount);
             }
 
             var sealedUrl = new Uri(new Uri(address), "/single_symmetric_key_sealed_request/proof");
@@ -451,7 +588,7 @@ public sealed partial class FederationHubIdentityBindingTests
                 StatusCode.Unauthenticated, "invalid_token");
             await AssertRpcDenialAsync(() => rpc.CommitAsync(mutation, publisher, cancellationToken: cancellationToken).ResponseAsync,
                 StatusCode.Unauthenticated, "invalid_token");
-            Assert.Equal(2, backend.ReadCount);
+            Assert.Equal(earlierReads + 2, backend.ReadCount);
             await AssertObjectDenialAsync(client, readToken, HttpMethod.Get, sealedUrl, HttpStatusCode.Unauthorized,
                 "invalid_token", cancellationToken);
             Assert.Equal(1, Volatile.Read(ref objectReads));
@@ -637,8 +774,11 @@ public sealed partial class FederationHubIdentityBindingTests
 
     /// <summary>Creates an ephemeral HTTPS and signing certificate for the owned loopback listener.</summary>
     /// <remarks>2026-12-11: TASK-FEDPH5-002, TEST-MCP-233. The native lane supplies its issuing authority.
-    /// 2026-12-15: FR-MCP-189 ac-IncomingMergeCannotRaceAdmittedEdit and TEST-MCP-237 reuse the owned listener certificate.</remarks>
-    internal static X509Certificate2 CreateCertificate(X509Certificate2? issuer = null)
+    /// 2026-12-15: FR-MCP-189 ac-IncomingMergeCannotRaceAdmittedEdit and TEST-MCP-237 reuse the owned listener certificate.
+    /// 2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix permits export for the owned gateway subprocess only.</remarks>
+    /// <param name="issuer">Optional disposable issuing authority.</param>
+    /// <param name="exportable">Whether the generated fixture certificate must also be loaded by an owned subprocess.</param>
+    internal static X509Certificate2 CreateCertificate(X509Certificate2? issuer = null, bool exportable = false)
     {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest("CN=Federation enrollment fixture", key,
@@ -659,8 +799,10 @@ public sealed partial class FederationHubIdentityBindingTests
         var pfx = (signed ?? issued).Export(X509ContentType.Pkcs12, password);
         try
         {
-            return X509CertificateLoader.LoadPkcs12(pfx, password,
-                OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet : X509KeyStorageFlags.EphemeralKeySet);
+            var storage = OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet : X509KeyStorageFlags.EphemeralKeySet;
+            if (exportable)
+                storage |= X509KeyStorageFlags.Exportable;
+            return X509CertificateLoader.LoadPkcs12(pfx, password, storage);
         }
         finally
         {
@@ -684,15 +826,23 @@ public sealed partial class FederationHubIdentityBindingTests
     private static async Task<string> IssueAsync(HttpClient client, string scope, string secret, CancellationToken cancellationToken,
         Guid? publicationRequest = null, string clientId = ClientId, Guid? project = null)
     {
+        using var response = await RequestGrantAsync(client, scope, secret, cancellationToken, publicationRequest, clientId, project);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        return json.RootElement.GetProperty("access_token").GetString()!;
+    }
+
+    /// <summary>Sends an ordinary client-credentials request so fault tests can check its status without logging secrets.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix.</remarks>
+    private static async Task<HttpResponseMessage> RequestGrantAsync(HttpClient client, string scope, string secret,
+        CancellationToken cancellationToken, Guid? publicationRequest = null, string clientId = ClientId, Guid? project = null)
+    {
         var form = new Dictionary<string, string> { ["grant_type"] = "client_credentials", ["scope"] = scope };
         if (publicationRequest is { } requestId)
             form[FederationUploadTokenRequestValidator.Parameter] = FederationUploadTokenRequestValidator.Binding(project ?? Atlas, requestId);
         using var request = new HttpRequestMessage(HttpMethod.Post, "connect/token") { Content = new FormUrlEncodedContent(form) };
         request.Headers.Authorization = new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(clientId + ":" + secret)));
-        using var response = await client.SendAsync(request, cancellationToken);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-        return json.RootElement.GetProperty("access_token").GetString()!;
+        return await client.SendAsync(request, cancellationToken);
     }
 
     /// <summary>Sends an enrollment using the canonical node API contract.</summary>
@@ -764,6 +914,45 @@ public sealed partial class FederationHubIdentityBindingTests
             Pooling = false,
         }.ConnectionString;
     }
+}
+
+/// <summary>Exercises an audit-only outage without stopping the enrolled Atlas worker or hub.</summary>
+/// <remarks>2026-12-21: TASK-FEDPH8-002/003, TEST-MCP-234 ac-RealHostAcceptanceMatrix and
+/// TEST-MCP-232 ac-AuditReachesHub. The persisted origin event must reach the real hub exactly once.</remarks>
+[Trait("Category", "Integration")]
+public sealed class Phase8AuditPathPartitionTests
+{
+    /// <summary>Verifies independent path availability and eventual delivery of the exact pending event.</summary>
+    [Fact]
+    public Task WorkerRetainsAndDeliversAuditWhileOtherPathsRemainAvailable() =>
+        FederationHubIdentityBindingTests.RunEnrollmentWithControlProviderAsync("OfflineAudit", "sqlite",
+            offlinePath: "/qbrainai/federation/audit");
+}
+
+/// <summary>Exercises a token issuance outage against a real Atlas worker and scoped hub grants.</summary>
+/// <remarks>2026-12-21: TASK-FEDPH8-002/003, TEST-MCP-234 ac-RealHostAcceptanceMatrix.
+/// Existing control, history and audit grants retain their scope while the issuer cannot issue new grants.</remarks>
+[Trait("Category", "Integration")]
+public sealed class Phase8IdentityPathPartitionTests
+{
+    /// <summary>Verifies issuance refusal, still-authorized reads and recovery of the exact pending event.</summary>
+    [Fact]
+    public Task WorkerRecoversAfterIdentityIssuanceReturns() =>
+        FederationHubIdentityBindingTests.RunEnrollmentWithControlProviderAsync("OfflineAudit", "sqlite",
+            offlinePath: "/connect/token");
+}
+
+/// <summary>Exercises independent control-path interruption and exact request recovery against a real hub.</summary>
+/// <remarks>2026-12-21: TASK-FEDPH8-002/003, TEST-MCP-234 ac-RealHostAcceptanceMatrix and
+/// TEST-MCP-227 ac-PollReadDoesNotAcknowledge. A refused sync leaves desired work and published history unchanged.</remarks>
+[Trait("Category", "Integration")]
+public sealed class Phase8ControlPathPartitionTests
+{
+    /// <summary>Verifies that one recovered control request persists one receipt while other routes stay live.</summary>
+    [Fact]
+    public Task WorkerRecoversTheExactControlRequestAfterRouteRestoration() =>
+        FederationHubIdentityBindingTests.RunEnrollmentWithControlProviderAsync("OfflineAudit", "sqlite",
+            offlinePath: "/qbrainai/federation/control");
 }
 
 /// <summary>Exercises read-only identity diagnostics with real scoped node grants and a durable hub reservation.</summary>

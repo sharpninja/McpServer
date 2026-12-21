@@ -94,9 +94,11 @@ internal sealed class FederationNodeControlClient : IDisposable
 
     /// <summary>Issues an exact project-scoped grant over the pinned connection for the selected operation.</summary>
     private async Task<string> IssueGrantAsync(FederationProjectRoute route, string operation, CancellationToken cancellationToken,
-        Guid? publicationRequest = null)
+        Guid? publicationRequest = null, bool requireControl = false)
     {
         var scope = $"fed.project.{route.ProjectId:D}.{operation}";
+        if (requireControl)
+            scope += $" fed.project.{route.ProjectId:D}.control";
         var secret = _configuration[$"Mcp:Federation:NodeCredentials:{route.NodeId}"];
         if (string.IsNullOrWhiteSpace(secret))
             throw new FederationHistoryException("invalid_token");
@@ -212,8 +214,9 @@ internal sealed class FederationNodeControlClient : IDisposable
         _client is not null && !string.IsNullOrWhiteSpace(GetNativeConfiguration(project)["ExecutablePath"]);
 
     /// <summary>Obtains a general publish grant or a native grant bound to one publication request.</summary>
-    internal Task<string> IssuePublishGrantAsync(FederationProjectRoute route, CancellationToken cancellationToken, Guid? requestId = null) =>
-        IssueGrantAsync(route, "publish", cancellationToken, requestId);
+    internal Task<string> IssuePublishGrantAsync(FederationProjectRoute route, CancellationToken cancellationToken,
+        Guid? requestId = null, bool requireControl = false) =>
+        IssueGrantAsync(route, "publish", cancellationToken, requestId, requireControl);
 
     /// <summary>Gets the request's guarded transport instructions and any original receipt.</summary>
     internal Task<FederationPreparedPublication> PreparePublicationAsync(FederationPublicationProposal request, string token,

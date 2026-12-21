@@ -202,18 +202,20 @@ public sealed partial class FederationHubIdentityBindingTests
 
         /// <summary>Mirrors the fixture's newly accepted SQL ref into its owned native public transport store.</summary>
         /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-StaleReviewRejected and TEST-MCP-228.</remarks>
-        internal Task MirrorPublicHeadAsync(string published, CancellationToken cancellationToken) =>
-            ExportFixtureAsync(published, Path.Combine(Directory, "native-backend", "atlas-public"), cancellationToken);
+        internal Task MirrorPublicHeadAsync(string published, CancellationToken cancellationToken, string branch = "main") =>
+            ExportFixtureAsync(published, Path.Combine(Directory, "native-backend", "atlas-public"), cancellationToken, branch);
 
-        /// <summary>Exports exactly committed main to a new detached Dolt store.</summary>
-        private static async Task ExportFixtureAsync(string from, string destination, CancellationToken cancellationToken)
+        /// <summary>Exports one exact committed branch to the detached native Dolt fixture.</summary>
+        /// <remarks>2026-12-20: TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge.</remarks>
+        private static async Task ExportFixtureAsync(string from, string destination, CancellationToken cancellationToken,
+            string branch = "main")
         {
             var alias = "native-fixture-" + Guid.NewGuid().ToString("N");
             await RunPublicationFixtureSqlAsync(from, $"CALL DOLT_REMOTE('add', '{alias}', @url)", cancellationToken,
                 new Uri(destination).AbsoluteUri);
             try
             {
-                var result = await RunPublicationFixtureSqlAsync(from, $"CALL DOLT_PUSH('{alias}', 'main')", cancellationToken);
+                var result = await RunPublicationFixtureSqlAsync(from, $"CALL DOLT_PUSH('{alias}', @url)", cancellationToken, branch);
                 Assert.Equal(0, Convert.ToInt32(result, CultureInfo.InvariantCulture));
             }
             finally
@@ -234,7 +236,9 @@ public sealed partial class FederationHubIdentityBindingTests
         }
 
         /// <summary>Selects an ephemeral local port before programming the backend's single object URL origin.</summary>
-        private static int ReserveLoopbackPort()
+        /// <summary>Allocates a loopback port for an owned native fixture listener.</summary>
+        /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Used by the separate gateway process fixture.</remarks>
+        internal static int ReserveLoopbackPort()
         {
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();

@@ -150,7 +150,13 @@ internal sealed partial class FederationHubPublicRepositories
         new(projectId, "hub/public", branch);
 
     /// <summary>Reads the native public head for the exact branch after the caller's admission checks.</summary>
-    internal async Task<string> ReadHeadAsync(Guid projectId, string branch, CancellationToken cancellationToken)
+    internal async Task<string> ReadHeadAsync(Guid projectId, string branch, CancellationToken cancellationToken) =>
+        await TryReadHeadAsync(projectId, branch, cancellationToken).ConfigureAwait(false) ??
+        throw new FederationHistoryException("not_found");
+
+    /// <summary>Distinguishes an absent native branch from an unavailable repository.</summary>
+    /// <remarks>2026-12-20: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+    internal async Task<string?> TryReadHeadAsync(Guid projectId, string branch, CancellationToken cancellationToken)
     {
         if (!FederationBranchLifecycleService.IsOrdinaryBranch(branch))
             throw new FederationHistoryException("invalid_request");
@@ -169,7 +175,7 @@ internal sealed partial class FederationHubPublicRepositories
                 return reader.GetString(1);
         }
 
-        throw new FederationHistoryException("not_found");
+        return null;
     }
 
 
@@ -244,7 +250,7 @@ internal sealed partial class FederationHubPublicRepositories
     /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
     /// The publication endpoint holds the public and private gates while seeding the detached repository.</remarks>
     internal async Task PrepareRecoveryCandidateAsync(FederationNativeRemoteCatalog.Backend backend,
-        FederationPublicationRequest request, CancellationToken cancellationToken)
+        FederationPublicationRequest request, CancellationToken cancellationToken, string? seedBranch = null)
     {
         var candidate = ResolveRecoveryCandidate(backend);
         var archive = new DirectoryInfo(candidate.UploadArchiveDirectory!);
@@ -256,14 +262,15 @@ internal sealed partial class FederationHubPublicRepositories
             seed.Create();
             try
             {
-                await using var source = CreatePublicConnection(request.ProjectId, request.Branch);
+                var sourceBranch = seedBranch ?? request.Branch;
+                await using var source = CreatePublicConnection(request.ProjectId, sourceBranch);
                 await source.OpenAsync(cancellationToken).ConfigureAwait(false);
                 var state = await FederationHistorySql.ReadStateAsync(source, cancellationToken).ConfigureAwait(false);
                 if (state.Head != request.ExpectedPublishedHead)
                     throw new FederationHistoryException("head_changed");
 
                 await using var transfer = new FederationDetachedRefTransfer(source, seed, ownsSnapshot: false);
-                await transfer.PushAsync(source, request.Branch + ":main", cancellationToken).ConfigureAwait(false);
+                await transfer.PushAsync(source, sourceBranch + ":main", cancellationToken).ConfigureAwait(false);
                 if (!File.Exists(Path.Combine(seed.FullName, "manifest")))
                     throw new FederationHistoryException("remote_unavailable");
 

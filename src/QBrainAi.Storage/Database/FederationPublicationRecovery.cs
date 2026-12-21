@@ -7,6 +7,10 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 /// <remarks>2026-12-08: FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart, TR-MCP-FEDERATION-002 and TEST-MCP-223.</remarks>
 public sealed record FederationPublicationIntent(FederationBranchScope Scope, string Head, Guid RequestId, string Actor)
 {
+    /// <summary>Identifies the fence under which the signed-in owner explicitly admitted this exact first share.</summary>
+    /// <remarks>2026-12-20: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker. An ordinary commit does not set this.</remarks>
+    internal long? FirstShareFence { get; init; }
+
     /// <summary>Indicates that this intent came from a validated, authored integration commit.</summary>
     /// <remarks>2026-12-13: TASK-FEDPH6-001, TEST-MCP-226. Derived from native history at recovery time.</remarks>
     internal bool IncomingIntegration { get; init; }

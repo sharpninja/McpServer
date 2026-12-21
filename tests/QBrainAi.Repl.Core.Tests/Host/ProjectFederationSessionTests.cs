@@ -20,7 +20,7 @@ public sealed class ProjectFederationSessionTests
     {
         var approved = new[] { "ResumeAuthoredPublicationAsync", "CancelAuthoredPublicationAsync", "RequestEditLeaseAsync",
             "ReleaseEditLeaseAsync", "PreviewEditTakeoverAsync", "TakeoverEditLeaseAsync", "RevalidateBranchSessionAsync",
-            "CommitBranchAsync", "ResolveProjectReviewAsync" };
+            "CommitBranchAsync", "ResolveProjectReviewAsync", "ShareAuthoredPublicationAsync" };
         bool RequiresIdentity(string client, string method) =>
             string.Equals(client, "federation", StringComparison.OrdinalIgnoreCase) && approved.Contains(method, StringComparer.OrdinalIgnoreCase);
 
@@ -50,7 +50,7 @@ public sealed class ProjectFederationSessionTests
     {
         var protectedMethods = new[] { "ResumeAuthoredPublicationAsync", "CancelAuthoredPublicationAsync", "RequestEditLeaseAsync",
             "ReleaseEditLeaseAsync", "PreviewEditTakeoverAsync", "TakeoverEditLeaseAsync", "RevalidateBranchSessionAsync",
-            "CommitBranchAsync", "ResolveProjectReviewAsync" };
+            "CommitBranchAsync", "ResolveProjectReviewAsync", "ShareAuthoredPublicationAsync" };
         var ct = TestContext.Current.CancellationToken;
         var arguments = new Dictionary<string, object?> { ["requestId"] = Guid.Parse("b3bc9dee-dcb4-4a79-9eb4-9b9a94d81b47") };
         var ordinary = new RecordingClient("workspace");
@@ -95,9 +95,12 @@ public sealed class ProjectFederationSessionTests
         {
             origin = testOrigin;
             lifetime = seconds;
-            var failure = await Assert.ThrowsAsync<McpUnauthorizedException>(() =>
-                dispatcher.InvokeAsync("federation", "ResumeAuthoredPublicationAsync", arguments, ct));
-            Assert.Equal("invalid_token", failure.ErrorCode);
+            foreach (var method in new[] { "ResumeAuthoredPublicationAsync", "ShareAuthoredPublicationAsync" })
+            {
+                var failure = await Assert.ThrowsAsync<McpUnauthorizedException>(() =>
+                    dispatcher.InvokeAsync("federation", method, arguments, ct));
+                Assert.Equal("invalid_token", failure.ErrorCode);
+            }
         }
 
         Assert.Equal(4, ordinary.Calls.Count);

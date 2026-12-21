@@ -246,6 +246,30 @@ public sealed class FederationHistoryController(
             return StatusCode(result.AlreadyApplied ? StatusCodes.Status200OK : StatusCodes.Status201Created, response);
         });
 
+    /// <summary>Admits an exact authored feature for its first publication through the worker.</summary>
+    /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-177, TR-MCP-FEDERATION-004/010 and TEST-MCP-225
+    /// ac-Phase8FirstFeatureShareThroughWorker. Uses the existing signed-in project identity and branch fence.</remarks>
+    [HttpPost("branches/{branch}/publication/{requestId:guid}/share")]
+    public Task<IActionResult> SharePublicationAsync(Guid projectId, string branch, Guid requestId,
+        [FromBody] FederationFirstShareRequest request, CancellationToken cancellationToken) =>
+        WithProjectAsync(projectId, branch, requestId, async route =>
+        {
+            if (CurrentActor() is not { } actor)
+                return Failure("invalid_token", projectId, route.Branch, requestId);
+            if (!FederationProjectAuthorization.HasPublishScope(projectId, User))
+                return Failure("unauthorized_project", projectId, route.Branch, requestId);
+            if (FederationProjectRequest.Current is not { Token: { } token } binding || !binding.MatchesBranch(route))
+                return Failure("lease_lost", projectId, route.Branch, requestId);
+
+            await history.AuthorizeFirstShareAsync(route, token, actor, requestId, request.ExpectedHead, cancellationToken)
+                .ConfigureAwait(false);
+            return Accepted(new { contractVersion = 1, projectId, branch = route.Branch, requestId, request.ExpectedHead });
+        });
+
+    /// <summary>Holds the immutable authored commit the signed-in project owner intends to share.</summary>
+    /// <remarks>2026-12-20: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+    public sealed record FederationFirstShareRequest(string ExpectedHead);
+
     /// <summary>Reads proof of publication for an exact request in the current hub epoch.</summary>
     /// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls, TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>
     [HttpGet("branches/{branch}/publication/{requestId:guid}")]

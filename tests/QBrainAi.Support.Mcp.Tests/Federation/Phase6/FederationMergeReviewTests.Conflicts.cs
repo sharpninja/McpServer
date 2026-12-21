@@ -29,8 +29,8 @@ public sealed partial class FederationMergeReviewTests
     public Task IncorrectConflictIsRejected(string field, string fault) =>
         Assert.ThrowsAnyAsync<Xunit.Sdk.XunitException>(() => VerifyConflictAsync(new ScriptedConflict(fault), field));
 
-    /// <summary>Validates the wire assertions against both native review shapes and rejects a substituted side.</summary>
-    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview, TEST-MCP-228.</remarks>
+    /// <summary>Checks both native review shapes, rejecting a wrong side or an incomplete or substituted TodoItems key.</summary>
+    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview, TEST-MCP-228. 2026-12-20: ac-Phase8CompositeKeyConflictReview.</remarks>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -39,19 +39,60 @@ public sealed partial class FederationMergeReviewTests
         var expectedBase = new CellValue(false, "original");
         var expectedLocal = new CellValue(false, "edited");
         var expectedIncoming = new CellValue(deleted, deleted ? null : "incoming");
-        JsonElement Encode(bool discardDeletion) => JsonSerializer.SerializeToElement(new
+        var fullKey = new Dictionary<string, string> { ["WorkspaceId"] = "atlas", ["Id"] = "T1" };
+        JsonElement Encode(IReadOnlyDictionary<string, string> key, bool discardDeletion = false) => JsonSerializer.SerializeToElement(new
         {
             table = "TodoItems",
-            rowKey = new Dictionary<string, string> { ["Id"] = "T1" },
+            rowKey = key,
             column = "Title",
             @base = new { deleted = false, value = "original" },
             local = new { deleted = false, value = "edited" },
             incoming = new { deleted = deleted && !discardDeletion, value = deleted || discardDeletion ? null : "incoming" },
         });
 
-        VerifyWireCell(Encode(false), "Title", expectedBase, expectedLocal, expectedIncoming);
+        Check(Encode(fullKey));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Check(Encode(fullKey, discardDeletion: true)));
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
-            VerifyWireCell(Encode(true), "Title", expectedBase, expectedLocal, expectedIncoming));
+            Check(Encode(new Dictionary<string, string> { ["Id"] = "T1" })));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            Check(Encode(new Dictionary<string, string>(fullKey) { ["WorkspaceId"] = "other-atlas" })));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            Check(Encode(new Dictionary<string, string>(fullKey) { ["Priority"] = "high" })));
+
+        void Check(JsonElement cell) => VerifyWireCell(cell, "Title", expectedBase, expectedLocal, expectedIncoming);
+    }
+
+    /// <summary>Proves that a requirement review must identify the complete row while preserving all priority alternatives.</summary>
+    /// <remarks>2026-12-20: TASK-FEDPH8-001, TEST-MCP-228/ac-SameCellConflictNeedsReview. Secondary indexes cannot define the row key.</remarks>
+    [Fact]
+    public void ReviewCellWireAssertionsDiscriminateCompositeRequirementIdentity()
+    {
+        var expectedKey = new Dictionary<string, string>
+        {
+            ["WorkspaceId"] = "project-atlas",
+            ["Kind"] = "fr",
+            ["Id"] = "FR-ATLAS-001",
+        };
+        Check(Encode(expectedKey));
+        var changed = new Dictionary<string, string>(expectedKey) { ["Kind"] = "test" };
+        var secondaryIndex = new Dictionary<string, string>(expectedKey) { ["Priority"] = "medium" };
+        var incomplete = new Dictionary<string, string> { ["WorkspaceId"] = "project-atlas", ["Id"] = "FR-ATLAS-001" };
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Check(Encode(changed)));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Check(Encode(secondaryIndex)));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Check(Encode(incomplete)));
+
+        void Check(JsonElement cell) => VerifyWireCell(cell, "Requirements", expectedKey, "Priority",
+            new(false, "medium"), new(false, "low"), new(false, "high"));
+
+        static JsonElement Encode(IReadOnlyDictionary<string, string> key) => JsonSerializer.SerializeToElement(new
+        {
+            table = "Requirements",
+            rowKey = key,
+            column = "Priority",
+            @base = new { deleted = false, value = "medium" },
+            local = new { deleted = false, value = "low" },
+            incoming = new { deleted = false, value = "high" },
+        });
     }
 
     /// <summary>Rejects a previously issued resolution after the incoming head advances.</summary>

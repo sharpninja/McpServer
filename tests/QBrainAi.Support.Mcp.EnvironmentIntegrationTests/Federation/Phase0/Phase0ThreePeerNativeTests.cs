@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Microsoft.Data.Sqlite;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
@@ -26,7 +25,7 @@ public sealed class Phase0ThreePeerNativeTests(ITestOutputHelper output)
         var witness = Path.Combine(run, "unrelated");
         var evidence = Path.Combine(run, "dolt-native-binding-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(witness);
-        var expected = SeedUnrelatedProject(witness);
+        var expected = DoltFixtureSqliteWitness.Seed(witness);
         var cancellation = TestContext.Current.CancellationToken;
         await ObserveAsync(repository, evidence, cancellation);
 
@@ -42,36 +41,6 @@ public sealed class Phase0ThreePeerNativeTests(ITestOutputHelper output)
                 snapshot.OrderBy(pair => pair.Key, StringComparer.Ordinal));
         Phase0FixtureProvisioningContract.AssertIsolatedThreePeerLifecycle(new Readback(receipt), run);
         output.WriteLine($"Task 008 native peer observation {path}, SHA256 {Convert.ToHexString(SHA256.HashData(bytes))}");
-    }
-
-    /// <summary>Creates an independent local SQLite project and records the initial physical byte fingerprints.</summary>
-    /// <param name="directory">The witness directory beside, and outside, the peer fixture.</param>
-    /// <returns>Initial mapping and SQLite fingerprints.</returns>
-    private static Dictionary<string, string> SeedUnrelatedProject(string directory)
-    {
-        const string databaseName = "unrelated.sqlite";
-        const string providerName = "provider.json";
-        var database = Path.Combine(directory, databaseName);
-        var provider = Path.Combine(directory, providerName);
-        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database, Pooling = false }.ConnectionString))
-        {
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = "CREATE TABLE workspace_witness (value TEXT NOT NULL); INSERT INTO workspace_witness VALUES ('unrelated SQLite project');";
-            Assert.Equal(1, command.ExecuteNonQuery());
-        }
-
-        File.WriteAllBytes(provider, JsonSerializer.SerializeToUtf8Bytes(new
-        {
-            projectId = "FED-ATLAS-UNRELATED",
-            provider = "SQLite",
-            dataSource = databaseName
-        }));
-        return new(StringComparer.Ordinal)
-        {
-            [providerName] = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(provider))),
-            [databaseName] = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(database)))
-        };
     }
 
     /// <summary>Invokes the existing native Nuke harness in its three-peer observation mode.</summary>

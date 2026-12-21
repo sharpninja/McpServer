@@ -38,13 +38,17 @@ internal sealed partial class DoltNativeMigrationProbe : IDoltMigrationProbe, ID
     private int _sourceOrdinal;
 
     /// <summary>Creates an owned catalog on the pinned native Dolt server started by the test lane.</summary>
-    internal DoltNativeMigrationProbe(ITestOutputHelper? output = null)
+    internal DoltNativeMigrationProbe(ITestOutputHelper? output = null) : this(ReadFixturePort(), output)
     {
-        _output = output;
-        var value = Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_DOLT_PORT");
-        Assert.True(uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var port)
-            && port is >= 1024 and <= 65535, "The test lane must provision the pinned loopback Dolt fixture.");
+    }
 
+    /// <summary>Creates an owned catalog on a specified loopback peer of the Nuke fixture.</summary>
+    /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+    /// TR-MCP-FEDERATION-013 and TEST-MCP-234. Each peer keeps its own server and catalog.</remarks>
+    internal DoltNativeMigrationProbe(uint port, ITestOutputHelper? output = null)
+    {
+        Assert.InRange(port, 1024u, 65535u);
+        _output = output;
         _admin = new MySqlConnectionStringBuilder { Server = "127.0.0.1", Port = port, UserID = "root", Pooling = false };
         using var connection = Open(_admin.ConnectionString);
         Assert.Equal("2.7.4", Scalar(connection, "SELECT DOLT_VERSION()"));
@@ -52,6 +56,15 @@ internal sealed partial class DoltNativeMigrationProbe : IDoltMigrationProbe, ID
 
         var selected = new MySqlConnectionStringBuilder(_admin.ConnectionString) { Database = _database };
         _provider = McpDatabaseProviderFactory.CreateOptions("dolt", selected.ConnectionString);
+    }
+
+    /// <summary>Reads the original pinned native test lane port.</summary>
+    private static uint ReadFixturePort()
+    {
+        var value = Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_DOLT_PORT");
+        Assert.True(uint.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var port)
+            && port is >= 1024 and <= 65535, "The test lane must provision the pinned loopback Dolt fixture.");
+        return port;
     }
 
     /// <summary>Gets the owned catalog’s connection string for the disposable host proof.</summary>

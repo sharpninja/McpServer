@@ -8,6 +8,10 @@ namespace QBrainAi.Support.Mcp.Storage.Database;
 /// TR-MCP-FEDERATION-005/006/008/010, TEST-MCP-226/227/229.</remarks>
 public sealed partial class FederationHubEnrollmentStore
 {
+    /// <summary>Generation reserved for a branch whose first public ref has not yet been accepted.</summary>
+    /// <remarks>2026-12-20: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker. No subscription is visible at this generation.</remarks>
+    internal const long UnpublishedFirstShareGeneration = -1;
+
     /// <summary>Checks the approved owner and exact branch subscription for a publication request.</summary>
     internal async Task<bool> HasBranchMembershipAsync(Guid projectId, string branch, string nodeId,
         string ownerSubjectId, CancellationToken cancellationToken)
@@ -74,6 +78,79 @@ public sealed partial class FederationHubEnrollmentStore
         var branch = await db.Set<FederationHubPublishedBranch>().FindAsync([intent.BranchKey], cancellationToken)
             .ConfigureAwait(false);
         return branch?.Head == intent.ExpectedHead;
+    }
+
+    /// <summary>Reserves an unpublished branch and the exact authorized request without arming a native ref move.</summary>
+    /// <remarks>2026-12-20: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.
+    /// The authenticated control handler holds the exact branch gate and has verified that the native ref is absent.</remarks>
+    internal async Task<FederationPublicationRequest> ReserveFirstShareAsync(Guid projectId, string branchName,
+        string nodeId, Guid requestId, string head, string baseline, CancellationToken cancellationToken)
+    {
+        if (branchName == "main" || !FederationBranchLifecycleService.IsOrdinaryBranch(branchName) ||
+            !FederationHistorySql.IsHash(baseline) || baseline == head)
+            throw new FederationHistoryException("head_changed");
+
+        var epoch = await EnsureEpochAsync(cancellationToken).ConfigureAwait(false);
+        await using var db = FederationHubControlDbContext.Open(provider);
+        var project = projectId.ToString("D");
+        var branchKey = Fingerprint(project, branchName);
+        var key = PublicationKey(nodeId, requestId);
+        var publications = db.Set<FederationHubPublication>();
+        var existing = await publications.FindAsync([key], cancellationToken).ConfigureAwait(false);
+        if (existing is not null)
+        {
+            var original = new FederationPublicationRequest(projectId, branchName, requestId, head,
+                existing.ExpectedHead, epoch);
+            VerifyRequest(existing, nodeId, original);
+            return original;
+        }
+
+        var branch = await db.Set<FederationHubPublishedBranch>().FindAsync([branchKey], cancellationToken)
+            .ConfigureAwait(false);
+        if (branch is not null)
+            throw new FederationHistoryException("head_changed");
+
+        db.Add(new FederationHubPublishedBranch
+        {
+            Key = branchKey,
+            ProjectId = project,
+            Branch = branchName,
+            Head = baseline,
+            Generation = UnpublishedFirstShareGeneration,
+        });
+        publications.Add(new()
+        {
+            Key = key,
+            BranchKey = branchKey,
+            NodeId = nodeId,
+            RequestId = requestId.ToString("D"),
+            HubEpoch = epoch.ToString("D"),
+            CandidateHead = head,
+            ExpectedHead = baseline,
+            ReceiptId = Guid.NewGuid().ToString("D"),
+        });
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return new(projectId, branchName, requestId, head, baseline, epoch);
+    }
+
+    /// <summary>Checks the request and current epoch against an unpublished branch reservation.</summary>
+    /// <remarks>2026-12-20: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker. Project and owner scope remain required.</remarks>
+    internal async Task<bool> HasFirstShareReservationAsync(string nodeId, FederationPublicationRequest request,
+        CancellationToken cancellationToken)
+    {
+        await using var db = FederationHubControlDbContext.Open(provider);
+        var intent = await db.Set<FederationHubPublication>().FindAsync([PublicationKey(nodeId, request.RequestId)],
+            cancellationToken).ConfigureAwait(false);
+        if (intent is null || intent.Generation is not null)
+            return false;
+
+        var branch = await db.Set<FederationHubPublishedBranch>().FindAsync([intent.BranchKey], cancellationToken)
+            .ConfigureAwait(false);
+        if (branch?.Generation != UnpublishedFirstShareGeneration)
+            return false;
+
+        VerifyRequest(intent, nodeId, request);
+        return await ReadSyncEpochAsync(db, cancellationToken).ConfigureAwait(false) == intent.HubEpoch;
     }
 
     /// <summary>Records the exact request and arms ref reconciliation only after candidate validation.</summary>
@@ -143,7 +220,8 @@ public sealed partial class FederationHubEnrollmentStore
             intent.HubEpoch != hubEpoch.ToString("D") || intent.ExpectedHead != branch.Head || intent.CandidateHead != observedHead)
             throw new FederationHistoryException("remote_unavailable");
 
-        var generation = checked(branch.Generation + 1);
+        var firstShare = branch.Generation == UnpublishedFirstShareGeneration;
+        var generation = firstShare ? 1 : checked(branch.Generation + 1);
         branch.Head = observedHead;
         branch.Generation = generation;
         branch.PendingPublicationKey = null;
@@ -154,6 +232,26 @@ public sealed partial class FederationHubEnrollmentStore
             join membership in memberships on subscription.MembershipKey equals membership.Key
             where subscription.Branch == branch.Branch && subscription.HubEpoch == intent.HubEpoch
             select subscription).ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (firstShare)
+        {
+            var member = await ReadMembershipAsync(db, Fingerprint(branch.ProjectId, intent.NodeId), cancellationToken)
+                .ConfigureAwait(false);
+            if (member is null || subscriptions.Count != 0)
+                throw new FederationHistoryException("remote_unavailable");
+
+            db.Add(new FederationSyncSubscription
+            {
+                Key = Fingerprint(member.Key, branch.Branch),
+                MembershipKey = member.Key,
+                Branch = branch.Branch,
+                HubEpoch = intent.HubEpoch,
+                PublishedHead = observedHead,
+                PublishedGeneration = generation,
+                DesiredGeneration = generation,
+                SyncRequestedUtc = clock.GetUtcNow(),
+            });
+        }
+
         foreach (var subscription in subscriptions.Where(row => string.Equals(row.Branch, branch.Branch, StringComparison.Ordinal)))
         {
             RetainSyncTarget(db, subscription);

@@ -5,7 +5,9 @@ namespace QBrainAi.Support.Mcp.Services;
 
 /// <summary>Reads immutable row alternatives from the native conflict tables before publication or resolution.</summary>
 /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview,
-/// TR-MCP-FEDERATION-007 and TEST-MCP-228.</remarks>
+/// TR-MCP-FEDERATION-007 and TEST-MCP-228.
+/// 2026-12-20: TASK-FEDPH8-001, TEST-MCP-228/ac-SameCellConflictNeedsReview. Read only named primary-index
+/// rows from the native key catalog because Dolt can return secondary indexes even with a SHOW KEYS predicate.</remarks>
 internal static class FederationNativeReviewCells
 {
     /// <summary>Retrieves complete native alternatives including SQL nulls and dropped rows.</summary>
@@ -24,13 +26,17 @@ internal static class FederationNativeReviewCells
         var rows = new List<FederationReviewRow>();
         foreach (var table in tables)
         {
-            command.CommandText = "SHOW KEYS FROM " + QuoteIdentifier(table) + " WHERE Key_name = 'PRIMARY'";
+            command.CommandText = "SHOW KEYS FROM " + QuoteIdentifier(table);
             var keyColumns = new List<string>();
             await using (var keys = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
             {
+                var keyName = keys.GetOrdinal("Key_name");
                 var columnName = keys.GetOrdinal("Column_name");
                 while (await keys.ReadAsync(cancellationToken).ConfigureAwait(false))
-                    keyColumns.Add(keys.GetString(columnName));
+                {
+                    if (string.Equals(keys.GetString(keyName), "PRIMARY", StringComparison.OrdinalIgnoreCase))
+                        keyColumns.Add(keys.GetString(columnName));
+                }
             }
 
             command.CommandText = "SELECT * FROM " + QuoteIdentifier("dolt_conflicts_" + table);

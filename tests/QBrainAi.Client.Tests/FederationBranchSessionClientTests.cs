@@ -112,6 +112,57 @@ public sealed class FederationBranchSessionClientTests
         Assert.Equal("W0", json.RootElement.GetProperty("expectedWorkingSet").GetString());
     }
 
+    /// <summary>Verifies the signed-in first-share request and exact receipt through the production JSON client.</summary>
+    /// <remarks>2026-12-20: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShareAuthoredPublicationAsync_UsesTheExactWireContract(bool changedReceipt)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string head = "11111111111111111111111111111111";
+        var status = JsonSerializer.Serialize(new { contractVersion = 1, projectId = ProjectId, branch = Editing.Branch, localHead = head });
+        var selected = JsonSerializer.Serialize(new
+        {
+            contractVersion = 1, projectId = ProjectId, branch = Editing.Branch, sessionId = Editing.SessionId, head,
+        });
+        var receipt = JsonSerializer.Serialize(new
+        {
+            contractVersion = 1, projectId = ProjectId, branch = Editing.Branch, requestId = Commit.RequestId,
+            expectedHead = changedReceipt ? "22222222222222222222222222222222" : head,
+        });
+        using var handler = new ScriptedServer((HttpStatusCode.OK, status), (HttpStatusCode.OK, selected), (HttpStatusCode.Accepted, receipt));
+        using var http = new HttpClient(handler);
+        var client = new FederationClient(http, new QBrainAiClientOptions
+        {
+            BaseUrl = new Uri("https://node.example.test"), BearerToken = "fixture-project-identity",
+        });
+
+        if (changedReceipt)
+        {
+            var refused = await Assert.ThrowsAsync<McpConflictException>(() =>
+                client.ShareAuthoredPublicationAsync(Editing, Commit.RequestId, head, ct));
+            Assert.Equal("invalid_request", refused.ErrorCode);
+        }
+        else
+        {
+            Assert.Equal(new FederationFirstShareAdmission(1, ProjectId, Editing.Branch, Commit.RequestId, head),
+                await client.ShareAuthoredPublicationAsync(Editing, Commit.RequestId, head, ct));
+        }
+
+        Assert.Equal(3, handler.Requests.Count);
+        AssertSelection(handler.Requests[1], Editing.LeaseFence);
+        var share = handler.Requests[2];
+        Assert.Equal(HttpMethod.Post, share.Method);
+        Assert.Equal(new Uri($"https://node.example.test/qbrainai/federation/projects/{ProjectId:D}/branches/feature%2Fatlas/publication/{Commit.RequestId:D}/share"),
+            share.Uri);
+        Assert.Equal(Editing.SessionId, share.Session);
+        Assert.Equal("4", share.Fence);
+        using var body = JsonDocument.Parse(Assert.IsType<string>(share.Body));
+        Assert.Equal(head, body.RootElement.GetProperty("expectedHead").GetString());
+    }
+
+
     /// <summary>Verifies the exact selection request sent to the owner before any branch mutation.</summary>
     private static void AssertSelection(WireRequest request, long expectedFence)
     {

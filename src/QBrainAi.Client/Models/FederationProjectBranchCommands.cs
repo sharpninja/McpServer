@@ -100,6 +100,15 @@ public sealed record FederationBranchCommit(Guid RequestId, string ExpectedHead,
 /// <param name="PublicationState">Server-reported publication state.</param>
 public sealed record FederationBranchCommitResult(int ContractVersion, Guid ProjectId, string Branch, string CommitHash, string PublicationState);
 
+/// <summary>Sends the exact committed head for first-share admission.</summary>
+/// <remarks>2026-12-20: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+/// <param name="ExpectedHead">The immutable authored commit to admit.</param>
+public sealed record FederationFirstShareBody([property: JsonPropertyName("expectedHead")] string ExpectedHead);
+
+/// <summary>Identifies the exact authored request that the local server admitted for worker delivery.</summary>
+/// <remarks>2026-12-20: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+public sealed record FederationFirstShareAdmission(int ContractVersion, Guid ProjectId, string Branch, Guid RequestId, string ExpectedHead);
+
 /// <summary>Sends the last known fence to the existing server branch-selection route for validation.</summary>
 /// <remarks>2026-12-16: FR-MCP-183 ac-ReconnectRevalidatesContext, TR-MCP-FEDERATION-010 and TEST-MCP-231.</remarks>
 /// <param name="RequestId">Identifier of the selection request.</param>

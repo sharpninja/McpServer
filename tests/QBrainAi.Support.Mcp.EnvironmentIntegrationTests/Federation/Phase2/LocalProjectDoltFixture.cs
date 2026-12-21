@@ -34,14 +34,25 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
     /// <summary>Gets the host-local connection string for the owned working copy.</summary>
     internal string ProjectConnection => ConnectionString(ProjectDatabase);
 
+    /// <summary>Gets the native SQL port reserved for the owned disposable process.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Provides stable routing to an owned Atlas peer.</remarks>
+    internal uint Port => checked((uint)_port);
+
+    /// <summary>Starts an empty standalone instance for the caller to provision.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Reuses the pinned Dolt process for the report boundary.</remarks>
+    internal async Task StartEmptyAsync(CancellationToken cancellationToken)
+    {
+        _binary = await ResolveBinaryAsync(cancellationToken);
+        await StartAsync(cancellationToken);
+    }
+
     /// <summary>Seeds a committed TODO and an independent remote with the same head.</summary>
     /// <remarks>2026-12-08: TASK-FEDPH4-001, TEST-MCP-232. Supports the promoted-session schema for a disposable secret fixture.</remarks>
     internal async Task PrepareAsync(
         CancellationToken cancellationToken, Guid? projectId = null, string title = "old", string schema = "phase1",
         bool seedOldSchema = false)
     {
-        _binary = await ResolveBinaryAsync(cancellationToken);
-        await StartAsync(cancellationToken);
+        await StartEmptyAsync(cancellationToken);
 
         using (var admin = Open())
             FederationDoltContractStore.Execute(admin, "CREATE DATABASE project_working");
@@ -305,6 +316,40 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
         await StartAsync(cancellationToken);
     }
 
+    /// <summary>Crashes and replaces the owned Dolt server on the same endpoint and original data directory.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Confirms an unavailable SQL probe
+    /// between verified process identities so the existing application can reconnect through its original configuration.
+    /// The optional observer runs while the process is down.</remarks>
+    internal async Task<(int OriginalPid, int ReplacementPid, DateTimeOffset Stopped, DateTimeOffset Ready)> RestartOnOriginalPortAsync(
+        CancellationToken cancellationToken, Func<Task>? observeUnavailable = null)
+    {
+        var server = Assert.IsType<Process>(_server);
+        Assert.False(server.HasExited);
+        var original = server.Id;
+        var port = _port;
+        Stop();
+        var stopped = DateTimeOffset.Now;
+        await using (var probe = new MySqlConnection(ConnectionString(string.Empty, connectionTimeout: 1)))
+        {
+            await Assert.ThrowsAsync<MySqlException>(() => probe.OpenAsync(cancellationToken));
+        }
+
+        try
+        {
+            if (observeUnavailable is not null)
+                await observeUnavailable();
+        }
+        finally
+        {
+            await StartOnCurrentPortAsync(cancellationToken);
+        }
+
+        var replacement = Assert.IsType<Process>(_server);
+        Assert.NotEqual(original, replacement.Id);
+        Assert.Equal(port, _port);
+        return (original, replacement.Id, stopped, DateTimeOffset.Now);
+    }
+
     /// <summary>Reads the current project working-set fingerprint independently of EF.</summary>
     internal string ReadWorkingRoot()
     {
@@ -375,7 +420,7 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
     }
 
     /// <summary>Starts one owned loopback process and verifies its native SQL version before use.</summary>
-    private async Task StartOnNewPortAsync(CancellationToken cancellationToken)
+    private Task StartOnNewPortAsync(CancellationToken cancellationToken)
     {
         using (var listener = new TcpListener(IPAddress.Loopback, 0))
         {
@@ -383,6 +428,13 @@ internal sealed class LocalProjectDoltFixture(string directory) : IDisposable
             _port = ((IPEndPoint)listener.LocalEndpoint).Port;
         }
 
+        return StartOnCurrentPortAsync(cancellationToken);
+    }
+
+    /// <summary>Starts the pinned fixture on the selected port without changing its data directory.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Allows restart fault tests to retain live routing.</remarks>
+    private async Task StartOnCurrentPortAsync(CancellationToken cancellationToken)
+    {
         var store = Directory.CreateDirectory(Path.Combine(directory, "dolt")).FullName;
         var start = new ProcessStartInfo(_binary ?? throw new InvalidOperationException("No pinned Dolt binary."))
         {

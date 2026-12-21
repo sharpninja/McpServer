@@ -28,7 +28,11 @@ public sealed class FederationLocalHistoryService(
             {
                 await intents.RecordAsync(intent.Scope, intent.Head, intent.RequestId, intent.Actor, token).ConfigureAwait(false);
                 if (!await intents.IsAcknowledgedAsync(intent, token).ConfigureAwait(false))
-                    pending.Add(intent);
+                {
+                    var fence = route.Branch == "main" ? null :
+                        await intents.ReadFirstShareFenceAsync(intent, token).ConfigureAwait(false);
+                    pending.Add(intent with { FirstShareFence = fence });
+                }
             }
 
             // 2026-12-13: TASK-FEDPH6-001, TEST-MCP-226. A guarded publication of the
@@ -42,6 +46,37 @@ public sealed class FederationLocalHistoryService(
             }
             return pending;
         }, cancellationToken);
+
+    /// <summary>Admits an authored first share under the current lease without altering the local ref.</summary>
+    /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-177, TR-MCP-FEDERATION-004 and TEST-MCP-225
+    /// ac-Phase8FirstFeatureShareThroughWorker. The caller checks the live signed-in project publish role.</remarks>
+    internal Task<bool> AuthorizeFirstShareAsync(FederationProjectRoute route, FederationBranchEditToken token,
+        string actor, Guid requestId, string expectedHead, CancellationToken cancellationToken)
+    {
+        if (route.Branch == "main" || requestId == Guid.Empty || !FederationHistorySql.IsHash(expectedHead))
+            throw new FederationHistoryException("invalid_request");
+        if (!string.Equals(actor, route.OwnerSubjectId, StringComparison.Ordinal) ||
+            !string.Equals(actor, token.SubjectId, StringComparison.Ordinal))
+            throw new FederationHistoryException("unauthorized_project");
+
+        return InspectAsync(route, async (_, connection, ct) =>
+        {
+            await leases.ValidateAdmissionAsync(route.Scope, token, ct).ConfigureAwait(false);
+            var current = await FederationHistorySql.ReadStateAsync(connection, ct).ConfigureAwait(false);
+            if (!string.Equals(current.Head, expectedHead, StringComparison.Ordinal))
+                throw new FederationHistoryException("head_changed");
+
+            var authored = await FederationHistorySql.ReadAuthoredIntentsAsync(connection, route.Scope, ct)
+                .ConfigureAwait(false);
+            var intent = authored.SingleOrDefault(candidate => candidate.RequestId == requestId &&
+                candidate.Head == expectedHead && candidate.Actor == actor);
+            if (intent is null)
+                throw new FederationHistoryException("not_found");
+
+            await intents.RecordFirstShareAsync(intent, token.Fence, ct).ConfigureAwait(false);
+            return true;
+        }, cancellationToken);
+    }
 
     /// <summary>Reads the authored publication at the exact request on the current branch without repairing its journal.</summary>
     /// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls, TR-MCP-FEDERATION-008 and TEST-MCP-229.</remarks>

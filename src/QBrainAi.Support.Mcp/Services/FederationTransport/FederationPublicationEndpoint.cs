@@ -86,6 +86,16 @@ internal static class FederationPublicationEndpoint
                 return Failure("invalid_request", null);
 
             request = new(proposed.ProjectId, proposed.Branch, proposed.RequestId, proposed.CandidateHead, "", Guid.Empty);
+            if (proposed.FirstShare is { } firstShare)
+            {
+                if (proposed.Recovery is not null || proposed.Branch == "main" || firstShare.Fence <= 0 ||
+                    !string.Equals(firstShare.Actor, node.OwnerSubjectId, StringComparison.Ordinal))
+                    return Failure("unauthorized_project", request);
+
+                return await PrepareFirstShareAsync(request, node, store, repositories, nativeRoutes, gates, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
             await EnsureAuthorizedAsync(store, request, node, cancellationToken).ConfigureAwait(false);
             await using var gate = await gates.EnterAsync(FederationHubPublicRepositories.Scope(proposed.ProjectId, proposed.Branch),
                 cancellationToken).ConfigureAwait(false);
@@ -153,6 +163,70 @@ internal static class FederationPublicationEndpoint
         }
     }
 
+    /// <summary>Prepares private upload for an explicitly admitted branch without creating its public ref.</summary>
+    /// <remarks>2026-12-20: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.
+    /// The existing node control scope carries the signed-in owner decision and publish scope gates its use.</remarks>
+    private static async Task<IResult> PrepareFirstShareAsync(FederationPublicationRequest proposal, FederationAuthenticatedNode node,
+        FederationHubEnrollmentStore store, FederationHubPublicRepositories repositories,
+        FederationNativeRemoteCatalog nativeRoutes, FederationBranchEditLeaseStore gates, CancellationToken token)
+    {
+        await EnsureFirstSharePeerAsync(store, proposal, node, token).ConfigureAwait(false);
+        if (!nativeRoutes.HasAutomaticUploadBackend(proposal.ProjectId))
+            return Failure("remote_unavailable", proposal);
+
+        await using var branchGate = await gates.EnterAsync(FederationHubPublicRepositories.Scope(proposal.ProjectId, proposal.Branch),
+            token).ConfigureAwait(false);
+        var observed = await repositories.TryReadHeadAsync(proposal.ProjectId, proposal.Branch, token).ConfigureAwait(false);
+        var prepared = await store.ReadPreparedPublicationAsync(node.NodeId, proposal.ProjectId, proposal.Branch,
+            proposal.RequestId, proposal.CandidateHead, token).ConfigureAwait(false);
+        if (prepared is not null)
+        {
+            if (prepared.HubEpoch != await store.GetCurrentHubEpochAsync(token).ConfigureAwait(false))
+                return Failure("hub_epoch_changed", prepared);
+
+            var receipt = await store.ReadPublicationReceiptAsync(node.NodeId, prepared, token).ConfigureAwait(false);
+            if (receipt is null && observed == prepared.CandidateHead &&
+                await store.HasFirstShareReservationAsync(node.NodeId, prepared, token).ConfigureAwait(false))
+            {
+                await store.ReadOrInitializeTargetAsync(prepared.ProjectId, prepared.Branch, observed, token).ConfigureAwait(false);
+                receipt = await store.ReadPublicationReceiptAsync(node.NodeId, prepared, token).ConfigureAwait(false);
+            }
+
+            if (receipt is not null)
+                return Results.Json(new FederationPreparedPublication(prepared, null, receipt),
+                    FederationPublicationJsonContext.Default.FederationPreparedPublication);
+            if (!await store.HasFirstShareReservationAsync(node.NodeId, prepared, token).ConfigureAwait(false))
+                return Failure("unauthorized_project", prepared);
+        }
+
+        if (observed is not null)
+            return Failure("head_changed", proposal);
+
+        await using var mainGate = await gates.EnterAsync(FederationHubPublicRepositories.Scope(proposal.ProjectId, "main"), token)
+            .ConfigureAwait(false);
+        var main = await repositories.ReadHeadAsync(proposal.ProjectId, "main", token).ConfigureAwait(false);
+        var request = prepared ?? await store.ReserveFirstShareAsync(proposal.ProjectId, proposal.Branch, node.NodeId,
+            proposal.RequestId, proposal.CandidateHead, main, token).ConfigureAwait(false);
+        var key = new FederationNativeRemoteCatalog.UploadKey(request.ProjectId, node.NodeId, request.RequestId);
+        await using var uploadGate = await gates.EnterAsync(key.Scope, token).ConfigureAwait(false);
+        var upload = nativeRoutes.RegisterRecoveryUpload(node.NodeId, request);
+        await repositories.PrepareRecoveryCandidateAsync(upload, request, token, seedBranch: "main").ConfigureAwait(false);
+        upload.MarkRecoveryReady();
+        return Results.Json(new FederationPreparedPublication(request, upload.Path, null),
+            FederationPublicationJsonContext.Default.FederationPreparedPublication);
+    }
+
+    /// <summary>Requires both publish authority and the registered owner of the existing project subscription.</summary>
+    private static async Task EnsureFirstSharePeerAsync(FederationHubEnrollmentStore store, FederationPublicationRequest request,
+        FederationAuthenticatedNode node, CancellationToken token)
+    {
+        if (!FederationProjectAuthorization.HasPublishScope(request.ProjectId, node.Principal) ||
+            !FederationProjectAuthorization.HasControlScope(request.ProjectId, node.Principal) ||
+            !await store.HasBranchMembershipAsync(request.ProjectId, "main", node.NodeId, node.OwnerSubjectId, token)
+                .ConfigureAwait(false))
+            throw new FederationHistoryException("unauthorized_project");
+    }
+
     /// <summary>Checks identity and the immutable request while holding the same public gate as enrollment.</summary>
     private static async Task<IResult> AcceptAsync(HttpContext context, FederationReferenceTokenAdmission admission,
         FederationHubEnrollmentStore store, FederationHubPublicRepositories repositories,
@@ -171,19 +245,23 @@ internal static class FederationPublicationEndpoint
                 FederationPublicationJsonContext.Default.FederationPublicationRequest, cancellationToken).ConfigureAwait(false);
             if (request is null || !IsValid(request))
                 return Failure("invalid_request", request);
-            await EnsureAuthorizedAsync(store, request, node, cancellationToken).ConfigureAwait(false);
+            await EnsureAuthorizedAsync(store, request, node, cancellationToken, allowFirstShare: true).ConfigureAwait(false);
 
             var publicScope = FederationHubPublicRepositories.Scope(request.ProjectId, request.Branch);
             await using var publicGate = await gates.EnterAsync(publicScope, cancellationToken).ConfigureAwait(false);
+            var firstShare = await store.HasFirstShareReservationAsync(node.NodeId, request, cancellationToken).ConfigureAwait(false);
             if (await store.GetCurrentHubEpochAsync(cancellationToken).ConfigureAwait(false) != request.HubEpoch)
                 return Failure("hub_epoch_changed", request);
             var receipt = await store.ReadPublicationReceiptAsync(node.NodeId, request, cancellationToken).ConfigureAwait(false);
             if (receipt is not null)
                 return Success(receipt);
 
-            var head = await repositories.ReadHeadAsync(request.ProjectId, request.Branch, cancellationToken).ConfigureAwait(false);
-            var target = await store.ReadOrInitializeTargetAsync(request.ProjectId, request.Branch, head, cancellationToken)
-                .ConfigureAwait(false);
+            var head = await repositories.TryReadHeadAsync(request.ProjectId, request.Branch, cancellationToken).ConfigureAwait(false);
+            if (head is null && !firstShare)
+                return Failure("not_found", request);
+
+            var target = await store.ReadOrInitializeTargetAsync(request.ProjectId, request.Branch,
+                head ?? request.ExpectedPublishedHead, cancellationToken).ConfigureAwait(false);
             // Reconciliation may have finalized this request after a ref move and before its acknowledgement.
             receipt = await store.ReadPublicationReceiptAsync(node.NodeId, request, cancellationToken).ConfigureAwait(false);
             if (receipt is not null)
@@ -195,7 +273,9 @@ internal static class FederationPublicationEndpoint
 
             var key = new FederationNativeRemoteCatalog.UploadKey(request.ProjectId, node.NodeId, request.RequestId);
             await using var uploadGate = await gates.EnterAsync(key.Scope, cancellationToken).ConfigureAwait(false);
-            if (!nativeRoutes.TryResolveUpload(request.ProjectId, node.NodeId, request.RequestId, out var upload))
+            // First share prepares a request-bound dynamic selector even when this request has a legacy static slot.
+            FederationNativeRemoteCatalog.Backend? upload = null;
+            if (firstShare || !nativeRoutes.TryResolveUpload(request.ProjectId, node.NodeId, request.RequestId, out upload))
             {
                 // Reopen the exact private slot previously prepared under this epoch and public head.
                 if (!nativeRoutes.HasAutomaticUploadBackend(request.ProjectId) ||
@@ -207,18 +287,26 @@ internal static class FederationPublicationEndpoint
 
             var source = upload!.Recovery is null ? repositories.ResolveCandidate(key) : repositories.ResolveRecoveryCandidate(upload);
             await validator.VerifyAsync(source, request, node, cancellationToken).ConfigureAwait(false);
-            await using var publicBranch = repositories.CreatePublicConnection(request.ProjectId, request.Branch);
+            await using var publicBranch = repositories.CreatePublicConnection(request.ProjectId, firstShare ? "main" : request.Branch);
             await publicBranch.OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var importedCandidate = await validator.ImportAsync(publicBranch, source, request, cancellationToken).ConfigureAwait(false);
             await store.PreparePublicationAsync(node.NodeId, request, target, cancellationToken).ConfigureAwait(false);
 
             var currentNode = await admission.AuthenticateAsync(context).ConfigureAwait(false);
-            await EnsureAuthorizedAsync(store, request, currentNode, cancellationToken).ConfigureAwait(false);
+            await EnsureAuthorizedAsync(store, request, currentNode, cancellationToken, allowFirstShare: true).ConfigureAwait(false);
             if (node.NodeId != currentNode.NodeId || node.OwnerSubjectId != currentNode.OwnerSubjectId)
                 return Failure("unauthorized_project", request);
 
             // Once the ref move is admitted, finish its durable acknowledgement even if the peer drops the response.
-            await validator.AdvanceAsync(publicBranch, request, CancellationToken.None).ConfigureAwait(false);
+            if (firstShare)
+            {
+                await FederationDetachedRefTransfer.ScalarAsync(publicBranch, "CALL DOLT_BRANCH(@branch, @candidate)",
+                    CancellationToken.None, ("@branch", request.Branch), ("@candidate", request.CandidateHead)).ConfigureAwait(false);
+            }
+            else
+            {
+                await validator.AdvanceAsync(publicBranch, request, CancellationToken.None).ConfigureAwait(false);
+            }
             var observed = await repositories.ReadHeadAsync(request.ProjectId, request.Branch, CancellationToken.None)
                 .ConfigureAwait(false);
             if (observed != request.CandidateHead)
@@ -244,12 +332,19 @@ internal static class FederationPublicationEndpoint
 
     /// <summary>Requires the exact authorized owner and subscription for the requested project and branch.</summary>
     private static async Task EnsureAuthorizedAsync(FederationHubEnrollmentStore store, FederationPublicationRequest request,
-        FederationAuthenticatedNode node, CancellationToken cancellationToken)
+        FederationAuthenticatedNode node, CancellationToken cancellationToken, bool allowFirstShare = false)
     {
-        if (!FederationProjectAuthorization.HasPublishScope(request.ProjectId, node.Principal) ||
-            !await store.HasBranchMembershipAsync(request.ProjectId, request.Branch, node.NodeId, node.OwnerSubjectId,
-                cancellationToken).ConfigureAwait(false))
+        if (!FederationProjectAuthorization.HasPublishScope(request.ProjectId, node.Principal))
             throw new FederationHistoryException("unauthorized_project");
+        if (await store.HasBranchMembershipAsync(request.ProjectId, request.Branch, node.NodeId, node.OwnerSubjectId,
+                cancellationToken).ConfigureAwait(false))
+            return;
+
+        if (!allowFirstShare || request.Branch == "main" ||
+            !await store.HasFirstShareReservationAsync(node.NodeId, request, cancellationToken).ConfigureAwait(false))
+            throw new FederationHistoryException("unauthorized_project");
+
+        await EnsureFirstSharePeerAsync(store, request, node, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Checks the canonical UUIDs, exact branch name and native hashes.</summary>
@@ -288,7 +383,12 @@ internal static class FederationPublicationEndpoint
 /// 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TR-MCP-FEDERATION-006 and TEST-MCP-227.
 /// Bind a recovery proposal to the exact restored epoch and head.</remarks>
 internal sealed record FederationPublicationProposal(Guid ProjectId, string Branch, Guid RequestId, string CandidateHead,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FederationRestoredPublicationTarget? Recovery = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FederationRestoredPublicationTarget? Recovery = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FederationFirstShareAuthorization? FirstShare = null);
+
+/// <summary>Identifies the admitted signed-in owner and branch fence retained by the publishing node.</summary>
+/// <remarks>2026-12-20: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+internal sealed record FederationFirstShareAuthorization(string Actor, long Fence);
 
 /// <summary>Carries the exact restored public target proved by the node before attempting recovery.</summary>
 /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.</remarks>

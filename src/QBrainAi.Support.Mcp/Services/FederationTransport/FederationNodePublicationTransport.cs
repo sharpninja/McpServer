@@ -23,8 +23,12 @@ internal sealed class FederationNodePublicationTransport(FederationProjectRoute 
         var recovery = intent.RecoveryEpoch is { } recoveryEpoch && intent.RecoveryExpectedHead is { } recoveryHead
             ? new FederationRestoredPublicationTarget(recoveryEpoch, recoveryHead)
             : null;
-        var proposal = new FederationPublicationProposal(route.ProjectId, route.Branch, intent.RequestId, intent.Head, recovery);
-        var grant = await control.IssuePublishGrantAsync(route, cancellationToken).ConfigureAwait(false);
+        var firstShare = intent.FirstShareFence is { } fence
+            ? new FederationFirstShareAuthorization(intent.Actor, fence)
+            : null;
+        var proposal = new FederationPublicationProposal(route.ProjectId, route.Branch, intent.RequestId, intent.Head, recovery, firstShare);
+        var grant = await control.IssuePublishGrantAsync(route, cancellationToken, requireControl: firstShare is not null)
+            .ConfigureAwait(false);
         var prepared = await control.PreparePublicationAsync(proposal, grant, cancellationToken).ConfigureAwait(false);
         var command = prepared.Command;
         if (prepared.ContractVersion != 1 || command is null || command.ProjectId != proposal.ProjectId ||
@@ -50,8 +54,9 @@ internal sealed class FederationNodePublicationTransport(FederationProjectRoute 
             try
             {
                 await ExportBranchAsync(archive.FullName, cancellationToken).ConfigureAwait(false);
-                var uploadGrant = await control.IssuePublishGrantAsync(route, cancellationToken, command.RequestId)
-                    .ConfigureAwait(false);
+                // 2026-12-20: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.
+                var uploadGrant = await control.IssuePublishGrantAsync(route, cancellationToken, command.RequestId,
+                    requireControl: firstShare is not null).ConfigureAwait(false);
                 await FederationInitialCloneService.PushArchivedCandidateAsync(archive.FullName, route.Branch, command.CandidateHead,
                     remote, _ => ValueTask.FromResult<string?>(uploadGrant), cancellationToken).ConfigureAwait(false);
                 receipt = await control.AcceptPublicationAsync(command, grant, cancellationToken).ConfigureAwait(false);

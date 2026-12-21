@@ -56,6 +56,67 @@ public sealed class FederationCommitIntentStore(IServiceScopeFactory scopes, Tim
         services.ServiceProvider.GetService<FederationNodePollCadence>()?.Wake();
     }
 
+    /// <summary>Persists the signed-in decision to share one authored commit while the branch gate is held.</summary>
+    /// <remarks>2026-12-20: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.
+    /// Retains the exact scope, author and request without retaining the signed-in credential.</remarks>
+    internal async Task RecordFirstShareAsync(FederationPublicationIntent intent, long fence, CancellationToken cancellationToken)
+    {
+        await using var services = scopes.CreateAsyncScope();
+        var db = OpenControl(services);
+        if (await ReadFirstShareFenceAsync(db, intent, cancellationToken).ConfigureAwait(false) is not null)
+            return;
+
+        db.DataAuditLogs.Add(new DataAuditLogEntity
+        {
+            AuditId = FirstShareKey(intent),
+            WorkspaceId = intent.Scope.ProjectId.ToString("D"),
+            EntityKind = "FederationCommit",
+            EntityKey = intent.Scope.Branch,
+            Action = "first_share_authorized",
+            Actor = intent.Actor,
+            SourceType = "FederationFirstShare",
+            RequestId = intent.RequestId.ToString("D"),
+            FederationOperationId = intent.Head,
+            CorrelationId = intent.Scope.NodeId,
+            MetadataJson = JsonSerializer.Serialize(fence),
+            OccurredAtUtc = clock.GetUtcNow(),
+        });
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        services.ServiceProvider.GetService<FederationNodePollCadence>()?.Wake();
+    }
+
+    /// <summary>Reads the persisted admission for this exact authored intent.</summary>
+    /// <remarks>2026-12-20: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+    internal async Task<long?> ReadFirstShareFenceAsync(FederationPublicationIntent intent, CancellationToken cancellationToken)
+    {
+        await using var services = scopes.CreateAsyncScope();
+        return await ReadFirstShareFenceAsync(OpenControl(services), intent, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Rejects a mismatched row instead of treating it as a share authorization.</summary>
+    private static async Task<long?> ReadFirstShareFenceAsync(McpDbContext db, FederationPublicationIntent intent,
+        CancellationToken cancellationToken)
+    {
+        var key = FirstShareKey(intent);
+        var admission = await db.DataAuditLogs.AsNoTracking().IgnoreQueryFilters()
+            .SingleOrDefaultAsync(row => row.AuditId == key, cancellationToken).ConfigureAwait(false);
+        if (admission is null)
+            return null;
+        if (admission.SourceType != "FederationFirstShare" || admission.FederationOperationId != intent.Head ||
+            admission.RequestId != intent.RequestId.ToString("D") || admission.Actor != intent.Actor ||
+            admission.WorkspaceId != intent.Scope.ProjectId.ToString("D") || admission.CorrelationId != intent.Scope.NodeId ||
+            admission.EntityKey != intent.Scope.Branch ||
+            !long.TryParse(admission.MetadataJson, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var fence) || fence <= 0)
+            throw new FederationHistoryException("request_id_conflict");
+
+        return fence;
+    }
+
+    /// <summary>Keys the explicit admission separately from the automatic authored commit intent.</summary>
+    private static string FirstShareKey(FederationPublicationIntent intent) =>
+        Key(intent.Scope, $"first-share:{intent.RequestId:D}:{intent.Head}");
+
     /// <summary>Checks whether the exact pending intent already has a durable receipt.</summary>
     /// <remarks>2026-12-08: FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart and TEST-MCP-223.</remarks>
     internal async Task<bool> IsAcknowledgedAsync(FederationPublicationIntent intent, CancellationToken cancellationToken)

@@ -32,6 +32,7 @@ internal sealed class OperatorMigrationPassthrough(
     /// <summary>Typed publication recovery and editing ownership commands that need a verified project subject.</summary>
     private static readonly HashSet<string> ProjectIdentityMethods = new(StringComparer.OrdinalIgnoreCase)
     {
+        nameof(FederationClient.ShareAuthoredPublicationAsync),
         nameof(FederationClient.ResumeAuthoredPublicationAsync),
         nameof(FederationClient.CancelAuthoredPublicationAsync),
         nameof(FederationClient.RequestEditLeaseAsync),

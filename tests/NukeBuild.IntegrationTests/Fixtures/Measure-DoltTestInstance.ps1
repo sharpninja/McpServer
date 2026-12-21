@@ -2,7 +2,7 @@
 [CmdletBinding(SupportsShouldProcess)]
 param([Parameter(Mandatory)][string]$RepositoryRoot,[Parameter(Mandatory)][string]$EvidenceRoot,[ValidateSet("port-lost","process-exited","sql-timeout")][string]$Failure,[switch]$InterruptedStart,
     [switch]$ConfirmedCallerLoss,[ValidatePattern('^[a-f0-9]{32}$')][string]$ConfirmedInvocation,[switch]$PrepareOnly,
-    [switch]$StopScope,[switch]$PublicHandoffLoss,[switch]$LinuxSupervisorLoss,[switch]$ThreePeerFixture)
+    [switch]$StopScope,[switch]$PublicHandoffLoss,[switch]$LinuxSupervisorLoss,[switch]$ThreePeerFixture,[switch]$ThreePeerWorkload)
 
 <#
 .SYNOPSIS
@@ -733,6 +733,9 @@ if ($LinuxSupervisorLoss -and (-not $IsLinux -or $Failure -or $InterruptedStart 
         $PrepareOnly -or $StopScope -or $PublicHandoffLoss -or $envPair[0])) {
     throw 'Supervisor loss measurement requires fresh default Linux fixture roots and exclusive mode.'
 }
+if ($ThreePeerWorkload -and -not $ThreePeerFixture) {
+    throw 'The native workload requires the disposable three-peer fixture.'
+}
 if ($ThreePeerFixture -and ($Failure -or $InterruptedStart -or $ConfirmedCallerLoss -or $PrepareOnly -or
         $StopScope -or $PublicHandoffLoss -or $LinuxSupervisorLoss -or $envPair[0])) {
     throw 'The three-peer fixture requires a fresh native Nuke root and exclusive mode.'
@@ -776,7 +779,7 @@ $roots=if ($envPair[0]) {
 if ($ThreePeerFixture) {
     . (Join-Path $PSScriptRoot 'Measure-DoltThreePeerFixture.ps1')
     $witness=Join-Path (Split-Path -Parent $evidence) 'unrelated'
-    Invoke-NativeDoltThreePeerObservation -Root $roots -WitnessRoot $witness
+    Invoke-NativeDoltThreePeerObservation -Root $roots -WitnessRoot $witness -Workload:$ThreePeerWorkload
     return
 }
 if ($roots[0] -ceq $roots[1]) { throw 'The two native Nuke invocations need separate roots.' }

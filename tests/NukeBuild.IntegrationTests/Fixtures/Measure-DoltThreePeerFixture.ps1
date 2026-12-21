@@ -5,10 +5,13 @@ Measures the isolated Task 008 FED-ATLAS-H/A/B Nuke fixture.
 2026-12-04: TASK-FEDPH0-008, FR-MCP-186 ac-RealHostAcceptanceMatrix,
 TR-MCP-FEDERATION-013, TEST-MCP-234. Observe three concurrently live peers and
 protect a separate SQLite project through provisioning and teardown.
+ 2026-12-20: TASK-FEDPH8-001, FR-MCP-186 ac-RealHostAcceptanceMatrix,
+ TR-MCP-FEDERATION-013, TEST-MCP-234. Hold the owned native peers for the
+ Phase 8 integration workload until its private input pipe releases them.
 #>
 function Invoke-NativeDoltThreePeerObservation {
     [CmdletBinding(SupportsShouldProcess)]
-    param([string]$Root,[string]$WitnessRoot)
+    param([string]$Root,[string]$WitnessRoot,[switch]$Workload)
 
     if (!$PSCmdlet.ShouldProcess($Root,'Measure the three disposable Nuke peers')) { return }
     $witnessFiles=@('provider.json','unrelated.sqlite')
@@ -65,6 +68,13 @@ function Invoke-NativeDoltThreePeerObservation {
                 processId=$listeners[0].pid;isRunning=$true;productionEnrolled=$false})
         }
         $unrelated.Add((Get-NativeDoltUnrelatedWitness -Path $WitnessRoot -Files $witnessFiles))
+        if ($Workload) {
+            $manifest=[ordered]@{host=[Environment]::MachineName;peers=$running.ToArray()}
+            [Console]::Out.WriteLine('FEDERATION_PHASE8_FIXTURE ' + ($manifest | ConvertTo-Json -Depth 6 -Compress))
+            [Console]::Out.Flush()
+            if ([Console]::In.ReadLine() -cne 'release') { throw 'The Phase 8 workload closed its fixture pipe without release.' }
+            $unrelated.Add((Get-NativeDoltUnrelatedWitness -Path $WitnessRoot -Files $witnessFiles))
+        }
     } catch {
         $operationErrors.Add($_)
     } finally {

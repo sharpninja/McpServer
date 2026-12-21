@@ -393,6 +393,8 @@ namespace QBrainAi.Client;
 [JsonSerializable(typeof(FederationBranchCommit))]
 // 2026-12-16: FR-MCP-189 ac-PluginEditingOwnership, TR-MCP-FEDERATION-016 and TEST-MCP-237.
 [JsonSerializable(typeof(FederationBranchLeaseBody))]
+[JsonSerializable(typeof(FederationFirstShareBody))]
+[JsonSerializable(typeof(FederationFirstShareAdmission))]
 [JsonSerializable(typeof(FederationBranchLeaseReceipt))]
 [JsonSerializable(typeof(FederationBranchLeaseReleaseBody))]
 [JsonSerializable(typeof(FederationBranchLeaseReleaseReceipt))]

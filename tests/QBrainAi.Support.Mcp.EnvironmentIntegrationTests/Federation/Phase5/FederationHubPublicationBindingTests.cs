@@ -3,7 +3,11 @@ using System.Text.Json;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using Dolt.Services.Remotesapi.V1Alpha1;
+using Grpc.Core;
+using Grpc.Net.Client;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -29,6 +33,97 @@ namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase5;
 
 public sealed partial class FederationHubIdentityBindingTests
 {
+    /// <summary>Provisions an owned standalone native audit database on a dedicated endpoint.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. The fixed catalog is private to this process.</remarks>
+    private static async Task<McpDatabaseProviderOptions> StartAuditStoreAsync(LocalProjectDoltFixture store,
+        CancellationToken token)
+    {
+        await store.StartEmptyAsync(token);
+        var connection = new MySqlConnectionStringBuilder(store.ProjectConnection) { Database = "audit_store" };
+        var admin = new MySqlConnectionStringBuilder(connection.ConnectionString) { Database = "" };
+        await RunPublicationFixtureSqlAsync(admin.ConnectionString, "CREATE DATABASE audit_store", token);
+        return McpDatabaseProviderFactory.CreateOptions("dolt", connection.ConnectionString);
+    }
+
+    /// <summary>Uses the separately hosted audit ledger for process-restart scenarios.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Other workloads use their existing owned SQLite ledgers.</remarks>
+    private static void ConfigureRestartAuditStore(DbContextOptionsBuilder options, string auditFile,
+        McpDatabaseProviderOptions? provider)
+    {
+        if (provider is null)
+            options.UseSqlite(CreateRecoveryAuditConnection(auditFile));
+        else
+            McpDatabaseProviderFactory.Configure(options, provider);
+    }
+
+    /// <summary>Obtains a fresh grant and reads normal native history through the pinned origin.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix.</remarks>
+    private static async Task VerifyNativeHistoryAvailableAsync(HttpClient client, string readScope, string secret,
+        string clientId, CancellationToken token)
+    {
+        var grant = await IssueAsync(client, readScope, secret, token, clientId: clientId);
+        using var channel = GrpcChannel.ForAddress(client.BaseAddress!, new GrpcChannelOptions { HttpClient = client });
+        var history = new ChunkStoreService.ChunkStoreServiceClient(channel);
+        using var root = history.RootAsync(new RootRequest { RepoPath = "atlas/public" },
+            NativeHeaders(grant), cancellationToken: token);
+        Assert.NotEmpty((await root.ResponseAsync).RootHash);
+    }
+
+    /// <summary>Observes durable origin and hub audit state across an actual store restart and ordinary transport retries.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. The authored event and retained event have distinct IDs.</remarks>
+    private static async Task VerifyAuditStoreRestartAsync(LocalProjectDoltFixture store, DirectoryInfo directory,
+        FederationAuditHttpTransport transport, FederationAuditLedger hubLedger, FederationAuditRecord retained,
+        Func<Task> verifyIndependentPaths, CancellationToken token)
+    {
+        var originFile = Path.Combine(directory.FullName, "pending-origin-audit.db");
+        await using var origin = new ServiceCollection()
+            .AddDbContext<QBrainAi.Support.Mcp.Storage.McpDbContext>(options => options.UseSqlite(CreateRecoveryAuditConnection(originFile)))
+            .AddSingleton<FederationAuditLedger>()
+            .BuildServiceProvider();
+        await using (var scope = origin.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<QBrainAi.Support.Mcp.Storage.McpDbContext>()
+                .Database.EnsureCreatedAsync(token);
+        var ledger = origin.GetRequiredService<FederationAuditLedger>();
+        var payload = JsonSerializer.Serialize(new { kind = "pending-audit-store-restart" });
+        var intent = await ledger.PrepareAsync(retained with
+        {
+            RecordId = Guid.NewGuid(),
+            OriginSequence = 0,
+            Payload = payload,
+            PayloadHash = FederationAuditRecord.HashPayload(payload),
+        }, "main", "before-root", "after-root", token);
+        await ledger.ConfirmAsync(intent, token);
+        var pending = intent.Record;
+        var retainedKey = FederationAuditRecordKey.FromRecord(retained);
+        var pendingKey = FederationAuditRecordKey.FromRecord(pending);
+        var expectedReceipt = await transport.DeliverAsync(retained, token);
+        Assert.Equal(pendingKey, Assert.Single(await transport.RequestMissingAsync(retained.ProjectId, [retainedKey, pendingKey], token)));
+        var processes = await store.RestartOnOriginalPortAsync(token, async () =>
+        {
+            var inventory = await Assert.ThrowsAsync<FederationHistoryException>(() =>
+                transport.RequestMissingAsync(retained.ProjectId, [retainedKey, pendingKey], token));
+            var delivery = await Assert.ThrowsAsync<FederationHistoryException>(() => transport.DeliverAsync(pending, token));
+            Assert.Equal("remote_unavailable", inventory.Code);
+            Assert.Equal("remote_unavailable", delivery.Code);
+            Assert.Equal(pending, Assert.Single(await ledger.ReadOutboxAsync(pending.ProjectId, pending.OriginNodeId, token)));
+            await verifyIndependentPaths();
+        });
+        Assert.Equal(pendingKey, Assert.Single(await transport.RequestMissingAsync(retained.ProjectId, [retainedKey, pendingKey], token)));
+        Assert.Equal(expectedReceipt, await transport.DeliverAsync(retained, token));
+        var receipt = await transport.DeliverAsync(pending, token);
+        await ledger.AcknowledgeAsync(pending, receipt, token);
+        Assert.Equal(receipt, await transport.DeliverAsync(pending, token));
+        Assert.Empty(await ledger.ReadOutboxAsync(pending.ProjectId, pending.OriginNodeId, token));
+        Assert.Empty(await transport.RequestMissingAsync(retained.ProjectId, [retainedKey, pendingKey], token));
+        var records = await hubLedger.ReadAsync(retained.ProjectId, retained.OriginNodeId, token);
+        Assert.Equal(retained, Assert.Single(records, record => record.RecordId == retained.RecordId));
+        Assert.Equal(pending, Assert.Single(records, record => record.RecordId == pending.RecordId));
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"Audit-store process {processes.OriginalPid} stopped at {processes.Stopped:s}; " +
+            $"replacement {processes.ReplacementPid} ready at {processes.Ready:s}. Retained receipt {expectedReceipt.RecordId}; " +
+            $"pending record {receipt.RecordId}/{receipt.PayloadHash} delivered once and replayed idempotently.");
+    }
+
     /// <summary>Accepts a real isolated candidate through the live authenticated hub endpoint and replays the durable receipt.</summary>
     /// <remarks>
     /// 2026-12-11: TASK-FEDPH5-003, FR-MCP-178 ac-HubDraftDoesNotBlockRemote and FR-MCP-181
@@ -98,12 +193,17 @@ public sealed partial class FederationHubIdentityBindingTests
     /// the hub restart in the recovery case while preserving the other publication cases' fixture lifecycle.
     /// 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227. Bind ledger recovery to the same epoch rotation
     /// and let the ordinary worker deliver through native remotesapi when given the pinned recovery fixture.
-    /// 2026-12-18: TEST-MCP-229. Reuse the hub assertions when an installed wrapper drives the recovery commands.</remarks>
+    /// 2026-12-18: TEST-MCP-229. Reuse the hub assertions when an installed wrapper drives the recovery commands.
+    /// 2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Gate only publication/history in the disposable host and
+    /// allow the ordinary worker to be replaced through two independently launched processes.
+    /// Independently replace the native gateway while ordinary publication keeps its pinned origin.</remarks>
     internal static async Task RunPublicationAcceptanceAsync(string publicationCase, bool nativeUpload,
         bool ordinaryUpload = false, string controlProviderKey = "sqlite", bool ordinaryReceive = false,
         bool restartAfterLostAck = false, bool reconcileRestoreAudit = false, bool verifyRestoreHistory = false,
         string? recoveryBackend = null, bool verifyRecoveryReview = false, bool loseOrdinaryReply = false,
-        bool holdOrdinaryReply = false, (string Script, string Layout)? wrapper = null)
+        bool holdOrdinaryReply = false, (string Script, string Layout)? wrapper = null,
+        bool restartOrdinaryPublisher = false, bool partitionPublicationHistory = false,
+        bool replaceOrdinaryPublisherProcess = false)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var directory = Directory.CreateTempSubdirectory("phase5-native-accept-");
@@ -115,6 +215,32 @@ public sealed partial class FederationHubIdentityBindingTests
             var resumeJoinThroughMcp = publicationCase == "ReviewedJoinMcpResume";
             var automaticJoin = publicationCase == "AutomaticReviewedJoin" || resumeJoinThroughMcp;
             var automaticUpload = automaticJoin || publicationCase == "AutomaticOrdinaryUpload";
+            var restartAtWorkerCommit = publicationCase == Phase8WorkerProcessPublicationTests.CommitBoundaryCase;
+            var restartDoltBeforePublication = publicationCase == Phase8.Phase8DoltPublicationRestartTests.CommitBoundaryCase;
+            var restartDoltAfterPublication = publicationCase == Phase8.Phase8DoltPublicationRestartTests.PublicationBoundaryCase;
+            var restartDolt = restartDoltBeforePublication || restartDoltAfterPublication;
+            var restartApplicationBeforePublication = publicationCase == Phase8ApplicationProcessPublicationTests.CommitBoundaryCase;
+            var restartApplicationAfterPublication = publicationCase == Phase8ApplicationProcessPublicationTests.PublicationBoundaryCase;
+            var restartApplication = restartApplicationBeforePublication || restartApplicationAfterPublication;
+            var restartGatewayBeforePublication = publicationCase == Phase8.Phase8GatewayPublicationRestartTests.CommitBoundaryCase;
+            var restartGatewayAfterPublication = publicationCase == Phase8.Phase8GatewayPublicationRestartTests.PublicationBoundaryCase;
+            var restartGateway = restartGatewayBeforePublication || restartGatewayAfterPublication;
+            var restartIssuerBeforePublication = publicationCase == Phase8.Phase8IdentityPublicationRestartTests.CommitBoundaryCase;
+            var restartIssuerAfterPublication = publicationCase == Phase8.Phase8IdentityPublicationRestartTests.PublicationBoundaryCase;
+            var restartIssuer = restartIssuerBeforePublication || restartIssuerAfterPublication;
+            var restartControlBeforePublication = publicationCase == Phase8.Phase8ControlStorePublicationRestartTests.CommitBoundaryCase;
+            var restartControlAfterPublication = publicationCase == Phase8.Phase8ControlStorePublicationRestartTests.PublicationBoundaryCase;
+            var restartControl = restartControlBeforePublication || restartControlAfterPublication;
+            var restartAuditBeforePublication = publicationCase == Phase8.Phase8AuditStorePublicationRestartTests.CommitBoundaryCase;
+            var restartAuditAfterPublication = publicationCase == Phase8.Phase8AuditStorePublicationRestartTests.PublicationBoundaryCase;
+            var restartAudit = restartAuditBeforePublication || restartAuditAfterPublication;
+            var restartBeforePublication = restartDoltBeforePublication || restartApplicationBeforePublication ||
+                restartGatewayBeforePublication || restartIssuerBeforePublication || restartControlBeforePublication || restartAuditBeforePublication;
+            var restartAfterPublication = restartDoltAfterPublication || restartApplicationAfterPublication ||
+                restartGatewayAfterPublication || restartIssuerAfterPublication || restartControlAfterPublication || restartAuditAfterPublication;
+            var restartBoundary = restartDolt || restartApplication || restartGateway || restartIssuer || restartControl || restartAudit;
+            var restartComponent = restartDolt ? "Dolt" : restartGateway ? "gateway" :
+                restartIssuer ? "IdentityServer" : restartControl ? "control-store" : restartAudit ? "audit-store" : "application";
             await dolt.PrepareAsync(cancellationToken, Atlas, schema: FederationProjectRoute.SeedRecoverySchema,
                 seedOldSchema: schemaCatchUp);
             var provisional = publicationCase == nameof(Control.ControlCase.UnreservedOfflineId);
@@ -125,8 +251,18 @@ public sealed partial class FederationHubIdentityBindingTests
                         publicationCase is not ("SenderReconciledSchema" or "SenderReconciledSchemaChangedStoredValue"));
             await using var identityDatabases = new OwnedSqlServerDatabases();
 
+            using var controlStore = restartControl
+                ? new LocalProjectDoltFixture(directory.CreateSubdirectory("control-store").FullName)
+                : null;
+            if (controlStore is not null)
+                await controlStore.StartEmptyAsync(cancellationToken);
+            using var auditStore = restartAudit
+                ? new LocalProjectDoltFixture(directory.CreateSubdirectory("audit-store").FullName)
+                : null;
+            var auditStoreProvider = auditStore is null ? null : await StartAuditStoreAsync(auditStore, cancellationToken);
             await using var control = await Phase5ControlDatabaseFixture.CreateAsync(
-                controlProviderKey, directory, dolt.ProjectConnection, cancellationToken);
+                restartControl ? "dolt" : controlProviderKey, directory,
+                controlStore?.ProjectConnection ?? dolt.ProjectConnection, cancellationToken);
             var provider = control.Provider;
             var runtime = new McpDatabaseRuntimeOptions(provider, new(false, null, null, null, null, null, null));
             await FederationHubControlDbContext.EnsureReadyAsync(runtime, cancellationToken);
@@ -240,7 +376,7 @@ public sealed partial class FederationHubIdentityBindingTests
             }
 
             using var authority = nativeUpload ? CreateFixtureAuthority() : null;
-            using var certificate = CreateCertificate(authority);
+            using var certificate = CreateCertificate(authority, exportable: restartGateway || restartIssuer);
             await using var native = authority is null ? null :
                 await NativeCandidateUpload.StartAsync(directory, publicConnection, uploadConnection, certificate, authority, cancellationToken);
             await using var nativeRecovery = recoveryBackend is null ? null : await NativeBackendFixture.StartAsync(
@@ -330,7 +466,7 @@ public sealed partial class FederationHubIdentityBindingTests
                     NodeId = Node,
                     OwnerSubjectId = Owner,
                     SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret))),
-                    AllowedScopes = reconcileRestoreAudit || automaticJoin
+                    AllowedScopes = reconcileRestoreAudit || automaticJoin || partitionPublicationHistory || restartBoundary
                         ? [publishScope, readScope, controlScope, auditScope]
                         : [publishScope, readScope, controlScope],
                 }, new()
@@ -340,6 +476,7 @@ public sealed partial class FederationHubIdentityBindingTests
                     SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(alternativeSecret))),
                     AllowedScopes = workerReview ? [publishScope, otherScope] :
                         effectIsolation ? [publishScope, auditScope] :
+                        restartGateway || restartIssuer || restartControl || restartAudit ? [publishScope, controlScope] :
                         ordinaryReceive || recoveryBackend is not null ? [publishScope, readScope, controlScope] : [publishScope],
                 }],
             };
@@ -412,8 +549,14 @@ public sealed partial class FederationHubIdentityBindingTests
             }
 
             var preparationSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var publicationHistoryRestored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var publicationHistoryUnavailable = new TaskCompletionSource<DateTimeOffset>(TaskCreationOptions.RunContinuationsAsynchronously);
             // 2026-12-18: TEST-MCP-229/ac-PluginRecoveryControls. Separate hub acceptance, delayed reply, and the node's next poll.
-            var acceptedOrdinaryReply = loseOrdinaryReply || holdOrdinaryReply
+            var restartOrdinaryRetry = restartOrdinaryPublisher || restartBoundary
+                ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+                : null;
+            var acceptedOrdinaryReply = loseOrdinaryReply || holdOrdinaryReply || restartAfterPublication ||
+                (restartOrdinaryPublisher && !restartAtWorkerCommit)
                 ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
                 : null;
             var releaseOrdinaryReply = holdOrdinaryReply
@@ -428,6 +571,29 @@ public sealed partial class FederationHubIdentityBindingTests
             var joinPrepareInterrupted = 0;
             var hubAuditFile = Path.Combine(directory.FullName, "hub-audit-original.db");
             var restoredAuditFile = Path.Combine(directory.FullName, "hub-audit-restored.db");
+            const string issuerUri = "https://federation-issuer.test";
+            var gateDirectory = Path.Combine(directory.FullName, "federation-branch-gates");
+            await using var gateway = restartGateway ? CreateEndpointProcess(issuerOnly: false) : null;
+            await using var issuerProcess = restartIssuer ? CreateEndpointProcess(issuerOnly: true) : null;
+            var isolated = gateway ?? issuerProcess;
+            using var forwarder = isolated is null ? null : CreateClient(isolated.Listener, certificate);
+            if (isolated is not null)
+                await isolated.StartAsync(cancellationToken);
+
+            // 2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Use the shared disposable stores
+            // and branch gates, while only the selected real component runs in a separate process.
+            Phase8GatewayProcess CreateEndpointProcess(bool issuerOnly)
+            {
+                Assert.Equal("sqlite", controlProviderKey);
+                Assert.NotNull(native);
+                var home = directory.CreateSubdirectory(issuerOnly ? "issuer-publication" : "gateway-publication").FullName;
+                var options = new Phase8GatewayProcess.Input(home, NativeCandidateUpload.ReserveLoopbackPort(),
+                    certificate.Export(X509ContentType.Pkcs12), hubOptions,
+                    configuration.AsEnumerable().ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase),
+                    identityDatabases.ConfigurationConnection, identityDatabases.OperationalConnection, provider.ConnectionString,
+                    gateDirectory, issuerUri, issuerOnly);
+                return new(options, origin => CreateClient(origin, certificate));
+            }
 
             // 2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227.
             // Run the same authenticated endpoint against each hub's independently owned audit store.
@@ -444,7 +610,7 @@ public sealed partial class FederationHubIdentityBindingTests
                 builder.Services.AddGrpc();
                 var identityBuilder = builder.Services.AddIdentityServer(issuer =>
                 {
-                    issuer.IssuerUri = "https://federation-issuer.test";
+                    issuer.IssuerUri = issuerUri;
                     issuer.EmitStaticAudienceClaim = true;
                     issuer.KeyManagement.Enabled = false;
                 }).AddSigningCredential(certificate);
@@ -459,12 +625,12 @@ public sealed partial class FederationHubIdentityBindingTests
                 builder.Services.AddOptions<SessionLogSanitizationOptions>();
                 builder.Services.AddScoped<FederationReferenceTokenAdmission>();
                 builder.Services.AddSingleton(services => new FederationBranchEditLeaseStore(
-                    services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, Path.Combine(directory.FullName, "federation-branch-gates")));
+                    services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, gateDirectory));
 
                 if (auditFile is not null)
                 {
                     builder.Services.AddDbContext<QBrainAi.Support.Mcp.Storage.McpDbContext>(
-                        options => options.UseSqlite(CreateRecoveryAuditConnection(auditFile)));
+                        options => ConfigureRestartAuditStore(options, auditFile, auditStoreProvider));
                     builder.Services.AddSingleton<FederationAuditLedger>();
                     builder.Services.AddSingleton(TimeProvider.System);
                 }
@@ -498,12 +664,28 @@ public sealed partial class FederationHubIdentityBindingTests
                                 releaseOrdinaryReply?.Task.IsCompletedSuccessfully == true)
                                 polledAfterOrdinaryReply?.TrySetResult();
 
-                            if (context.Request.Path == "/qbrainai/federation/publication/prepare")
+                            var path = context.Request.Path;
+                            var preparing = path == "/qbrainai/federation/publication/prepare";
+                            if (partitionPublicationHistory && !publicationHistoryRestored.Task.IsCompleted &&
+                                (preparing || (publicationHistoryUnavailable.Task.IsCompleted &&
+                                    (path.StartsWithSegments("/qbrainai/federation/publication") ||
+                                     path.StartsWithSegments("/dolt.services.remotesapi.v1alpha1.ChunkStoreService") ||
+                                     path.StartsWithSegments(FederationNativeRemoteCatalog.ObjectPathPrefix.TrimEnd('/'))))))
+                            {
+                                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                                publicationHistoryUnavailable.TrySetResult(DateTimeOffset.Now);
+                                if (preparing)
+                                    preparationSeen.TrySetResult();
+                                return;
+                            }
+
+                            if (preparing)
                             {
                                 preparationSeen.TrySetResult();
-                                if (acceptedOrdinaryReply?.Task.IsCompleted == true)
+                                if ((restartAtWorkerCommit || restartBeforePublication || acceptedOrdinaryReply?.Task.IsCompleted == true) &&
+                                    restartOrdinaryRetry?.Task.IsCompletedSuccessfully != true)
                                 {
-                                    // Keep worker retries from recovering the receipt before the plugin's resume command.
+                                    // Keep retries pending until the plugin resumes or the ordinary node closes for restart.
                                     context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
                                     return;
                                 }
@@ -533,13 +715,18 @@ public sealed partial class FederationHubIdentityBindingTests
                             {
                                 if (releaseOrdinaryReply is null)
                                 {
-                                    context.Abort();
-                                    acceptedOrdinaryReply.TrySetResult();
-                                    return;
+                                    if (!restartAfterPublication || !acceptedOrdinaryReply.Task.IsCompleted)
+                                    {
+                                        context.Abort();
+                                        acceptedOrdinaryReply.TrySetResult();
+                                        return;
+                                    }
                                 }
-
-                                acceptedOrdinaryReply.TrySetResult();
-                                await releaseOrdinaryReply.Task.WaitAsync(context.RequestAborted);
+                                else
+                                {
+                                    acceptedOrdinaryReply.TrySetResult();
+                                    await releaseOrdinaryReply.Task.WaitAsync(context.RequestAborted);
+                                }
                             }
 
                             buffered.Position = 0;
@@ -640,8 +827,28 @@ public sealed partial class FederationHubIdentityBindingTests
                         });
                     }
 
+                    if (issuerProcess is not null)
+                    {
+                        host.Use(async (context, next) =>
+                        {
+                            if (Phase8GatewayProcess.IsIssuerPath(context.Request.Path))
+                                await issuerProcess.ForwardAsync(context, forwarder!);
+                            else
+                                await next(context);
+                        });
+                    }
                     host.UseIdentityServer();
-                    if (native is not null)
+                    if (gateway is not null)
+                    {
+                        host.Use(async (context, next) =>
+                        {
+                            if (Phase8GatewayProcess.IsGatewayPath(context.Request.Path))
+                                await gateway.ForwardAsync(context, forwarder!);
+                            else
+                                await next(context);
+                        });
+                    }
+                    else if (native is not null)
                         FederationNativeRemoteGateway.Map(host);
                     FederationPublicationEndpoint.Map(host);
                     FederationHumanIdEndpoint.Map(host);
@@ -676,7 +883,7 @@ public sealed partial class FederationHubIdentityBindingTests
             }
 
             await using var app = await StartHubAsync(repositories, enrollment, configuration,
-                reconcileRestoreAudit || automaticJoin ? hubAuditFile : null);
+                reconcileRestoreAudit || automaticJoin || partitionPublicationHistory || restartBoundary ? hubAuditFile : null);
             using var client = CreateClient(new Uri(GetAddress(app)), certificate);
             if (effectIsolation)
             {
@@ -803,13 +1010,403 @@ public sealed partial class FederationHubIdentityBindingTests
             {
                 var route = new FederationProjectRoute(Atlas, Node, Owner, directory.FullName,
                     FederationProjectRoute.SeedRecoverySchema, "main", uploadConnection, "AA");
-                var committed = await FederationLocalExecutionBindingTests.VerifyPhase5PublicationOriginAsync(route, uploadConnection,
-                    native.Remote, certificate.GetCertHashString(HashAlgorithmName.SHA256), secret, RequestA, preparationSeen.Task,
-                    acceptedOrdinaryReply?.Task, releaseOrdinaryReply, polledAfterOrdinaryReply?.Task, wrapper);
+                FederationHubPublicationReceipt? beforeRestart = null;
+                async Task ObserveRestartAsync(string head)
+                {
+                    var original = new FederationPublicationRequest(Atlas, "main", RequestA, head, expectedHead, target.HubEpoch);
+                    beforeRestart = await enrollment.ReadPublicationReceiptAsync(Node, original, cancellationToken);
+                    var publicHead = await ReadHeadAsync(publicConnection, "main", cancellationToken);
+                    if (restartAtWorkerCommit)
+                    {
+                        Assert.Null(beforeRestart);
+                        Assert.Null(await enrollment.ReadPreparedPublicationAsync(Node, Atlas, "main", RequestA, head, cancellationToken));
+                        Assert.Equal(expectedHead, publicHead);
+                        Assert.Equal(expectedHead, await ReadHeadAsync(dolt.ProjectConnection, "main", cancellationToken));
+                        Assert.Equal("hub draft", await RunPublicationFixtureSqlAsync(dolt.ProjectConnection,
+                            "SELECT Title FROM TodoItems WHERE Id='T1'", cancellationToken));
+                        TestContext.Current.TestOutputHelper?.WriteLine(
+                            $"Original worker exited before any hub preparation or receipt. Public base {publicHead}, local commit {head}, epoch {target.HubEpoch}.");
+                    }
+                    else
+                    {
+                        Assert.IsType<FederationHubPublicationReceipt>(beforeRestart);
+                        Assert.Equal(head, publicHead);
+                    }
+                    restartOrdinaryRetry!.SetResult();
+                }
+
+                var baselineTitle = partitionPublicationHistory
+                    ? await RunPublicationFixtureSqlAsync(publicConnection, "SELECT Title FROM TodoItems WHERE Id='T1'", cancellationToken)
+                    : null;
+                async Task ObservePartitionAsync(FederationPublicationIntent intent)
+                {
+                    var started = await publicationHistoryUnavailable.Task.WaitAsync(cancellationToken);
+                    var original = new FederationPublicationRequest(Atlas, "main", intent.RequestId, intent.Head,
+                        expectedHead, target.HubEpoch);
+                    Assert.Null(await enrollment.ReadPreparedPublicationAsync(Node, Atlas, "main", intent.RequestId, intent.Head, cancellationToken));
+                    Assert.Null(await enrollment.ReadPublicationReceiptAsync(Node, original, cancellationToken));
+                    Assert.Equal(expectedHead, await ReadHeadAsync(publicConnection, "main", cancellationToken));
+                    Assert.Equal(expectedHead, await ReadHeadAsync(dolt.ProjectConnection, "main", cancellationToken));
+                    Assert.Equal(baselineTitle, await RunPublicationFixtureSqlAsync(publicConnection,
+                        "SELECT Title FROM TodoItems WHERE Id='T1'", cancellationToken));
+                    Assert.Equal("node candidate", await RunPublicationFixtureSqlAsync(uploadConnection,
+                        "SELECT Title FROM TodoItems WHERE Id='T1'", cancellationToken));
+                    Assert.Equal("hub draft", await RunPublicationFixtureSqlAsync(dolt.ProjectConnection,
+                        "SELECT Title FROM TodoItems WHERE Id='T1'", cancellationToken));
+
+                    var readGrant = await IssueAsync(client, readScope, secret, cancellationToken);
+                    using var channel = GrpcChannel.ForAddress(native.Origin, new GrpcChannelOptions { HttpClient = client });
+                    var history = new ChunkStoreService.ChunkStoreServiceClient(channel);
+                    using var unavailable = history.RootAsync(new RootRequest { RepoPath = "atlas/public" },
+                        NativeHeaders(readGrant), cancellationToken: cancellationToken);
+                    var refusal = await Assert.ThrowsAsync<RpcException>(() => unavailable.ResponseAsync);
+                    Assert.Equal(StatusCode.Unavailable, refusal.StatusCode);
+
+                    var controlGrant = await IssueAsync(client, controlScope, secret, cancellationToken);
+                    using var poll = new HttpRequestMessage(HttpMethod.Post, "/qbrainai/federation/control/poll")
+                    {
+                        Content = JsonContent.Create(new FederationSyncPollRequest(Atlas, "main"),
+                            FederationSyncJsonContext.Default.FederationSyncPollRequest),
+                    };
+                    poll.Headers.Authorization = new AuthenticationHeaderValue("Bearer", controlGrant);
+                    using var response = await client.SendAsync(poll, cancellationToken);
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                    var state = Assert.IsType<FederationSyncPoll>(await response.Content.ReadFromJsonAsync(
+                        FederationSyncJsonContext.Default.FederationSyncPoll, cancellationToken));
+                    Assert.Equal(target.HubEpoch, state.HubEpoch);
+                    Assert.Equal(expectedHead, Assert.Single(state.Subscriptions).PublishedHead);
+
+                    var auditGrant = await IssueAsync(client, auditScope, secret, cancellationToken);
+                    var audit = new FederationAuditHttpTransport(client, (_, _) => ValueTask.FromResult(auditGrant),
+                        () => true, state.HubEpoch);
+                    var probeKey = new FederationAuditRecordKey(intent.RequestId, new string('0', 64));
+                    Assert.Equal(probeKey, Assert.Single(await audit.RequestMissingAsync(Atlas, [probeKey], cancellationToken)));
+
+                    publicationHistoryRestored.SetResult();
+                    using var restored = history.RootAsync(new RootRequest { RepoPath = "atlas/public" },
+                        NativeHeaders(readGrant), cancellationToken: cancellationToken);
+                    Assert.False((await restored.ResponseAsync).RootHash.IsEmpty);
+                    TestContext.Current.TestOutputHelper?.WriteLine(
+                        $"Publication/history unavailable {started:s} through {DateTimeOffset.Now:s}. " +
+                        $"Control, audit and issuer available. Base {expectedHead}, local {intent.Head}, epoch {state.HubEpoch}, request {intent.RequestId}.");
+                }
+
+                FederationHubPublicationReceipt? boundaryReceipt = null;
+                async Task ObserveDoltRestartAsync(FederationPublicationIntent intent)
+                {
+                    await ObserveBoundaryRestartAsync(intent.RequestId, intent.Head, async _ =>
+                    {
+                        var processes = await dolt.RestartOnOriginalPortAsync(cancellationToken);
+                        var phase = restartBeforePublication ? "commit" : "publication";
+                        TestContext.Current.TestOutputHelper?.WriteLine(
+                            $"Dolt {phase} process {processes.OriginalPid} stopped at {processes.Stopped:s}; " +
+                            $"replacement {processes.ReplacementPid} ready on original endpoint at {processes.Ready:s}.");
+                    });
+                }
+
+                // 2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Measure the real gateway outage
+                // through the worker's ordinary origin and verify the independent paths during that interval.
+                async Task ObserveGatewayRestartAsync(FederationPublicationIntent intent) =>
+                    await ObserveBoundaryRestartAsync(intent.RequestId, intent.Head, async _ =>
+                    {
+                        var process = Assert.IsType<Phase8GatewayProcess>(gateway);
+                        Assert.Equal(restartAfterPublication, process.NativeCommits > 0);
+                        var historyGrant = await IssueAsync(client, readScope, secret, cancellationToken);
+                        var witness = await ReadPendingControlWitnessAsync(intent);
+                        await process.RestartAsync(NativeHeaders(historyGrant), async () =>
+                        {
+                            await VerifyControlWitnessAsync(await IssueWitnessGrantAsync(), witness);
+                            var auditGrant = await IssueAsync(client, auditScope, secret, cancellationToken);
+                            var audit = new FederationAuditHttpTransport(client, (_, _) => ValueTask.FromResult(auditGrant),
+                                () => true, target.HubEpoch);
+                            var missing = new FederationAuditRecordKey(intent.RequestId, new string('0', 64));
+                            Assert.Equal(missing, Assert.Single(await audit.RequestMissingAsync(Atlas, [missing], cancellationToken)));
+                            TestContext.Current.TestOutputHelper?.WriteLine(
+                                "Native gateway was unavailable through the ordinary origin while identity, control and audit remained available.");
+                        }, cancellationToken, client.BaseAddress);
+                    });
+
+                // 2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Issue before and after through the
+                // normal origin and keep previously granted access to independent routes during the outage.
+                async Task ObserveIssuerRestartAsync(FederationPublicationIntent intent) =>
+                    await ObserveBoundaryRestartAsync(intent.RequestId, intent.Head, async _ =>
+                    {
+                        var process = Assert.IsType<Phase8GatewayProcess>(issuerProcess);
+                        var controlGrant = await IssueWitnessGrantAsync();
+                        var historyGrant = await IssueAsync(client, readScope, secret, cancellationToken);
+                        var auditGrant = await IssueAsync(client, auditScope, secret, cancellationToken);
+                        var witness = await ReadPendingControlWitnessAsync(intent);
+                        await process.RestartIssuerAsync(() => IssueAsync(client, readScope, secret, cancellationToken), async () =>
+                        {
+                            using var denied = await RequestGrantAsync(client, readScope, secret, cancellationToken);
+                            Assert.Equal(HttpStatusCode.ServiceUnavailable, denied.StatusCode);
+                            await VerifyControlWitnessAsync(controlGrant, witness);
+                            using var channel = GrpcChannel.ForAddress(client.BaseAddress!, new GrpcChannelOptions { HttpClient = client });
+                            var history = new ChunkStoreService.ChunkStoreServiceClient(channel);
+                            using var root = history.RootAsync(new RootRequest { RepoPath = "atlas/public" },
+                                NativeHeaders(historyGrant), cancellationToken: cancellationToken);
+                            Assert.NotEmpty((await root.ResponseAsync).RootHash);
+                            var audit = new FederationAuditHttpTransport(client, (_, _) => ValueTask.FromResult(auditGrant),
+                                () => true, target.HubEpoch);
+                            var missing = new FederationAuditRecordKey(intent.RequestId, new string('0', 64));
+                            Assert.Equal(missing, Assert.Single(await audit.RequestMissingAsync(Atlas, [missing], cancellationToken)));
+                            TestContext.Current.TestOutputHelper?.WriteLine(
+                                "Identity issuance returned 503 through the ordinary origin while control, native history and audit remained available.");
+                        }, cancellationToken);
+                    });
+
+                // 2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Restart the owned control store
+                // while the normal host and its independent issuer, project and audit stores stay up.
+                async Task ObserveControlStoreRestartAsync(FederationPublicationIntent intent) =>
+                    await ObserveBoundaryRestartAsync(intent.RequestId, intent.Head, async auditRecord =>
+                    {
+                        var store = Assert.IsType<LocalProjectDoltFixture>(controlStore);
+                        var witness = await ReadPendingControlWitnessAsync(intent);
+                        var witnessGrant = await IssueWitnessGrantAsync();
+                        await VerifyControlWitnessAsync(witnessGrant, witness);
+                        var expectedPublicHead = restartAfterPublication ? intent.Head : expectedHead;
+                        var processes = await store.RestartOnOriginalPortAsync(cancellationToken, async () =>
+                        {
+                            Assert.Equal(HttpStatusCode.ServiceUnavailable, await PollWitnessStatusAsync(witnessGrant));
+
+                            var readGrant = await IssueAsync(client, readScope, secret, cancellationToken);
+                            using var channel = GrpcChannel.ForAddress(client.BaseAddress!, new GrpcChannelOptions { HttpClient = client });
+                            var history = new ChunkStoreService.ChunkStoreServiceClient(channel);
+                            using var root = history.RootAsync(new RootRequest { RepoPath = "atlas/public" },
+                                NativeHeaders(readGrant), cancellationToken: cancellationToken);
+                            var refusal = await Assert.ThrowsAsync<RpcException>(async () => await root.ResponseAsync);
+                            Assert.Equal(StatusCode.Unavailable, refusal.StatusCode);
+
+                            var auditGrant = await IssueAsync(client, auditScope, secret, cancellationToken);
+                            var key = new FederationAuditRecordKey(auditRecord.RecordId, auditRecord.PayloadHash);
+                            using var inventory = new HttpRequestMessage(HttpMethod.Post, "/qbrainai/federation/audit/inventory")
+                            {
+                                Content = JsonContent.Create(new FederationAuditInventoryRequest(Atlas, witness.HubEpoch, [key]),
+                                    FederationAuditJsonContext.Default.FederationAuditInventoryRequest),
+                            };
+                            inventory.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auditGrant);
+                            using var response = await client.SendAsync(inventory, cancellationToken);
+                            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+
+                            var snapshots = await ReadDoltRestartSnapshotsAsync([publicConnection, dolt.ProjectConnection], cancellationToken);
+                            Assert.Equal(new[] { expectedPublicHead, expectedHead }, snapshots.Select(snapshot => snapshot.State.Head));
+                            var retained = await app.Services.GetRequiredService<FederationAuditLedger>().ReadAsync(Atlas, Node, cancellationToken);
+                            Assert.Equal(auditRecord, Assert.Single(retained, item => item.RecordId == auditRecord.RecordId));
+                            TestContext.Current.TestOutputHelper?.WriteLine(
+                                "Control poll, native history and audit inventory refused while the issuer and retained project and audit stores remained available.");
+                        });
+                        await VerifyControlWitnessAsync(witnessGrant, witness);
+                        TestContext.Current.TestOutputHelper?.WriteLine(
+                            $"Control-store process {processes.OriginalPid} stopped at {processes.Stopped:s}; " +
+                            $"replacement {processes.ReplacementPid} ready at {processes.Ready:s} on the original endpoint in epoch {witness.HubEpoch}.");
+                    });
+
+                // 2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. While the audit store is unavailable,
+                // an independent enrolled peer and the native public route still authorize read-only work.
+                async Task ObserveAuditStoreRestartAsync(FederationPublicationIntent intent) =>
+                    await ObserveBoundaryRestartAsync(intent.RequestId, intent.Head, async record =>
+                    {
+                        var store = Assert.IsType<LocalProjectDoltFixture>(auditStore);
+                        var witness = await ReadPendingControlWitnessAsync(intent);
+                        var controlGrant = await IssueWitnessGrantAsync();
+                        await VerifyControlWitnessAsync(controlGrant, witness);
+                        var grant = await IssueAsync(client, auditScope, secret, cancellationToken);
+                        var transport = new FederationAuditHttpTransport(client, (_, _) => ValueTask.FromResult(grant),
+                            () => true, witness.HubEpoch);
+                        var ledger = app.Services.GetRequiredService<FederationAuditLedger>();
+                        await VerifyAuditStoreRestartAsync(store, directory, transport, ledger, record, async () =>
+                        {
+                            await VerifyControlWitnessAsync(controlGrant, witness);
+                            await VerifyNativeHistoryAvailableAsync(client, readScope, secret, "fed.node." + Node, cancellationToken);
+                        }, cancellationToken);
+                        await VerifyControlWitnessAsync(controlGrant, witness);
+                    });
+
+                async Task<HttpStatusCode> PollWitnessStatusAsync(string grant)
+                {
+                    using var poll = CreateWitnessPoll(grant);
+                    using var response = await client.SendAsync(poll, cancellationToken);
+                    return response.StatusCode;
+                }
+
+                // 2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. The separately enrolled witness
+                // never runs a worker, so its exact pending subscription does not depend on writer timing.
+                Task<string> IssueWitnessGrantAsync() =>
+                    IssueAsync(client, controlScope, alternativeSecret, cancellationToken, clientId: "fed.node." + secondNode);
+
+                async Task<FederationSyncPoll> ReadPendingControlWitnessAsync(FederationPublicationIntent intent)
+                {
+                    var witness = await enrollment.PollAsync(Atlas, "main", secondNode, secondOwner, cancellationToken);
+                    var pending = Assert.Single(witness.Subscriptions);
+                    Assert.Equal(target.HubEpoch, witness.HubEpoch);
+                    Assert.Equal(restartAfterPublication ? intent.Head : expectedHead, pending.PublishedHead);
+                    Assert.Equal(restartAfterPublication ? 1L : 0L, pending.PublishedGeneration);
+                    return witness;
+                }
+
+                HttpRequestMessage CreateWitnessPoll(string grant)
+                {
+                    var poll = new HttpRequestMessage(HttpMethod.Post, "/qbrainai/federation/control/poll")
+                    {
+                        Content = JsonContent.Create(new FederationSyncPollRequest(Atlas, "main"),
+                            FederationSyncJsonContext.Default.FederationSyncPollRequest),
+                    };
+                    poll.Headers.Authorization = new AuthenticationHeaderValue("Bearer", grant);
+                    return poll;
+                }
+
+                async Task VerifyControlWitnessAsync(string grant, FederationSyncPoll before)
+                {
+                    using var poll = CreateWitnessPoll(grant);
+                    using var response = await client.SendAsync(poll, cancellationToken);
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                    var state = Assert.IsType<FederationSyncPoll>(await response.Content.ReadFromJsonAsync(
+                        FederationSyncJsonContext.Default.FederationSyncPoll, cancellationToken));
+                    var expected = Assert.Single(before.Subscriptions);
+                    Assert.Equal(before.HubEpoch, state.HubEpoch);
+                    Assert.Equal(expected, Assert.Single(state.Subscriptions));
+                    var retained = await enrollment.PollAsync(Atlas, "main", secondNode, secondOwner, cancellationToken);
+                    Assert.Equal(expected, Assert.Single(retained.Subscriptions));
+                    TestContext.Current.TestOutputHelper?.WriteLine(
+                        $"Control witness retained pending head {expected.PublishedHead}, epoch {before.HubEpoch}, generation {expected.PublishedGeneration} without acknowledgement.");
+                }
+
+                // 2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Independently read durable project,
+                // published and control data at the actual fault boundary, with the same assertions for each component.
+                async Task ObserveBoundaryRestartAsync(Guid requestId, string head, Func<FederationAuditRecord, Task> restart)
+                {
+                    if (restartAfterPublication)
+                        await acceptedOrdinaryReply!.Task.WaitAsync(cancellationToken);
+                    var request = new FederationPublicationRequest(Atlas, "main", requestId, head, expectedHead, target.HubEpoch);
+                    var publicHead = restartBeforePublication ? expectedHead : head;
+                    await RunPublicationFixtureSqlAsync(dolt.ProjectConnection,
+                        "CALL DOLT_BRANCH('feature/retained-draft')", cancellationToken);
+                    var connections = new[] { uploadConnection, publicConnection, dolt.ProjectConnection };
+                    var before = await ReadDoltRestartSnapshotsAsync(connections, cancellationToken);
+                    Assert.Equal(new[] { head, publicHead, expectedHead }, before.Select(snapshot => snapshot.State.Head));
+                    Assert.Equal("node candidate", before[0].Title);
+                    Assert.Equal("hub draft", before[2].Title);
+                    Assert.True(before[2].State.Dirty);
+                    Assert.Contains($"feature/retained-draft={expectedHead}", before[2].Refs);
+                    var prepared = await enrollment.ReadPreparedPublicationAsync(Node, Atlas, "main", requestId,
+                        head, cancellationToken);
+                    boundaryReceipt = await enrollment.ReadPublicationReceiptAsync(Node, request, cancellationToken);
+                    if (restartBeforePublication)
+                    {
+                        Assert.Null(prepared);
+                        Assert.Null(boundaryReceipt);
+                    }
+                    else
+                    {
+                        Assert.Equal(request, prepared);
+                        var prior = Assert.IsType<FederationHubPublicationReceipt>(boundaryReceipt);
+                        Assert.Equal((publicHead, 1L, target.HubEpoch),
+                            (prior.PublishedHead, prior.PublishedGeneration, prior.HubEpoch));
+                    }
+
+                    var payload = JsonSerializer.Serialize(new { kind = $"{restartComponent}-restart-witness" });
+                    var auditRecord = new FederationAuditRecord(Node, Guid.NewGuid(), Atlas, "Todo", "T1", 10001,
+                        DateTimeOffset.FromUnixTimeSeconds(1_787_664_000), Owner, "updated", 1, FederationAuditRecord.HashPayload(payload), payload);
+                    var auditGrant = await IssueAsync(client, auditScope, secret, cancellationToken);
+                    var audit = new FederationAuditHttpTransport(client, (_, _) => ValueTask.FromResult(auditGrant),
+                        () => true, target.HubEpoch);
+                    var auditBefore = await audit.DeliverAsync(auditRecord, cancellationToken);
+                    var unrelated = directory.CreateSubdirectory("restart-unrelated");
+                    var untouchedBefore = DoltFixtureSqliteWitness.Seed(unrelated.FullName);
+
+                    await restart(auditRecord);
+                    Assert.Equal(before, await ReadDoltRestartSnapshotsAsync(connections, cancellationToken));
+                    Assert.Equal(prepared, await enrollment.ReadPreparedPublicationAsync(Node, Atlas, "main", requestId,
+                        head, cancellationToken));
+                    Assert.Equal(boundaryReceipt, await enrollment.ReadPublicationReceiptAsync(Node, request, cancellationToken));
+                    Assert.Equal(target.HubEpoch, await enrollment.GetCurrentHubEpochAsync(cancellationToken));
+                    var auditLedger = app.Services.GetRequiredService<FederationAuditLedger>();
+                    var auditAfter = await auditLedger.ReadAsync(Atlas, Node, cancellationToken);
+                    Assert.Equal(auditRecord, Assert.Single(auditAfter, item => item.RecordId == auditRecord.RecordId));
+                    Assert.Equal(auditBefore, await audit.DeliverAsync(auditRecord, cancellationToken));
+                    Assert.Equal(untouchedBefore.OrderBy(item => item.Key, StringComparer.Ordinal),
+                        DoltFixtureSqliteWitness.Snapshot(unrelated.FullName).OrderBy(item => item.Key, StringComparer.Ordinal));
+                    TestContext.Current.TestOutputHelper?.WriteLine(
+                        $"Request {requestId}, local {head}, public {publicHead}, epoch {target.HubEpoch}, " +
+                        $"publication receipt {boundaryReceipt?.ReceiptId}, audit receipt {auditBefore.RecordId}/{auditBefore.PayloadHash}. " +
+                        $"Exact heads, roots, ancestry, refs, draft and unrelated SQLite witness preserved: {JsonSerializer.Serialize(before)}");
+                    restartOrdinaryRetry!.SetResult();
+                }
+
+                var pin = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+                string committed;
+                if (restartApplication)
+                {
+                    committed = await FederationLocalExecutionBindingTests.VerifyPhase8ApplicationProcessPublicationAsync(
+                        route, uploadConnection, native.Remote, pin, secret, RequestA,
+                        restartBeforePublication ? preparationSeen.Task : acceptedOrdinaryReply!.Task,
+                        (head, restart) => ObserveBoundaryRestartAsync(RequestA, head, _ => restart()));
+                }
+                else if (replaceOrdinaryPublisherProcess)
+                {
+                    committed = await FederationLocalExecutionBindingTests.VerifyPhase8WorkerProcessPublicationAsync(
+                        route, uploadConnection, native.Remote, pin, secret, RequestA,
+                        restartAtWorkerCommit ? preparationSeen.Task : acceptedOrdinaryReply!.Task, ObserveRestartAsync, restartAtWorkerCommit);
+                }
+                else
+                {
+                    committed = await FederationLocalExecutionBindingTests.VerifyPhase5PublicationOriginAsync(route, uploadConnection,
+                        native.Remote, pin, secret, RequestA, preparationSeen.Task,
+                        restartDolt || restartGateway || restartIssuer || restartControl || restartAudit ? null : acceptedOrdinaryReply?.Task,
+                        releaseOrdinaryReply, polledAfterOrdinaryReply?.Task, wrapper,
+                        restartOrdinaryPublisher ? ObserveRestartAsync : null,
+                        restartDolt ? ObserveDoltRestartAsync : restartGateway ? ObserveGatewayRestartAsync :
+                            restartIssuer ? ObserveIssuerRestartAsync : restartControl ? ObserveControlStoreRestartAsync :
+                            restartAudit ? ObserveAuditStoreRestartAsync : partitionPublicationHistory ? ObservePartitionAsync : null);
+                }
                 var accepted = new FederationPublicationRequest(Atlas, "main", RequestA, committed, expectedHead, target.HubEpoch);
                 var receipt = Assert.IsType<FederationHubPublicationReceipt>(
                     await enrollment.ReadPublicationReceiptAsync(Node, accepted, cancellationToken));
                 Assert.Equal((RequestA, committed, 1L), (receipt.RequestId, receipt.PublishedHead, receipt.PublishedGeneration));
+                if (restartAtWorkerCommit)
+                {
+                    Assert.Equal(target.HubEpoch, receipt.HubEpoch);
+                    Assert.Equal(receipt, await enrollment.ReadPublicationReceiptAsync(Node, accepted, cancellationToken));
+                    Assert.Equal("node candidate", await RunPublicationFixtureSqlAsync(publicConnection,
+                        "SELECT Title FROM TodoItems WHERE Id='T1'", cancellationToken));
+                    TestContext.Current.TestOutputHelper?.WriteLine(
+                        $"Replacement published original local commit with durable receipt {receipt.ReceiptId}. " +
+                        $"Hub epoch {receipt.HubEpoch}, base {expectedHead}, generation {receipt.PublishedGeneration}.");
+                }
+                else if (restartOrdinaryPublisher)
+                {
+                    Assert.Equal(Assert.IsType<FederationHubPublicationReceipt>(beforeRestart), receipt);
+                    if (replaceOrdinaryPublisherProcess)
+                        TestContext.Current.TestOutputHelper?.WriteLine(
+                            $"Durable receipt {receipt.ReceiptId} unchanged after OS process replacement. " +
+                            $"Hub epoch {receipt.HubEpoch}, base {expectedHead}, generation {receipt.PublishedGeneration}.");
+                }
+                if (restartBoundary)
+                {
+                    if (gateway is not null)
+                    {
+                        Assert.True(gateway.NativeCommits > 0);
+                        TestContext.Current.TestOutputHelper?.WriteLine(
+                            $"Native gateway child handled {gateway.NativeCommits} successful native commit calls from the ordinary publisher.");
+                    }
+                    Assert.Equal(target.HubEpoch, receipt.HubEpoch);
+                    Assert.Equal(receipt, await enrollment.ReadPublicationReceiptAsync(Node, accepted, cancellationToken));
+                    if (restartAfterPublication)
+                        Assert.Equal(boundaryReceipt, receipt);
+                    TestContext.Current.TestOutputHelper?.WriteLine(
+                        $"The ordinary worker reconciled after {restartComponent} replacement with durable receipt {receipt.ReceiptId}, " +
+                        $"commit {receipt.PublishedHead}, generation {receipt.PublishedGeneration}.");
+                }
+
+                if (partitionPublicationHistory)
+                {
+                    Assert.Equal(target.HubEpoch, receipt.HubEpoch);
+                    Assert.Equal(receipt, await enrollment.ReadPublicationReceiptAsync(Node, accepted, cancellationToken));
+                    Assert.Equal("node candidate", await RunPublicationFixtureSqlAsync(publicConnection,
+                        "SELECT Title FROM TodoItems WHERE Id='T1'", cancellationToken));
+                    TestContext.Current.TestOutputHelper?.WriteLine(
+                        $"Ordinary worker recovered publication {receipt.RequestId} at generation {receipt.PublishedGeneration} for {receipt.PublishedHead}.");
+                }
                 Assert.Equal(committed, await ReadHeadAsync(inspection, "main", cancellationToken));
                 Assert.Equal(committed, await ReadHeadAsync(publicConnection, "main", cancellationToken));
                 Assert.Equal(expectedHead, await ReadHeadAsync(dolt.ProjectConnection, "main", cancellationToken));
@@ -1533,6 +2130,40 @@ public sealed partial class FederationHubIdentityBindingTests
         var candidate = await ReadHeadAsync(staged.ConnectionString, "main", cancellationToken);
         Assert.NotEqual(expected, candidate);
         return (published.ConnectionString, staged.ConnectionString, expected, candidate);
+    }
+
+    /// <summary>Captures exact persisted Dolt content for an independently observed database process restart.</summary>
+    /// <remarks>2026-12-21: TASK-FEDPH8-003, TEST-MCP-234 ac-RealHostAcceptanceMatrix.</remarks>
+    private sealed record DoltRestartSnapshot(FederationHistoryState State, string Title, string Ancestors, string Refs);
+
+    /// <summary>Reads ordered ancestry and refs through newly opened native SQL connections.</summary>
+    private static async Task<DoltRestartSnapshot[]> ReadDoltRestartSnapshotsAsync(
+        IEnumerable<string> connections, CancellationToken token)
+    {
+        var results = new List<DoltRestartSnapshot>();
+        foreach (var connectionString in connections)
+        {
+            await using var connection = new MySqlConnection(connectionString);
+            await connection.OpenAsync(token);
+            var state = await FederationHistorySql.ReadStateAsync(connection, token);
+            var title = Assert.Single(await ReadCellsAsync("SELECT Title FROM TodoItems WHERE Id='T1'"));
+            var commits = await ReadCellsAsync("SELECT commit_hash FROM dolt_log ORDER BY commit_hash");
+            Assert.Contains(state.Head, commits);
+            var refs = await ReadCellsAsync("SELECT CONCAT(name, '=', hash) FROM dolt_branches ORDER BY name");
+            results.Add(new(state, title, string.Join(",", commits), string.Join(",", refs)));
+
+            async Task<string[]> ReadCellsAsync(string sql)
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                await using var reader = await command.ExecuteReaderAsync(token);
+                var cells = new List<string>();
+                while (await reader.ReadAsync(token))
+                    cells.Add(reader.GetString(0));
+                return [.. cells];
+            }
+        }
+        return [.. results];
     }
 
     /// <summary>Runs a fixed native query on a catalog owned by this test.</summary>

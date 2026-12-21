@@ -466,6 +466,8 @@
     <!-- 2026-12-16: TASK-FEDPH6-005, FR-MCP-188 ac-ImportedOperationalRowsRemainInert and TEST-MCP-236. -->
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationEffectAuditContract.cs"
              Link="Shared/Federation/Phase6/FederationEffectAuditContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase8/FederationThreePeerAcceptanceContract.cs"
+             Link="Shared/Federation/Phase8/FederationThreePeerAcceptanceContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationEffectHistoryContract.cs"
              Link="Shared/Federation/Phase6/FederationEffectHistoryContract.cs" />
     <!-- 2026-12-16: TASK-FEDPH6-004, FR-MCP-184, TR-MCP-FEDERATION-011 and TEST-MCP-232. -->
@@ -493,10 +495,9 @@
   <ItemGroup Condition="'$(McpTask008ScmProof)' != 'true' Or !$([MSBuild]::IsOSPlatform('Windows'))">
     <Compile Remove="Federation/Phase0/Phase0Task008WindowsScm*.cs" />
   </ItemGroup>
-  <!-- 2026-11-26: TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013;
-       TEST-MCP-234. Link the same mock-proven three-peer assertion contract into native integration.
-       2026-12-04: use the contract for ordinary-account native fixture runs on both platforms. -->
-  <ItemGroup Condition="'$(McpPhase0DisposableTests)' == 'true' Or ('$(McpTask008ScmProof)' == 'true' And $([MSBuild]::IsOSPlatform('Windows')))">
+  <!-- 2026-12-20: TASK-FEDPH8-001, FR-MCP-186 ac-RealHostAcceptanceMatrix, TEST-MCP-234.
+       Share the mock-proven fixture observations with the Phase 8 integration binding. -->
+  <ItemGroup>
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0FixtureProvisioningContract.cs"
              Link="Shared/Federation/Phase0/Phase0FixtureProvisioningContract.cs" />
   </ItemGroup>

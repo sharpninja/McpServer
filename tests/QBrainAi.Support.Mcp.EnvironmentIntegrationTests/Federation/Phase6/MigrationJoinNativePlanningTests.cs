@@ -281,6 +281,32 @@ public sealed class MigrationJoinNativePlanningTests
             return Task.FromResult(receipt);
         }
     }
+    /// <summary>Inventories the existing database in a refused clone target and verifies its bytes remain intact.</summary>
+    /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-176 ac-CloneRefusesNonemptyTarget,
+    /// FR-MCP-187 ac-ChangedSnapshotRejected, TR-MCP-FEDERATION-003/014, TEST-MCP-224/235.</remarks>
+    internal static async Task<(string Manifest, string Fingerprint, string Refusal)> VerifyPhase8ExistingSourceAsync(
+        FederationProjectRoute route, Func<Task<string>> refuseClone, CancellationToken cancellation)
+    {
+        var directory = new DirectoryInfo(route.LocalPath);
+        var source = await CreateFrozenAsync(directory, route, "pre-enrollment", "Unmigrated Atlas item", cancellation);
+        var refusal = await refuseClone();
+        Assert.Equal("target_not_empty", refusal);
+        var sanitizer = new QBrainAi.Support.Mcp.Services.SessionLogSanitizer(
+            Microsoft.Extensions.Options.Options.Create(new QBrainAi.Support.Mcp.Options.SessionLogSanitizationOptions { Enabled = true }));
+        var input = source.Input with
+        {
+            SanitizePortableText = sanitizer.SanitizeString,
+            SanitizePortableJson = sanitizer.SanitizeStoredJson,
+        };
+        var inspection = await FederationSeedPlanningService.InspectAsync(source.Provider, route, input, [], cancellation);
+        Assert.Equal(route.ProjectId, inspection.Manifest.ProjectId);
+        Assert.Equal(source.Input.SourceFingerprint, inspection.Manifest.SourceFingerprint);
+        Assert.Single(inspection.SourceTodos);
+        var actualFingerprint = await ReadFingerprintAsync(source.Path, cancellation);
+        Assert.Equal(source.Input.SourceFingerprint, actualFingerprint);
+        return (inspection.Manifest.ManifestHash, actualFingerprint, refusal);
+    }
+
     /// <summary>Creates a distinct frozen source with the same explicit canonical identity mapping.</summary>
     private static async Task<FrozenFixture> CreateFrozenAsync(DirectoryInfo directory, FederationProjectRoute route,
         string name, string title, CancellationToken cancellation)

@@ -41,11 +41,23 @@ internal static class FederationConflictReviewContract
     }
 
     /// <summary>Verifies the typed API cell including row identity and an absent side distinct from a JSON null value.</summary>
-    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview, TEST-MCP-228.</remarks>
-    internal static void VerifyWireCell(JsonElement cell, string column, CellValue @base, CellValue local, CellValue incoming)
+    /// <remarks>2026-12-13: TASK-FEDPH6-002, FR-MCP-180 ac-SameCellConflictNeedsReview and ac-DeleteUpdateNeedsReview, TEST-MCP-228. 2026-12-20: ac-Phase8CompositeKeyConflictReview checks both TodoItems key columns.</remarks>
+    internal static void VerifyWireCell(JsonElement cell, string column, CellValue @base, CellValue local, CellValue incoming) =>
+        VerifyWireCell(cell, "TodoItems", new Dictionary<string, string> { ["WorkspaceId"] = "atlas", ["Id"] = "T1" }, column, @base, local, incoming);
+
+    /// <summary>Checks every primary-key column without accepting duplicate, missing, or secondary-key fields.</summary>
+    /// <remarks>2026-12-20: TASK-FEDPH8-001, TEST-MCP-228/ac-SameCellConflictNeedsReview. Covers the Requirements composite key.</remarks>
+    internal static void VerifyWireCell(JsonElement cell, string table, IReadOnlyDictionary<string, string> expectedKey,
+        string column, CellValue @base, CellValue local, CellValue incoming)
     {
-        Assert.Equal("TodoItems", cell.GetProperty("table").GetString(), ignoreCase: true);
-        Assert.Equal("T1", cell.GetProperty("rowKey").GetProperty("Id").GetString());
+        Assert.Equal(table, cell.GetProperty("table").GetString(), ignoreCase: true);
+        var properties = cell.GetProperty("rowKey").EnumerateObject().ToArray();
+        Assert.Equal(expectedKey.Count, properties.Length);
+        foreach (var entry in expectedKey)
+        {
+            var property = Assert.Single(properties, property => property.NameEquals(entry.Key));
+            Assert.Equal(entry.Value, property.Value.GetString());
+        }
         Assert.Equal(column, cell.GetProperty("column").GetString(), ignoreCase: true);
         VerifySide("base", @base);
         VerifySide("local", local);

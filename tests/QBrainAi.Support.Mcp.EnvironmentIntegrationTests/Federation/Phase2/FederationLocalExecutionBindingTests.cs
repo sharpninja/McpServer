@@ -476,9 +476,13 @@ public sealed partial class FederationLocalExecutionBindingTests
     }
 
     /// <summary>Proves actual local audit delivery after reconnect via the issued, TLS-protected hub credential.</summary>
-    /// <remarks>2026-12-11: TASK-FEDPH5-005, FR-MCP-184 ac-AuditReachesHub, TR-MCP-AUDIT-004, TEST-MCP-232.</remarks>
+    /// <remarks>2026-12-11: TASK-FEDPH5-005, FR-MCP-184 ac-AuditReachesHub, TR-MCP-AUDIT-004, TEST-MCP-232.
+    /// 2026-12-21: TASK-FEDPH8-002/003, TEST-MCP-234 ac-RealHostAcceptanceMatrix. Allow the running
+    /// worker to encounter independent gateway route outages and recover without rebuilding the host.</remarks>
     internal static async Task VerifyPhase5AuditOriginAsync(Guid project, string nodeId, string owner, string hubOrigin,
-        string pin, string secret, FederationAuditLedger hub, CancellationToken cancellationToken)
+        string pin, string secret, FederationAuditLedger hub, CancellationToken cancellationToken,
+        Func<FederationProjectRoute, FederationAuditRecord, CancellationToken, Task>? observeAndRestorePath = null,
+        bool auditDeliveryContinues = false)
     {
         var settings = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
@@ -486,6 +490,8 @@ public sealed partial class FederationLocalExecutionBindingTests
             ["Mcp:Federation:Projects:0:OwnerSubjectId"] = owner,
             ["Mcp:Federation:Projects:0:CreatorTag"] = "LG",
         };
+        if (observeAndRestorePath is not null)
+            ConfigureHub();
         await using var node = new NativeLocalExecutionProbe(nodeId, "LocalProxy", settings: settings);
         await node.PrepareAsync();
         var before = await node.ObserveAsync(nodeId);
@@ -493,17 +499,24 @@ public sealed partial class FederationLocalExecutionBindingTests
         Assert.Equal(200, await node.EditAsync(edit));
         Assert.Equal("offline draft", await node.ReadTitleAsync(edit));
         var offline = Assert.Single(await node.AuditLedger.ReadAsync(project, nodeId, cancellationToken));
-        Assert.Equal(offline, Assert.Single(await node.AuditLedger.ReadOutboxAsync(project, nodeId, cancellationToken)));
+        if (!auditDeliveryContinues)
+        {
+            Assert.Equal(offline, Assert.Single(await node.AuditLedger.ReadOutboxAsync(project, nodeId, cancellationToken)));
+            Assert.Empty(await hub.ReadAsync(project, nodeId, cancellationToken));
+        }
         Assert.Equal((edit.Id, "TODO title changed"), (offline.EntityId, offline.Payload));
-        Assert.Empty(await hub.ReadAsync(project, nodeId, cancellationToken));
-
-        settings["Mcp:Federation:HubGatewayOrigin"] = hubOrigin;
-        settings["Mcp:Federation:HubGatewayCertificateSha256"] = pin;
-        settings[$"Mcp:Federation:NodeCredentials:{nodeId}"] = secret;
-        await node.RestartAsync(nodeId);
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        deadline.CancelAfter(TimeSpan.FromSeconds(observeAndRestorePath is null ? 20 : 90));
+        if (observeAndRestorePath is null)
+        {
+            ConfigureHub();
+            await node.RestartAsync(nodeId);
+        }
+        else
+        {
+            await observeAndRestorePath(node.Route, offline, deadline.Token);
+        }
         while ((await node.AuditLedger.ReadOutboxAsync(project, nodeId, deadline.Token)).Count > 0)
             await Task.Delay(TimeSpan.FromMilliseconds(50), deadline.Token);
 
@@ -512,6 +525,13 @@ public sealed partial class FederationLocalExecutionBindingTests
         Assert.Equal("offline draft", await node.ReadTitleAsync(edit));
         var after = await node.ObserveAsync(nodeId);
         Assert.Equal((before.LocalHead, before.RemoteHead), (after.LocalHead, after.RemoteHead));
+
+        void ConfigureHub()
+        {
+            settings["Mcp:Federation:HubGatewayOrigin"] = hubOrigin;
+            settings["Mcp:Federation:HubGatewayCertificateSha256"] = pin;
+            settings[$"Mcp:Federation:NodeCredentials:{nodeId}"] = secret;
+        }
     }
 
 
@@ -658,13 +678,16 @@ public sealed partial class FederationLocalExecutionBindingTests
     }
 
     /// <summary>Backs the same case interface with a real app, control catalog, and separately observed Dolt state.</summary>
-    /// <remarks>2026-12-08: TASK-FEDPH4-001, TEST-MCP-223/232/237. Allows the native commit fixture to select a subject and promoted-session schema.</remarks>
+    /// <remarks>2026-12-08: TASK-FEDPH4-001, TEST-MCP-223/232/237. Allows the native commit fixture to select a subject and promoted-session schema.
+    /// 2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Child process fixtures reopen the parent-owned workspace.</remarks>
     private sealed partial class NativeLocalExecutionProbe(
         string node, string role, LeaseClock? clock = null, string? editingSession = "fixture-author",
         LocalTokenIssuer? issuer = null, ObservedEffectDependencies? effects = null,
-        IReadOnlyDictionary<string, string?>? settings = null, string? externalProject = null, bool exposeWrapperFixture = false) : ILocalExecutionProbe, IAsyncDisposable
+        IReadOnlyDictionary<string, string?>? settings = null, string? externalProject = null, bool exposeWrapperFixture = false,
+        string? existingWorkspace = null) : ILocalExecutionProbe, IAsyncDisposable
     {
-        private readonly string _workspace = Directory.CreateTempSubdirectory("phase2-local-").FullName;
+        private readonly string _workspace = existingWorkspace ?? Directory.CreateTempSubdirectory("phase2-local-").FullName;
+        private readonly bool _ownsWorkspace = existingWorkspace is null;
         private readonly bool _directProxy = string.Equals(role, "DirectProxy", StringComparison.Ordinal);
         private readonly UpstreamObservation _upstream = new(string.Equals(role, "DirectProxy", StringComparison.Ordinal));
         private LocalProjectDoltFixture? _dolt;
@@ -783,7 +806,8 @@ public sealed partial class FederationLocalExecutionBindingTests
             finally
             {
                 _dolt?.Dispose();
-                Directory.Delete(_workspace, recursive: true);
+                if (_ownsWorkspace)
+                    Directory.Delete(_workspace, recursive: true);
             }
         }
 
