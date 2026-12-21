@@ -94,6 +94,76 @@ public sealed class FederationThreePeerAcceptanceTests
         }
     }
 
+    /// <summary>Proves the assertion accepts the two independent first-share interruption fixtures.</summary>
+    /// <remarks>2026-12-21: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.
+    /// Models failure before native acceptance and loss of the first durable reply.</remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FirstFeatureShareRetainsItsSingleReceiptAcrossNativeInterruptions(bool acceptedBeforeInterruption)
+    {
+        var (request, observation) = ScriptFirstShareInterruption(acceptedBeforeInterruption);
+        AssertFirstFeatureShareInterruption("C0", "F1", request, "private-fixture-slot", observation, acceptedBeforeInterruption);
+    }
+
+    /// <summary>Proves that missing or substituted observations fail the first-share acceptance assertion.</summary>
+    /// <remarks>2026-12-21: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+    [Theory]
+    [InlineData("wrong-prepared-request", false)]
+    [InlineData("wrong-candidate", false)]
+    [InlineData("wrong-upload-slot", false)]
+    [InlineData("missing-fault", false)]
+    [InlineData("wrong-retry-request", true)]
+    [InlineData("wrong-retry-receipt", true)]
+    [InlineData("earlier-ref-move", false)]
+    [InlineData("missing-durable-receipt", true)]
+    [InlineData("different-durable-receipt", true)]
+    [InlineData("duplicated-receipt", true)]
+    [InlineData("main-moved", false)]
+    [InlineData("local-feature-lost", true)]
+    public void FirstFeatureShareInterruptionRejectsIncorrectEvidence(string fault, bool acceptedBeforeInterruption)
+    {
+        var (request, valid) = ScriptFirstShareInterruption(acceptedBeforeInterruption);
+        var invalid = fault switch
+        {
+            "wrong-prepared-request" => valid with { PreparedRequest = Guid.Empty },
+            "wrong-candidate" => valid with { PreparedCandidate = "F2" },
+            "wrong-upload-slot" => valid with { UploadedPrivateSlot = "unrelated-fixture-slot" },
+            "missing-fault" => valid with { FaultObserved = false },
+            "wrong-retry-request" => valid with { RetryRequest = Guid.Empty },
+            "wrong-retry-receipt" => valid with { RetryReceipt = Guid.Empty },
+            "earlier-ref-move" => valid with { AtInterruption = valid.AtInterruption with { PublicFeature = "F1" } },
+            "missing-durable-receipt" => valid with { AtInterruption = valid.AtInterruption with { ReceiptId = null } },
+            "different-durable-receipt" => valid with
+            {
+                AtInterruption = valid.AtInterruption with
+                {
+                    ReceiptId = Guid.Parse("10000000-0000-0000-0000-000000000003"),
+                },
+            },
+            "duplicated-receipt" => valid with { AfterRetry = valid.AfterRetry with { DurableReceiptCount = 2 } },
+            "main-moved" => valid with { AtInterruption = valid.AtInterruption with { MainHeads = ["C0", "C0", "C0", "F1"] } },
+            "local-feature-lost" => valid with { AtInterruption = valid.AtInterruption with { LocalFeature = "C0" } },
+            _ => throw new ArgumentOutOfRangeException(nameof(fault)),
+        };
+
+        Assert.ThrowsAny<XunitException>(() =>
+            AssertFirstFeatureShareInterruption("C0", "F1", request, "private-fixture-slot", invalid, acceptedBeforeInterruption));
+    }
+
+    /// <summary>Supplies the first-share observation independently of the worker and native transport.</summary>
+    /// <remarks>2026-12-21: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+    private static (Guid Request, FirstFeatureShareInterruptionReadback Observation) ScriptFirstShareInterruption(
+        bool acceptedBeforeInterruption)
+    {
+        var request = Guid.Parse("10000000-0000-0000-0000-000000000001");
+        var receipt = Guid.Parse("10000000-0000-0000-0000-000000000002");
+        var accepted = new FirstFeatureShareReadback("F1", "F1", ["C0", "C0", "C0", "C0"], request, receipt, 1);
+        var beforeAcceptance = new FirstFeatureShareReadback("F1", null, ["C0", "C0", "C0", "C0"], null, null, 0);
+        return (request, new(request, "F1", "private-fixture-slot", true, request, receipt,
+            acceptedBeforeInterruption ? accepted : beforeAcceptance, accepted));
+    }
+
     /// <summary>Requires the first-share assertions to reject partial or incorrectly scoped outcomes.</summary>
     [Theory]
     [InlineData("published-on-denial")]

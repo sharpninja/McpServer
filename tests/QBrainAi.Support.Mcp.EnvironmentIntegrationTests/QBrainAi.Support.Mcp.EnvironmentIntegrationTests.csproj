@@ -495,6 +495,9 @@
   <ItemGroup Condition="'$(McpTask008ScmProof)' != 'true' Or !$([MSBuild]::IsOSPlatform('Windows'))">
     <Compile Remove="Federation/Phase0/Phase0Task008WindowsScm*.cs" />
   </ItemGroup>
+  <!-- 2026-11-26: TASK-FEDPH0-008; FR-MCP-186 ac-RealHostAcceptanceMatrix; TR-MCP-FEDERATION-013;
+       TEST-MCP-234. Link the same mock-proven three-peer assertion contract into native integration.
+       2026-12-04: use the contract for ordinary-account native fixture runs on both platforms. -->
   <!-- 2026-12-20: TASK-FEDPH8-001, FR-MCP-186 ac-RealHostAcceptanceMatrix, TEST-MCP-234.
        Share the mock-proven fixture observations with the Phase 8 integration binding. -->
   <ItemGroup>

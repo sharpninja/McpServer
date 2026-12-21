@@ -74,6 +74,31 @@ internal static class FederationThreePeerAcceptanceContract
     internal sealed record FirstFeatureShareReadback(string LocalFeature, string? PublicFeature, string[] MainHeads,
         Guid? RequestId, Guid? ReceiptId, int DurableReceiptCount);
 
+    /// <summary>Checks the observed first native share at the injected failure and after the worker retries.</summary>
+    /// <remarks>2026-12-21: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.
+    /// Independently pin the first-share request, upload slot, refs and receipt across both interruptions.</remarks>
+    internal static void AssertFirstFeatureShareInterruption(string baseline, string firstFeature, Guid requestId,
+        string expectedPrivateSlot, FirstFeatureShareInterruptionReadback observation, bool acceptedBeforeInterruption)
+    {
+        Assert.False(string.IsNullOrWhiteSpace(expectedPrivateSlot));
+        Assert.Equal(requestId, observation.PreparedRequest);
+        Assert.Equal(firstFeature, observation.PreparedCandidate);
+        Assert.Equal(expectedPrivateSlot, observation.UploadedPrivateSlot);
+        Assert.True(observation.FaultObserved);
+        Assert.Equal(requestId, observation.RetryRequest);
+        AssertFirstFeatureShare(baseline, firstFeature, requestId, observation.AtInterruption, acceptedBeforeInterruption);
+        AssertFirstFeatureShare(baseline, firstFeature, requestId, observation.AfterRetry, published: true);
+        Assert.Equal(observation.AfterRetry.ReceiptId, observation.RetryReceipt);
+        if (acceptedBeforeInterruption)
+            AssertFirstFeatureReplay(baseline, firstFeature, requestId, observation.AtInterruption, observation.AfterRetry);
+    }
+
+    /// <summary>Captures the observed native upload, first-share fault boundary and ordinary retry result.</summary>
+    /// <remarks>2026-12-21: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+    internal sealed record FirstFeatureShareInterruptionReadback(
+        Guid PreparedRequest, string PreparedCandidate, string UploadedPrivateSlot, bool FaultObserved, Guid RetryRequest,
+        Guid? RetryReceipt, FirstFeatureShareReadback AtInterruption, FirstFeatureShareReadback AfterRetry);
+
     /// <summary>Checks U08 branch isolation, deliberate merge ancestry, and all peer readbacks.</summary>
     /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-177 ac-FeaturePublicationLeavesMainUnchanged
     /// and ac-BranchMergeRequiresExpectedHeads, TR-MCP-FEDERATION-004 and TEST-MCP-225.</remarks>
