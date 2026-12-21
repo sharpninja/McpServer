@@ -204,7 +204,7 @@ public sealed partial class FederationHubIdentityBindingTests
         string? recoveryBackend = null, bool verifyRecoveryReview = false, bool loseOrdinaryReply = false,
         bool holdOrdinaryReply = false, (string Script, string Layout)? wrapper = null,
         bool restartOrdinaryPublisher = false, bool partitionPublicationHistory = false,
-        bool replaceOrdinaryPublisherProcess = false)
+        bool replaceOrdinaryPublisherProcess = false, bool observeCredentialRefusal = false)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var directory = Directory.CreateTempSubdirectory("phase5-native-accept-");
@@ -711,6 +711,10 @@ public sealed partial class FederationHubIdentityBindingTests
                             {
                                 context.Response.Body = destination;
                             }
+
+                            if (observeCredentialRefusal)
+                                TestContext.Current.TestOutputHelper?.WriteLine(
+                                    "Protected publication accept returned HTTP {0}.", context.Response.StatusCode);
 
                             if (context.Response.StatusCode == StatusCodes.Status200OK)
                             {
@@ -1334,6 +1338,26 @@ public sealed partial class FederationHubIdentityBindingTests
                     restartOrdinaryRetry!.SetResult();
                 }
 
+                // 2026-12-21: TEST-MCP-232 ac-ReceiptsAndLogsContainNoCredentials.
+                // Refuse the same publish request ID with different input after proving durable retry.
+                async Task ObserveCredentialRefusalAsync(string head)
+                {
+                    var original = new FederationPublicationRequest(Atlas, "main", RequestA, head, expectedHead, target.HubEpoch);
+                    var before = Assert.IsType<FederationHubPublicationReceipt>(
+                        await enrollment.ReadPublicationReceiptAsync(Node, original, cancellationToken));
+                    var writer = await IssueAsync(client, publishScope, secret, cancellationToken);
+                    using var rejected = await SubmitPublicationAsync(client, writer,
+                        original with { CandidateHead = alternativeHead }, cancellationToken);
+                    Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+                    var body = await rejected.Content.ReadAsStringAsync(cancellationToken);
+                    Assert.False(body.Contains(secret, StringComparison.Ordinal), "Protected publication refusal exposed its fixture value.");
+                    var error = Assert.IsType<FederationEnrollmentError>(JsonSerializer.Deserialize(body,
+                        FederationEnrollmentJsonContext.Default.FederationEnrollmentError));
+                    Assert.Equal("request_id_conflict", error.Code);
+                    Assert.Equal(before, await enrollment.ReadPublicationReceiptAsync(Node, original, cancellationToken));
+                    Assert.Equal(head, await ReadHeadAsync(publicConnection, "main", cancellationToken));
+                }
+
                 var pin = certificate.GetCertHashString(HashAlgorithmName.SHA256);
                 string committed;
                 if (restartApplication)
@@ -1358,7 +1382,8 @@ public sealed partial class FederationHubIdentityBindingTests
                         restartOrdinaryPublisher ? ObserveRestartAsync : null,
                         restartDolt ? ObserveDoltRestartAsync : restartGateway ? ObserveGatewayRestartAsync :
                             restartIssuer ? ObserveIssuerRestartAsync : restartControl ? ObserveControlStoreRestartAsync :
-                            restartAudit ? ObserveAuditStoreRestartAsync : partitionPublicationHistory ? ObservePartitionAsync : null);
+                            restartAudit ? ObserveAuditStoreRestartAsync : partitionPublicationHistory ? ObservePartitionAsync : null,
+                        observeCredentialRefusal ? ObserveCredentialRefusalAsync : null);
                 }
                 var accepted = new FederationPublicationRequest(Atlas, "main", RequestA, committed, expectedHead, target.HubEpoch);
                 var receipt = Assert.IsType<FederationHubPublicationReceipt>(

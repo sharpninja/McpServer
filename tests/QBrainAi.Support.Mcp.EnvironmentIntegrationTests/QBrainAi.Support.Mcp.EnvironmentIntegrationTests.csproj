@@ -45,6 +45,8 @@
     <!-- 2026-12-21, TEST-MCP-233 ac-Phase8NativeRemoteRejectsWrongPinAndSan and ac-Phase8ReciprocalSqlLinkIsolation.
          Both acceptance bindings use the separately provisioned native fixtures. -->
     <Compile Remove="Federation/Phase8/Phase8NativeHistoryTlsTests.cs;Federation/Phase8/Phase8SqlLinkIsolationTests.cs" />
+    <!-- 2026-12-21, TEST-MCP-232 ac-ReceiptsAndLogsContainNoCredentials. Use the separately provisioned Git and publication fixtures. -->
+    <Compile Remove="Federation/Phase8/Phase8NativeCredentialCaptureTests.cs" />
     <Compile Remove="QBrainAi/Support/Mcp/EnvironmentIntegrationTests/Federation/Phase0/Migrations/**/*.cs" />
   </ItemGroup>
   <ItemGroup>
@@ -517,5 +519,13 @@
   <ItemGroup>
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0FixtureProvisioningContract.cs"
              Link="Shared/Federation/Phase0/Phase0FixtureProvisioningContract.cs" />
+  </ItemGroup>
+  <!-- 2026-12-21, TEST-MCP-234 ac-RealHostAcceptanceMatrix. The exit binder consumes the final two-host receipts. -->
+  <ItemGroup Condition="'$(McpPhase8ExitEvidence)' == 'true'">
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase8/Phase8ExitEvidenceContract.cs"
+             Link="Shared/Federation/Phase8/Phase8ExitEvidenceContract.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(McpPhase8ExitEvidence)' != 'true'">
+    <Compile Remove="Federation/Phase8/Phase8ExitEvidenceBindingTests.cs" />
   </ItemGroup>
 </Project>

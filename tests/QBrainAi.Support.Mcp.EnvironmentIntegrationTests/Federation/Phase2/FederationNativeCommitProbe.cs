@@ -67,7 +67,8 @@ public sealed partial class FederationLocalExecutionBindingTests
         FederationNativeCloneRemote remote, string pin, string secret, Guid requestId, Task preparationSeen,
         Task? missingReply, TaskCompletionSource? releaseOrdinaryReply, Task? polledAfterOrdinaryReply,
         (string Script, string Layout)? wrapper, Func<string, Task>? observeClosedNode = null,
-        Func<FederationPublicationIntent, Task>? observeBeforePublication = null)
+        Func<FederationPublicationIntent, Task>? observeBeforePublication = null,
+        Func<string, Task>? observeCredentialRefusal = null)
     {
         var settings = NativeWorkerSettings(route, remote, pin, secret);
         var issuer = new LocalTokenIssuer($"fed.project.{route.ProjectId:D}.read fed.project.{route.ProjectId:D}.publish");
@@ -87,6 +88,12 @@ public sealed partial class FederationLocalExecutionBindingTests
                 await node.VerifyPhase8ProtectedStoresAsync(secret, "acceptance-reply-lost");
                 await node.RestartPhase8PublisherAsync(requestId, committed, observeClosedNode);
                 await node.VerifyPhase8ProtectedStoresAsync(secret, "after-retry");
+                // 2026-12-21: TEST-MCP-232 ac-ReceiptsAndLogsContainNoCredentials.
+                if (observeCredentialRefusal is not null)
+                {
+                    await observeCredentialRefusal(committed);
+                    await node.VerifyPhase8ProtectedStoresAsync(secret, "after-refusal");
+                }
             }
             else
                 await node.VerifyPublishedOperationAsync(requestId, committed, issuer.Issue(route.OwnerSubjectId),
@@ -1069,7 +1076,15 @@ public sealed partial class FederationLocalExecutionBindingTests
 
             if (droppedReply is not null)
             {
-                await droppedReply.WaitAsync(TimeSpan.FromSeconds(90), CommitToken);
+                try
+                {
+                    await droppedReply.WaitAsync(TimeSpan.FromSeconds(90), CommitToken);
+                }
+                catch (TimeoutException)
+                {
+                    // 2026-12-21: TEST-MCP-232 ac-ReceiptsAndLogsContainNoCredentials.
+                    Assert.Fail($"The hub did not confirm acceptance before reply loss. Worker outcomes: {diagnostics.Read()}");
+                }
                 Assert.False(await store.IsAcknowledgedAsync(intent, CommitToken));
                 Assert.Equal(commit, (await CommitHistory.StatusAsync(Route, CommitToken)).Local.Head);
                 return commit;
