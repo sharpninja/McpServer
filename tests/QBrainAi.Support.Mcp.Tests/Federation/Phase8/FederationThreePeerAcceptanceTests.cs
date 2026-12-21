@@ -112,7 +112,11 @@ public sealed class FederationThreePeerAcceptanceTests
     [InlineData("wrong-prepared-request", false)]
     [InlineData("wrong-candidate", false)]
     [InlineData("wrong-upload-slot", false)]
+    [InlineData("wrong-uploaded-head", true)]
     [InlineData("missing-fault", false)]
+    [InlineData("missing-pending-reservation", false)]
+    [InlineData("active-after-acceptance", true)]
+    [InlineData("active-after-retry", false)]
     [InlineData("wrong-retry-request", true)]
     [InlineData("wrong-retry-receipt", true)]
     [InlineData("earlier-ref-move", false)]
@@ -129,7 +133,11 @@ public sealed class FederationThreePeerAcceptanceTests
             "wrong-prepared-request" => valid with { PreparedRequest = Guid.Empty },
             "wrong-candidate" => valid with { PreparedCandidate = "F2" },
             "wrong-upload-slot" => valid with { UploadedPrivateSlot = "unrelated-fixture-slot" },
+            "wrong-uploaded-head" => valid with { UploadedPrivateHead = "F2" },
             "missing-fault" => valid with { FaultObserved = false },
+            "missing-pending-reservation" => valid with { PendingAtInterruption = false },
+            "active-after-acceptance" => valid with { PendingAtInterruption = true },
+            "active-after-retry" => valid with { PendingAfterRetry = true },
             "wrong-retry-request" => valid with { RetryRequest = Guid.Empty },
             "wrong-retry-receipt" => valid with { RetryReceipt = Guid.Empty },
             "earlier-ref-move" => valid with { AtInterruption = valid.AtInterruption with { PublicFeature = "F1" } },
@@ -160,8 +168,9 @@ public sealed class FederationThreePeerAcceptanceTests
         var receipt = Guid.Parse("10000000-0000-0000-0000-000000000002");
         var accepted = new FirstFeatureShareReadback("F1", "F1", ["C0", "C0", "C0", "C0"], request, receipt, 1);
         var beforeAcceptance = new FirstFeatureShareReadback("F1", null, ["C0", "C0", "C0", "C0"], null, null, 0);
-        return (request, new(request, "F1", "private-fixture-slot", true, request, receipt,
-            acceptedBeforeInterruption ? accepted : beforeAcceptance, accepted));
+        return (request, new(request, "F1", "private-fixture-slot", "F1", true, request, receipt,
+            acceptedBeforeInterruption ? accepted : beforeAcceptance, accepted,
+             PendingAtInterruption: !acceptedBeforeInterruption, PendingAfterRetry: false));
     }
 
     /// <summary>Requires the first-share assertions to reject partial or incorrectly scoped outcomes.</summary>

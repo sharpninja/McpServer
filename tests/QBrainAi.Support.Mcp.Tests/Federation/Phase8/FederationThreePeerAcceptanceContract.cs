@@ -84,7 +84,10 @@ internal static class FederationThreePeerAcceptanceContract
         Assert.Equal(requestId, observation.PreparedRequest);
         Assert.Equal(firstFeature, observation.PreparedCandidate);
         Assert.Equal(expectedPrivateSlot, observation.UploadedPrivateSlot);
+        Assert.Equal(firstFeature, observation.UploadedPrivateHead);
         Assert.True(observation.FaultObserved);
+        Assert.Equal(!acceptedBeforeInterruption, observation.PendingAtInterruption);
+        Assert.False(observation.PendingAfterRetry);
         Assert.Equal(requestId, observation.RetryRequest);
         AssertFirstFeatureShare(baseline, firstFeature, requestId, observation.AtInterruption, acceptedBeforeInterruption);
         AssertFirstFeatureShare(baseline, firstFeature, requestId, observation.AfterRetry, published: true);
@@ -96,8 +99,10 @@ internal static class FederationThreePeerAcceptanceContract
     /// <summary>Captures the observed native upload, first-share fault boundary and ordinary retry result.</summary>
     /// <remarks>2026-12-21: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
     internal sealed record FirstFeatureShareInterruptionReadback(
-        Guid PreparedRequest, string PreparedCandidate, string UploadedPrivateSlot, bool FaultObserved, Guid RetryRequest,
-        Guid? RetryReceipt, FirstFeatureShareReadback AtInterruption, FirstFeatureShareReadback AfterRetry);
+        Guid PreparedRequest, string PreparedCandidate, string UploadedPrivateSlot, string UploadedPrivateHead,
+        bool FaultObserved, Guid RetryRequest,
+        Guid? RetryReceipt, FirstFeatureShareReadback AtInterruption, FirstFeatureShareReadback AfterRetry,
+        bool PendingAtInterruption, bool PendingAfterRetry);
 
     /// <summary>Checks U08 branch isolation, deliberate merge ancestry, and all peer readbacks.</summary>
     /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-177 ac-FeaturePublicationLeavesMainUnchanged
