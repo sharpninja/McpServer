@@ -470,6 +470,8 @@
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationEffectAuditContract.cs"
              Link="Shared/Federation/Phase6/FederationEffectAuditContract.cs" />
     <!-- 2026-12-21, TEST-MCP-233 ac-Phase8NativeRemoteRejectsWrongPinAndSan. Keep one TLS oracle for both test layers. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase8/Phase8SqlListenerWindowContract.cs"
+             Link="Shared/Federation/Phase8/Phase8SqlListenerWindowContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase8/NativeHistoryTlsContract.cs"
              Link="Shared/Federation/Phase8/NativeHistoryTlsContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase8/FederationThreePeerAcceptanceContract.cs"

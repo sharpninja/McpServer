@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase0;
+using QBrainAi.Support.Mcp.Tests.Federation.Phase8;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
@@ -17,8 +18,17 @@ public sealed class Phase0Task007SqlLinkReceiptTests(ITestOutputHelper output)
     {
         var root = Environment.GetEnvironmentVariable("QBRAIN_PHASE0_TASK007_SQL_EXCHANGE");
         Assert.False(string.IsNullOrWhiteSpace(root));
-        var probe = new RetainedProbe(root, output);
+        AssertExchange(root, output, requiredHead: null);
+    }
+
+    /// <summary>Validates the reciprocal host observations and optionally requires the exact acceptance candidate.</summary>
+    /// <remarks>2026-12-21: TASK-FEDPH8-006, TEST-MCP-233 ac-Phase8ReciprocalSqlLinkIsolation.</remarks>
+    internal static void AssertExchange(string root, ITestOutputHelper output, string? requiredHead)
+    {
+        var probe = new RetainedProbe(root, output, requiredHead);
         Phase0SqlNetworkContract.AssertIsolation(probe, probe.Endpoints);
+        if (requiredHead is not null)
+            probe.AssertListenersAfterBothProbes();
     }
 
     /// <summary>Reads actual completed operations and resolves each one against the original target health receipt.</summary>
@@ -27,14 +37,17 @@ public sealed class Phase0Task007SqlLinkReceiptTests(ITestOutputHelper output)
         private static readonly string[] Hosts = ["LAB-OMARCHY", "PAYTON-LEGION2"];
         private readonly string root;
         private readonly ITestOutputHelper output;
+        private readonly string? requiredHead;
         private readonly Dictionary<string, Receipt> health = new(StringComparer.Ordinal);
         private Phase0SqlNetworkAttempt? current;
 
         /// <summary>Opens the two independent health receipts and freezes their exact port assignments.</summary>
-        internal RetainedProbe(string root, ITestOutputHelper output)
+        /// <remarks>2026-12-21: TEST-MCP-233 ac-Phase8ReciprocalSqlLinkIsolation. Pin the source when used at Phase 8 exit.</remarks>
+        internal RetainedProbe(string root, ITestOutputHelper output, string? requiredHead)
         {
             this.root = root;
             this.output = output;
+            this.requiredHead = requiredHead;
             foreach (var host in Hosts)
                 health.Add(host, Read(host, "health"));
             Endpoints = Hosts.Select(host => new Phase0SqlNetworkEndpoint(host,
@@ -53,6 +66,8 @@ public sealed class Phase0Task007SqlLinkReceiptTests(ITestOutputHelper output)
             foreach (var host in Hosts)
             {
                 var local = health[host].Document;
+                if (requiredHead is not null)
+                    Assert.Equal(requiredHead, local.GetProperty("head").GetString());
                 Assert.Matches("^[0-9A-F]{64}$", local.GetProperty("receipt").GetString()!);
                 Assert.True(local.GetProperty("pid").GetInt32() > 0);
                 var refusal = Read(host, "refusal").Document;
@@ -64,6 +79,27 @@ public sealed class Phase0Task007SqlLinkReceiptTests(ITestOutputHelper output)
                 Assert.Equal(health[other].Document.GetProperty("receipt").GetString(), refusal.GetProperty("targetHealthReceipt").GetString());
             }
         }
+
+        /// <summary>Checks that both calibrated SQL listeners stayed healthy after both remote probes.</summary>
+        /// <remarks>2026-12-21: TEST-MCP-233 ac-Phase8ReciprocalSqlLinkIsolation.</remarks>
+        internal void AssertListenersAfterBothProbes()
+        {
+            var after = ReadDocument("listeners-after-both-probes.json");
+            Phase8SqlListenerWindowContract.AssertUnchanged(
+                Hosts.Select(host => ToListener(health[host].Document)).ToArray(),
+                after.Document.EnumerateArray().Select(ToListener).ToArray());
+            output.WriteLine("Post-probe listener health receipt {0}", after.Sha256);
+        }
+
+        /// <summary>Reads an independent local SQL result and the original process identity.</summary>
+        /// <remarks>2026-12-21: TEST-MCP-233 ac-Phase8ReciprocalSqlLinkIsolation.</remarks>
+        private static Phase8SqlListenerWindowContract.Listener ToListener(JsonElement record) =>
+            new(record.GetProperty("host").GetString()!, record.GetProperty("runId").GetString()!,
+                record.GetProperty("head").GetString()!, record.GetProperty("pid").GetInt32(),
+                record.GetProperty("address").GetString()!, record.GetProperty("port").GetInt32(),
+                record.GetProperty("receipt").GetString()!,
+                record.GetProperty("localHealth").GetBoolean() && record.GetProperty("connected").GetBoolean(),
+                record.GetProperty("healthValue").GetInt32());
 
         /// <inheritdoc />
         public void Probe(string sourceHost, string targetHost, bool localHealth)
@@ -84,13 +120,20 @@ public sealed class Phase0Task007SqlLinkReceiptTests(ITestOutputHelper output)
         public Phase0SqlNetworkAttempt? ReadAttempt() => current;
 
         /// <summary>Reads the complete exchange record after its matching completion notice appears.</summary>
-        private Receipt Read(string host, string kind)
+        private Receipt Read(string host, string kind) => ReadDocument($"{host}-{kind}.json");
+
+        /// <summary>Opens the completed exchange document and verifies its attached digest for current Phase 8 runs.</summary>
+        /// <remarks>2026-12-21: TEST-MCP-233 ac-Phase8ReciprocalSqlLinkIsolation.</remarks>
+        private Receipt ReadDocument(string file)
         {
-            var path = Path.Combine(root, $"{host}-{kind}.json");
-            Assert.True(File.Exists(path + ".ready"), $"The {host} {kind} receipt is incomplete.");
+            var path = Path.Combine(root, file);
+            Assert.True(File.Exists(path + ".ready"), $"The {file} receipt is incomplete.");
             var bytes = File.ReadAllBytes(path);
+            var hash = Convert.ToHexString(SHA256.HashData(bytes));
+            if (requiredHead is not null)
+                Assert.Equal(hash, File.ReadAllText(path + ".ready").Trim());
             using var document = JsonDocument.Parse(bytes);
-            return new(document.RootElement.Clone(), Convert.ToHexString(SHA256.HashData(bytes)));
+            return new(document.RootElement.Clone(), hash);
         }
 
         /// <summary>Retains exact receipt identity beside the parsed observations.</summary>
