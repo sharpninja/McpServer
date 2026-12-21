@@ -4,6 +4,30 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase8;
 /// <remarks>2026-12-21: TASK-FEDPH8-001/002/004/006/007, FR-MCP-186, TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-RealHostAcceptanceMatrix.</remarks>
 internal static class Phase8ExitEvidenceContract
 {
+    /// <summary>Requires both native hosts’ deployment and routing assertions and the current checked-in requirement body.</summary>
+    /// <remarks>2026-12-21: FR-MCP-186, TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-RealHostAcceptanceMatrix. A passed test title alone cannot supply its missing boundary observations.</remarks>
+    internal static void AssertCompleteWorkflowProof(string[] requiredHosts, WorkflowProof[] observed,
+        string canonicalMigrationBody, string checkedInMigrationBody)
+    {
+        Assert.Equal(2, requiredHosts.Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(requiredHosts.Length, observed.Length);
+        Assert.False(string.IsNullOrWhiteSpace(canonicalMigrationBody));
+        Assert.Equal(canonicalMigrationBody, checkedInMigrationBody);
+
+        foreach (var host in requiredHosts)
+        {
+            var row = Assert.Single(observed, item => item.Host == host);
+            Assert.True(row.ServiceInstanceAndLifecycleObserved);
+            Assert.True(row.FullBranchSchemaObserved);
+            Assert.True(row.IncompleteAdmissionRefused);
+            Assert.True(row.SourceRoutePreservedAndTargetWritesRefused);
+        }
+    }
+
+    /// <summary>Names the observations retained by the native deployment and incomplete recovery assertions on one host.</summary>
+    internal sealed record WorkflowProof(string Host, bool ServiceInstanceAndLifecycleObserved,
+        bool FullBranchSchemaObserved, bool IncompleteAdmissionRefused, bool SourceRoutePreservedAndTargetWritesRefused);
+
     /// <summary>Requires each roster key once, an exact successful test and an observation for that key, and every current criterion.</summary>
     internal static void AssertComplete(Phase8ExitRoster roster, Phase8ExitReadback evidence)
     {

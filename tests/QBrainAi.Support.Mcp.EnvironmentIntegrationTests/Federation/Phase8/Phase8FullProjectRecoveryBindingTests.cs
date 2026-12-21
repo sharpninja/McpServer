@@ -102,6 +102,9 @@ public sealed class Phase8FullProjectRecoveryBindingTests
             var copied = new FederationProjectRoute(route.ProjectId, route.NodeId, route.OwnerSubjectId, route.LocalPath,
                 route.SchemaVersion, route.Branch, selected.ConnectionString, route.CreatorTag);
             var reopened = await FederationRecoveryDoltArchive.InspectAsync(copied, token);
+            var verifier = new MySqlConnectionStringBuilder(authorConnection) { Database = "" }.ConnectionString;
+            var root = Path.GetDirectoryName(refusedOutput)!;
+            var activeHead = Assert.Single(expected, item => item.Branch == route.Branch).Head;
             await using (var connection = new MySqlConnection(selected.ConnectionString))
             {
                 await connection.OpenAsync(token);
@@ -114,14 +117,45 @@ public sealed class Phase8FullProjectRecoveryBindingTests
                 Assert.Equal("draft", await witness.ExecuteScalarAsync(token));
                 witness.CommandText = "CALL DOLT_CHECKOUT('main')";
                 await witness.ExecuteNonQueryAsync(token);
-                witness.CommandText = "CALL DOLT_BRANCH('-D', 'feature')";
-                await witness.ExecuteNonQueryAsync(token);
+
             }
+
+            var completeRoute = new Phase8RecoveryRouteFixture(Path.Combine(root, "complete-recovery-route.sqlite"), route, copied);
+            await completeRoute.InitializeAsync(activeHead, token);
+            await completeRoute.AdmitAsync(() => FederationRecoveryDoltArchive.CaptureAsync(copied,
+                Path.Combine(root, "verified-complete-archive"), verifier, expected, token), token);
+            Assert.Equal(("restored", activeHead, 2L), await completeRoute.ReadRouteAsync(token));
+            Assert.True(await completeRoute.TryWriteAsync("restored", token));
+
+            var refusedRoute = new Phase8RecoveryRouteFixture(Path.Combine(root, "incomplete-recovery-route.sqlite"), route, copied);
+            await refusedRoute.InitializeAsync(activeHead, token);
+            await using (var connection = new MySqlConnection(selected.ConnectionString))
+            {
+                await connection.OpenAsync(token);
+                await using var omit = new MySqlCommand("CALL DOLT_BRANCH('-D', 'feature')", connection);
+                await omit.ExecuteNonQueryAsync(token);
+            }
+
             var incomplete = Assert.Single(await FederationRecoveryDoltArchive.InspectAsync(copied, token));
             Assert.Equal("main", incomplete.Branch);
-            var separateVerifier = new MySqlConnectionStringBuilder(authorConnection) { Database = "" };
+
+            var expectedRoute = new Phase8FullProjectRecoveryContract.RoutingBoundary(
+                "source:" + activeHead + ":1", "post-cutover", true, false);
+            var before = await refusedRoute.ObserveAsync(token);
+            var attempted = false;
             var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                FederationRecoveryDoltArchive.CaptureAsync(copied, refusedOutput, separateVerifier.ConnectionString, expected, token));
+                refusedRoute.AdmitAsync(() =>
+                {
+                    attempted = true;
+                    return FederationRecoveryDoltArchive.CaptureAsync(copied, refusedOutput, verifier, expected, token);
+                }, token));
+            var after = await refusedRoute.ObserveAsync(token);
+            Phase8FullProjectRecoveryContract.AssertIncompleteRestoreRefused(expectedRoute, before, after,
+                new(attempted, refused.Message, (await refusedRoute.ReadRouteAsync(token)).Destination == "restored"));
+            TestContext.Current.TestOutputHelper?.WriteLine(
+                "Phase8 incomplete restore routing v1: verified admission refused migration_verification_failed");
+            TestContext.Current.TestOutputHelper?.WriteLine(
+                "Phase8 incomplete restore routing v1: source route preserved and incomplete target writes refused");
             return (reopened, refused.Message);
         }
         finally

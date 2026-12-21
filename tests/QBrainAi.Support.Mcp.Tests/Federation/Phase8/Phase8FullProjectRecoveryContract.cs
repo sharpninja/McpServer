@@ -24,6 +24,27 @@ internal static class Phase8FullProjectRecoveryContract
         Assert.Equal(expected.Refs, actual.RefsAfterRefusal);
     }
 
+    /// <summary>Checks a real admission refusal and independently read routing and write behavior.</summary>
+    /// <remarks>2026-12-21: FR-MCP-187, TR-MCP-FEDERATION-014 and TEST-MCP-235 ac-FullProjectRecoveryPreservesAllDomains. Capture refusal alone cannot establish the routing boundary.</remarks>
+    internal static void AssertIncompleteRestoreRefused(RoutingBoundary expected, RoutingBoundary before,
+        RoutingBoundary after, IncompleteAdmission refusal)
+    {
+        Assert.Equal(expected, before);
+        Assert.Equal(before, after);
+        Assert.True(refusal.AdmissionInvoked);
+        Assert.Equal("migration_verification_failed", refusal.Code);
+        Assert.False(refusal.IncompleteFixtureAdmitted);
+        Assert.True(after.SourceWriteSucceeded);
+        Assert.False(after.TargetWriteSucceeded);
+    }
+
+    /// <summary>Captures the persisted route and independently observed source read and source and target write behavior.</summary>
+    internal sealed record RoutingBoundary(string PersistedRoute, string SourceReadValue,
+        bool SourceWriteSucceeded, bool TargetWriteSucceeded);
+
+    /// <summary>Captures the result from presenting an incomplete restored fixture to verified routing.</summary>
+    internal sealed record IncompleteAdmission(bool AdmissionInvoked, string Code, bool IncompleteFixtureAdmitted);
+
     /// <summary>Contains the full before and after observations independently read from the owned fixture.</summary>
     internal sealed record Observation(string Boundary, string OperationalBoundary, string[] Refs, int IdentityValue,
         string ControlAlias, string[] AuditOrder, string[] PendingBeforeReplay, string[] ReceiptsAfterReplay,

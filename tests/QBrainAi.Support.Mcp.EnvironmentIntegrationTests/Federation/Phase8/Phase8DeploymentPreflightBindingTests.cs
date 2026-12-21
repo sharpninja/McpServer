@@ -10,6 +10,7 @@ using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,6 +35,7 @@ public sealed class Phase8DeploymentPreflightBindingTests
 {
     private const string Feature = "feature/unpublished";
     private const string MaintenanceRoute = "/qbrainai/federation/maintenance/";
+    private const string ServiceIdentityRoute = "/health/phase8-fixture-instance";
     private const string Owner = "owner-b";
     private const string Enrollment = "Mcp:Federation:Projects:0:";
 
@@ -163,6 +165,16 @@ public sealed class Phase8DeploymentPreflightBindingTests
                 Assert.IsType<string>(await RunSqlAsync(feature, "SELECT Title FROM TodoItems WHERE Id='T1'", token)));
         }
 
+        async Task<Contract.ServiceBoundary> ObserveServiceAsync()
+        {
+            var service = Assert.IsType<InstanceState>(
+                await http.GetFromJsonAsync<InstanceState>(ServiceIdentityRoute, token));
+            var mainSchema = await ReadBranchSchemaAsync(main, "main", token);
+            var featureSchema = await ReadBranchSchemaAsync(feature, Feature, token);
+            return new(http.BaseAddress!.AbsoluteUri, service.InstanceId, service.Starts, service.Stops,
+                service.ContentRoot, [.. mainSchema, .. featureSchema]);
+        }
+
         foreach (var scenario in new[] { "ready", "unattested", "dirty" })
         {
             if (scenario == "dirty")
@@ -171,6 +183,7 @@ public sealed class Phase8DeploymentPreflightBindingTests
             var requestBody = new { artifactSha256 = stagedHash, projects = new[] { new { workspacePath = root.FullName, request = candidate } } };
             await File.WriteAllTextAsync(plan, JsonSerializer.Serialize(requestBody, JsonSerializerOptions.Web), token);
             var before = await ObserveAsync();
+            var serviceBefore = await ObserveServiceAsync();
             timing.Clear();
             var result = await RunUpdateTargetAsync(isolatedBuild.FullName, installed.FullName, stage.FullName,
                 http.BaseAddress!.Port, plan, bearer, token);
@@ -178,6 +191,8 @@ public sealed class Phase8DeploymentPreflightBindingTests
             var preflights = requests.Where(request => request.Path == MaintenanceRoute + "preflight").ToArray();
             Assert.Single(preflights);
             var after = await ObserveAsync();
+            var serviceAfter = await ObserveServiceAsync();
+            Contract.AssertObservedServiceInstance(serviceBefore, serviceAfter);
             Contract.AssertPreflight(scenario, new(scenario, result.ExitCode, preflights[0].Status,
                 requests.Any(request => request.Path == MaintenanceRoute + "begin"),
                 result.Output.Contains("Stopping service", StringComparison.OrdinalIgnoreCase) ||
@@ -188,6 +203,9 @@ public sealed class Phase8DeploymentPreflightBindingTests
                 "UpdateService {0}: exit {1}, native readiness {2}, install binary {3}, staged binary {4}, main {5}, feature {6}, work {7}",
                 scenario, result.ExitCode, preflights[0].Status, after.BinaryHash, after.StagedHash, after.MainHead,
                 after.FeatureHead, after.FeatureRoot);
+            TestContext.Current.TestOutputHelper?.WriteLine(
+                "Phase8 deployment preservation v1: {0} instance {1:D}, starts {2}, stops {3}, branch table definitions {4}",
+                scenario, serviceAfter.InstanceId, serviceAfter.Starts, serviceAfter.Stops, serviceAfter.BranchSchema.Length);
         }
     }
 
@@ -263,15 +281,62 @@ public sealed class Phase8DeploymentPreflightBindingTests
         return reader.GetValue(column);
     }
 
-    /// <summary>Records actual maintenance endpoint result codes without retaining headers, bodies or credentials.</summary>
+    /// <summary>Independently reads every table definition on a disposable fixture branch.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch. A single table read cannot prove that the branch schema survived.</remarks>
+    private static async Task<string[]> ReadBranchSchemaAsync(string connectionString, string branch, CancellationToken token)
+    {
+        await using var connection = new MySqlConnection(connectionString);
+        await connection.OpenAsync(token);
+        var names = new List<string>();
+        await using (var list = new MySqlCommand("SHOW TABLES", connection))
+        await using (var reader = await list.ExecuteReaderAsync(token))
+        {
+            while (await reader.ReadAsync(token))
+                names.Add(reader.GetString(0));
+        }
+
+        Assert.NotEmpty(names);
+        var definitions = new List<string>(names.Count);
+        foreach (var name in names.Order(StringComparer.Ordinal))
+        {
+            var quoted = "`" + name.Replace("`", "``", StringComparison.Ordinal) + "`";
+            await using var show = new MySqlCommand("SHOW CREATE TABLE " + quoted, connection);
+            await using var reader = await show.ExecuteReaderAsync(token);
+            Assert.True(await reader.ReadAsync(token));
+            definitions.Add(branch + "/" + name + ": " + reader.GetString(1));
+            Assert.False(await reader.ReadAsync(token));
+        }
+
+        return [.. definitions];
+    }
+
+    /// <summary>Reports the unique fixture host instance and its observed lifecycle.</summary>
+    private sealed record InstanceState(Guid InstanceId, int Starts, int Stops, string ContentRoot);
+
+    /// <summary>Records readiness codes and exposes the instance identity and actual host lifecycle counters to the fixture.</summary>
     private sealed class RequestObservation(ConcurrentQueue<(string Path, int Status)> receipts) : IStartupFilter
     {
         /// <inheritdoc />
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) =>
             app =>
             {
+                var instance = Guid.NewGuid();
+                var started = 0;
+                var stopping = 0;
+                var lifetime = app.ApplicationServices.GetRequiredService<IHostApplicationLifetime>();
+                var contentRoot = app.ApplicationServices.GetRequiredService<IHostEnvironment>().ContentRootPath;
+                lifetime.ApplicationStarted.Register(() => Interlocked.Increment(ref started));
+                lifetime.ApplicationStopping.Register(() => Interlocked.Increment(ref stopping));
                 app.Use(nextRequest => async context =>
                 {
+                    if (context.Request.Path == ServiceIdentityRoute)
+                    {
+                        await context.Response.WriteAsJsonAsync(
+                            new InstanceState(instance, Volatile.Read(ref started), Volatile.Read(ref stopping), contentRoot),
+                            context.RequestAborted);
+                        return;
+                    }
+
                     await nextRequest(context);
                     var path = context.Request.Path.Value;
                     if (path?.StartsWith(MaintenanceRoute, StringComparison.Ordinal) == true)

@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Xml.Linq;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase8;
@@ -27,6 +28,8 @@ public sealed class Phase8ExitEvidenceBindingTests(ITestOutputHelper output)
 
         var requirements = new List<Phase8ExitCriterion>();
         var projected = new List<Phase8ExitCriterion>();
+        string? canonicalMigrationBody = null;
+        string? projectedMigrationBody = null;
         foreach (var kind in new[] { "functional", "technical", "testing" })
         {
             var filename = char.ToUpperInvariant(kind[0]) + kind[1..] + "-Requirements.md";
@@ -41,6 +44,13 @@ public sealed class Phase8ExitEvidenceBindingTests(ITestOutputHelper output)
                     .Where(item => item.line.StartsWith($"## {id}:", StringComparison.Ordinal));
                 var section = lines[(Assert.Single(positions).index + 1)..]
                     .TakeWhile(line => !line.StartsWith("## ", StringComparison.Ordinal)).ToArray();
+                if (id == "TR-MCP-FEDERATION-014")
+                {
+                    canonicalMigrationBody = record.GetProperty("body").GetString();
+                    projectedMigrationBody = Assert.Single(section.TakeWhile(line => line != "**Acceptance Criteria:**")
+                        .Where(line => !string.IsNullOrWhiteSpace(line) && !line.StartsWith("Status: ", StringComparison.Ordinal)));
+                }
+
                 foreach (var criterion in record.GetProperty("acceptanceCriteria").EnumerateArray())
                 {
                     var key = criterion.GetProperty("id").GetString()!;
@@ -87,8 +97,35 @@ public sealed class Phase8ExitEvidenceBindingTests(ITestOutputHelper output)
 
         Phase8ExitEvidenceContract.AssertComplete(new(candidate, input.Rows, [.. requirements]),
             new(candidate, [.. rows], [.. projected]));
+        string[] requiredHosts = ["PAYTON-LEGION2", "LAB-OMARCHY"];
+        Phase8ExitEvidenceContract.AssertCompleteWorkflowProof(requiredHosts,
+            requiredHosts.Select(host => ReadWorkflowProof(host, rows)).ToArray(),
+            Assert.IsType<string>(canonicalMigrationBody), Assert.IsType<string>(projectedMigrationBody));
         output.WriteLine("Phase 8 candidate {0}, two-host scenario rows {1}, canonical criterion projections {2}, raw TRX files {3}.",
             candidate, rows.Count, projected.Count, parsed.Count);
+    }
+
+    /// <summary>Derives the group verdict inputs from each native test's original captured observations.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. A passing result without the two workflow observations fails the original receipt binding.</remarks>
+    private static Phase8ExitEvidenceContract.WorkflowProof ReadWorkflowProof(string host, List<Phase8ExitCaseReadback> rows)
+    {
+        var deploy = Assert.Single(rows, row => row.Host == host && row.CaseId == "deployment/preflight");
+        var recovery = Assert.Single(rows, row => row.Host == host && row.CaseId == "recovery/full-archive");
+        var serviceLines = Regex.Matches(deploy.Observation,
+            @"^[ \t]*Phase8 deployment preservation v1: (ready|unattested|dirty) instance ([0-9a-f-]{36}), starts 1, stops 0, branch table definitions ([1-9][0-9]*)[ \t]*\r?$",
+            RegexOptions.Multiline | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        var instances = serviceLines.Select(line => Guid.ParseExact(line.Groups[2].Value, "D")).Distinct().ToArray();
+        var lifecycle = serviceLines.Count == 3
+            && serviceLines.Select(line => line.Groups[1].Value).Distinct(StringComparer.Ordinal).Count() == 3
+            && instances is [var instance] && instance != Guid.Empty;
+        var schema = serviceLines.Count == 3
+            && serviceLines.Select(line => line.Groups[3].Value).Distinct(StringComparer.Ordinal).Count() == 1;
+        var recoveryLines = recovery.Observation.Split('\n', StringSplitOptions.TrimEntries);
+        var admission = recoveryLines.Contains("Phase8 incomplete restore routing v1: verified admission refused migration_verification_failed",
+            StringComparer.Ordinal);
+        var retained = recoveryLines.Contains("Phase8 incomplete restore routing v1: source route preserved and incomplete target writes refused",
+            StringComparer.Ordinal);
+        return new(host, lifecycle, schema, admission, retained);
     }
 
     /// <summary>Loads bytes only after verifying the pinned receipt digest.</summary>
