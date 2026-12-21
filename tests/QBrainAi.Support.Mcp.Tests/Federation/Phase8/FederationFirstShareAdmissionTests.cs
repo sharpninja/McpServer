@@ -8,6 +8,7 @@ using QBrainAi.Support.Mcp.Controllers;
 using QBrainAi.Support.Mcp.Options;
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage.Database;
+using QBrainAi.Support.Mcp.Tests.Storage;
 
 namespace QBrainAi.Support.Mcp.Tests.Federation.Phase8;
 
@@ -16,6 +17,7 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase8;
 public sealed class FederationFirstShareAdmissionTests
 {
     /// <summary>Refuses mismatched project, subject, publish grant, branch binding or missing lease at the action.</summary>
+    /// <remarks>2026-12-21 - TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker. Use a simulated workspace host and a fixed fixture path.</remarks>
     [Theory]
     [InlineData("project", 403, "unauthorized_project")]
     [InlineData("owner", 403, "unauthorized_project")]
@@ -29,7 +31,7 @@ public sealed class FederationFirstShareAdmissionTests
         var request = Guid.Parse("30000000-0000-0000-0000-000000000003");
         const string owner = "owner-a";
         const string branch = "feature/search";
-        var path = Path.Combine(Path.GetTempPath(), "federation-first-share");
+        const string path = "/workspaces/federation-first-share";
         var options = new FederationOptions
         {
             Enabled = true,
@@ -44,7 +46,8 @@ public sealed class FederationFirstShareAdmissionTests
         {
             ["ConnectionStrings:fixture"] = "Server=localhost;Database=atlas;",
         }).Build();
-        var catalog = new FederationProjectCatalog(options, configuration, WorkspacePathNormalizer.Process);
+        var catalog = new FederationProjectCatalog(options, configuration,
+            SimulatedWorkspaceHosts.Real(WorkspacePathPlatform.CaseSensitive));
         var selected = Assert.IsType<FederationProjectRoute>(catalog.Find(path)).ForBranch(branch);
         var subject = mismatch == "owner" ? "owner-b" : owner;
         var grant = mismatch == "role" ? "read" : "publish";
