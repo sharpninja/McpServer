@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Logging;
+using QBrainAi.Support.Mcp.Tests.Federation.Phase8;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase0;
 
@@ -39,7 +40,13 @@ public sealed class Phase0Task007WindowsTlsTrustTests(ITestOutputHelper output)
     [InlineData("control", "san")]
     [InlineData("remote", "spki")]
     [InlineData("remote", "san")]
-    public async Task RejectsUnapprovedTlsPeerBeforeBearerTransmission(string endpoint, string fault)
+    public async Task RejectsUnapprovedTlsPeerBeforeBearerTransmission(string endpoint, string fault) =>
+        _ = await ObserveTlsRefusal(endpoint, fault, phase8: false);
+
+    /// <summary>Captures the actual native refusal and the owned endpoint's HTTP and handshake counters.</summary>
+    /// <remarks>2026-12-21: TASK-FEDPH8-006, TEST-MCP-233 ac-Phase8NativeRemoteRejectsWrongPinAndSan.</remarks>
+    internal async Task<NativeHistoryTlsContract.Readback> ObserveTlsRefusal(
+        string endpoint, string fault, bool phase8)
     {
         Assert.Equal(OperatingSystem.IsWindows() ? "PAYTON-LEGION2" : "LAB-OMARCHY", Environment.MachineName);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
@@ -65,8 +72,9 @@ public sealed class Phase0Task007WindowsTlsTrustTests(ITestOutputHelper output)
             origin = new UriBuilder(origin) { Host = "localhost" }.Uri;
         }
 
+        var error = "";
         if (endpoint == "remote")
-            await AssertNativeRefusal(work, server.Root, origin, pin, fixtureValue, timeout.Token);
+            error = await AssertNativeRefusal(work, server.Root, origin, pin, fixtureValue, phase8, timeout.Token);
         else
         {
             using var client = CreateControlClient(server.Root, pin);
@@ -86,16 +94,17 @@ public sealed class Phase0Task007WindowsTlsTrustTests(ITestOutputHelper output)
             rootSha256 = Convert.ToHexString(server.Root.GetCertHash(HashAlgorithmName.SHA256)),
             issuedPin = Convert.ToBase64String(server.Pin), allowedPin = Convert.ToBase64String(pin), sans = new[] { "127.0.0.1" }
         }));
+        return new(fault, requests, server.Handshakes - handshakes, server.Requests, server.BearerSends, error);
     }
 
     /// <summary>Uses the frozen CLI, transport policy and current-user broker while retaining only safe diagnostics.</summary>
-    private async Task AssertNativeRefusal(string work, X509Certificate2 root, Uri origin, byte[] pin,
-        string fixtureValue, CancellationToken cancellation)
+    /// <remarks>2026-12-21: TEST-MCP-233 ac-Phase8NativeRemoteRejectsWrongPinAndSan. Return the observed diagnostic.</remarks>
+    private async Task<string> AssertNativeRefusal(string work, X509Certificate2 root, Uri origin, byte[] pin,
+        string fixtureValue, bool phase8, CancellationToken cancellation)
     {
         var windows = OperatingSystem.IsWindows();
         var doltHash = windows ? DoltSha256 : LinuxDoltSha256;
-        var phase8 = Environment.GetEnvironmentVariable("QBRAIN_PHASE8_NATIVE_TLS") == "1";
-        var pwshHash = phase8
+        var pwshHash = phase8 || Environment.GetEnvironmentVariable("QBRAIN_PHASE8_NATIVE_TLS") == "1"
             ? windows ? Phase8WindowsPwshSha256 : Phase8LinuxPwshSha256
             : windows ? PwshSha256 : LinuxPwshSha256;
         var helperHash = windows ? HelperSha256 : LinuxHelperSha256;
@@ -168,7 +177,9 @@ public sealed class Phase0Task007WindowsTlsTrustTests(ITestOutputHelper output)
         output.WriteLine(JsonSerializer.Serialize(new { executable = doltHash, helper = helperHash, pwsh = pwshHash,
             result.ExitCode, helperConnected, stdout = result.Out, stderr = result.Error }));
         Assert.NotEqual(0, result.ExitCode);
-        Assert.Contains("tls_peer_untrusted", result.Out + result.Error, StringComparison.Ordinal);
+        var diagnostic = System.Text.RegularExpressions.Regex.Match(result.Out + result.Error, @"\btls_peer_untrusted\b");
+        Assert.True(diagnostic.Success, "The native client must report its certificate refusal.");
+        return diagnostic.Value;
     }
 
     /// <summary>Uses the selected CA and expected hostname, then verifies the exact permitted leaf public key.</summary>

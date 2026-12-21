@@ -42,6 +42,9 @@
     <!-- 2026-12-17, TASK-FEDPH7-002, FR-MCP-185 ac-PluginLeastPrivilegeDenial and TEST-MCP-233.
          This test uses the same explicitly provisioned SQL Server fixture. -->
     <Compile Remove="Federation/Phase7/FederationOwnerManagementNativeBindingTests.cs" />
+    <!-- 2026-12-21, TEST-MCP-233 ac-Phase8NativeRemoteRejectsWrongPinAndSan and ac-Phase8ReciprocalSqlLinkIsolation.
+         Both acceptance bindings use the separately provisioned native fixtures. -->
+    <Compile Remove="Federation/Phase8/Phase8NativeHistoryTlsTests.cs;Federation/Phase8/Phase8SqlLinkIsolationTests.cs" />
     <Compile Remove="QBrainAi/Support/Mcp/EnvironmentIntegrationTests/Federation/Phase0/Migrations/**/*.cs" />
   </ItemGroup>
   <ItemGroup>
@@ -466,6 +469,9 @@
     <!-- 2026-12-16: TASK-FEDPH6-005, FR-MCP-188 ac-ImportedOperationalRowsRemainInert and TEST-MCP-236. -->
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationEffectAuditContract.cs"
              Link="Shared/Federation/Phase6/FederationEffectAuditContract.cs" />
+    <!-- 2026-12-21, TEST-MCP-233 ac-Phase8NativeRemoteRejectsWrongPinAndSan. Keep one TLS oracle for both test layers. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase8/NativeHistoryTlsContract.cs"
+             Link="Shared/Federation/Phase8/NativeHistoryTlsContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase8/FederationThreePeerAcceptanceContract.cs"
              Link="Shared/Federation/Phase8/FederationThreePeerAcceptanceContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationEffectHistoryContract.cs"

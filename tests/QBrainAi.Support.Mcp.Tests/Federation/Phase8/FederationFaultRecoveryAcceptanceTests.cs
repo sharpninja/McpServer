@@ -34,7 +34,7 @@ public sealed class FederationFaultRecoveryAcceptanceTests
     [InlineData("spki")]
     [InlineData("san")]
     public void NativeHistoryRemoteRejectsWrongPinAndSanBeforeSendingBearer(string fault) =>
-        AssertNativeHistoryTlsRefusal(fault, new(fault, 1, 1, 1, 0, "tls_peer_untrusted"));
+        NativeHistoryTlsContract.AssertRefusal(fault, new(fault, 1, 1, 1, 0, "tls_peer_untrusted"));
 
     /// <summary>Requires a working positive control and rejects unrelated or incomplete native TLS evidence.</summary>
     /// <remarks>2026-12-21: TASK-FEDPH8-006, TEST-MCP-233 ac-Phase8NativeRemoteRejectsWrongPinAndSan.</remarks>
@@ -47,7 +47,7 @@ public sealed class FederationFaultRecoveryAcceptanceTests
     [InlineData("unrelated-error")]
     public void NativeHistoryTlsRefusalRejectsIncorrectEvidence(string fault)
     {
-        var healthy = new NativeHistoryTlsReadback("spki", 1, 1, 1, 0, "tls_peer_untrusted");
+        var healthy = new NativeHistoryTlsContract.Readback("spki", 1, 1, 1, 0, "tls_peer_untrusted");
         var changed = fault switch
         {
             "different-defect" => healthy with { Defect = "san" },
@@ -58,25 +58,8 @@ public sealed class FederationFaultRecoveryAcceptanceTests
             "unrelated-error" => healthy with { Error = "remote_unavailable" },
             _ => throw new ArgumentOutOfRangeException(nameof(fault)),
         };
-        Assert.ThrowsAny<XunitException>(() => AssertNativeHistoryTlsRefusal("spki", changed));
+        Assert.ThrowsAny<XunitException>(() => NativeHistoryTlsContract.AssertRefusal("spki", changed));
     }
-
-    /// <summary>Checks native history transport observations against the certificate failure contract.</summary>
-    /// <remarks>2026-12-21: TASK-FEDPH8-006, TEST-MCP-233 ac-Phase8NativeRemoteRejectsWrongPinAndSan.</remarks>
-    internal static void AssertNativeHistoryTlsRefusal(string fault, NativeHistoryTlsReadback observation)
-    {
-        Assert.Equal(fault, observation.Defect);
-        Assert.Equal("tls_peer_untrusted", observation.Error);
-        Assert.Equal(1, observation.RequestsBefore);
-        Assert.True(observation.RefusedHandshakes > 0);
-        Assert.Equal(observation.RequestsBefore, observation.RequestsAfter);
-        Assert.Equal(0, observation.BearerSends);
-    }
-
-    /// <summary>Records the calibrated endpoint and the native client's certificate refusal without recording the bearer.</summary>
-    /// <remarks>2026-12-21: TASK-FEDPH8-006, TEST-MCP-233 ac-Phase8NativeRemoteRejectsWrongPinAndSan.</remarks>
-    internal sealed record NativeHistoryTlsReadback(string Defect, int RequestsBefore, int RefusedHandshakes,
-        int RequestsAfter, int BearerSends, string Error);
 
     /// <summary>Proves that queue-only success, a lost draft, or premature publication fails the offline workflow.</summary>
     /// <param name="fault">One mutation to an otherwise valid observation.</param>
