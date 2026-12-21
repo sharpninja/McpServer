@@ -196,7 +196,8 @@ public sealed partial class FederationHubIdentityBindingTests
     /// 2026-12-18: TEST-MCP-229. Reuse the hub assertions when an installed wrapper drives the recovery commands.
     /// 2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Gate only publication/history in the disposable host and
     /// allow the ordinary worker to be replaced through two independently launched processes.
-    /// Independently replace the native gateway while ordinary publication keeps its pinned origin.</remarks>
+    /// Independently replace the native gateway while ordinary publication keeps its pinned origin.
+    /// 2026-12-21: TEST-MCP-232 ac-Phase8OlderHubRecoveryReconcilesExactAuditInventory. Observe both reconciliations after the same restore.</remarks>
     internal static async Task RunPublicationAcceptanceAsync(string publicationCase, bool nativeUpload,
         bool ordinaryUpload = false, string controlProviderKey = "sqlite", bool ordinaryReceive = false,
         bool restartAfterLostAck = false, bool reconcileRestoreAudit = false, bool verifyRestoreHistory = false,
@@ -1781,6 +1782,7 @@ public sealed partial class FederationHubIdentityBindingTests
                 try
                 {
                     await Polling.AssertScenarioAsync(scenario, pollingProbe);
+                    (Guid Epoch, string PublicHead, string OriginHead, long Generation)? nativeHistory = null;
                     if (historyRecovery is not null)
                     {
                         Assert.NotNull(restoredClient);
@@ -1793,7 +1795,7 @@ public sealed partial class FederationHubIdentityBindingTests
                             try
                             {
                                 var pin = certificate.GetCertHashString(HashAlgorithmName.SHA256);
-                                await historyRecovery.VerifyWorkerAsync(restoredStore, catalog.ConnectionString, native!.Remote,
+                                nativeHistory = await historyRecovery.VerifyWorkerAsync(restoredStore, catalog.ConnectionString, native!.Remote,
                                     pin, secret, recoveryArchiveRoot, cancellationToken);
                                 Assert.Equal(expectedHead, recoveryHeadAtFailure);
                                 Assert.Equal(40L, recoveryGenerationAtFailure);
@@ -1850,9 +1852,11 @@ public sealed partial class FederationHubIdentityBindingTests
                         Assert.NotNull(reopened);
                         Assert.NotNull(restoredClient);
                         Assert.NotNull(restoredStore);
-                        await auditRecovery.VerifyAsync(restoredClient,
-                            reopened.Services.GetRequiredService<FederationAuditLedger>(),
-                            await restoredStore.GetCurrentHubEpochAsync(cancellationToken), cancellationToken);
+                        var auditEpoch = await restoredStore.GetCurrentHubEpochAsync(cancellationToken);
+                        var audit = await auditRecovery.VerifyAsync(restoredClient,
+                            reopened.Services.GetRequiredService<FederationAuditLedger>(), auditEpoch, cancellationToken);
+                        if (nativeHistory is { } restoredHistory)
+                            historyRecovery!.VerifyCombinedRestore(restoredHistory, auditEpoch, audit);
                     }
                 }
                 finally

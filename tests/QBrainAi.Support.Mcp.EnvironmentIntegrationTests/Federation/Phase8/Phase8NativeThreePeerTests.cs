@@ -396,6 +396,27 @@ public sealed class Phase8FeaturePublicationTests(ITestOutputHelper output)
         output.WriteLine(JsonSerializer.Serialize(result.Publication));
         output.WriteLine(JsonSerializer.Serialize(workflow));
     }
+
+    /// <summary>Checks both native interruption boundaries with the assertions used by the unit pre-test.</summary>
+    /// <remarks>2026-12-21: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FirstFeatureShareRetainsItsSingleReceiptAcrossNativeInterruptions(bool acceptedBeforeInterruption)
+    {
+        var result = await Phase8ThreePeerFixture.RunAsync(async peers =>
+        {
+            var ports = peers.ToDictionary(peer => peer.Name[^1], peer => checked((uint)peer.Port));
+            return await FederationIncomingOwnerApplyTests.ObserveSinglePublisherAsync(
+                ports, author: 'A', retainHubDraft: false, firstFeaturePublication: true,
+                interruptFirstShareAfterAcceptance: acceptedBeforeInterruption);
+        }, output);
+
+        var observed = Assert.IsType<FederationIncomingOwnerApplyTests.Phase8FirstShareEvidence>(result.FirstShareInterruption);
+        Contract.AssertFirstFeatureShareInterruption(result.Baseline, observed.AuthoredHead, observed.AuthoredRequest,
+            $"atlas/recovery-{observed.AuthoredRequest:N}", observed.Readback, acceptedBeforeInterruption);
+        output.WriteLine(JsonSerializer.Serialize(observed));
+    }
 }
 
 /// <summary>Exercises same-field review and three-writer convergence on three isolated Dolt processes.</summary>

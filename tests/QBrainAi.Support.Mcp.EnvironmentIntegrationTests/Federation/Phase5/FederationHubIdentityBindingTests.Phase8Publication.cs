@@ -24,6 +24,7 @@ using QBrainAi.Support.Mcp.Options;
 using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage.Database;
 using static QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase5.FederationPinnedCloneBindingTests;
+using FirstShare = QBrainAi.Support.Mcp.Tests.Federation.Phase8.FederationThreePeerAcceptanceContract;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase5;
 
@@ -32,13 +33,15 @@ public sealed partial class FederationHubIdentityBindingTests
     /// <summary>Runs the native three-writer workload with an authenticated hub and its own public ref.</summary>
     /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-178 ac-ThreeWriterCleanConvergence and
     /// ac-ConcurrentPublishPreservesBothHistories, FR-MCP-186 ac-RealHostAcceptanceMatrix,
-    /// TR-MCP-FEDERATION-005/013, TEST-MCP-226/234. Each request resolves a separate staged catalog.</remarks>
+    /// TR-MCP-FEDERATION-005/013, TEST-MCP-226/234. Each request resolves a separate staged catalog.
+    /// 2026-12-21: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker. Add the fault gate only for the owned first-share cases.</remarks>
     internal static async Task<T> WithPhase8PublicationHubAsync<T>(Guid project, string baseline, string publicConnection,
         string uploadConnection, DirectoryInfo directory, Func<Phase8PublicationHub, Task<T>> workload,
         CancellationToken token, char primary = 'A', bool automaticMerges = false, bool retainReviews = false,
         bool restartWorkerAtReport = false, Func<Task>? restartDoltAtReport = null,
         bool restartApplicationAtReport = false, bool restartGatewayAtReport = false, bool restartIssuerAtReport = false,
-        bool restartControlAtReport = false, bool restartAuditAtReport = false)
+        bool restartControlAtReport = false, bool restartAuditAtReport = false,
+        bool? interruptFirstShareAfterAcceptance = null)
     {
         const string branch = "main";
         var scopeName = $"fed.project.{project:D}.publish";
@@ -60,6 +63,9 @@ public sealed partial class FederationHubIdentityBindingTests
         var writers = "ABH".Select(label => new Phase8Writer(label, Guid.NewGuid(),
             Convert.ToHexString(RandomNumberGenerator.GetBytes(32)))).ToArray();
         var primaryWriter = Assert.Single(writers, writer => writer.Label == primary);
+        var firstShareGate = interruptFirstShareAfterAcceptance is { } afterAcceptance
+            ? new Phase8FirstShareGate(project, primaryWriter.Request, afterAcceptance)
+            : null;
         await using var databases = new OwnedSqlServerDatabases();
         using var reportControlStore = restartControlAtReport
             ? new LocalProjectDoltFixture(directory.CreateSubdirectory("report-control-store").FullName)
@@ -205,7 +211,8 @@ public sealed partial class FederationHubIdentityBindingTests
             return await workload(new(client, enrollments, publicConnection, project, target, scopeName, readScope, writers,
                 subscriptions, clone, readRemote, native.Remote, certificate.GetCertHashString(HashAlgorithmName.SHA256),
                 control.Provider, WithRefreshedReaderAsync, DisconnectPeer, token, reportGate, restartDoltAtReport, restartApplicationAtReport,
-                host.Services.GetService<FederationAuditLedger>(), () => reportGateway, issuerProcess, reportControlStore, reportAuditStore, directory));
+                host.Services.GetService<FederationAuditLedger>(), () => reportGateway, issuerProcess, reportControlStore, reportAuditStore,
+                directory, firstShareGate, automaticRoot));
         }
         catch (Xunit.Sdk.XunitException) when (automaticMerges || retainReviews)
         {
@@ -456,6 +463,9 @@ public sealed partial class FederationHubIdentityBindingTests
                     });
                 }
 
+                if (firstShareGate is not null)
+                    application.Use(firstShareGate.InvokeAsync);
+
                 if (reportGate is not null)
                     application.Use(async (context, next) =>
                     {
@@ -546,6 +556,132 @@ public sealed partial class FederationHubIdentityBindingTests
         }
     }
 
+    /// <summary>Interrupts one disposable fixture request at the selected first-share acceptance boundary.</summary>
+    /// <remarks>2026-12-21: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.
+    /// Holds the response while the test reads the private and public refs, then lets the ordinary worker retry.</remarks>
+    internal sealed class Phase8FirstShareGate(Guid project, Guid request, bool afterAcceptance)
+    {
+        private const string PublicationPath = "/qbrainai/federation/publication/";
+        private readonly TaskCompletionSource<FederationPreparedPublication> _prepared = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<FederationPublicationRequest> _interrupted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<FederationHubPublicationReceipt> _retried = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _claimed;
+
+        /// <summary>Returns the real first prepare response, including the private wire selector.</summary>
+        internal Task<FederationPreparedPublication> Prepared => _prepared.Task;
+
+        /// <summary>Returns the first bound acceptance request after it reaches the chosen boundary.</summary>
+        internal Task<FederationPublicationRequest> Interrupted => _interrupted.Task;
+
+        /// <summary>Returns the receipt sent on the worker's recovery request.</summary>
+        internal Task<FederationHubPublicationReceipt> Retried => _retried.Task;
+
+        /// <summary>Releases the held response and permits ordinary retry.</summary>
+        internal void Release() => _release.TrySetResult();
+
+        /// <summary>Buffers only the disposable fixture's publication responses to observe or drop them.</summary>
+        internal async Task InvokeAsync(HttpContext context, RequestDelegate next)
+        {
+            var path = context.Request.Path.Value;
+            if (path is not (PublicationPath + "prepare" or PublicationPath + "accept" or PublicationPath + "status"))
+            {
+                await next(context);
+                return;
+            }
+
+            var cancellation = context.RequestAborted;
+            FederationPublicationRequest? interrupted = null;
+            if (path == PublicationPath + "accept")
+            {
+                context.Request.EnableBuffering();
+                var command = await context.Request.ReadFromJsonAsync(
+                    FederationPublicationJsonContext.Default.FederationPublicationRequest, cancellation);
+                context.Request.Body.Position = 0;
+                if (command is not null && Matches(command.ProjectId, command.RequestId, command.Branch) &&
+                    Interlocked.CompareExchange(ref _claimed, 1, 0) == 0)
+                {
+                    interrupted = command;
+                    if (!afterAcceptance)
+                    {
+                        await DropAsync(context, command);
+                        return;
+                    }
+                }
+            }
+
+            if (interrupted is null && Volatile.Read(ref _claimed) != 0)
+                await _release.Task.WaitAsync(cancellation);
+
+            var response = context.Response.Body;
+            using var buffer = new MemoryStream();
+            context.Response.Body = buffer;
+            try
+            {
+                await next(context);
+            }
+            finally
+            {
+                context.Response.Body = response;
+            }
+
+            if (context.Response.StatusCode == StatusCodes.Status200OK)
+            {
+                var receipt = await ObserveResponseAsync(path, buffer, cancellation);
+                if (interrupted is not null && receipt?.RequestId == request)
+                {
+                    await DropAsync(context, interrupted);
+                    return;
+                }
+
+                if (_release.Task.IsCompleted && receipt?.RequestId == request)
+                    _retried.TrySetResult(receipt);
+            }
+
+            buffer.Position = 0;
+            await buffer.CopyToAsync(response, cancellation);
+        }
+
+        /// <summary>Matches the one request created for the fixture's feature branch.</summary>
+        private bool Matches(Guid actualProject, Guid actualRequest, string branch) =>
+            actualProject == project && actualRequest == request && branch == "feature/search";
+
+        /// <summary>Reads only typed, value-free publication evidence from the fixture response.</summary>
+        private async Task<FederationHubPublicationReceipt?> ObserveResponseAsync(string path, Stream body,
+            CancellationToken cancellation)
+        {
+            body.Position = 0;
+            if (path == PublicationPath + "prepare")
+            {
+                var prepared = await JsonSerializer.DeserializeAsync(body,
+                    FederationPublicationJsonContext.Default.FederationPreparedPublication, cancellation);
+                if (prepared is null || !Matches(prepared.Command.ProjectId, prepared.Command.RequestId, prepared.Command.Branch))
+                    return null;
+                if (prepared.WirePath is not null)
+                    _prepared.TrySetResult(prepared);
+                return prepared.Receipt;
+            }
+
+            if (path == PublicationPath + "status")
+            {
+                var status = await JsonSerializer.DeserializeAsync(body,
+                    FederationPublicationJsonContext.Default.FederationPublicationLookupResult, cancellation);
+                return status is not null && Matches(status.ProjectId, status.RequestId, status.Branch) ? status.Receipt : null;
+            }
+
+            return await JsonSerializer.DeserializeAsync(body,
+                FederationPublicationJsonContext.Default.FederationHubPublicationReceipt, cancellation);
+        }
+
+        /// <summary>Signals the observed boundary and closes its connection without delivering a reply.</summary>
+        private async Task DropAsync(HttpContext context, FederationPublicationRequest command)
+        {
+            _interrupted.TrySetResult(command);
+            await _release.Task.WaitAsync(context.RequestAborted);
+            context.Abort();
+        }
+    }
+
     /// <summary>Submits a candidate as its assigned node and checks the durable public ref independently.</summary>
     internal sealed class Phase8PublicationHub(HttpClient client, FederationHubEnrollmentStore enrollments,
         string publicConnection, Guid project, FederationHubPublishedTarget target, string publishScope, string readScope,
@@ -556,7 +692,8 @@ public sealed partial class FederationHubIdentityBindingTests
         Func<Task>? restartDoltAtReport, bool restartApplicationAtReport, FederationAuditLedger? auditLedger,
         Func<(FederationNativeCloneRemote Remote, Phase8GatewayProcess Process)?> currentReportGateway,
         Phase8GatewayProcess? reportIssuer, LocalProjectDoltFixture? reportControlStore,
-        LocalProjectDoltFixture? reportAuditStore, DirectoryInfo directory)
+        LocalProjectDoltFixture? reportAuditStore, DirectoryInfo directory, Phase8FirstShareGate? firstShareGate,
+        string? automaticRoot)
     {
         /// <summary>Gets enrollment and initial polling evidence for the three isolated writers.</summary>
         /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-176 ac-DifferentHostPathsSameProject,
@@ -714,6 +851,69 @@ public sealed partial class FederationHubIdentityBindingTests
             await FederationLocalExecutionBindingTests.VerifyPhase8PublicationWorkerAsync(route, connection, writeRemote,
                 certificatePin, writer.Secret, intent, firstShare);
             return await ReadFirstPublicationAsync(route, intent);
+        }
+
+        /// <summary>Records the two native first-share snapshots and the receipt returned to the ordinary worker.</summary>
+        /// <remarks>2026-12-21: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+        internal async Task<(FederationHubPublicationReceipt Publication, FirstShare.FirstFeatureShareInterruptionReadback Evidence)>
+            PublishFirstWithInterruptionAsync(FederationProjectRoute route, string connection, string candidate,
+                Func<FederationHubPublicationReceipt?, int, Task<FirstShare.FirstFeatureShareReadback>> readRefs)
+        {
+            var gate = Assert.IsType<Phase8FirstShareGate>(firstShareGate);
+            var worker = PublishFirstWithWorkerAsync(route, connection, candidate, firstShare: true);
+            try
+            {
+                if (await Task.WhenAny(worker, gate.Interrupted).WaitAsync(token) == worker)
+                {
+                    await worker;
+                    Assert.Fail("The ordinary worker finished without reaching the first-share interruption.");
+                }
+
+                var interrupted = await gate.Interrupted.WaitAsync(token);
+                var prepared = await gate.Prepared.WaitAsync(token);
+                Assert.Equal(interrupted, prepared.Command);
+                Assert.Equal(interrupted, await enrollments.ReadPreparedPublicationAsync(route.NodeId, route.ProjectId,
+                    route.Branch, interrupted.RequestId, candidate, token));
+                var selector = Assert.IsType<string>(prepared.WirePath);
+                var slot = $"recovery-{interrupted.RequestId:N}";
+                Assert.Equal($"atlas/{slot}", selector);
+                var archive = Path.Combine(Assert.IsType<string>(automaticRoot), slot);
+                var witness = directory.CreateSubdirectory("first-share-upload-witness").FullName;
+                await RunLocalDoltAsync(witness, "clone", new Uri(archive).AbsoluteUri, "candidate");
+                var csv = await RunLocalDoltAsync(Path.Combine(witness, "candidate"),
+                    "sql", "-r", "csv", "-q", "SELECT DOLT_HASHOF('HEAD') AS head");
+                using var rows = new StringReader(csv);
+                Assert.Equal("head", rows.ReadLine());
+                var uploadedHead = Assert.IsType<string>(rows.ReadLine());
+                Assert.Null(rows.ReadLine());
+
+                var atInterruption = await ReadSnapshotAsync(interrupted);
+                var pendingAtInterruption = await enrollments.HasFirstShareReservationAsync(route.NodeId, interrupted, token);
+                gate.Release();
+                var publication = await worker;
+                Assert.True(gate.Retried.IsCompletedSuccessfully, "The ordinary worker received no retry receipt.");
+                var retry = await gate.Retried;
+                Assert.Equal(publication, retry);
+                var afterRetry = await ReadSnapshotAsync(interrupted);
+                var pendingAfterRetry = await enrollments.HasFirstShareReservationAsync(route.NodeId, interrupted, token);
+                return (publication, new(prepared.Command.RequestId, prepared.Command.CandidateHead, selector, uploadedHead,
+                    true, retry.RequestId, retry.ReceiptId, atInterruption, afterRetry, pendingAtInterruption, pendingAfterRetry));
+            }
+            finally
+            {
+                gate.Release();
+                if (!worker.IsCompleted)
+                    await worker;
+            }
+
+            async Task<FirstShare.FirstFeatureShareReadback> ReadSnapshotAsync(FederationPublicationRequest command)
+            {
+                var receipt = await enrollments.ReadPublicationReceiptAsync(route.NodeId, command, token);
+                await using var db = FederationHubControlDbContext.Open(controlProvider);
+                var count = await db.Set<FederationHubPublication>().AsNoTracking()
+                    .CountAsync(row => row.NodeId == route.NodeId && row.Generation != null, token);
+                return await readRefs(receipt, count);
+            }
         }
 
         /// <summary>Validates the exact initial worker publication against the hub's durable receipt and public ref.</summary>

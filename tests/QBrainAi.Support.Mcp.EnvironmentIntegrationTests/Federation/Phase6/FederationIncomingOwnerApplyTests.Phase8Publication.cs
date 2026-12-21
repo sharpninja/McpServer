@@ -97,7 +97,8 @@ public sealed partial class FederationIncomingOwnerApplyTests
         bool dirtyIncoming = false, bool partition = false, bool firstFeaturePublication = false,
         bool restartWorkerAtReport = false, Func<Task>? restartDoltAtReport = null,
         bool restartApplicationAtReport = false, bool restartGatewayAtReport = false, bool restartIssuerAtReport = false,
-        bool restartControlAtReport = false, bool restartAuditAtReport = false)
+        bool restartControlAtReport = false, bool restartAuditAtReport = false,
+        bool? interruptFirstShareAfterAcceptance = null)
     {
         const string initialTitle = "Shared baseline";
         const string authoredTitle = "Explicitly published";
@@ -193,8 +194,12 @@ public sealed partial class FederationIncomingOwnerApplyTests
 
                     if (firstFeaturePublication)
                     {
-                        var feature = await ObserveFirstFeaturePublicationAsync(hub, routes['A'], a, b, h, shared,
-                            leases, control, baseline, token);
+                        var (feature, interruption) = await ObserveFirstFeaturePublicationAsync(hub, routes['A'], a, b, h, shared,
+                            leases, control, baseline, token, interruptFirstShareAfterAcceptance is not null);
+                        if (interruption is not null)
+                            return new Phase8SinglePublisherEvidence(project, routes['A'].NodeId, baseline, feature, [], null,
+                                FirstShareInterruption: interruption);
+
                         var workflow = await ObserveFeatureContinuationAsync(hub, routes, a, b, h, shared,
                             leases, control, baseline, feature, token);
                         return new Phase8SinglePublisherEvidence(project, routes['A'].NodeId, baseline, feature, [], null,
@@ -266,6 +271,7 @@ public sealed partial class FederationIncomingOwnerApplyTests
                 restartIssuerAtReport: restartIssuerAtReport,
                 restartControlAtReport: restartControlAtReport,
                 restartAuditAtReport: restartAuditAtReport,
+                interruptFirstShareAfterAcceptance: interruptFirstShareAfterAcceptance,
                 restartDoltAtReport: restartDoltAtReport is null ? null : async () =>
                 {
                     await b.CloseAsync();
@@ -284,11 +290,14 @@ public sealed partial class FederationIncomingOwnerApplyTests
 
     /// <summary>Publishes the first locally authored feature commit while preserving all main refs.</summary>
     /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-177 ac-FeaturePublicationLeavesMainUnchanged,
-    /// TR-MCP-FEDERATION-004 and TEST-MCP-225. Starts with only main enrolled on the hub.</remarks>
-    private static async Task<FederationHubPublicationReceipt> ObserveFirstFeaturePublicationAsync(
-        FederationHubIdentityBindingTests.Phase8PublicationHub hub, FederationProjectRoute author,
-        MySqlConnection a, MySqlConnection b, MySqlConnection h, MySqlConnection shared,
-        FederationBranchEditLeaseStore leases, IServiceScopeFactory control, string baseline, CancellationToken token)
+    /// TR-MCP-FEDERATION-004 and TEST-MCP-225. Starts with only main enrolled on the hub.
+    /// 2026-12-21: ac-Phase8FirstFeatureShareThroughWorker. Independently samples each ref when the fixture holds a reply.</remarks>
+    private static async Task<(FederationHubPublicationReceipt Publication, Phase8FirstShareEvidence? Interruption)>
+        ObserveFirstFeaturePublicationAsync(
+            FederationHubIdentityBindingTests.Phase8PublicationHub hub, FederationProjectRoute author,
+            MySqlConnection a, MySqlConnection b, MySqlConnection h, MySqlConnection shared,
+            FederationBranchEditLeaseStore leases, IServiceScopeFactory control, string baseline, CancellationToken token,
+            bool interrupt)
     {
         const string branch = "feature/search";
         const string readFeature = "SELECT hash FROM dolt_branches WHERE name=@feature";
@@ -317,14 +326,30 @@ public sealed partial class FederationIncomingOwnerApplyTests
             Assert.Equal(f1, await ScalarAsync(a, readFeature, token, ("@feature", branch)));
             TestContext.Current.TestOutputHelper?.WriteLine(
                 "Unshared feature refused with no prepared publication or public ref. Local F1 is intact.");
+            if (interrupt)
+            {
+                var (receipt, observed) = await hub.PublishFirstWithInterruptionAsync(feature, a.ConnectionString, f1, ReadRefsAsync);
+                return (receipt, new(requestId, f1, observed));
+            }
+
             var publication = await hub.PublishFirstWithWorkerAsync(feature, a.ConnectionString, f1, firstShare: true);
             Assert.Equal(f1, Assert.IsType<string>(await ScalarAsync(shared, readFeature, token, ("@feature", branch))));
-            return publication;
+            return (publication, null);
         }
         finally
         {
             foreach (var peer in new[] { a, b, h, shared })
                 Assert.Equal(baseline, (await FederationHistorySql.ReadStateAsync(peer, token)).Head);
+        }
+
+        async Task<Feature.FirstFeatureShareReadback> ReadRefsAsync(FederationHubPublicationReceipt? receipt, int receiptCount)
+        {
+            var local = Assert.IsType<string>(await ScalarAsync(a, readFeature, token, ("@feature", branch)));
+            var published = (string?)await ScalarAsync(shared, readFeature, token, ("@feature", branch));
+            var heads = new List<string>();
+            foreach (var peer in new[] { a, b, h, shared })
+                heads.Add((await FederationHistorySql.ReadStateAsync(peer, token)).Head);
+            return new(local, published, heads.ToArray(), receipt?.RequestId, receipt?.ReceiptId, receiptCount);
         }
     }
 
@@ -561,7 +586,12 @@ public sealed partial class FederationIncomingOwnerApplyTests
         FederationHubPublicationReceipt Publication, FederationHubIdentityBindingTests.Phase8ReceivedGeneration[] Receivers,
         FederationHistoryState? RetainedHubDraft, Phase8ConflictEvidence? ReviewedConflict = null,
         Phase8DirtyEvidence? DirtyIncoming = null, Phase8PartitionEvidence? Partition = null,
-        Feature.FeatureWorkflowReadback? FeatureWorkflow = null);
+        Feature.FeatureWorkflowReadback? FeatureWorkflow = null, Phase8FirstShareEvidence? FirstShareInterruption = null);
+
+    /// <summary>Pairs the fixture-authored request and F1 with observations from the native worker and hub.</summary>
+    /// <remarks>2026-12-21: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+    internal sealed record Phase8FirstShareEvidence(Guid AuthoredRequest, string AuthoredHead,
+        Feature.FirstFeatureShareInterruptionReadback Readback);
 
     /// <summary>Distinguishes a durable local draft, a reviewed commit and the unchanged public branch.</summary>
     /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-175 ac-SaveDoesNotPublish and ac-VersionCommitTriggersSync,

@@ -79,8 +79,9 @@ public sealed partial class FederationHubIdentityBindingTests
         }
 
         /// <summary>Reads the old backup, resends the exact missing record and verifies independent ledger state.</summary>
-        internal async Task VerifyAsync(HttpClient restoredHub, FederationAuditLedger restoredLedger, Guid epoch,
-            CancellationToken cancellationToken)
+        /// <remarks>2026-12-21: TEST-MCP-232 ac-Phase8OlderHubRecoveryReconcilesExactAuditInventory. Return the actual inventory for the combined restore.</remarks>
+        internal async Task<FederationRecoveryAuditContract.Observation> VerifyAsync(HttpClient restoredHub,
+            FederationAuditLedger restoredLedger, Guid epoch, CancellationToken cancellationToken)
         {
             Assert.NotEqual(oldEpoch, epoch);
             var original = origin.GetRequiredService<FederationAuditLedger>();
@@ -122,10 +123,12 @@ public sealed partial class FederationHubIdentityBindingTests
             var originRecords = await original.ReadAsync(Atlas, Node, cancellationToken);
             Assert.Equal([present, missing], hubRecords);
             Assert.Equal([present, missing, imported], originRecords);
-            FederationRecoveryAuditContract.Verify(new(
+            var audit = new FederationRecoveryAuditContract.Observation(
                 offer.Select(LabelKey).ToArray(), request.Select(LabelKey).ToArray(),
                 recording.Delivered.Select(LabelRecord).ToArray(), hubRecords.Select(LabelRecord).ToArray(),
-                originRecords.Select(LabelRecord).ToArray(), (int)rejected.StatusCode, conflict.Code));
+                originRecords.Select(LabelRecord).ToArray(), (int)rejected.StatusCode, conflict.Code);
+            FederationRecoveryAuditContract.Verify(audit);
+            return audit;
         }
 
         /// <summary>Closes the disposable origin ledger.</summary>

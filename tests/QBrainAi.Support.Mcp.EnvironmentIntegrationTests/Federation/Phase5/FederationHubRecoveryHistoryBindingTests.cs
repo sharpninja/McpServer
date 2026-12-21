@@ -176,9 +176,11 @@ public sealed partial class FederationHubIdentityBindingTests
 
         /// <summary>Checks the restored public ref and durable receipt after the ordinary node uploads over remotesapi.</summary>
         /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup and TEST-MCP-227. The disposable hub starts with a
-        /// project-level archive root. The test makes no per-request changes and writes no commit into the recovery archive.</remarks>
-        internal async Task VerifyWorkerAsync(FederationHubEnrollmentStore hubStore, string publicCatalog,
-            FederationNativeCloneRemote remote, string pin, string secret, string archiveRoot, CancellationToken cancellationToken)
+        /// project-level archive root. The test makes no per-request changes and writes no commit into the recovery archive.
+        /// 2026-12-21: TEST-MCP-232 ac-Phase8OlderHubRecoveryReconcilesExactAuditInventory. Retain independent reads for the combined restore.</remarks>
+        internal async Task<(Guid Epoch, string PublicHead, string OriginHead, long Generation)> VerifyWorkerAsync(
+            FederationHubEnrollmentStore hubStore, string publicCatalog, FederationNativeCloneRemote remote, string pin,
+            string secret, string archiveRoot, CancellationToken cancellationToken)
         {
             var epoch = await hubStore.GetCurrentHubEpochAsync(cancellationToken);
             Assert.NotEqual(oldEpoch, epoch);
@@ -198,8 +200,10 @@ public sealed partial class FederationHubIdentityBindingTests
             Assert.NotEqual(Guid.Empty, receipt.ReceiptId);
             Assert.Equal(epoch, receipt.HubEpoch);
             Assert.Equal(41L, receipt.PublishedGeneration);
-            Assert.Equal(knownHead, await ReadHeadAsync(publicCatalog, "main", cancellationToken));
-            Assert.Equal(unpublishedHead, await ReadHeadAsync(nodeCatalog, "main", cancellationToken));
+            var publicHead = await ReadHeadAsync(publicCatalog, "main", cancellationToken);
+            var originHead = await ReadHeadAsync(nodeCatalog, "main", cancellationToken);
+            Assert.Equal(knownHead, publicHead);
+            Assert.Equal(unpublishedHead, originHead);
             Assert.False(await hubStore.HasActiveRecoveryUploadAsync(Node, command, cancellationToken));
             var recoveryArchive = Assert.Single(Directory.EnumerateDirectories(archiveRoot, "recovery-*"));
             Assert.Equal("recovery-" + requestId.ToString("N"), Path.GetFileName(recoveryArchive));
@@ -208,6 +212,16 @@ public sealed partial class FederationHubIdentityBindingTests
             var ancestry = await FederationHistorySql.ReadReachableCommitsAsync(native, knownHead, cancellationToken);
             Assert.Contains(baseHead, ancestry);
             Assert.DoesNotContain(unpublishedHead, ancestry);
+            return (receipt.HubEpoch, publicHead, originHead, receipt.PublishedGeneration);
+        }
+
+        /// <summary>Checks the captured native history and audit inventory against one restored hub epoch.</summary>
+        /// <remarks>2026-12-21: TASK-FEDPH8-006, TEST-MCP-232 ac-Phase8OlderHubRecoveryReconcilesExactAuditInventory.</remarks>
+        internal void VerifyCombinedRestore((Guid Epoch, string PublicHead, string OriginHead, long Generation) history,
+            Guid auditEpoch, FederationRecoveryAuditContract.Observation audit)
+        {
+            FederationRecoveryAuditContract.VerifyRestoredHub(oldEpoch, knownHead, unpublishedHead, 40,
+                new(history.Epoch, auditEpoch, history.PublicHead, history.OriginHead, history.Generation, audit));
         }
 
         /// <summary>Sends an exact recovery proposal through the authenticated publication endpoint.</summary>
@@ -279,6 +293,14 @@ public sealed class FederationOrdinaryRecoveryBindingTests
     public Task OrdinaryNodeRepublishesPreviouslyObservedHeadThroughNativeUpload(bool peerHasConflict) =>
         FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("Restore", nativeUpload: true,
             verifyRestoreHistory: true, recoveryBackend: ReadPinnedBackend(), verifyRecoveryReview: peerHasConflict);
+
+    /// <summary>Restores one disposable hub and recovers both the accepted commit and the exact missing audit record.</summary>
+    /// <remarks>2026-12-21: TASK-FEDPH8-006, TEST-MCP-232 ac-Phase8OlderHubRecoveryReconcilesExactAuditInventory.</remarks>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public Task OlderHubRestoreRepublishesHistoryAndReconcilesMissingAudit() =>
+        FederationHubIdentityBindingTests.RunPublicationAcceptanceAsync("Restore", nativeUpload: true,
+            reconcileRestoreAudit: true, verifyRestoreHistory: true, recoveryBackend: ReadPinnedBackend());
 
     /// <summary>Verifies and returns the Nuke fixture executable used for dynamic private upload.</summary>
     /// <remarks>2026-12-16: FR-MCP-179 ac-HubRestoreFromOlderBackup, TEST-MCP-227 and TEST-MCP-235.</remarks>
