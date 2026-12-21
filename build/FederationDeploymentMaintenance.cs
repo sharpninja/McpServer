@@ -24,16 +24,19 @@ internal sealed class FederationDeploymentMaintenance : IDisposable
     }
 
     /// <summary>Validates the staged artifact, inventories the installed host and reserves every exact attestation.</summary>
-    /// <remarks>2026-12-15: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade. The JWT is read only from the operator's environment.</remarks>
-    internal static FederationDeploymentMaintenance Begin(string installPath, string stagedBinary, int port, string requestFile) =>
+    /// <remarks>2026-12-15: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade. The JWT is read only from the operator's environment.
+    /// 2026-12-21: TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch.
+    /// An existing staged artifact can be checked before elevation using reserve=false. The deployment target reserves after elevation.</remarks>
+    internal static FederationDeploymentMaintenance Begin(string installPath, string stagedBinary, int port, string requestFile,
+        bool reserve = true) =>
         Begin(installPath, stagedBinary, port, requestFile,
             new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false },
-            Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_MAINTENANCE_JWT"));
+            Environment.GetEnvironmentVariable("QBRAIN_FEDERATION_MAINTENANCE_JWT"), reserve);
 
     /// <summary>Runs the actual deployment preflight with a caller-supplied HTTP transport and operator credential.</summary>
     /// <remarks>2026-12-15: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade and TEST-MCP-234.</remarks>
     internal static FederationDeploymentMaintenance Begin(string installPath, string stagedBinary, int port, string requestFile,
-        HttpMessageHandler transport, string? operatorToken)
+        HttpMessageHandler transport, string? operatorToken, bool reserve = true)
     {
         ArgumentNullException.ThrowIfNull(transport);
         var discoveryAddress = new Uri($"http://127.0.0.1:{port}");
@@ -77,8 +80,8 @@ internal sealed class FederationDeploymentMaintenance : IDisposable
             var maintenance = new FederationDeploymentMaintenance(client, updateLock, projects);
             foreach (var project in projects)
                 maintenance.Send(project, "preflight");
-            foreach (var project in projects)
-                maintenance.Send(project, "begin");
+            if (reserve)
+                maintenance.Reserve();
             return maintenance;
         }
         catch
@@ -88,6 +91,14 @@ internal sealed class FederationDeploymentMaintenance : IDisposable
             updateLock.Dispose();
             throw;
         }
+    }
+
+    /// <summary>Reserves the exact project snapshots after elevation and before installation changes begin.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch.</remarks>
+    internal void Reserve()
+    {
+        foreach (var project in _projects)
+            Send(project, "begin");
     }
 
     /// <summary>Releases the reservations after the replacement host verifies the exact running binary.</summary>

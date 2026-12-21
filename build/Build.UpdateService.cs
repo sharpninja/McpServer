@@ -46,6 +46,8 @@ partial class Build
     /// 2026-11-10, TR-MCP-SERVICEUPDATE-001 ready-to-run-publish and TEST-MCP-SERVICEUPDATE-001
     /// ready-to-run-publish: the Windows and Linux RID-specific server publishes now enable ReadyToRun; the launcher
     /// publish remains unchanged because it is not the service executable.
+    /// 2026-12-21: TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch and ac-Phase8DirtyDraftRefusedBeforeBinarySwap.
+    /// With prebuilt output, run the shared read-only federation checks before stage or installation changes, then require elevation before reservation.
     /// </remarks>
     public Target UpdateService => _ => _
         .Description("Update the Windows or Linux service, preserving live configuration and data")
@@ -75,7 +77,10 @@ partial class Build
                 "QBrainAi-Backups");
             var archivePath = Path.Combine(archiveDir, $"QBrainAi-backup-{timestamp}.zip");
 
-            // Step 0: Assert elevated
+            var stagedDirectory = SkipBuild ? RequireWindowsPublishSource() : null;
+            using var stagedMaintenance = stagedDirectory is null ? null : FederationDeploymentMaintenance.Begin(
+                installPath, Path.Combine(stagedDirectory, mainExeName), Port, FederationMaintenanceRequestFile,
+                reserve: false);
             WindowsServiceHelper.AssertElevated();
 
             // Step 1: Version bump (conditional)
@@ -99,13 +104,9 @@ partial class Build
             Log.Information(">> 1/{Total}  Publishing new build ...", 9);
             string stageDir;
 
-            if (SkipBuild)
+            if (stagedDirectory is not null)
             {
-                if (string.IsNullOrWhiteSpace(PublishSource))
-                    throw new InvalidOperationException("--publish-source is required when --skip-build is set.");
-                if (!Directory.Exists(PublishSource))
-                    throw new DirectoryNotFoundException($"Publish source not found: {PublishSource}");
-                stageDir = PublishSource;
+                stageDir = stagedDirectory;
             }
             else
             {
@@ -159,8 +160,10 @@ partial class Build
             var stagedConfigPath = WindowsServiceHelper.EnsureBaselineConfiguration(stageDir, baselineConfigPath);
             Log.Information("  Staged baseline configuration: {Path}", stagedConfigPath);
 
-            using var maintenance = FederationDeploymentMaintenance.Begin(installPath,
-                Path.Combine(stageDir, mainExeName), Port, FederationMaintenanceRequestFile);
+            using var builtMaintenance = stagedMaintenance is not null ? null : FederationDeploymentMaintenance.Begin(
+                installPath, Path.Combine(stageDir, mainExeName), Port, FederationMaintenanceRequestFile);
+            stagedMaintenance?.Reserve();
+            var maintenance = stagedMaintenance ?? builtMaintenance!;
 
             // Step 3: Stop only after the complete stage passes validation
             Log.Information(">> 2/{Total}  Stopping service '{ServiceName}' ...", 9, serviceName);
@@ -238,6 +241,26 @@ partial class Build
                 Log.Information("  Archive : {Path}", backup.ArchivePath);
         });
 
+    /// <summary>Validates the prebuilt Windows stage path without modifying it.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch.</remarks>
+    private string RequireWindowsPublishSource()
+    {
+        if (string.IsNullOrWhiteSpace(PublishSource))
+            throw new InvalidOperationException("--publish-source is required when --skip-build is set.");
+        if (!Directory.Exists(PublishSource))
+            throw new DirectoryNotFoundException($"Publish source not found: {PublishSource}");
+        return PublishSource;
+    }
+
+    /// <summary>Requires elevated Linux service mutation after read-only federation checks.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch.</remarks>
+    private static void RequireLinuxUpdateElevation()
+    {
+        var identity = LinuxServiceHelper.RunCommand("id", ["-u"]);
+        if (identity.ExitCode != 0 || identity.StandardOutput.Trim() != "0")
+            throw new InvalidOperationException("Linux UpdateService requires root elevation.");
+    }
+
     /// <summary>TR-MCP-SERVICEUPDATE-001: publishes before stopping an existing Linux unit and retains recovery state.</summary>
     /// <remarks>
     /// <list type="table">
@@ -249,15 +272,19 @@ partial class Build
     /// </remarks>
     private void UpdateLinuxService(ServiceUpdatePlatform platform)
     {
-        var identity = LinuxServiceHelper.RunCommand("id", ["-u"]);
-        if (identity.ExitCode != 0 || identity.StandardOutput.Trim() != "0")
-            throw new InvalidOperationException("Linux UpdateService requires root elevation.");
+        var stagedDirectory = SkipBuild
+            ? string.IsNullOrWhiteSpace(PublishSource)
+                ? throw new InvalidOperationException("--publish-source is required with --skip-build.")
+                : Path.GetFullPath(PublishSource)
+            : null;
+        using var stagedMaintenance = stagedDirectory is null ? null : FederationDeploymentMaintenance.Begin(
+            InstallPath, Path.Combine(stagedDirectory, platform.ExecutableName), Port, FederationMaintenanceRequestFile,
+            reserve: false);
+        RequireLinuxUpdateElevation();
         string stage;
-        if (SkipBuild)
+        if (stagedDirectory is not null)
         {
-            if (string.IsNullOrWhiteSpace(PublishSource))
-                throw new InvalidOperationException("--publish-source is required with --skip-build.");
-            stage = Path.GetFullPath(PublishSource);
+            stage = stagedDirectory;
         }
         else
         {
@@ -288,8 +315,10 @@ partial class Build
                 .SetOutput(stage));
         }
 
-        using var maintenance = FederationDeploymentMaintenance.Begin(InstallPath,
-            Path.Combine(stage, platform.ExecutableName), Port, FederationMaintenanceRequestFile);
+        using var builtMaintenance = stagedMaintenance is not null ? null : FederationDeploymentMaintenance.Begin(
+            InstallPath, Path.Combine(stage, platform.ExecutableName), Port, FederationMaintenanceRequestFile);
+        stagedMaintenance?.Reserve();
+        var maintenance = stagedMaintenance ?? builtMaintenance!;
         var helper = new LinuxServiceHelper(LinuxServiceHelper.RunCommand);
         var receipt = helper.Update(new(ServiceName, Path.GetFullPath(InstallPath), stage,
                 Path.GetFullPath(LinuxBackupRoot), platform.RuntimeIdentifier, "/run/lock/mcpserver-update"),
