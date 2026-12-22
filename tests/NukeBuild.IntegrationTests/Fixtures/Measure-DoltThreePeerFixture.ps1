@@ -8,6 +8,8 @@ protect a separate SQLite project through provisioning and teardown.
  2026-12-20: TASK-FEDPH8-001, FR-MCP-186 ac-RealHostAcceptanceMatrix,
  TR-MCP-FEDERATION-013, TEST-MCP-234. Hold the owned native peers for the
  Phase 8 integration workload until its private input pipe releases them.
+ 2026-12-21, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+ Use the executable cache already seeded by the parent for Linux disposable work.
 #>
 function Invoke-NativeDoltThreePeerObservation {
     [CmdletBinding(SupportsShouldProcess)]
@@ -20,15 +22,17 @@ function Invoke-NativeDoltThreePeerObservation {
     $stopped=[Collections.Generic.List[object]]::new()
     $operationErrors=[Collections.Generic.List[object]]::new()
     $owned=[ordered]@{}
-    $archive=if ($IsWindows) { 'dolt-windows-amd64.zip' } else { 'dolt-linux-amd64.tar.gz' }
-    $cached=Join-Path $repo "TestResults/dolt-test-instances/runtime/$archive"
-    if (Test-Path -LiteralPath $cached -PathType Leaf) {
+    if ($IsWindows) {
         $runtime=Join-Path $Root 'TestResults/dolt-test-instances/runtime'
-        $null=New-Item -ItemType Directory -Path $runtime
-        $copy=Join-Path $runtime $archive
-        Copy-Item -LiteralPath $cached -Destination $copy
-        if ((Get-FileHash -LiteralPath $copy).Hash -cne (Get-FileHash -LiteralPath $cached).Hash) {
-            throw 'The copied runtime archive changed.'
+        $archive='dolt-windows-amd64.zip'
+        $cached=Join-Path $repo "TestResults/dolt-test-instances/runtime/$archive"
+        if (Test-Path -LiteralPath $cached -PathType Leaf) {
+            $null=New-Item -ItemType Directory -Path $runtime
+            $copy=Join-Path $runtime $archive
+            Copy-Item -LiteralPath $cached -Destination $copy
+            if ((Get-FileHash -LiteralPath $copy).Hash -cne (Get-FileHash -LiteralPath $cached).Hash) {
+                throw 'The copied runtime archive changed.'
+            }
         }
     }
     $unrelated.Add((Get-NativeDoltUnrelatedWitness -Path $WitnessRoot -Files $witnessFiles))

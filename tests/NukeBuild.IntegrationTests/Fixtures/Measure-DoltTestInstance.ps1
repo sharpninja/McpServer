@@ -776,6 +776,22 @@ $roots=if ($envPair[0]) {
         $path
     }
 }
+if ($IsLinux -and -not $PrepareOnly -and -not $envPair[0]) {
+    # 2026-12-21, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+    # All generated fixture roots use a verified clone of the parent worktree cache.
+    $resolver=Join-Path $repo 'tools/powershell/federation/Invoke-DoltTestInstance.ps1'
+    $image=& $resolver -Operation ResolveBinary -RepositoryRoot $repo | ConvertFrom-Json
+    $copyTool=Get-Command cp -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    foreach ($fixtureRoot in $roots) {
+        $runtime=Join-Path $fixtureRoot 'TestResults/dolt-test-instances/runtime'
+        [void][IO.Directory]::CreateDirectory($runtime)
+        $copy=Join-Path $runtime (Split-Path -Leaf $image.path)
+        & $copyTool --reflink=auto --preserve=mode -- $image.path $copy
+        if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $copy).Hash -cne $image.sha256) {
+            throw 'The seeded Dolt runtime image changed.'
+        }
+    }
+}
 if ($ThreePeerFixture) {
     . (Join-Path $PSScriptRoot 'Measure-DoltThreePeerFixture.ps1')
     $witness=Join-Path (Split-Path -Parent $evidence) 'unrelated'

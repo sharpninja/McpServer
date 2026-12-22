@@ -29,6 +29,8 @@ The private B6 Windows restart binds a new run, job, child and endpoint to the s
 The old receipt remains unchanged and the new epoch keeps separate logs and journal.
 2026-12-05, FR-MCP-186 ac-FourProvidersResolve, TR-MCP-FEDERATION-013, TEST-MCP-234.
 ResolveBinary makes the same checksum-pinned CLI available to a disposable publication fixture.
+2026-12-21, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+Linux resolves one pinned cache image, clones each child image, and retires it after verified teardown.
 #>
 
 Set-StrictMode -Version Latest
@@ -82,6 +84,112 @@ function Read-DoltReceipt {
     }
 }
 
+function Assert-DoltRuntimeFile {
+    <#
+    .SYNOPSIS
+    Rejects linked, missing, or byte-mismatched runtime files.
+    .NOTES
+    2026-12-21, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+    #>
+    param([string]$Path, [string]$Hash)
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "The Dolt runtime file is not a regular file: $Path"
+    }
+    if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -cne $Hash) {
+        throw "Dolt test runtime checksum mismatch: $Path"
+    }
+}
+
+function Get-DoltLinuxCacheImage {
+    <#
+    .SYNOPSIS
+    Publishes the verified executable once per worktree and pin under the caller's registry lock.
+    .NOTES
+    2026-12-21, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+    Keep interrupted extraction private and replace only the runner's fixed staging file.
+    #>
+    param([string]$Runtime, [string]$Archive, [string]$Entry, [string]$Hash)
+    $image = Join-Path $Runtime "dolt-linux-$Hash"
+    if (-not (Get-Item -LiteralPath $image -Force -ErrorAction Ignore)) {
+        $stage = "$image.partial"
+        $previous = Get-Item -LiteralPath $stage -Force -ErrorAction Ignore
+        if ($previous) {
+            if ($previous.PSIsContainer -or ($previous.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Invalid Dolt runtime staging file: $stage"
+            }
+            [IO.File]::Delete($stage)
+        }
+        try {
+            & tar -xOzf $Archive $Entry > $stage
+            if ($LASTEXITCODE -ne 0) { throw "Dolt test archive extraction failed with code $LASTEXITCODE." }
+            Assert-DoltRuntimeFile -Path $stage -Hash $Hash
+            [IO.File]::SetUnixFileMode($stage, [IO.UnixFileMode]'UserRead, UserExecute')
+            [IO.File]::Move($stage, $image)
+        } finally {
+            [IO.File]::Delete($stage)
+        }
+    } else {
+        Assert-DoltRuntimeFile -Path $image -Hash $Hash
+    }
+    return $image
+}
+
+function Copy-DoltRunImage {
+    <#
+    .SYNOPSIS
+    Materializes one disposable Linux process image with the pinned bytes and an independent inode.
+    .NOTES
+    2026-12-21, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+    GNU cp shares extents where supported and copies on filesystems without reflinks.
+    #>
+    param([string]$Source, [string]$Image, [string]$Hash)
+    if (Get-Item -LiteralPath $Image -Force -ErrorAction Ignore) { throw "Dolt run image already exists: $Image" }
+    & (Get-Command cp -CommandType Application -ErrorAction Stop | Select-Object -First 1) --reflink=auto --preserve=mode -- $Source $Image
+    if ($LASTEXITCODE -ne 0) { throw "Dolt test image clone failed with code $LASTEXITCODE." }
+    Assert-DoltRuntimeFile -Path $Image -Hash $Hash
+}
+
+function Remove-DoltRunImage {
+    <#
+    .SYNOPSIS
+    Retires the exact Linux run image after teardown, leaving the cache and run directory intact.
+    .NOTES
+    2026-12-21, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+    Terminal receipts make retirement retryable. Legacy images retain their earlier receipt behavior.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([System.Collections.IDictionary]$Record, [string]$Registry)
+    if (-not $IsLinux -or $Record.state -cnotin @('Failed','Stopped','Stale') -or
+        $Record.runId -cnotmatch '^[a-f0-9]{32}$') { return }
+    $runtime = Join-Path $Registry 'runtime'
+    $expected = Join-Path $runtime "$($Record.runId).dolt"
+    if ($Record.binary -cne $expected) { return }
+    $parent = Get-Item -LiteralPath $runtime -Force
+    if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked Dolt test runtime: $runtime" }
+    $entry = Get-Item -LiteralPath $expected -Force -ErrorAction Ignore
+    if (-not $entry) { return }
+    if ($entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Invalid Dolt run image: $expected"
+    }
+
+    if ($Record.processId -gt 0) {
+        $child = Get-Process -Id $Record.processId -ErrorAction Ignore
+        if ($child) {
+            try {
+                $stat = Get-DoltLinuxStat -Identifier $child.Id
+                if ($stat -and $stat.state -notin @('Z','X') -and
+                    (Get-DoltProcessBirth -Instance $child) -eq $Record.birth) {
+                    throw "The recorded Dolt child still owns its image: $expected"
+                }
+            } finally { $child.Dispose() }
+        }
+    }
+    if ($PSCmdlet.ShouldProcess($expected, 'retire the exited run image')) {
+        [IO.File]::Delete($expected)
+    }
+}
+
 function Get-DoltBinary {
     param([string]$Registry)
 
@@ -98,14 +206,28 @@ function Get-DoltBinary {
     }
     $runtime = Join-Path $Registry 'runtime'
     [void][IO.Directory]::CreateDirectory($runtime)
+    if ((Get-Item -LiteralPath $runtime -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Linked Dolt test runtime: $runtime"
+    }
+    if ($IsLinux) {
+        $image = Join-Path $runtime "dolt-linux-$binaryHash"
+        if (Get-Item -LiteralPath $image -Force -ErrorAction Ignore) {
+            Assert-DoltRuntimeFile -Path $image -Hash $binaryHash
+            return @{ path=$image; sha256=$binaryHash }
+        }
+    }
     $archive = Join-Path $runtime $archiveName
     if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
         $download = Join-Path $runtime ($archiveName + '.download')
+        $pending = Get-Item -LiteralPath $download -Force -ErrorAction Ignore
+        if ($pending -and ($pending.PSIsContainer -or ($pending.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            throw "Invalid Dolt archive download path: $download"
+        }
         Invoke-WebRequest -Uri "https://github.com/dolthub/dolt/releases/download/v2.7.4/$archiveName" -OutFile $download -TimeoutSec 45
         if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $archiveHash) { throw 'Dolt test archive download checksum mismatch.' }
         [IO.File]::Move($download, $archive)
     }
-    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $archiveHash) { throw 'Cached Dolt test archive checksum mismatch.' }
+    Assert-DoltRuntimeFile -Path $archive -Hash $archiveHash
 
     $binaryPath = Join-Path $runtime $relativeBinary
     if ($IsWindows) {
@@ -114,14 +236,7 @@ function Get-DoltBinary {
         }
         if ((Get-FileHash -LiteralPath $binaryPath -Algorithm SHA256).Hash -ne $binaryHash) { throw 'Cached Dolt test executable checksum mismatch.' }
     } else {
-        # Extract the executable on each start from the already verified archive.
-        # A unique immutable image path keeps existing children and their receipts independent.
-        $extraction = Join-Path $runtime ([guid]::NewGuid().ToString('N'))
-        [void][IO.Directory]::CreateDirectory($extraction)
-        & tar -xzf $archive -C $extraction $relativeBinary
-        if ($LASTEXITCODE -ne 0) { throw "Dolt test archive extraction failed with code $LASTEXITCODE." }
-        $binaryPath = Join-Path $extraction $relativeBinary
-        if ((Get-FileHash -LiteralPath $binaryPath -Algorithm SHA256).Hash -ne $binaryHash) { throw 'Extracted Dolt test executable checksum mismatch.' }
+        $binaryPath = Get-DoltLinuxCacheImage -Runtime $runtime -Archive $archive -Entry $relativeBinary -Hash $binaryHash
     }
     if ((Get-Item -LiteralPath $binaryPath).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The Dolt test executable is a link.' }
     return @{ path=$binaryPath; sha256=$binaryHash }
@@ -822,6 +937,10 @@ function Invoke-DoltReconciliation {
     param([object[]]$History,[string]$CurrentInvocation)
 
     foreach ($record in $History) {
+        if ($record.state -cin @('Failed','Stopped','Stale')) {
+            Remove-DoltRunImage -Record $record -Registry (Split-Path -Parent $record.root)
+            continue
+        }
         if ($record.schema -ne 2 -or $record.invocation -ceq $CurrentInvocation -or
                 $record.state -cnotin @('Starting','Prepared') -or (Test-DoltCaller -Record $record)) { continue }
         if (-not $PSCmdlet.ShouldProcess($record.root,'recover an interrupted Dolt startup')) { continue }
@@ -829,6 +948,7 @@ function Invoke-DoltReconciliation {
         $record.state = 'Failed'
         $record.failure = 'interrupted-start'
         Save-DoltReceipt -Root $record.root -Receipt $record
+        Remove-DoltRunImage -Record $record -Registry (Split-Path -Parent $record.root)
     }
 }
 
@@ -924,6 +1044,9 @@ function Start-DoltOwnedProcess {
             invocation=$Invocation; callerId=$CallerId; callerBirth=$CallerBirth; attempt=$attempt
             allocation=$allocation
         }
+        if ($IsLinux) {
+            $record.binary = Join-Path $Registry "runtime/$runId.dolt"
+        }
         if ($Predecessor) {
             $record.storeRoot = $Predecessor.storeRoot
             $record.storeRunId = $Predecessor.storeRunId
@@ -936,8 +1059,12 @@ function Start-DoltOwnedProcess {
         }
         Save-DoltReceipt -Root $root -Receipt $record
         $worker = $instance = $null
-        $phase = 'owner-observation'
+        $phase = 'image-prepare'
         try {
+            if ($IsLinux) {
+                Copy-DoltRunImage -Source $Artifact.path -Image $record.binary -Hash $Artifact.sha256
+            }
+            $phase = 'owner-observation'
             $worker = Start-DoltSupervisor -Repository $Repository -RunRoot $root
             if (-not $worker) { throw 'Dolt supervisor launch returned no process.' }
             $observed = Wait-DoltSupervisorOwnership -Record $record -Worker $worker
@@ -1014,6 +1141,7 @@ function Start-DoltOwnedProcess {
             $record.failure = $phase
             $record.error = $detail
             Save-DoltReceipt -Root $root -Receipt $record
+            Remove-DoltRunImage -Record $record -Registry $Registry
             if ($phase -eq 'result-write') { throw "Dolt result handoff failed. See $root." }
         } finally {
             if ($instance) { $instance.Dispose() }
@@ -1044,6 +1172,7 @@ function Complete-DoltStartup {
         $record.failure = 'invalid-result'
         if ($record.Contains('predecessorReceiptSha256')) { $record.published = $false }
         Save-DoltReceipt -Root $record.root -Receipt $record
+        Remove-DoltRunImage -Record $record -Registry $Registry
         return
     }
     if ($record.state -cne 'Prepared' -or $record.published) { throw 'The Dolt startup has no prepared result.' }
@@ -1124,6 +1253,7 @@ function Stop-DoltInstance {
         if ($record.published) {
             $record.state = 'Stale'
             Save-DoltReceipt -Root $record.root -Receipt $record
+            Remove-DoltRunImage -Record $record -Registry $Registry
         }
         throw 'The selected Dolt test process has already exited.'
     }
@@ -1144,6 +1274,7 @@ function Stop-DoltInstance {
         }
         $record.state = 'Stopped'
         Save-DoltReceipt -Root $record.root -Receipt $record
+        Remove-DoltRunImage -Record $record -Registry $Registry
         [ordered]@{port=[int]$record.port;processId=[int]$record.processId}
     } finally { $instance.Dispose() }
 }

@@ -39,6 +39,7 @@
     <Compile Include="../Build.Tests/DoltTestInstanceRecoveryContract.cs" Link="Shared/DoltTestInstanceRecoveryContract.cs" />
     <!-- 2026-11-26, FR-MCP-BUILD-001 and TR-MCP-NUKE-019 AC-7: link only the fixture preparation assertions. -->
     <Compile Include="../Build.Tests/DoltFixturePreparationContract.cs" Link="Shared/DoltFixturePreparationContract.cs" />
+    <Compile Include="../Build.Tests/DoltRuntimeCacheContract.cs" Link="Shared/DoltRuntimeCacheContract.cs" />
     <Compile Include="..\Build.Tests\OfficialPluginCoreSyncTestSupport.cs" Link="Shared\OfficialPluginCoreSyncTestSupport.cs" />
     <Compile Include="..\Build.Tests\IntegrationLaneProjectsContract.cs" Link="Shared\IntegrationLaneProjectsContract.cs" />
     <Compile Include="..\Build.Tests\GeneratedObsoletePragmaText.cs" Link="Shared\GeneratedObsoletePragmaText.cs" />
