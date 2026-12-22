@@ -76,6 +76,38 @@ public sealed class Phase8ExitEvidenceContractTests
         Assert.ThrowsAny<XunitException>(() => Phase8ExitEvidenceContract.AssertComplete(Roster, invalid));
     }
 
+    /// <summary>Requires a current passing fixture receipt and rejects an audit failure even alongside an earlier pass.</summary>
+    /// <remarks>2026-12-22: FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234 ac-RealHostAcceptanceMatrix.</remarks>
+    [Fact]
+    public void Phase8ExitRejectsNestedFixtureAuditFailure()
+    {
+        const string priorCandidate = "9876543210abcdef9876543210abcdef98765432";
+        const string digest = "CE2DC268A5219C01B5CC8E2D10005A383B67CFA024E1FFACC18EECF05D98FDC2";
+        const string test = "Fixture.ApplicationReplacementPreservesTheExactHeldReport";
+        const string host = "LAB-OMARCHY";
+        const string scenario = "restart/application/report";
+        Phase8ExitCriterion criterion = new("TEST-MCP-234", "ac-RealHostAcceptanceMatrix",
+            "A clean audited nested build is required before the fault observation.");
+        Phase8ExitRoster roster = new(Candidate, [new(host, scenario, test)], [criterion]);
+        Phase8ExitCaseReadback current = new(host, scenario, Candidate, test, "Passed", digest,
+            "Native fixture started and the exact held report reconciled after replacement.");
+        Phase8ExitReadback successful = new(Candidate, [current], [criterion]);
+        Phase8ExitEvidenceContract.AssertComplete(roster, successful);
+
+        var auditFailure = current with
+        {
+            Outcome = "Failed",
+            Observation = "Native Nuke start failed. Nested restore reported NU1903 before any peer was ready.",
+        };
+        var earlierPass = current with { Candidate = priorCandidate };
+        Assert.ThrowsAny<XunitException>(() => Phase8ExitEvidenceContract.AssertComplete(roster,
+            successful with { Rows = [auditFailure] }));
+        Assert.ThrowsAny<XunitException>(() => Phase8ExitEvidenceContract.AssertComplete(roster,
+            successful with { Rows = [earlierPass] }));
+        Assert.ThrowsAny<XunitException>(() => Phase8ExitEvidenceContract.AssertComplete(roster,
+            successful with { Rows = [auditFailure, earlierPass] }));
+    }
+
     /// <summary>Verifies the projected migration body has one exact match before the acceptance heading.</summary>
     /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Verify body extraction independently of native receipt I/O.</remarks>
     [Theory]
