@@ -391,8 +391,17 @@ public sealed partial class FederationIncomingOwnerApplyTests
         var f2 = await CommitPhase8DraftAsync(bFeature, selection.Head, "F2", secondRequest,
             () => ScalarAsync(featureConnection, "UPDATE TodoItems SET Priority='high' WHERE WorkspaceId='atlas' AND Id='T1'", token),
             sharedFeature, leases, control, token);
+        // 2026-12-22: TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge.
         var second = await hub.PublishContinuationAsync(bFeature, b.ConnectionString, secondRequest, f2,
-            first.PublishedHead, first.PublishedGeneration + 1);
+            first.PublishedHead, first.PublishedGeneration + 1, (baseline, ReadContinuationMainHeadsAsync));
+
+        async Task<string[]> ReadContinuationMainHeadsAsync(CancellationToken cancellation)
+        {
+            var heads = new List<string>();
+            foreach (var peer in new[] { a, b, h, shared })
+                heads.Add((await FederationHistorySql.ReadStateAsync(peer, cancellation)).Head);
+            return heads.ToArray();
+        }
         await hub.ReceiveConvergenceAsync(second, (hFeature, h.ConnectionString));
         var reviewedHead = Assert.IsType<string>(await ScalarAsync(h,
             "SELECT hash FROM dolt_branches WHERE name=@feature", token, ("@feature", branch)));

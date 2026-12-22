@@ -226,11 +226,12 @@ internal sealed class FederationNodeControlClient : IDisposable
             FederationPublicationJsonContext.Default.FederationPreparedPublication, cancellationToken);
 
     /// <summary>Reads the hub's current-epoch receipt for an exact authored candidate.</summary>
-    /// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls and TEST-MCP-229.</remarks>
+    /// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls and TEST-MCP-229.
+    /// 2026-12-22: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker. Reuse the authenticated acceptance grant when its reply is lost.</remarks>
     internal async Task<FederationPublicationLookupResult> LookupPublicationAsync(
-        FederationProjectRoute route, FederationPublicationIntent intent, CancellationToken cancellationToken)
+        FederationProjectRoute route, FederationPublicationIntent intent, CancellationToken cancellationToken, string? grant = null)
     {
-        var grant = await IssuePublishGrantAsync(route, cancellationToken).ConfigureAwait(false);
+        grant ??= await IssuePublishGrantAsync(route, cancellationToken).ConfigureAwait(false);
         var lookup = new FederationPublicationLookup(route.ProjectId, route.Branch, intent.RequestId, intent.Head);
         var result = await PostAsync("/qbrainai/federation/publication/status", grant,
             JsonContent.Create(lookup, FederationPublicationJsonContext.Default.FederationPublicationLookup),

@@ -34,6 +34,15 @@ internal sealed class FederationDetachedRefTransfer(MySqlConnection destination,
     /// TEST-MCP-228. Reuses the operation's attached remote across the sequential input and candidate pin reads.</remarks>
     internal async Task FetchAsync(string branch, string candidateHead, CancellationToken cancellationToken)
     {
+        var imported = await FetchHeadAsync(branch, cancellationToken).ConfigureAwait(false);
+        if (!string.Equals(candidateHead, imported, StringComparison.Ordinal))
+            throw new FederationHistoryException("head_changed");
+    }
+
+    /// <summary>Reads the detached ref through a temporary tracking ref and leaves the destination working branch in place.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+    internal async Task<string> FetchHeadAsync(string branch, CancellationToken cancellationToken)
+    {
         if (!_destinationAttached)
         {
             await AttachAsync(destination, cancellationToken).ConfigureAwait(false);
@@ -42,10 +51,9 @@ internal sealed class FederationDetachedRefTransfer(MySqlConnection destination,
 
         await RunAsync(destination, "CALL DOLT_FETCH(@remote, @branch)", cancellationToken,
             ("@branch", branch)).ConfigureAwait(false);
-        var imported = await ScalarAsync(destination, "SELECT DOLT_HASHOF(@ref)", cancellationToken,
-            ("@ref", _alias + "/" + branch)).ConfigureAwait(false);
-        if (!string.Equals(candidateHead, imported as string, StringComparison.Ordinal))
-            throw new FederationHistoryException("head_changed");
+        return await ScalarAsync(destination, "SELECT DOLT_HASHOF(@ref)", cancellationToken,
+            ("@ref", _alias + "/" + branch)).ConfigureAwait(false) is string head
+            ? head : throw new FederationHistoryException("remote_unavailable");
     }
 
     /// <summary>Retires the temporary tracking ref and removes only the directory created for this operation.</summary>

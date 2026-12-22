@@ -211,8 +211,22 @@ internal static class FederationPublicationEndpoint
         await using var uploadGate = await gates.EnterAsync(key.Scope, token).ConfigureAwait(false);
         var upload = nativeRoutes.RegisterRecoveryUpload(node.NodeId, request);
         await repositories.PrepareRecoveryCandidateAsync(upload, request, token, seedBranch: "main").ConfigureAwait(false);
+
+        // 2026-12-22: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.
+        // A retry can reach acceptance directly only after the hub verifies the committed request-bound upload.
+        string? uploadedHead = null;
+        if (prepared is not null)
+        {
+            var source = repositories.ResolveRecoveryCandidate(upload);
+            var stagedHead = await FederationHubCandidateValidator.ReadStagedUploadHeadAsync(source, token).ConfigureAwait(false);
+            if (stagedHead == request.CandidateHead)
+                uploadedHead = stagedHead;
+            else if (stagedHead != request.ExpectedPublishedHead)
+                return Failure("head_changed", request);
+        }
+
         upload.MarkRecoveryReady();
-        return Results.Json(new FederationPreparedPublication(request, upload.Path, null),
+        return Results.Json(new FederationPreparedPublication(request, upload.Path, null) { UploadedCandidateHead = uploadedHead },
             FederationPublicationJsonContext.Default.FederationPreparedPublication);
     }
 
@@ -397,7 +411,13 @@ internal sealed record FederationRestoredPublicationTarget(Guid HubEpoch, string
 /// <summary>Returns the immutable wire command, an authorized selector or the original published receipt.</summary>
 /// <remarks>2026-12-11: TASK-FEDPH5-003, TR-MCP-FEDERATION-005/008 and TEST-MCP-226/229.</remarks>
 internal sealed record FederationPreparedPublication(FederationPublicationRequest Command, string? WirePath,
-    FederationHubPublicationReceipt? Receipt, int ContractVersion = 1);
+    FederationHubPublicationReceipt? Receipt, int ContractVersion = 1)
+{
+    /// <summary>Names the commit verified by the hub in the authenticated first share's private slot.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker. Older clients still receive the selector.</remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UploadedCandidateHead { get; init; }
+}
 
 /// <summary>Identifies the exact authored candidate to inspect without preparing or submitting it.</summary>
 /// <remarks>2026-12-16: FR-MCP-181 ac-PluginRecoveryControls and TEST-MCP-229.</remarks>

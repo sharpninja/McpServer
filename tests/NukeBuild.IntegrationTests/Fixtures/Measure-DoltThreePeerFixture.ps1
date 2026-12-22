@@ -22,23 +22,15 @@ function Invoke-NativeDoltThreePeerObservation {
     $stopped=[Collections.Generic.List[object]]::new()
     $operationErrors=[Collections.Generic.List[object]]::new()
     $owned=[ordered]@{}
-    if ($IsWindows) {
-        $runtime=Join-Path $Root 'TestResults/dolt-test-instances/runtime'
-        $archive='dolt-windows-amd64.zip'
-        $cached=Join-Path $repo "TestResults/dolt-test-instances/runtime/$archive"
-        if (Test-Path -LiteralPath $cached -PathType Leaf) {
-            $null=New-Item -ItemType Directory -Path $runtime
-            $copy=Join-Path $runtime $archive
-            Copy-Item -LiteralPath $cached -Destination $copy
-            if ((Get-FileHash -LiteralPath $copy).Hash -cne (Get-FileHash -LiteralPath $cached).Hash) {
-                throw 'The copied runtime archive changed.'
-            }
-        }
-    }
+    $runtimeFiles=[Collections.Generic.List[string]]::new()
+    $runtimeEvidence=$null
     $unrelated.Add((Get-NativeDoltUnrelatedWitness -Path $WitnessRoot -Files $witnessFiles))
     $previous=[Environment]::GetEnvironmentVariable('DOLT_DISABLE_EVENT_FLUSH')
     try {
         [Environment]::SetEnvironmentVariable('DOLT_DISABLE_EVENT_FLUSH','1')
+        if ($IsWindows) {
+            $runtimeEvidence=Copy-NativeDoltWindowsFixtureRuntime -Parent $repo -Root $Root -OwnedFiles $runtimeFiles
+        }
         foreach ($suffix in @('H','A','B')) {
             $command=Invoke-NativeDoltNuke -Root $Root -Label "start-$suffix" -Arguments 'StartDoltTestInstance'
             if ($command.exit -ne 0 -or $command.count -ne 1) { throw "Native Nuke start failed for FED-ATLAS-$suffix." }
@@ -99,13 +91,125 @@ function Invoke-NativeDoltThreePeerObservation {
                 }
             } catch { $operationErrors.Add($_) }
         }
+        if ($runtimeFiles.Count) {
+            try {
+                Remove-NativeDoltWindowsFixtureRuntime -Root $Root -OwnedFiles $runtimeFiles
+                if ($runtimeEvidence) { $runtimeEvidence.retired=$true }
+            } catch { $operationErrors.Add($_) }
+        }
     }
     $unrelated.Add((Get-NativeDoltUnrelatedWitness -Path $WitnessRoot -Files $witnessFiles))
     $receipt=[ordered]@{host=[Environment]::MachineName;observedAt=[DateTimeOffset]::Now.ToString('O')
-        running=$running.ToArray();stopped=$stopped.ToArray();unrelated=$unrelated.ToArray()
+        running=$running.ToArray();stopped=$stopped.ToArray();unrelated=$unrelated.ToArray();windowsRuntime=$runtimeEvidence
         errors=@($operationErrors | ForEach-Object { $_.Exception.Message })}
     $receipt | ConvertTo-Json -Depth 6 > (Join-Path $EvidenceRoot 'three-peer-observations.json')
     if ($operationErrors.Count) { throw ($receipt.errors -join ' | ') }
+}
+
+function Copy-NativeDoltWindowsFixtureRuntime {
+    <#
+    .SYNOPSIS
+    Stages verified parent runtime files at the private paths used by the nested launcher.
+    .NOTES
+    2026-12-22, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+    Copy-Item uses the Windows copy API, which can share blocks on ReFS and copies normally otherwise.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Parent,[string]$Root,[Collections.Generic.List[string]]$OwnedFiles)
+
+    if (-not $PSCmdlet.ShouldProcess($Root,'Stage the verified Windows Dolt fixture runtime')) { return }
+
+    $resolver=Join-Path $Parent 'tools/powershell/federation/Invoke-DoltTestInstance.ps1'
+    $image=& $resolver -Operation ResolveBinary -RepositoryRoot $Parent | ConvertFrom-Json
+    $parentRuntime=Join-Path $Parent 'TestResults/dolt-test-instances/runtime'
+    $runtime=Join-Path $Root 'TestResults/dolt-test-instances/runtime'
+    $imageRelative='dolt-windows-amd64/bin/dolt.exe'
+    $archiveRelative='dolt-windows-amd64.zip'
+    $expectedImage=Join-Path $parentRuntime $imageRelative
+    if ([IO.Path]::GetFullPath($image.path) -ine [IO.Path]::GetFullPath($expectedImage) -or
+        $image.sha256 -cnotmatch '^[0-9A-F]{64}$') {
+        throw 'The parent Dolt resolver returned an unexpected image.'
+    }
+    foreach ($relative in @('TestResults','TestResults/dolt-test-instances','TestResults/dolt-test-instances/runtime')) {
+        if (Get-Item -LiteralPath (Join-Path $Root $relative) -Force -ErrorAction Ignore) {
+            throw "Windows Dolt fixture runtime requires an empty owned layout: $relative"
+        }
+    }
+    foreach ($relative in @('dolt-windows-amd64','dolt-windows-amd64/bin',$imageRelative,$archiveRelative)) {
+        $entry=Get-Item -LiteralPath (Join-Path $parentRuntime $relative) -Force -ErrorAction Stop
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Linked parent Dolt fixture runtime entry: $relative"
+        }
+    }
+    [void][IO.Directory]::CreateDirectory((Join-Path $runtime 'dolt-windows-amd64/bin'))
+    $files=[ordered]@{}
+    foreach ($relative in @($archiveRelative,$imageRelative)) {
+        $source=Join-Path $parentRuntime $relative
+        $target=Join-Path $runtime $relative
+        $hash=(Get-FileHash -LiteralPath $source -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($relative -ceq $imageRelative -and $hash -cne $image.sha256) {
+            throw 'The parent Dolt executable changed after it was resolved.'
+        }
+        $OwnedFiles.Add($target)
+        Copy-Item -LiteralPath $source -Destination $target -ErrorAction Stop
+        $entry=Get-Item -LiteralPath $target -Force -ErrorAction Stop
+        if ($entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash -cne $hash) {
+            throw "The staged Dolt fixture runtime differs from its verified source: $relative"
+        }
+        $files[$relative]=[ordered]@{source=$source;target=$target;sha256=$hash}
+    }
+    return [ordered]@{files=$files;retired=$false}
+}
+
+function Remove-NativeDoltWindowsFixtureRuntime {
+    <#
+    .SYNOPSIS
+    Retires only the nested runtime files after ownership and liveness checks.
+    .NOTES
+    2026-12-22, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+    Keep journals, data, and the parent cache through fixture success, failure, and pipe closure.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Root,[Collections.Generic.List[string]]$OwnedFiles)
+
+    if (-not $PSCmdlet.ShouldProcess($Root,'Retire the Windows Dolt fixture runtime')) { return }
+    $Root=[IO.Path]::GetFullPath($Root)
+    $runs=@(Get-NativeDoltRecord -Root $Root -PinJournalOrigin)
+    if (@($runs | Where-Object state -In @('Ready','Starting','Stopping')).Count) {
+        throw 'The Windows Dolt fixture still has a nonterminal run.'
+    }
+    $listeners=@(Get-NetTCPConnection -State Listen -ErrorAction Stop)
+    $processes=@(Get-CimInstance -ClassName Win32_Process -Filter "Name='dolt.exe'" -ErrorAction Stop)
+    foreach ($run in $runs) {
+        if (@($listeners | Where-Object LocalPort -EQ $run.port).Count -or
+            ($run.processId -and (Get-Process -Id $run.processId -ErrorAction Ignore))) {
+            throw "A Windows Dolt fixture process or listener may still own $($run.runId)."
+        }
+    }
+    if (@($processes | Where-Object { $_.ExecutablePath -iin $OwnedFiles }).Count) {
+        throw 'A Windows Dolt fixture executable is still running.'
+    }
+    $runtime=Join-Path $Root 'TestResults/dolt-test-instances/runtime'
+    foreach ($file in $OwnedFiles) {
+        if ($file -notin @((Join-Path $runtime 'dolt-windows-amd64.zip'),(Join-Path $runtime 'dolt-windows-amd64/bin/dolt.exe'))) {
+            throw 'A staged runtime file is outside the owned Windows fixture layout.'
+        }
+        $entry=Get-Item -LiteralPath $file -Force -ErrorAction Ignore
+        if (-not $entry) { continue }
+        if ($entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'A staged Windows fixture file was replaced by a non-file or link.'
+        }
+        $directory=$entry.Directory
+        while ($directory -and $directory.FullName -ine $Root) {
+            if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'A staged Windows fixture directory was replaced by a link.'
+            }
+            $directory=$directory.Parent
+        }
+        if (-not $directory) { throw 'A staged Windows fixture file is outside the owned root.' }
+        Remove-Item -LiteralPath $file -ErrorAction Stop
+    }
 }
 
 function Get-NativeDoltUnrelatedWitness {

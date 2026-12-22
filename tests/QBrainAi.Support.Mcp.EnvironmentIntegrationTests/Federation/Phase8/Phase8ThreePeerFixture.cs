@@ -114,7 +114,30 @@ internal static class Phase8ThreePeerFixture
         Assert.All(receipt.Unrelated, snapshot => Assert.Equal(
             expected.OrderBy(pair => pair.Key, StringComparer.Ordinal),
             snapshot.OrderBy(pair => pair.Key, StringComparer.Ordinal)));
+        if (OperatingSystem.IsWindows())
+            AssertWindowsRuntimeRetired(repository, evidence, receipt.WindowsRuntime);
         return observations;
+    }
+
+    /// <summary>Checks the staged parent pins and retirement of the nested runtime while retaining peer evidence.</summary>
+    /// <remarks>2026-12-22: TR-MCP-FEDERATION-013, TEST-MCP-234 ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+    private static void AssertWindowsRuntimeRetired(string repository, string evidence, FixtureRuntime? runtime)
+    {
+        Assert.NotNull(runtime);
+        Assert.True(runtime.Retired);
+        Assert.Equal(new[] { "dolt-windows-amd64.zip", "dolt-windows-amd64/bin/dolt.exe" },
+            runtime.Files.Keys.Order(StringComparer.Ordinal));
+        foreach (var (relative, file) in runtime.Files)
+        {
+            Assert.Equal(Path.GetFullPath(Path.Combine(repository, "TestResults/dolt-test-instances/runtime", relative)),
+                Path.GetFullPath(file.Source), ignoreCase: true);
+            Assert.Equal(Path.GetFullPath(Path.Combine(evidence, "atlas/TestResults/dolt-test-instances/runtime", relative)),
+                Path.GetFullPath(file.Target), ignoreCase: true);
+            Assert.True(File.Exists(file.Source));
+            Assert.False(File.Exists(file.Target));
+            using var source = File.OpenRead(file.Source);
+            Assert.Equal(file.Sha256, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(source)));
+        }
     }
 
     /// <summary>Native peer observations delivered over the private pipe before executing the workload.</summary>
@@ -122,5 +145,11 @@ internal static class Phase8ThreePeerFixture
 
     /// <summary>Native lifecycle observations and SQLite byte fingerprints across the workload.</summary>
     private sealed record FixtureClosed(string Host, Phase0FixturePeer[] Running, Phase0FixturePeer[] Stopped,
-        Dictionary<string, string>[] Unrelated, string[] Errors);
+        Dictionary<string, string>[] Unrelated, string[] Errors, FixtureRuntime? WindowsRuntime);
+
+    /// <summary>Observed staging and retirement evidence for the pinned Windows runtime.</summary>
+    private sealed record FixtureRuntime(Dictionary<string, FixtureRuntimeFile> Files, bool Retired);
+
+    /// <summary>Paths and observed checksum of one private runtime file before fixture startup.</summary>
+    private sealed record FixtureRuntimeFile(string Source, string Target, string Sha256);
 }

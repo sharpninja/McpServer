@@ -72,6 +72,7 @@ public sealed class DoltTestInstanceNativeBindingTests
         Assert.Collection(observations.Rejects, x => AssertRejected(x, "foreign-worktree"),
             x => AssertRejected(x, "port-recycled"));
         AssertFailedStart(observations.Failed, "result-write");
+        AssertGeneratedWindowsRuntimeRetired(root, evidence);
     }
 
 
@@ -101,6 +102,7 @@ public sealed class DoltTestInstanceNativeBindingTests
             TestContext.Current.CancellationToken);
         Assert.True(execution.ExitCode == 0,
             $"Native Dolt failure observations did not finish. Evidence {evidence}. {execution.Stdout}{execution.Stderr}");
+        AssertGeneratedWindowsRuntimeRetired(root, evidence);
         var receipt = Path.Combine(evidence, "native-failure.json");
         var measured = JsonSerializer.Deserialize<NativeFailure>(File.ReadAllText(receipt),
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
@@ -125,6 +127,41 @@ public sealed class DoltTestInstanceNativeBindingTests
         else if (reason == "sql-timeout")
         {
             Assert.InRange(measured.Observation.Elapsed, TimeSpan.FromSeconds(15), TimeSpan.FromMinutes(3));
+        }
+    }
+
+    /// <summary>Verifies both generated roots received and retired their own exact pinned runtime files.</summary>
+    /// <remarks>2026-12-22: TR-MCP-FEDERATION-013, TEST-MCP-234 ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+    private static void AssertGeneratedWindowsRuntimeRetired(string repository, string evidence)
+    {
+        if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("MCP_TASK001_NATIVE_FIXTURE_A") is { Length: > 0 })
+            return;
+
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(evidence, "windows-dolt-fixture-runtime.json")));
+        var receipt = document.RootElement;
+        Assert.Empty(receipt.GetProperty("errors").EnumerateArray());
+        var roots = receipt.GetProperty("roots");
+        Assert.Equal(2, roots.EnumerateObject().Count());
+        foreach (var name in new[] { "a", "b" })
+        {
+            var owned = Path.Combine(evidence, name);
+            var runtime = roots.GetProperty(owned);
+            Assert.True(runtime.GetProperty("retired").GetBoolean());
+            var files = runtime.GetProperty("files");
+            Assert.Equal(2, files.EnumerateObject().Count());
+            foreach (var relative in new[] { "dolt-windows-amd64.zip", "dolt-windows-amd64/bin/dolt.exe" })
+            {
+                const string runtimePath = "TestResults/dolt-test-instances/runtime";
+                var file = files.GetProperty(relative);
+                var source = Path.GetFullPath(Path.Combine(repository, runtimePath, relative));
+                var target = Path.GetFullPath(Path.Combine(owned, runtimePath, relative));
+                Assert.Equal(source, file.GetProperty("source").GetString(), ignoreCase: true);
+                Assert.Equal(target, file.GetProperty("target").GetString(), ignoreCase: true);
+                Assert.False(File.Exists(target));
+                using var stream = File.OpenRead(source);
+                Assert.Equal(file.GetProperty("sha256").GetString(),
+                    Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)));
+            }
         }
     }
 

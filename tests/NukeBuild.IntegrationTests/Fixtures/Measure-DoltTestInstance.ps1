@@ -800,85 +800,120 @@ if ($ThreePeerFixture) {
 }
 if ($roots[0] -ceq $roots[1]) { throw 'The two native Nuke invocations need separate roots.' }
 if ($PrepareOnly) { return }
-$before=@(foreach ($fixtureRoot in $roots) { Get-NativeDoltRecord -Root $fixtureRoot | ForEach-Object runId })
-if($Failure){ Invoke-NativeDoltFailureBinding -FixtureRoots $roots -Baseline $before -Reason $Failure; return }
-if ($InterruptedStart) { Invoke-NativeDoltInterruptedStartBinding -FixtureRoots $roots; return }
-if ($StopScope) {
-    . (Join-Path $PSScriptRoot 'Measure-DoltStopScope.ps1')
-    Invoke-NativeDoltStopScope -Root $roots[0]
-    return
-}
-if ($PublicHandoffLoss) {
-    . (Join-Path $PSScriptRoot 'Measure-DoltStopScope.ps1')
-    . (Join-Path $PSScriptRoot 'Measure-DoltPublicHandoffLoss.ps1')
-    Invoke-NativeDoltPublicHandoffLoss -Roots $roots
-    return
-}
-if ($LinuxSupervisorLoss) {
-    . (Join-Path $PSScriptRoot 'Measure-DoltLinuxSupervisorLoss.ps1')
-    Invoke-NativeDoltLinuxSupervisorLoss -Roots $roots
-    return
-}
-if ($ConfirmedCallerLoss) {
-    . (Join-Path $PSScriptRoot 'Measure-DoltConfirmedCallerLoss.ps1')
-    Invoke-NativeDoltConfirmedCallerLoss -Roots $roots -Invocation $ConfirmedInvocation
-    return
-}
-$first=$second=$null
-$foreignListener=$null
+# 2026-12-22: TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+# Generated Windows roots use the same pinned parent cache as the three-peer fixture.
+$windowsRuntime=[ordered]@{}
+$windowsFiles=@{}
+$fixtureError=$null
 try {
-    $launchA=Start-NativeDoltCommand -Root $roots[0] -Label 'start-a' -Script (Join-Path $roots[0] 'build.ps1') -Arguments 'StartDoltTestInstance'
-    $launchB=Start-NativeDoltCommand -Root $roots[1] -Label 'start-b' -Script (Join-Path $roots[1] 'build.ps1') -Arguments 'StartDoltTestInstance'
-    $commandA=Receive-NativeDoltCommand -Invocation $launchA
-    $commandB=Receive-NativeDoltCommand -Invocation $launchB
-    $first=@(Get-NativeDoltRecord -Root $roots[0] | Where-Object { $_.state -eq 'Ready' -and $_.runId -notin $before }) | Select-Object -First 1
-    $second=@(Get-NativeDoltRecord -Root $roots[1] | Where-Object { $_.state -eq 'Ready' -and $_.runId -notin $before }) | Select-Object -First 1
-    if (-not $first -or -not $second) { throw "Missing two independently measured ready runs. See $evidence." }
-    $services=if($IsWindows){@(Get-CimInstance -ClassName Win32_Service | Where-Object { $_.ProcessId -in @($first.processId,$second.processId) }).Count -gt 0}else{$false}
-    $observedStarts=@((Get-NativeDoltStartObservation -Command $commandA -Run $first -HasService $services),
-        (Get-NativeDoltStartObservation -Command $commandB -Run $second -HasService $services))
-    $observedLaunches=@((Get-NativeDoltLaunchObservation -Run $first),(Get-NativeDoltLaunchObservation -Run $second))
-    $beforeA=Get-NativeDoltTree -Run $first
-    $beforeB=Get-NativeDoltTree -Run $second
-    $foreign=Invoke-NativeDoltNuke -Root $roots[0] -Label 'reject-foreign' -Arguments @('StopDoltTestInstance','--dolt-test-process-id',"$($second.processId)")
-    $rejected=@([ordered]@{exitCode=$foreign.exit;reason='foreign-worktree';resultCount=$foreign.count;protectedBefore=$beforeB
-        exitedProtectedIds=@($beforeB | Where-Object { -not (Get-Process -Id $_ -ErrorAction Ignore) });siblingStillReady=(Get-NativeDoltSql -Run $second) -eq 1})
-
-    $failedBefore=@(Get-NativeDoltRecord -Root $roots[0] | ForEach-Object runId)
-    $failedInvocation=Start-NativeDoltCommand -Root $roots[0] -Label 'failure-result-write' -Script (Join-Path $roots[0] 'tools/powershell/federation/Invoke-DoltTestInstance.ps1') `
-        -Arguments @('-Operation','Start','-RepositoryRoot',$roots[0],'-ResultPath',$evidence)
-    $failed=Receive-NativeDoltCommand -Invocation $failedInvocation
-    $newRuns=@(Get-NativeDoltRecord -Root $roots[0] | Where-Object { $_.runId -notin $failedBefore })
-    $observedFailure=Get-NativeDoltFailureObservation -Command $failed -Runs $newRuns -Sibling $second
-
-    $stopA=Invoke-NativeDoltNuke -Root $roots[0] -Label 'stop-a-port' -Arguments @('StopDoltTestInstance','--dolt-test-port',"$($first.port)")
-    $observedStopA=Get-NativeDoltStopObservation -Command $stopA -Run $first -Before $beforeA -Sibling $second
-    $foreignListener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$first.port)
-    $foreignListener.Start()
-    $reused=Invoke-NativeDoltNuke -Root $roots[0] -Label 'reject-reused-port' -Arguments @('StopDoltTestInstance','--dolt-test-port',"$($first.port)")
-    $occupant=Get-NativeDoltListener -Port $first.port
-    $rejected+= [ordered]@{exitCode=$reused.exit;reason='port-recycled';resultCount=$reused.count;protectedBefore=@($PID)+$beforeB
-        exitedProtectedIds=@($beforeB | Where-Object { -not (Get-Process -Id $_ -ErrorAction Ignore) })
-        siblingStillReady=$occupant.pid -eq $PID -and (Get-NativeDoltSql -Run $second) -eq 1}
-    $foreignListener.Stop()
-
-    # Re-establish a sibling before stopping B so both selectors use the same post-stop assertion.
-    $commandC=Invoke-NativeDoltNuke -Root $roots[0] -Label 'start-c' -Arguments 'StartDoltTestInstance'
-    if ($commandC.exit -ne 0 -or $commandC.count -ne 1) { throw 'Could not start the sibling for PID selector verification.' }
-    $first=Get-NativeDoltRecord -Root $roots[0] | Where-Object state -EQ Ready | Select-Object -First 1
-    $stopB=Invoke-NativeDoltNuke -Root $roots[1] -Label 'stop-b-pid' -Arguments @('StopDoltTestInstance','--dolt-test-process-id',"$($second.processId)")
-    $observedStopB=Get-NativeDoltStopObservation -Command $stopB -Run $second -Before $beforeB -Sibling $first
-    $stopC=Invoke-NativeDoltNuke -Root $roots[0] -Label 'stop-c-pid' -Arguments @('StopDoltTestInstance','--dolt-test-process-id',"$($first.processId)")
-    if ($stopC.exit -ne 0 -or (Get-Process -Id $first.processId -ErrorAction Ignore)) { throw 'The final native sibling did not exit.' }
-    $summary=[ordered]@{host=[Environment]::MachineName;time=(Get-Date -Format s);roots=$roots;starts=$observedStarts
-        launches=$observedLaunches;stops=@($observedStopA,$observedStopB);rejects=$rejected;failed=$observedFailure
-        parallelCommands=@($commandA,$commandB)}
-    [IO.File]::WriteAllText((Join-Path $evidence 'native-observations.json'),($summary | ConvertTo-Json -Depth 10))
-} finally {
-    if ($foreignListener) { $foreignListener.Stop() }
-    foreach ($root in $roots) {
-        foreach ($owned in @(Get-NativeDoltRecord -Root $root | Where-Object { $_.state -eq 'Ready' -and $_.runId -notin $before })) {
-            & (Join-Path $root 'tools/powershell/federation/Invoke-DoltTestInstance.ps1') -Operation Stop -RepositoryRoot $root -ProcessId $owned.processId
+    if ($IsWindows -and -not $envPair[0]) {
+        . (Join-Path $PSScriptRoot 'Measure-DoltThreePeerFixture.ps1')
+        foreach ($fixtureRoot in $roots) {
+            $files=[Collections.Generic.List[string]]::new()
+            $windowsFiles[$fixtureRoot]=$files
+            $windowsRuntime[$fixtureRoot]=Copy-NativeDoltWindowsFixtureRuntime -Parent $repo -Root $fixtureRoot -OwnedFiles $files
         }
+    }
+    $before=@(foreach ($fixtureRoot in $roots) { Get-NativeDoltRecord -Root $fixtureRoot | ForEach-Object runId })
+    if($Failure){ Invoke-NativeDoltFailureBinding -FixtureRoots $roots -Baseline $before -Reason $Failure; return }
+    if ($InterruptedStart) { Invoke-NativeDoltInterruptedStartBinding -FixtureRoots $roots; return }
+    if ($StopScope) {
+        . (Join-Path $PSScriptRoot 'Measure-DoltStopScope.ps1')
+        Invoke-NativeDoltStopScope -Root $roots[0]
+        return
+    }
+    if ($PublicHandoffLoss) {
+        . (Join-Path $PSScriptRoot 'Measure-DoltStopScope.ps1')
+        . (Join-Path $PSScriptRoot 'Measure-DoltPublicHandoffLoss.ps1')
+        Invoke-NativeDoltPublicHandoffLoss -Roots $roots
+        return
+    }
+    if ($LinuxSupervisorLoss) {
+        . (Join-Path $PSScriptRoot 'Measure-DoltLinuxSupervisorLoss.ps1')
+        Invoke-NativeDoltLinuxSupervisorLoss -Roots $roots
+        return
+    }
+    if ($ConfirmedCallerLoss) {
+        . (Join-Path $PSScriptRoot 'Measure-DoltConfirmedCallerLoss.ps1')
+        Invoke-NativeDoltConfirmedCallerLoss -Roots $roots -Invocation $ConfirmedInvocation
+        return
+    }
+    $first=$second=$null
+    $foreignListener=$null
+    try {
+        $launchA=Start-NativeDoltCommand -Root $roots[0] -Label 'start-a' -Script (Join-Path $roots[0] 'build.ps1') -Arguments 'StartDoltTestInstance'
+        $launchB=Start-NativeDoltCommand -Root $roots[1] -Label 'start-b' -Script (Join-Path $roots[1] 'build.ps1') -Arguments 'StartDoltTestInstance'
+        $commandA=Receive-NativeDoltCommand -Invocation $launchA
+        $commandB=Receive-NativeDoltCommand -Invocation $launchB
+        $first=@(Get-NativeDoltRecord -Root $roots[0] | Where-Object { $_.state -eq 'Ready' -and $_.runId -notin $before }) | Select-Object -First 1
+        $second=@(Get-NativeDoltRecord -Root $roots[1] | Where-Object { $_.state -eq 'Ready' -and $_.runId -notin $before }) | Select-Object -First 1
+        if (-not $first -or -not $second) { throw "Missing two independently measured ready runs. See $evidence." }
+        $services=if($IsWindows){@(Get-CimInstance -ClassName Win32_Service | Where-Object { $_.ProcessId -in @($first.processId,$second.processId) }).Count -gt 0}else{$false}
+        $observedStarts=@((Get-NativeDoltStartObservation -Command $commandA -Run $first -HasService $services),
+            (Get-NativeDoltStartObservation -Command $commandB -Run $second -HasService $services))
+        $observedLaunches=@((Get-NativeDoltLaunchObservation -Run $first),(Get-NativeDoltLaunchObservation -Run $second))
+        $beforeA=Get-NativeDoltTree -Run $first
+        $beforeB=Get-NativeDoltTree -Run $second
+        $foreign=Invoke-NativeDoltNuke -Root $roots[0] -Label 'reject-foreign' -Arguments @('StopDoltTestInstance','--dolt-test-process-id',"$($second.processId)")
+        $rejected=@([ordered]@{exitCode=$foreign.exit;reason='foreign-worktree';resultCount=$foreign.count;protectedBefore=$beforeB
+            exitedProtectedIds=@($beforeB | Where-Object { -not (Get-Process -Id $_ -ErrorAction Ignore) });siblingStillReady=(Get-NativeDoltSql -Run $second) -eq 1})
+
+        $failedBefore=@(Get-NativeDoltRecord -Root $roots[0] | ForEach-Object runId)
+        $failedInvocation=Start-NativeDoltCommand -Root $roots[0] -Label 'failure-result-write' -Script (Join-Path $roots[0] 'tools/powershell/federation/Invoke-DoltTestInstance.ps1') `
+            -Arguments @('-Operation','Start','-RepositoryRoot',$roots[0],'-ResultPath',$evidence)
+        $failed=Receive-NativeDoltCommand -Invocation $failedInvocation
+        $newRuns=@(Get-NativeDoltRecord -Root $roots[0] | Where-Object { $_.runId -notin $failedBefore })
+        $observedFailure=Get-NativeDoltFailureObservation -Command $failed -Runs $newRuns -Sibling $second
+
+        $stopA=Invoke-NativeDoltNuke -Root $roots[0] -Label 'stop-a-port' -Arguments @('StopDoltTestInstance','--dolt-test-port',"$($first.port)")
+        $observedStopA=Get-NativeDoltStopObservation -Command $stopA -Run $first -Before $beforeA -Sibling $second
+        $foreignListener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$first.port)
+        $foreignListener.Start()
+        $reused=Invoke-NativeDoltNuke -Root $roots[0] -Label 'reject-reused-port' -Arguments @('StopDoltTestInstance','--dolt-test-port',"$($first.port)")
+        $occupant=Get-NativeDoltListener -Port $first.port
+        $rejected+= [ordered]@{exitCode=$reused.exit;reason='port-recycled';resultCount=$reused.count;protectedBefore=@($PID)+$beforeB
+            exitedProtectedIds=@($beforeB | Where-Object { -not (Get-Process -Id $_ -ErrorAction Ignore) })
+            siblingStillReady=$occupant.pid -eq $PID -and (Get-NativeDoltSql -Run $second) -eq 1}
+        $foreignListener.Stop()
+
+        # Re-establish a sibling before stopping B so both selectors use the same post-stop assertion.
+        $commandC=Invoke-NativeDoltNuke -Root $roots[0] -Label 'start-c' -Arguments 'StartDoltTestInstance'
+        if ($commandC.exit -ne 0 -or $commandC.count -ne 1) { throw 'Could not start the sibling for PID selector verification.' }
+        $first=Get-NativeDoltRecord -Root $roots[0] | Where-Object state -EQ Ready | Select-Object -First 1
+        $stopB=Invoke-NativeDoltNuke -Root $roots[1] -Label 'stop-b-pid' -Arguments @('StopDoltTestInstance','--dolt-test-process-id',"$($second.processId)")
+        $observedStopB=Get-NativeDoltStopObservation -Command $stopB -Run $second -Before $beforeB -Sibling $first
+        $stopC=Invoke-NativeDoltNuke -Root $roots[0] -Label 'stop-c-pid' -Arguments @('StopDoltTestInstance','--dolt-test-process-id',"$($first.processId)")
+        if ($stopC.exit -ne 0 -or (Get-Process -Id $first.processId -ErrorAction Ignore)) { throw 'The final native sibling did not exit.' }
+        $summary=[ordered]@{host=[Environment]::MachineName;time=(Get-Date -Format s);roots=$roots;starts=$observedStarts
+            launches=$observedLaunches;stops=@($observedStopA,$observedStopB);rejects=$rejected;failed=$observedFailure
+            parallelCommands=@($commandA,$commandB)}
+        [IO.File]::WriteAllText((Join-Path $evidence 'native-observations.json'),($summary | ConvertTo-Json -Depth 10))
+    } finally {
+        if ($foreignListener) { $foreignListener.Stop() }
+        foreach ($root in $roots) {
+            foreach ($owned in @(Get-NativeDoltRecord -Root $root | Where-Object { $_.state -eq 'Ready' -and $_.runId -notin $before })) {
+                & (Join-Path $root 'tools/powershell/federation/Invoke-DoltTestInstance.ps1') -Operation Stop -RepositoryRoot $root -ProcessId $owned.processId
+            }
+        }
+    }
+} catch {
+    $fixtureError=$_
+    throw
+} finally {
+    if ($windowsFiles.Count) {
+        $retirementErrors=[Collections.Generic.List[string]]::new()
+        foreach ($fixtureRoot in $windowsFiles.Keys) {
+            $files=$windowsFiles[$fixtureRoot]
+            if (-not $files.Count) { continue }
+            try {
+                Remove-NativeDoltWindowsFixtureRuntime -Root $fixtureRoot -OwnedFiles $files
+                if ($windowsRuntime.Contains($fixtureRoot)) { $windowsRuntime[$fixtureRoot].retired=$true }
+            } catch {
+                $retirementErrors.Add("$fixtureRoot $($_.Exception.Message)")
+            }
+        }
+        [ordered]@{host=[Environment]::MachineName;observedAt=(Get-Date -Format s);roots=$windowsRuntime
+            errors=$retirementErrors.ToArray()} | ConvertTo-Json -Depth 7 > (Join-Path $evidence 'windows-dolt-fixture-runtime.json')
+        if ($retirementErrors.Count -and -not $fixtureError) { throw ($retirementErrors -join ' | ') }
     }
 }

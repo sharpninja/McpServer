@@ -482,6 +482,11 @@
              Link="Shared/Federation/Phase8/Phase8SqlListenerWindowContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase8/NativeHistoryTlsContract.cs"
              Link="Shared/Federation/Phase8/NativeHistoryTlsContract.cs" />
+    <!-- 2026-12-22, TEST-MCP-234 ac-RealHostAcceptanceMatrix. Bind gateway observations to the unit pre-test contract. -->
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase8/GatewayReportRecoveryContract.cs"
+             Link="Shared/Federation/Phase8/GatewayReportRecoveryContract.cs" />
+    <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase8/FirstShareDeliveryTraceContract.cs"
+             Link="Shared/Federation/Phase8/FirstShareDeliveryTraceContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase8/FederationThreePeerAcceptanceContract.cs"
              Link="Shared/Federation/Phase8/FederationThreePeerAcceptanceContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase6/FederationEffectHistoryContract.cs"

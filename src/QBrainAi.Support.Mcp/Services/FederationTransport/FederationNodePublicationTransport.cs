@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using MySqlConnector;
 using QBrainAi.Support.Mcp.Storage.Database;
@@ -11,6 +13,16 @@ namespace QBrainAi.Support.Mcp.Services;
 internal sealed class FederationNodePublicationTransport(FederationProjectRoute route, FederationNodeControlClient control)
     : IFederationPublicationTransport
 {
+    /// <summary>Emits optional credential-free milestones for the exact authored publication request.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+    internal static DiagnosticListener DeliveryDiagnostics { get; } = new("QBrainAi.Federation.PublicationDelivery");
+
+    /// <summary>Identifies confirmed boundaries of the node publication transport.</summary>
+    internal enum DeliveryStage { Prepared, NativeTransferStarted, NativeTransferCommitted, AcceptanceStarted, HubAccepted }
+
+    /// <summary>Contains only the request identity and its observed transport milestone.</summary>
+    internal sealed record DeliveryMilestone(Guid RequestId, DeliveryStage Stage);
+
     /// <inheritdoc />
     public bool IsAvailable => control.HasPublicationTransport(route.ProjectId);
 
@@ -44,33 +56,87 @@ internal sealed class FederationNodePublicationTransport(FederationProjectRoute 
         if (intent.RecoveryExpectedHead is { } expected && command.ExpectedPublishedHead != expected)
             throw new FederationHistoryException("head_changed");
 
+        Observe(intent.RequestId, DeliveryStage.Prepared);
         var receipt = prepared.Receipt;
         if (receipt is null)
         {
             if (prepared.WirePath is not { } selector)
                 throw new FederationHistoryException("remote_unavailable");
             var remote = control.ResolveUpload(route.ProjectId, selector);
-            var archive = Directory.CreateTempSubdirectory("qbrain-node-commit-");
+            // 2026-12-22: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.
+            // A first-share retry may proceed using the exact commit verified in its protected slot.
+            if (prepared.UploadedCandidateHead is { } uploadedHead)
+            {
+                if (firstShare is null || uploadedHead != command.CandidateHead)
+                    throw new FederationHistoryException("remote_unavailable");
+            }
+            else
+            {
+                var archive = Directory.CreateTempSubdirectory("qbrain-node-commit-");
+                try
+                {
+                    await ExportBranchAsync(archive.FullName, cancellationToken).ConfigureAwait(false);
+                    // 2026-12-20: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.
+                    var uploadGrant = await control.IssuePublishGrantAsync(route, cancellationToken, command.RequestId,
+                        requireControl: firstShare is not null).ConfigureAwait(false);
+                    Observe(intent.RequestId, DeliveryStage.NativeTransferStarted);
+                    await FederationInitialCloneService.PushArchivedCandidateAsync(archive.FullName, route.Branch, command.CandidateHead,
+                        remote, _ => ValueTask.FromResult<string?>(uploadGrant), cancellationToken).ConfigureAwait(false);
+                    Observe(intent.RequestId, DeliveryStage.NativeTransferCommitted);
+                }
+                finally
+                {
+                    archive.Delete(recursive: true);
+                }
+            }
+
+            Observe(intent.RequestId, DeliveryStage.AcceptanceStarted);
             try
             {
-                await ExportBranchAsync(archive.FullName, cancellationToken).ConfigureAwait(false);
-                // 2026-12-20: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.
-                var uploadGrant = await control.IssuePublishGrantAsync(route, cancellationToken, command.RequestId,
-                    requireControl: firstShare is not null).ConfigureAwait(false);
-                await FederationInitialCloneService.PushArchivedCandidateAsync(archive.FullName, route.Branch, command.CandidateHead,
-                    remote, _ => ValueTask.FromResult<string?>(uploadGrant), cancellationToken).ConfigureAwait(false);
                 receipt = await control.AcceptPublicationAsync(command, grant, cancellationToken).ConfigureAwait(false);
             }
-            finally
+            catch (Exception error) when (firstShare is not null && !cancellationToken.IsCancellationRequested &&
+                (error is HttpRequestException or IOException or JsonException or OperationCanceledException ||
+                    error is FederationHistoryException { Code: "remote_unavailable" }))
             {
-                archive.Delete(recursive: true);
+                // 2026-12-22: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.
+                // The original request may already have a receipt. Use the pinned read-only endpoint before rescheduling delivery.
+                var observed = await LookupAfterLostReplyAsync(intent, grant, cancellationToken).ConfigureAwait(false);
+                if (observed?.Receipt is null)
+                    throw;
+                receipt = observed.Receipt;
             }
         }
 
         if (receipt.RequestId != command.RequestId || receipt.HubEpoch != command.HubEpoch ||
             receipt.PublishedHead != command.CandidateHead || receipt.PublishedGeneration <= 0 || receipt.ReceiptId == Guid.Empty)
             throw new FederationHistoryException("remote_unavailable");
+        Observe(intent.RequestId, DeliveryStage.HubAccepted);
         return new(intent.Scope, intent.Head, intent.RequestId, receipt.ReceiptId.ToString("D"));
+    }
+
+    /// <summary>Checks for a committed receipt without preparing another upload or granting branch access.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.
+    /// A share interrupted before acceptance may still lack the feature membership required by the status endpoint.</remarks>
+    private async Task<FederationPublicationLookupResult?> LookupAfterLostReplyAsync(FederationPublicationIntent intent,
+        string grant, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await control.LookupPublicationAsync(route, intent, cancellationToken, grant).ConfigureAwait(false);
+        }
+        catch (FederationHistoryException error) when (error.Code == "unauthorized_project")
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Writes the verified request identity and delivery stage when a diagnostic subscriber is listening.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+    private static void Observe(Guid requestId, DeliveryStage stage)
+    {
+        if (DeliveryDiagnostics.IsEnabled(nameof(DeliveryMilestone)))
+            DeliveryDiagnostics.Write(nameof(DeliveryMilestone), new DeliveryMilestone(requestId, stage));
     }
 
     /// <summary>Copies only committed native history to a private archive without changing the node's refs or working set.</summary>

@@ -128,20 +128,34 @@ public sealed partial class FederationLocalExecutionBindingTests
     /// <summary>Restarts a node on its existing Dolt catalog and observes delivery of an authored intent.</summary>
     /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart,
     /// FR-MCP-178, TR-MCP-FEDERATION-002/005 and TEST-MCP-223/226.
-    /// TEST-MCP-225 ac-FeaturePublicationLeavesMainUnchanged: the node starts on its normal main route.</remarks>
+    /// TEST-MCP-225 ac-FeaturePublicationLeavesMainUnchanged: the node starts on its normal main route.
+    /// 2026-12-22: ac-Phase8FirstFeatureShareThroughWorker records the failure snapshot before fixture teardown.</remarks>
     internal static async Task VerifyPhase8PublicationWorkerAsync(FederationProjectRoute route,
         string connection, FederationNativeCloneRemote remote, string pin, string secret, FederationPublicationIntent intent,
-        bool firstShare = false)
+        bool firstShare = false, Func<Phase8PublicationFailure, CancellationToken, Task>? recordFailure = null,
+        Action? workerVerified = null, Action? workerStopping = null)
     {
         var settings = NativeWorkerSettings(route, remote, pin, secret);
         var tokens = new LocalTokenIssuer($"fed.project.{route.ProjectId:D}.read fed.project.{route.ProjectId:D}.publish");
         await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", editingSession: null,
             issuer: tokens, settings: settings, externalProject: connection);
-        await node.PrepareAsync();
-        if (firstShare)
-            await node.RequestPhase8FirstShareAsync(intent, tokens.Issue(route.OwnerSubjectId));
-        await node.ObservePhase8PublicationAsync(intent);
+        try
+        {
+            await node.PrepareAsync();
+            if (firstShare)
+                await node.RequestPhase8FirstShareAsync(intent, tokens.Issue(route.OwnerSubjectId));
+            await node.ObservePhase8PublicationAsync(intent, recordFailure, firstShare);
+            workerVerified?.Invoke();
+        }
+        finally
+        {
+            workerStopping?.Invoke();
+        }
     }
+
+    /// <summary>Contains the exact authored intent and local refs read while the worker is still running.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+    internal sealed record Phase8PublicationFailure(bool Pending, bool Acknowledged, string LocalHead, string LocalMainHead);
 
     /// <summary>Waits for an integration commit produced and delivered by the ordinary worker.</summary>
     /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-178 ac-ThreeWriterCleanConvergence,
@@ -978,7 +992,13 @@ public sealed partial class FederationLocalExecutionBindingTests
 
         /// <summary>Waits for an independently persisted acknowledgement of the existing local commit.</summary>
         /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart and TEST-MCP-223.</remarks>
-        internal async Task ObservePhase8PublicationAsync(FederationPublicationIntent intent)
+        internal Task ObservePhase8PublicationAsync(FederationPublicationIntent intent) =>
+            ObservePhase8PublicationAsync(intent, recordFailure: null);
+
+        /// <summary>Reads the pending intent and exact local refs before reporting an observation timeout.</summary>
+        /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+        internal async Task ObservePhase8PublicationAsync(FederationPublicationIntent intent,
+            Func<Phase8PublicationFailure, CancellationToken, Task>? recordFailure, bool firstShare = false)
         {
             var branchRoute = Route.ForBranch(intent.Scope.Branch);
             Assert.Equal(branchRoute.Scope, intent.Scope);
@@ -995,6 +1015,30 @@ public sealed partial class FederationLocalExecutionBindingTests
             }
             catch (OperationCanceledException) when (!CommitToken.IsCancellationRequested)
             {
+                if (recordFailure is not null)
+                {
+                    using var readback = CancellationTokenSource.CreateLinkedTokenSource(CommitToken);
+                    readback.CancelAfter(TimeSpan.FromSeconds(10));
+                    try
+                    {
+                        var observed = await CommitHistory.ReadPublicationIntentAsync(branchRoute, intent.RequestId, readback.Token);
+                        // 2026-12-22: TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge.
+                        // Ordinary continuation has branch membership and uses the durable intent without a first-share fence.
+                        var admitted = !firstShare || await store.ReadFirstShareFenceAsync(intent, readback.Token) is not null;
+                        var local = await CommitHistory.StatusAsync(branchRoute, readback.Token);
+                        var main = await CommitHistory.StatusAsync(Route.ForBranch("main"), readback.Token);
+                        var acknowledged = await store.IsAcknowledgedAsync(intent, readback.Token);
+                        var pending = (observed.Scope, observed.RequestId, observed.Head, observed.Actor) ==
+                            (intent.Scope, intent.RequestId, intent.Head, intent.Actor) &&
+                            admitted && !acknowledged;
+                        await recordFailure(new(pending, acknowledged, local.Local.Head, main.Local.Head), readback.Token);
+                    }
+                    catch (Exception exception)
+                    {
+                        TestContext.Current.TestOutputHelper?.WriteLine(
+                            $"First-share failure readback unavailable for {intent.RequestId:D} ({exception.GetType().Name}).");
+                    }
+                }
                 Assert.Fail($"The worker did not acknowledge the existing Atlas intent. Worker outcomes: {diagnostics.Read()}");
             }
             Assert.Equal(intent.Head, (await CommitHistory.StatusAsync(branchRoute, CommitToken)).Local.Head);

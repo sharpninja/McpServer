@@ -64,6 +64,34 @@ internal sealed class FederationHubCandidateValidator(FederationHubEnrollmentSto
     private static async Task ImportUploadArchiveAsync(MySqlConnection inspection, string archive, string candidate,
         CancellationToken cancellationToken)
     {
+        var root = RequireUploadArchive(archive);
+        var local = await FederationHistorySql.ReadStateAsync(inspection, cancellationToken).ConfigureAwait(false);
+        if (local.Dirty)
+            throw new FederationHistoryException("remote_unavailable");
+
+        await using var transfer = new FederationDetachedRefTransfer(inspection, root, ownsSnapshot: false);
+        await transfer.FetchAsync(CandidateBranch, candidate, cancellationToken).ConfigureAwait(false);
+        if (local.Head != candidate)
+            await ScalarAsync(inspection, "CALL DOLT_MERGE('--ff-only', @candidate)", cancellationToken,
+                ("@candidate", candidate)).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads the committed head from this request's private archive without merging it into any branch.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker. The caller holds the upload gate.</remarks>
+    internal static async Task<string> ReadStagedUploadHeadAsync(FederationHubPublicRepositories.Candidate source,
+        CancellationToken cancellationToken)
+    {
+        var root = RequireUploadArchive(source.UploadArchiveDirectory ?? throw new FederationHistoryException("remote_unavailable"));
+        await using var inspection = new MySqlConnection(source.ConnectionString);
+        await inspection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var transfer = new FederationDetachedRefTransfer(inspection, root, ownsSnapshot: false);
+        return await transfer.FetchHeadAsync(CandidateBranch, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Requires an existing private upload archive with no linked path components.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
+    private static DirectoryInfo RequireUploadArchive(string archive)
+    {
         var root = new DirectoryInfo(archive);
         for (DirectoryInfo? path = root; path is not null; path = path.Parent)
         {
@@ -75,15 +103,7 @@ internal sealed class FederationHubCandidateValidator(FederationHubEnrollmentSto
         if (!manifest.Exists || (manifest.Attributes & FileAttributes.ReparsePoint) != 0)
             throw new FederationHistoryException("remote_unavailable");
 
-        var local = await FederationHistorySql.ReadStateAsync(inspection, cancellationToken).ConfigureAwait(false);
-        if (local.Dirty)
-            throw new FederationHistoryException("remote_unavailable");
-
-        await using var transfer = new FederationDetachedRefTransfer(inspection, root, ownsSnapshot: false);
-        await transfer.FetchAsync(CandidateBranch, candidate, cancellationToken).ConfigureAwait(false);
-        if (local.Head != candidate)
-            await ScalarAsync(inspection, "CALL DOLT_MERGE('--ff-only', @candidate)", cancellationToken,
-                ("@candidate", candidate)).ConfigureAwait(false);
+        return root;
     }
 
     /// <summary>Transfers only the validated candidate's committed main through a private detached native remote.</summary>
