@@ -520,12 +520,13 @@
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase0/Phase0FixtureProvisioningContract.cs"
              Link="Shared/Federation/Phase0/Phase0FixtureProvisioningContract.cs" />
   </ItemGroup>
-  <!-- 2026-12-21, TEST-MCP-234 ac-RealHostAcceptanceMatrix. The exit binder consumes the final two-host receipts. -->
-  <ItemGroup Condition="'$(McpPhase8ExitEvidence)' == 'true'">
+  <!-- 2026-12-21, TEST-MCP-234 ac-RealHostAcceptanceMatrix. Analyze the evidence binder in every integration build.
+       Discover its host-receipt test only when the Phase 8 evidence lane explicitly enables it. -->
+  <ItemGroup>
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase8/Phase8ExitEvidenceContract.cs"
              Link="Shared/Federation/Phase8/Phase8ExitEvidenceContract.cs" />
   </ItemGroup>
-  <ItemGroup Condition="'$(McpPhase8ExitEvidence)' != 'true'">
-    <Compile Remove="Federation/Phase8/Phase8ExitEvidenceBindingTests.cs" />
-  </ItemGroup>
+  <PropertyGroup Condition="'$(McpPhase8ExitEvidence)' == 'true'">
+    <DefineConstants>$(DefineConstants);MCP_PHASE8_EXIT_EVIDENCE</DefineConstants>
+  </PropertyGroup>
 </Project>

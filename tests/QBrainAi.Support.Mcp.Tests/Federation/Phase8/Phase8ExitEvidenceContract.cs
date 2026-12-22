@@ -4,6 +4,18 @@ namespace QBrainAi.Support.Mcp.Tests.Federation.Phase8;
 /// <remarks>2026-12-21: TASK-FEDPH8-001/002/004/006/007, FR-MCP-186, TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-RealHostAcceptanceMatrix.</remarks>
 internal static class Phase8ExitEvidenceContract
 {
+    /// <summary>Reads the only migration requirement body before its acceptance criteria heading.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Ignore the status line and reject a missing heading, missing body, or ambiguous projection.</remarks>
+    /// <param name="section">The projected migration requirement section, excluding its title.</param>
+    /// <returns>The exact projected body line for comparison to the canonical requirement.</returns>
+    internal static string ReadMigrationProjectionBody(string[] section)
+    {
+        const string acceptanceHeading = "**Acceptance Criteria:**";
+        Assert.Contains(acceptanceHeading, section);
+        return Assert.Single(section.TakeWhile(line => line != acceptanceHeading), line =>
+            !string.IsNullOrWhiteSpace(line) && !line.StartsWith("Status: ", StringComparison.Ordinal));
+    }
+
     /// <summary>Requires both native hosts’ deployment and routing assertions and the current checked-in requirement body.</summary>
     /// <remarks>2026-12-21: FR-MCP-186, TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-RealHostAcceptanceMatrix. A passed test title alone cannot supply its missing boundary observations.</remarks>
     internal static void AssertCompleteWorkflowProof(string[] requiredHosts, WorkflowProof[] observed,

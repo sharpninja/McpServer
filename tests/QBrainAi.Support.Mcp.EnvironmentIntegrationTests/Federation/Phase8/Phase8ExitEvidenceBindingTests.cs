@@ -6,16 +6,27 @@ using QBrainAi.Support.Mcp.Tests.Federation.Phase8;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase8;
 
+#if MCP_PHASE8_EXIT_EVIDENCE
 /// <summary>Reads retained native results and canonical criteria through the mock-proven Phase 8 exit assertion.</summary>
 /// <remarks>2026-12-21: TASK-FEDPH8-001/002/004/006/007, FR-MCP-186, TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-RealHostAcceptanceMatrix.</remarks>
 [Trait("Category", "Integration")]
 public sealed class Phase8ExitEvidenceBindingTests(ITestOutputHelper output)
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-
     /// <summary>Binds the group roster to exact staged TRX files and candidate Markdown projections.</summary>
     [Fact]
-    public void Phase8ExitRejectsAnIncompleteObservationOrCriterionRoster()
+    public void Phase8ExitRejectsAnIncompleteObservationOrCriterionRoster() => Phase8ExitEvidenceBinding.Bind(output);
+}
+#endif
+
+/// <summary>Binds the canonical roster to original host receipts and checked-in requirement text.</summary>
+/// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Compile receipt validation with ordinary integration project analyzers.</remarks>
+internal static class Phase8ExitEvidenceBinding
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    /// <summary>Reads and verifies pinned group-exit evidence when the explicit native evidence case runs.</summary>
+    /// <param name="output">The integration test output for the verified roster and projection counts.</param>
+    internal static void Bind(ITestOutputHelper output)
     {
         var repository = Require("MCP_REPOSITORY_ROOT");
         var found = JsonSerializer.Deserialize<ExitInput>(
@@ -47,8 +58,7 @@ public sealed class Phase8ExitEvidenceBindingTests(ITestOutputHelper output)
                 if (id == "TR-MCP-FEDERATION-014")
                 {
                     canonicalMigrationBody = record.GetProperty("body").GetString();
-                    projectedMigrationBody = Assert.Single(section.TakeWhile(line => line != "**Acceptance Criteria:**")
-                        .Where(line => !string.IsNullOrWhiteSpace(line) && !line.StartsWith("Status: ", StringComparison.Ordinal)));
+                    projectedMigrationBody = Phase8ExitEvidenceContract.ReadMigrationProjectionBody(section);
                 }
 
                 foreach (var criterion in record.GetProperty("acceptanceCriteria").EnumerateArray())

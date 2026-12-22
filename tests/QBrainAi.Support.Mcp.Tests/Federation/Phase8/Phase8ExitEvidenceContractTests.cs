@@ -75,4 +75,35 @@ public sealed class Phase8ExitEvidenceContractTests
         };
         Assert.ThrowsAny<XunitException>(() => Phase8ExitEvidenceContract.AssertComplete(Roster, invalid));
     }
+
+    /// <summary>Verifies the projected migration body has one exact match before the acceptance heading.</summary>
+    /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Verify body extraction independently of native receipt I/O.</remarks>
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("missing-body")]
+    [InlineData("duplicate-body")]
+    [InlineData("missing-heading")]
+    public void Phase8ExitRequiresExactlyOneProjectedMigrationBody(string scenario)
+    {
+        const string expected = "The isolated migration preserves the original source data.";
+        string[] section = scenario switch
+        {
+            "complete" => ["", "Status: Pending", expected, "", "**Acceptance Criteria:**", "This is below the body."],
+            "missing-body" => ["", "Status: Pending", "**Acceptance Criteria:**", expected],
+            "duplicate-body" => ["Status: Pending", expected, "Another candidate body.", "**Acceptance Criteria:**"],
+            "missing-heading" => ["Status: Pending", expected],
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario)),
+        };
+
+        Func<string[], string> readBody = Phase8ExitEvidenceContract.ReadMigrationProjectionBody;
+        if (scenario == "complete")
+        {
+            Assert.Equal(expected, readBody(section));
+            Assert.ThrowsAny<XunitException>(() => Assert.Equal(expected, "Altered projection."));
+            return;
+        }
+
+        Assert.ThrowsAny<XunitException>(() => readBody(section));
+        Assert.ThrowsAny<XunitException>(() => Assert.ThrowsAny<XunitException>(() => expected));
+    }
 }
