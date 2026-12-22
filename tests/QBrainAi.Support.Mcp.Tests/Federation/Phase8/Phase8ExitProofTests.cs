@@ -126,6 +126,95 @@ public sealed class Phase8ExitProofTests
             ["PAYTON-LEGION2", "LAB-OMARCHY"], actual, canonical, checkedInBody));
     }
 
+
+    /// <summary>Requires an independent service witness at the actual preflight, including refusal for transient changes.</summary>
+    /// <remarks>2026-12-22: FR-MCP-186, TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch.</remarks>
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("missing-in-flight")]
+    [InlineData("restart")]
+    [InlineData("replacement")]
+    [InlineData("reconfiguration")]
+    [InlineData("wrong-request")]
+    public void NukeRefusalCapturesLiveInstanceAndConfigurationAtPreflight(string state)
+    {
+        var requestId = Guid.Parse("32648059-5b4b-4d45-be79-c76a6a906ff9");
+        var witness = LifecycleProof(requestId);
+        var live = witness.Before;
+        witness = state switch
+        {
+            "complete" => witness,
+            "missing-in-flight" => witness with { InFlight = null },
+            "restart" => witness with { InFlight = live with { Starts = 2, Stops = 1 } },
+            "replacement" => witness with { InFlight = live with { InstanceId = Guid.Parse("4d2e57f3-386c-46fa-8210-c76c0e225e18") } },
+            "reconfiguration" => witness with { InFlight = live with { Configuration = "changed installation" } },
+            "wrong-request" => witness with { RequestId = Guid.Parse("6fe074d7-26e5-4674-a358-7eca5d234c83") },
+            _ => throw new ArgumentOutOfRangeException(nameof(state)),
+        };
+
+        if (state == "complete")
+            Phase8DeploymentPreflightContract.AssertDeploymentLifecycle(requestId, witness);
+        else
+            Assert.ThrowsAny<XunitException>(() => Phase8DeploymentPreflightContract.AssertDeploymentLifecycle(requestId, witness));
+    }
+
+    /// <summary>Rejects substitutions and missing lifecycle evidence even when the raw test receipt passed.</summary>
+    /// <remarks>2026-12-22: FR-MCP-186, TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-RealHostAcceptanceMatrix.</remarks>
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("terminal-only")]
+    [InlineData("logging-test")]
+    [InlineData("wrong-u12-outcome")]
+    [InlineData("missing-execution-id")]
+    [InlineData("wrong-host")]
+    [InlineData("wrong-candidate")]
+    [InlineData("wrong-scenario-status")]
+    public void Phase8ExitRejectsMissingInWindowWitnessAndWrongWorkflowTest(string state)
+    {
+        const string candidate = "independent-exact-candidate";
+        const string host = "LAB-OMARCHY";
+        var requestId = Guid.Parse("b9f0fb7d-f5b5-472b-9a9d-c21e6553c124");
+        var witness = LifecycleProof(requestId);
+        Phase8ExitEvidenceContract.DeploymentWitness[] deployment =
+            [new("ready", 200, requestId, witness), new("unattested", 409, requestId, witness), new("dirty", 409, requestId, witness)];
+        var deploymentReceipt = new Phase8ExitCaseReadback(host, "deployment/preflight", candidate,
+            "NukeDeploymentRefusesDirtyOrUnattestedFixtureBeforeAnyMutation", "Passed", new string('A', 64), "original deployment TRX")
+            { ExecutionId = Guid.Parse("79502736-80f5-4d01-bcf2-566bd98456cf") };
+        var ownershipReceipt = new Phase8ExitCaseReadback(host, "workflow/U12", candidate,
+            "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase2.FederationLocalExecutionBindingTests.NativeBranchAdmissionMatchesContract(scenario: \"other-owner-commit\")",
+            "Passed", new string('B', 64), "original ownership TRX")
+            { ExecutionId = Guid.Parse("ea1ab109-51d7-49d8-b2fb-1116eba82735") };
+        const string expectedOutcome = "other-owner-commit-refused; original-draft-preserved";
+        var outcome = state == "wrong-u12-outcome" ? "agent log written" : expectedOutcome;
+
+        ownershipReceipt = state switch
+        {
+            "logging-test" => ownershipReceipt with { TestName = "SecondAgentActionPersistsWithoutAcquiringBranchLease" },
+            "missing-execution-id" => ownershipReceipt with { ExecutionId = Guid.Empty },
+            "wrong-host" => ownershipReceipt with { Host = "PAYTON-LEGION2" },
+            "wrong-candidate" => ownershipReceipt with { Candidate = "different-candidate" },
+            _ => ownershipReceipt,
+        };
+        if (state == "terminal-only")
+            deployment[2] = deployment[2] with { Witness = witness with { InFlight = null } };
+        if (state == "wrong-scenario-status")
+            deployment[0] = deployment[0] with { ReadinessStatus = 409 };
+
+        void Verify() => Phase8ExitEvidenceContract.AssertDeploymentAndOwnershipEvidence(
+            candidate, host, deploymentReceipt, deployment, ownershipReceipt, outcome);
+        if (state == "complete")
+            Verify();
+        else
+            Assert.ThrowsAny<XunitException>(Verify);
+    }
+
+    /// <summary>Provides an authored lifecycle fixture independent of the native service.</summary>
+    private static Phase8DeploymentPreflightContract.LifecycleWitness LifecycleProof(Guid requestId)
+    {
+        var identity = new Phase8DeploymentPreflightContract.ServiceIdentity("http://disposable.example:23456",
+            Guid.Parse("0f33aa4c-b317-4433-b6d2-2f34458006da"), 1, 0, "fixed installation");
+        return new(requestId, identity, identity, identity);
+    }
     /// <summary>Provides a service instance and schema independently of the test assertion.</summary>
     private static ServiceBoundary RunningService() => new("http://disposable.example:23456",
         Guid.Parse("2dda3724-5649-4881-9fa4-104802084810"), 1, 0, "fixture-installation",

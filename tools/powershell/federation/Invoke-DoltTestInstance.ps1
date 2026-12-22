@@ -90,11 +90,21 @@ function Assert-DoltRuntimeFile {
     Rejects linked, missing, or byte-mismatched runtime files.
     .NOTES
     2026-12-21, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+    2026-12-22: Check Linux file type and hard-link count before reading cached or owned bytes.
     #>
     param([string]$Path, [string]$Hash)
     $item = Get-Item -LiteralPath $Path -Force
     if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "The Dolt runtime file is not a regular file: $Path"
+    }
+    if ($IsLinux) {
+        $stat = Get-Command stat -CommandType Application -ErrorAction Stop | Select-Object -First 1
+        $metadata = & $stat --format '%f:%h' -- $Path
+        $parsed = [regex]::Match([string]$metadata, '^(?<mode>[0-9a-fA-F]+):1$')
+        if ($LASTEXITCODE -ne 0 -or -not $parsed.Success -or
+            (([Convert]::ToInt32($parsed.Groups['mode'].Value, 16)) -band 0xf000) -ne 0x8000) {
+            throw "The Dolt runtime file is not an independently owned regular file: $Path"
+        }
     }
     if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -cne $Hash) {
         throw "Dolt test runtime checksum mismatch: $Path"

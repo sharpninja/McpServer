@@ -14,6 +14,88 @@ public sealed class DoltRuntimeCacheTests
     [Fact]
     public void AcceptsOneExtractionAndScopedImageLifetimes() => AssertContract(Expected);
 
+
+    /// <summary>Proves that either kind of linked cache entry invalidates the observation independently.</summary>
+    /// <remarks>2026-12-22: TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void ResolveDoltRuntimeRejectsSymbolicAndHardLinkedCacheEntries(bool symbolicLinkRefused, bool hardLinkRefused)
+    {
+        var actual = Ownership() with { SymbolicLinkRefused = symbolicLinkRefused, HardLinkRefused = hardLinkRefused };
+        if (symbolicLinkRefused && hardLinkRefused)
+            AssertImageOwnership(actual);
+        else
+            Assert.ThrowsAny<XunitException>(() => AssertImageOwnership(actual));
+    }
+
+    /// <summary>Proves each named reflink and each independent event in the fallback lifetime must be observed.</summary>
+    /// <remarks>2026-12-22: TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("first-clone-unshared")]
+    [InlineData("second-clone-unshared")]
+    [InlineData("second-clone-alias")]
+    [InlineData("duplicate-path")]
+    [InlineData("fallback-unverified")]
+    [InlineData("fallback-not-started")]
+    [InlineData("fallback-retired-before-exit")]
+    [InlineData("fallback-executable-left")]
+    [InlineData("fallback-data-lost")]
+    public void OwnedDoltStartStopOnNonReflinkFilesystemAndPerImageExtents(string state)
+    {
+        var actual = Ownership();
+        actual = state switch
+        {
+            "complete" => actual,
+            "first-clone-unshared" => actual with { CloneImages = [actual.CloneImages[0] with { SharedExtentsWithPin = false }, actual.CloneImages[1]] },
+            "second-clone-unshared" => actual with { CloneImages = [actual.CloneImages[0], actual.CloneImages[1] with { SharedExtentsWithPin = false }] },
+            "second-clone-alias" => actual with { CloneImages = [actual.CloneImages[0], actual.CloneImages[1] with { IndependentFile = false }] },
+            "duplicate-path" => actual with { CloneImages = [actual.CloneImages[0], actual.CloneImages[0]] },
+            "fallback-unverified" => actual with { Fallback = actual.Fallback with { VerifiedPrivateCopy = false } },
+            "fallback-not-started" => actual with { Fallback = actual.Fallback with { Ready = false } },
+            "fallback-retired-before-exit" => actual with { Fallback = actual.Fallback with { ProcessExitedBeforeRetirement = false } },
+            "fallback-executable-left" => actual with { Fallback = actual.Fallback with { ExecutableRetired = false } },
+            "fallback-data-lost" => actual with { Fallback = actual.Fallback with { DataAndReceiptsPreserved = false } },
+            _ => throw new ArgumentOutOfRangeException(nameof(state)),
+        };
+
+        if (state == "complete")
+            AssertImageOwnership(actual);
+        else
+            Assert.ThrowsAny<XunitException>(() => AssertImageOwnership(actual));
+    }
+
+
+    /// <summary>Rejects truncated clone rows while accepting independently authored nested evidence.</summary>
+    /// <remarks>2026-12-22: TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OwnedDoltEvidenceRequiresStructuredCloneAndFallbackRecords(bool fullyStructured)
+    {
+        const string structured = """
+            {"ImageOwnership":{"SymbolicLinkRefused":true,"HardLinkRefused":true,"CloneImages":[
+            {"Path":"node-a/dolt","IndependentFile":true,"SharedExtentsWithPin":true},
+            {"Path":"node-b/dolt","IndependentFile":true,"SharedExtentsWithPin":true}],
+            "Fallback":{"VerifiedPrivateCopy":true,"Ready":true,"ProcessExitedBeforeRetirement":true,
+            "ExecutableRetired":true,"DataAndReceiptsPreserved":true}}}
+            """;
+        const string truncated = """
+            {"ImageOwnership":{"SymbolicLinkRefused":true,"HardLinkRefused":true,
+            "CloneImages":["System.Collections.Specialized.OrderedDictionary","System.Collections.Specialized.OrderedDictionary"],
+            "Fallback":{"VerifiedPrivateCopy":true,"Ready":true,"ProcessExitedBeforeRetirement":true,
+            "ExecutableRetired":true,"DataAndReceiptsPreserved":true}}}
+            """;
+        if (fullyStructured)
+            AssertImageOwnership(ReadImageOwnership(structured));
+        else
+            Assert.Throws<JsonException>(() => ReadImageOwnership(truncated));
+    }
+    /// <summary>Provides authored evidence for two independent images and a clean fallback lifetime.</summary>
+    private static ImageOwnership Ownership() =>
+        new(true, true, [new("node-a/dolt", true, true), new("node-b/dolt", true, true)], new(true, true, true, true, true));
     /// <summary>Proves that each expected observable is checked independently.</summary>
     [Theory]
     [InlineData(nameof(Observation.PublishedCacheImages))]

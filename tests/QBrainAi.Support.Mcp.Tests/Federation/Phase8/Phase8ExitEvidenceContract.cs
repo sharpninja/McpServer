@@ -36,6 +36,40 @@ internal static class Phase8ExitEvidenceContract
         }
     }
 
+
+    /// <summary>The exact native other-owner commit case for workflow U12.</summary>
+    internal const string OwnershipTest =
+        "QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase2.FederationLocalExecutionBindingTests.NativeBranchAdmissionMatchesContract(scenario: \"other-owner-commit\")";
+
+    /// <summary>Requires an independent in-flight witness for each readiness outcome and the original U12 refusal result.</summary>
+    /// <remarks>2026-12-22: FR-MCP-186, TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-RealHostAcceptanceMatrix.</remarks>
+    internal static void AssertDeploymentAndOwnershipEvidence(string candidate, string host, Phase8ExitCaseReadback deployment,
+        DeploymentWitness[] lifecycle, Phase8ExitCaseReadback ownership, string ownershipOutcome)
+    {
+        Assert.Equal(3, lifecycle.Length);
+        Assert.Equal("deployment/preflight", deployment.CaseId);
+        Assert.Equal("workflow/U12", ownership.CaseId);
+        foreach (var row in new[] { deployment, ownership })
+        {
+            Assert.Equal(candidate, row.Candidate);
+            Assert.Equal(host, row.Host);
+            Assert.NotEqual(Guid.Empty, row.ExecutionId);
+            Assert.Equal("Passed", row.Outcome);
+        }
+
+        Assert.Equal(OwnershipTest, ownership.TestName);
+        Assert.Equal("other-owner-commit-refused; original-draft-preserved", ownershipOutcome);
+        foreach (var scenario in new[] { "ready", "unattested", "dirty" })
+        {
+            var row = Assert.Single(lifecycle, item => item.Scenario == scenario);
+            Assert.Equal(scenario == "ready" ? 200 : 409, row.ReadinessStatus);
+            Phase8DeploymentPreflightContract.AssertDeploymentLifecycle(row.RequestId, row.Witness);
+        }
+    }
+
+    /// <summary>Associates a readiness outcome with the corresponding three service observations.</summary>
+    internal sealed record DeploymentWitness(string Scenario, int ReadinessStatus, Guid RequestId,
+        Phase8DeploymentPreflightContract.LifecycleWitness Witness);
     /// <summary>Names the observations retained by the native deployment and incomplete recovery assertions on one host.</summary>
     internal sealed record WorkflowProof(string Host, bool ServiceInstanceAndLifecycleObserved,
         bool FullBranchSchemaObserved, bool IncompleteAdmissionRefused, bool SourceRoutePreservedAndTargetWritesRefused);
@@ -84,4 +118,8 @@ internal sealed record Phase8ExitReadback(string Candidate, Phase8ExitCaseReadba
 
 /// <summary>Links an observed scenario to its precise test result in a byte-pinned TRX.</summary>
 internal sealed record Phase8ExitCaseReadback(string Host, string CaseId, string Candidate, string TestName,
-    string Outcome, string TrxSha256, string Observation);
+    string Outcome, string TrxSha256, string Observation)
+{
+    /// <summary>Identifies the original execution entry in the pinned TRX.</summary>
+    internal Guid ExecutionId { get; init; }
+}

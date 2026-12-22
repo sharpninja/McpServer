@@ -198,7 +198,9 @@ public sealed partial class FederationLocalExecutionBindingTests
 
     /// <summary>Runs the mock-proven ownership scenarios with the real branch journal and durable control lease.</summary>
     /// <remarks>2026-12-06: FR-MCP-189 ac-CommitCannotCaptureOtherAgentDraft, ac-ExpiredLeaseFenced,
-    /// ac-LeaseLostDuringWriteRejected; TR-MCP-FEDERATION-016; TEST-MCP-237.</remarks>
+    /// ac-LeaseLostDuringWriteRejected; TR-MCP-FEDERATION-016; TEST-MCP-237.
+    /// 2026-12-22: FR-MCP-186, TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-RealHostAcceptanceMatrix.
+    /// Emit the U12 receipt only after the real refusal and draft preservation assertions pass.</remarks>
     [Theory]
     [InlineData("other-owner-commit")]
     [InlineData("stale-fence")]
@@ -214,6 +216,9 @@ public sealed partial class FederationLocalExecutionBindingTests
         try
         {
             await BranchEditLeaseContract.AssertScenarioAsync(scenario, probe);
+            if (scenario == "other-owner-commit")
+                TestContext.Current.TestOutputHelper?.WriteLine(
+                    "Phase8 workflow ownership v2: other-owner-commit-refused; original-draft-preserved");
         }
         finally
         {

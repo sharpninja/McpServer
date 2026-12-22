@@ -17,6 +17,110 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (-not $IsLinux) { throw 'The runtime cache binding requires Linux.' }
 
+
+function Get-CacheProbeExtent {
+    <#
+    .SYNOPSIS
+    Reads the named executable's shared logical and physical extents.
+    .NOTES
+    2026-12-22: TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+    #>
+    param([string]$Path)
+    $output = & filefrag -sv $Path
+    if ($LASTEXITCODE) { throw "Extent observation failed for $Path." }
+    foreach ($line in $output) {
+        $match = [regex]::Match($line,
+            '^\s*\d+:\s*(\d+)\.\.\s*(\d+):\s*(\d+)\.\.\s*\d+:\s*\d+:.*\bshared\b')
+        if ($match.Success) {
+            [pscustomobject]@{
+                Start=[long]$match.Groups[1].Value
+                End=[long]$match.Groups[2].Value
+                Offset=[long]$match.Groups[3].Value-[long]$match.Groups[1].Value
+            }
+        }
+    }
+}
+
+function Test-CacheProbeSharedExtent {
+    <#
+    .SYNOPSIS
+    Confirms overlap with the pinned image at the same logical and physical offsets.
+    .NOTES
+    2026-12-22: TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+    #>
+    param([object[]]$PinnedExtents, [string]$Image)
+    foreach ($owned in @(Get-CacheProbeExtent -Path $Image)) {
+        foreach ($pinned in $PinnedExtents) {
+            if ($owned.Offset -eq $pinned.Offset -and $owned.Start -le $pinned.End -and $pinned.Start -le $owned.End) {
+                return $true
+            }
+        }
+    }
+    return $false
+}
+
+function Invoke-CacheProbeFallbackLifetime {
+    <#
+    .SYNOPSIS
+    Starts and stops an owned Dolt image on a filesystem without clone support.
+    .NOTES
+    2026-12-22: TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Runner, [string]$Pinned, [string]$Pin, [string]$Root)
+    if (!$PSCmdlet.ShouldProcess($Root, 'start, verify and stop the disposable non-reflink Dolt fixture')) { return }
+    $registry = Join-Path $Root 'TestResults/dolt-test-instances'
+    $runtimePath = Join-Path $registry 'runtime'
+    [void][IO.Directory]::CreateDirectory($runtimePath)
+    $cached = Join-Path $runtimePath "dolt-linux-$Pin"
+    $selector = $null
+    $stoppedChild = $false
+    $binary = $null
+    try {
+        [IO.File]::Copy($Pinned, $cached)
+        [IO.File]::SetUnixFileMode($cached, [IO.UnixFileMode]'UserRead, UserExecute')
+        $probe = Join-Path $runtimePath 'reflink-capability.probe'
+        try {
+            & (Get-Command cp -CommandType Application -ErrorAction Stop | Select-Object -First 1) --reflink=always -- $cached $probe 2>$null
+            if ($LASTEXITCODE -eq 0) { throw "The fallback fixture filesystem unexpectedly supports clones: $Root." }
+        } finally { [IO.File]::Delete($probe) }
+
+        $selector = & $Runner -Operation Start -RepositoryRoot $Root | ConvertFrom-Json
+        $records = @(Get-ChildItem -LiteralPath $registry -Directory | ForEach-Object {
+            $journal = Join-Path $_.FullName 'ownership.json'
+            if (Test-Path -LiteralPath $journal) { Get-Content -LiteralPath $journal -Raw | ConvertFrom-Json -AsHashtable }
+        } | Where-Object { $_.processId -eq $selector.processId -and $_.state -ceq 'Ready' })
+        if ($records.Count -ne 1) { throw 'The fallback runner has no exact ready ownership receipt.' }
+        $record = $records[0]
+        $binary = $record.binary
+        $actualPath = [IO.FileInfo]::new("/proc/$($record.processId)/exe").LinkTarget
+        $alias = & stat --format '%d:%i:%h' -- $cached $binary
+        $verified = $LASTEXITCODE -eq 0 -and $alias.Count -eq 2 -and
+            $alias[0] -cne $alias[1] -and $alias[1].EndsWith(':1', [StringComparison]::Ordinal) -and
+            $actualPath -ceq $binary -and (Get-FileHash -LiteralPath $binary).Hash -ceq $Pin
+        $query = @(& $binary --host 127.0.0.1 --port "$($record.port)" --no-tls sql -q 'SELECT 1 AS ready' -r csv)
+        $ready = $LASTEXITCODE -eq 0 -and $query -contains '1'
+
+        $null = & $Runner -Operation Stop -RepositoryRoot $Root -ProcessId $record.processId
+        $stoppedChild = $true
+        $retained = Get-Content -Raw -LiteralPath (Join-Path $record.root 'ownership.json') | ConvertFrom-Json
+        $exited = -not [IO.FileInfo]::new("/proc/$($record.processId)/exe").LinkTarget
+        [ordered]@{
+            VerifiedPrivateCopy=$verified
+            Ready=$ready
+            ProcessExitedBeforeRetirement=$exited -and $retained.state -ceq 'Stopped'
+            ExecutableRetired=-not (Test-Path -LiteralPath $binary)
+            DataAndReceiptsPreserved=$retained.processId -eq $record.processId -and $retained.binary -ceq $binary -and
+                (Test-Path -LiteralPath (Join-Path $record.root 'data') -PathType Container)
+        }
+    } finally {
+        if ($selector -and -not $stoppedChild) {
+            $null = & $Runner -Operation Stop -RepositoryRoot $Root -ProcessId $selector.processId
+        }
+        if ($stoppedChild -or -not $selector) { [IO.Directory]::Delete($Root, $true) }
+    }
+}
+
 $runner = Join-Path $RepositoryRoot 'tools/powershell/federation/Invoke-DoltTestInstance.ps1'
 $pin = 'EFD76F2FC49872949BE32DC925D695E6A73BCD0402BEC874A8BBF90912A3A9D4'
 $runtime = Join-Path $EvidenceRoot 'TestResults/dolt-test-instances/runtime'
@@ -71,12 +175,18 @@ try {
         $reflinkSupported = $LASTEXITCODE -eq 0
     } finally { [IO.File]::Delete($probe) }
     $independentInodes = $cacheInode -ne $firstInode -and $cacheInode -ne $otherInode -and $firstInode -ne $otherInode
-    $sharedWhenSupported = $independentInodes
-    if ($reflinkSupported) {
-        $extentOutput = @(& filefrag -v $source.path $first.binary $other.binary)
-        if ($LASTEXITCODE) { throw 'Could not inspect Dolt extent sharing.' }
-        $sharedWhenSupported = $independentInodes -and @($extentOutput | Where-Object { $_ -match '\bshared\b' }).Count -ge 3
-    }
+    if (-not $reflinkSupported) { throw 'The primary native cache fixture requires a clone-capable filesystem.' }
+    $pinnedExtents = @(Get-CacheProbeExtent -Path $source.path)
+    $cloneImages = @(
+        foreach ($owned in @($first, $other)) {
+            [ordered]@{
+                Path=$owned.binary
+                IndependentFile=$independentInodes
+                SharedExtentsWithPin=(Test-CacheProbeSharedExtent -PinnedExtents $pinnedExtents -Image $owned.binary)
+            }
+        }
+    )
+    $sharedWhenSupported = @($cloneImages | Where-Object { $_.IndependentFile -and $_.SharedExtentsWithPin }).Count -eq 2
     $badPinRoot = Join-Path $EvidenceRoot 'bad-pin'
     $badCache = Join-Path $badPinRoot "TestResults/dolt-test-instances/runtime/dolt-linux-$pin"
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $badCache))
@@ -91,6 +201,20 @@ try {
     $linked = $false
     try { $null = & $runner -Operation ResolveBinary -RepositoryRoot $linkedRoot }
     catch { $linked = $_.Exception.Message -like '*not a regular file*' }
+    $hardRoot = Join-Path $EvidenceRoot 'hard-linked-image'
+    $hardCache = Join-Path $hardRoot "TestResults/dolt-test-instances/runtime/dolt-linux-$pin"
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $hardCache))
+    $hardSource = Join-Path $hardRoot 'regular-pinned-source'
+    & (Get-Command cp -CommandType Application -ErrorAction Stop | Select-Object -First 1) --reflink=always -- $cache $hardSource
+    if ($LASTEXITCODE) { throw 'Could not stage a distinct source for the hard-link refusal.' }
+    $null = New-Item -ItemType HardLink -Path $hardCache -Target $hardSource
+    $hardLinked = $false
+    try { $null = & $runner -Operation ResolveBinary -RepositoryRoot $hardRoot }
+    catch { $hardLinked = $_.Exception.Message -like '*not an independently owned regular file*' }
+    finally {
+        [IO.File]::Delete($hardCache)
+        [IO.File]::Delete($hardSource)
+    }
     $failed = $false
     try { $null = & $runner -Operation Start -RepositoryRoot $EvidenceRoot -ResultPath $EvidenceRoot }
     catch { $failed = $_.Exception.Message -like '*Dolt result handoff failed*' }
@@ -134,33 +258,8 @@ try {
     $interruptedClean = $reconciled.state -ceq 'Failed' -and $reconciled.failure -ceq 'interrupted-start' -and
         -not (Test-Path -LiteralPath $pending[0].binary)
 
-    # A cross-filesystem, known byte fixture proves the copy fallback without staging another Dolt image.
-    $syntax = [System.Management.Automation.Language.Parser]::ParseFile($runner,[ref]$null,[ref]$null)
-    $helpers = @('Assert-DoltRuntimeFile','Copy-DoltRunImage','Remove-DoltRunImage')
-    foreach ($definition in $syntax.FindAll({
-        param($node)
-        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -cin $helpers
-    }, $false)) { . ([scriptblock]::Create($definition.Extent.Text)) }
-
-    $fallbackSource = Join-Path $EvidenceRoot 'fallback-source'
-    [IO.File]::WriteAllText($fallbackSource,'abc')
-    [IO.File]::SetUnixFileMode($fallbackSource,[IO.UnixFileMode]'UserRead, UserExecute')
-    $fallbackPin = 'BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD'
-    $cloneId = [guid]::NewGuid().ToString('N')
-    $fallbackRoot = Join-Path '/dev/shm' "dolt-cache-probe-$cloneId"
-    $fallbackRuntime = Join-Path $fallbackRoot 'runtime'
-    [void][IO.Directory]::CreateDirectory($fallbackRuntime)
-    $fallbackImage = Join-Path $fallbackRuntime "$cloneId.dolt"
-    $devices = & stat --format '%d' -- $fallbackSource $fallbackRoot
-    if ($LASTEXITCODE -or $devices[0] -ceq $devices[1]) { throw 'The fallback probe needs distinct source and destination filesystems.' }
-    Copy-DoltRunImage -Source $fallbackSource -Image $fallbackImage -Hash $fallbackPin
-    $fallbackVerified = (Get-FileHash -LiteralPath $fallbackImage).Hash -ceq $fallbackPin
-    Remove-DoltRunImage -Registry $fallbackRoot -Record @{
-        runId=$cloneId;binary=$fallbackImage;state='Stopped';processId=0
-    }
-    $fallbackRetired = -not (Test-Path -LiteralPath $fallbackImage)
-    [IO.Directory]::Delete($fallbackRuntime)
-    [IO.Directory]::Delete($fallbackRoot)
+    $fallbackRoot = Join-Path '/dev/shm' ("dolt-cache-lifetime-" + [guid]::NewGuid().ToString('N'))
+    $fallback = Invoke-CacheProbeFallbackLifetime -Runner $runner -Pinned $cache -Pin $pin -Root $fallbackRoot
     $observation = [ordered]@{
         PublishedCacheImages = @(Get-ChildItem -LiteralPath $runtime -File -Filter 'dolt-linux-*' | Where-Object Name -ceq "dolt-linux-$pin").Count
         StableResolvePath = $source.path -ceq $cache -and $secondSource.path -ceq $cache -and
@@ -175,12 +274,18 @@ try {
         LinkedImageRefused = $linked
         FailedLaunchImageRetired = $failedClean
         InterruptedLaunchImageRetired = $interruptedClean
-        FallbackImageVerifiedAndRetired = $fallbackVerified -and $fallbackRetired
+        FallbackImageVerifiedAndRetired = $fallback.VerifiedPrivateCopy -and $fallback.ExecutableRetired
+        ImageOwnership = [ordered]@{
+            SymbolicLinkRefused=$linked
+            HardLinkRefused=$hardLinked
+            CloneImages=$cloneImages
+            Fallback=$fallback
+        }
         StoppedImageRetired = -not (Test-Path -LiteralPath $first.binary)
         OtherLiveImagePreserved = $siblingReady
         DataAndReceiptsPreserved = $retained
     }
-    $observation | ConvertTo-Json -Compress
+    $observation | ConvertTo-Json -Depth 6 -Compress
 } finally {
     foreach ($job in $jobs) { Remove-Job -Job $job -Force }
     foreach ($run in @(Get-ChildItem -LiteralPath (Split-Path -Parent $runtime) -Directory | ForEach-Object {

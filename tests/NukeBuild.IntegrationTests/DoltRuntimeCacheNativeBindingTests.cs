@@ -5,7 +5,10 @@ using NukeBuild.Tests;
 namespace NukeBuild.IntegrationTests;
 
 /// <summary>Binds the mock-proven image lifecycle assertions to the native Linux integration runner.</summary>
-/// <remarks>2026-12-21, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+/// <remarks>
+/// 2026-12-21: TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+/// 2026-12-22: Require separate alias refusals, named clone evidence and a native non-reflink lifetime.
+/// </remarks>
 [Trait("Category", "Integration")]
 [Trait("Platform", "Linux")]
 public sealed class DoltRuntimeCacheNativeBindingTests
@@ -34,6 +37,7 @@ public sealed class DoltRuntimeCacheNativeBindingTests
         var observed = JsonSerializer.Deserialize<DoltRuntimeCacheContract.Observation>(result.Stdout);
         Assert.NotNull(observed);
         DoltRuntimeCacheContract.AssertContract(observed);
+        DoltRuntimeCacheContract.AssertImageOwnership(DoltRuntimeCacheContract.ReadImageOwnership(result.Stdout));
         TestContext.Current.TestOutputHelper?.WriteLine(result.Stdout);
     }
 }

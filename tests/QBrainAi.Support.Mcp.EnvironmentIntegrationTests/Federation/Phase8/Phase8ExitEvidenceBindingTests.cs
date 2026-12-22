@@ -102,25 +102,42 @@ internal static class Phase8ExitEvidenceBinding
 
             // When readbacks are asserted directly by provider tests, the named raw passing result is the observation.
             rows.Add(new(host!, link.CaseId, file.Candidate, link.TestName, (string)cell.Attribute("outcome")!,
-                file.Sha256, string.IsNullOrWhiteSpace(text) ? cell.ToString(SaveOptions.DisableFormatting) : text));
+                file.Sha256, string.IsNullOrWhiteSpace(text) ? cell.ToString(SaveOptions.DisableFormatting) : text)
+                { ExecutionId = Guid.Parse((string)cell.Attribute("executionId")!) });
         }
 
         Phase8ExitEvidenceContract.AssertComplete(new(candidate, input.Rows, [.. requirements]),
             new(candidate, [.. rows], [.. projected]));
         string[] requiredHosts = ["PAYTON-LEGION2", "LAB-OMARCHY"];
         Phase8ExitEvidenceContract.AssertCompleteWorkflowProof(requiredHosts,
-            requiredHosts.Select(host => ReadWorkflowProof(host, rows)).ToArray(),
+            requiredHosts.Select(host => ReadWorkflowProof(candidate, host, rows)).ToArray(),
             Assert.IsType<string>(canonicalMigrationBody), Assert.IsType<string>(projectedMigrationBody));
         output.WriteLine("Phase 8 candidate {0}, two-host scenario rows {1}, canonical criterion projections {2}, raw TRX files {3}.",
             candidate, rows.Count, projected.Count, parsed.Count);
     }
 
     /// <summary>Derives the group verdict inputs from each native test's original captured observations.</summary>
-    /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. A passing result without the two workflow observations fails the original receipt binding.</remarks>
-    private static Phase8ExitEvidenceContract.WorkflowProof ReadWorkflowProof(string host, List<Phase8ExitCaseReadback> rows)
+    /// <remarks>
+    /// 2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix. A passing result without the workflow observations fails binding.
+    /// 2026-12-22: FR-MCP-186, TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-RealHostAcceptanceMatrix.
+    /// Parse the in-flight deployment witnesses and require the original U12 ownership outcome.
+    /// </remarks>
+    private static Phase8ExitEvidenceContract.WorkflowProof ReadWorkflowProof(string candidate, string host, List<Phase8ExitCaseReadback> rows)
     {
         var deploy = Assert.Single(rows, row => row.Host == host && row.CaseId == "deployment/preflight");
         var recovery = Assert.Single(rows, row => row.Host == host && row.CaseId == "recovery/full-archive");
+        var ownership = Assert.Single(rows, row => row.Host == host && row.CaseId == "workflow/U12");
+        const string deploymentPrefix = "Phase8 deployment lifecycle v2: ";
+        const string ownershipPrefix = "Phase8 workflow ownership v2: ";
+        var deploymentWitnesses = deploy.Observation.Split('\n', StringSplitOptions.TrimEntries)
+            .Where(line => line.StartsWith(deploymentPrefix, StringComparison.Ordinal))
+            .Select(line => Assert.IsType<Phase8ExitEvidenceContract.DeploymentWitness>(
+                JsonSerializer.Deserialize<Phase8ExitEvidenceContract.DeploymentWitness>(line[deploymentPrefix.Length..],
+                    JsonSerializerOptions.Web))).ToArray();
+        var ownershipLine = Assert.Single(ownership.Observation.Split('\n', StringSplitOptions.TrimEntries),
+            line => line.StartsWith(ownershipPrefix, StringComparison.Ordinal));
+        Phase8ExitEvidenceContract.AssertDeploymentAndOwnershipEvidence(candidate, host, deploy, deploymentWitnesses,
+            ownership, ownershipLine[ownershipPrefix.Length..]);
         var serviceLines = Regex.Matches(deploy.Observation,
             @"^[ \t]*Phase8 deployment preservation v1: (ready|unattested|dirty) instance ([0-9a-f-]{36}), starts 1, stops 0, branch table definitions ([1-9][0-9]*)[ \t]*\r?$",
             RegexOptions.Multiline | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));

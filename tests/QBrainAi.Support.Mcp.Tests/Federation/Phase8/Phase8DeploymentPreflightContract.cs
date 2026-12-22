@@ -34,6 +34,27 @@ internal static class Phase8DeploymentPreflightContract
         Assert.Equal(before.BranchSchema, after.BranchSchema);
     }
 
+
+    /// <summary>Checks independent lifecycle observations that span the exact typed preflight request.</summary>
+    /// <remarks>2026-12-22: FR-MCP-186, TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch.</remarks>
+    internal static void AssertDeploymentLifecycle(Guid expectedRequestId, LifecycleWitness witness)
+    {
+        Assert.NotEqual(Guid.Empty, expectedRequestId);
+        Assert.Equal(expectedRequestId, witness.RequestId);
+        Assert.False(string.IsNullOrWhiteSpace(witness.Before.Endpoint));
+        Assert.NotEqual(Guid.Empty, witness.Before.InstanceId);
+        Assert.Equal(1, witness.Before.Starts);
+        Assert.Equal(0, witness.Before.Stops);
+        Assert.False(string.IsNullOrWhiteSpace(witness.Before.Configuration));
+        Assert.Equal(witness.Before, Assert.IsType<ServiceIdentity>(witness.InFlight));
+        Assert.Equal(witness.Before, witness.After);
+    }
+
+    /// <summary>Records the independently observed service identity, lifecycle and configuration without branch contents.</summary>
+    internal sealed record ServiceIdentity(string Endpoint, Guid InstanceId, int Starts, int Stops, string Configuration);
+
+    /// <summary>Links three observations to the actual typed preflight request handled during the invocation.</summary>
+    internal sealed record LifecycleWitness(Guid RequestId, ServiceIdentity Before, ServiceIdentity? InFlight, ServiceIdentity After);
     /// <summary>Identifies the service instance and the observable schema of each fixture branch at a boundary.</summary>
     internal sealed record ServiceBoundary(string Endpoint, Guid InstanceId, int Starts, int Stops,
         string Configuration, string[] BranchSchema);
