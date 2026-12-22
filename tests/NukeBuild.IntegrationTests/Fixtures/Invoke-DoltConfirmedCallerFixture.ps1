@@ -29,8 +29,40 @@ $runner=Join-Path $root 'tools/powershell/federation/Invoke-DoltTestInstance.ps1
 $registry=Join-Path $root 'TestResults/dolt-test-instances'
 $result=Join-Path $root "$InvocationId.tmp"
 $release=Join-Path $root "$InvocationId.release"
-if ((Test-Path -LiteralPath $registry) -or (Test-Path -LiteralPath $result) -or (Test-Path -LiteralPath $release)) {
+# 2026-12-22, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+# Caller registration accepts the two staged cache files without treating them as a prior run.
+if ((Test-Path -LiteralPath $result) -or (Test-Path -LiteralPath $release)) {
     throw 'The test-only caller requires an unused run-private scope.'
+}
+$testResults=Get-Item -LiteralPath (Split-Path -Parent $registry) -Force -ErrorAction Ignore
+$registryEntry=Get-Item -LiteralPath $registry -Force -ErrorAction Ignore
+if ($testResults -and (-not $testResults.PSIsContainer -or ($testResults.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+    throw 'The test-only caller requires a private TestResults directory.'
+}
+if ($registryEntry) {
+    if (-not $registryEntry.PSIsContainer -or ($registryEntry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The test-only caller requires a private registry directory.'
+    }
+
+    $expectedEntries=@{
+        'runtime'=$true
+        'runtime/dolt-windows-amd64.zip'=$false
+        'runtime/dolt-windows-amd64'=$true
+        'runtime/dolt-windows-amd64/bin'=$true
+        'runtime/dolt-windows-amd64/bin/dolt.exe'=$false
+    }
+    $entries=@(Get-ChildItem -LiteralPath $registry -Force -Recurse)
+    if ($entries.Count -ne $expectedEntries.Count) {
+        throw 'The test-only caller requires a complete staged runtime and no prior registry state.'
+    }
+    foreach ($entry in $entries) {
+        $relative=[IO.Path]::GetRelativePath($registry,$entry.FullName).Replace('\','/')
+        if (-not $expectedEntries.ContainsKey($relative) -or
+            $entry.PSIsContainer -ne $expectedEntries[$relative] -or
+            ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'The test-only caller requires a complete staged runtime and no prior registry state.'
+        }
+    }
 }
 if (-not $PSCmdlet.ShouldProcess($root,'exercise the private runner as a single test-owned registered caller')) { return }
 
