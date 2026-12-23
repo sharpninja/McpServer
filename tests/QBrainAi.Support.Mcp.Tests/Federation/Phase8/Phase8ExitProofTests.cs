@@ -208,6 +208,42 @@ public sealed class Phase8ExitProofTests
             Assert.ThrowsAny<XunitException>(Verify);
     }
 
+    /// <summary>Detects a restored configuration and a hidden reservation change independently of request outcome.</summary>
+    /// <remarks>2026-12-22: FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch.</remarks>
+    [Theory]
+    [InlineData("unchanged")]
+    [InlineData("transient-configuration")]
+    [InlineData("reservation-without-begin")]
+    [InlineData("missing-before-reservation")]
+    [InlineData("missing-after-reservation")]
+    [InlineData("middleware-only")]
+    [InlineData("wrong-request")]
+    public void NukeRefusalRejectsTransientConfigurationAndReservationSideEffects(string outcome)
+    {
+        var request = Guid.Parse("efc80649-ad17-4229-94fb-e3b6ada8ec0a");
+        var lifecycle = LifecycleProof(request);
+        Phase8DeploymentPreflightContract.AssertDeploymentLifecycle(request, lifecycle);
+
+        var dispatch = new Phase8DeploymentPreflightContract.DispatchWitness(request, true, 7, 7, "empty", "empty");
+        dispatch = outcome switch
+        {
+            "unchanged" => dispatch,
+            "transient-configuration" => dispatch with { ConfigurationRevisionAfter = 9 },
+            "reservation-without-begin" => dispatch with { ReservationAfter = "reserved-by-tampering-control" },
+            "missing-before-reservation" => dispatch with { ReservationBefore = null },
+            "missing-after-reservation" => dispatch with { ReservationAfter = null },
+            "middleware-only" => dispatch with { ObservedTypedDispatch = false },
+            "wrong-request" => dispatch with { RequestId = Guid.Parse("92d91369-6407-4113-805c-33ed7ba0c426") },
+            _ => throw new ArgumentOutOfRangeException(nameof(outcome)),
+        };
+
+        void Verify() => Phase8DeploymentPreflightContract.AssertDispatchPreserved(request, dispatch);
+        if (outcome == "unchanged")
+            Verify();
+        else
+            Assert.ThrowsAny<XunitException>(Verify);
+    }
+
     /// <summary>Provides an authored lifecycle fixture independent of the native service.</summary>
     private static Phase8DeploymentPreflightContract.LifecycleWitness LifecycleProof(Guid requestId)
     {

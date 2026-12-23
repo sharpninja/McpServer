@@ -108,6 +108,7 @@ internal static class Phase8ExitEvidenceBinding
 
         Phase8ExitEvidenceContract.AssertComplete(new(candidate, input.Rows, [.. requirements]),
             new(candidate, [.. rows], [.. projected]));
+        GatewayReportRecoveryContract.AssertBothGatewayClaimStates(candidate, rows);
         string[] requiredHosts = ["PAYTON-LEGION2", "LAB-OMARCHY"];
         Phase8ExitEvidenceContract.AssertCompleteWorkflowProof(requiredHosts,
             requiredHosts.Select(host => ReadWorkflowProof(candidate, host, rows)).ToArray(),
@@ -134,6 +135,17 @@ internal static class Phase8ExitEvidenceBinding
             .Select(line => Assert.IsType<Phase8ExitEvidenceContract.DeploymentWitness>(
                 JsonSerializer.Deserialize<Phase8ExitEvidenceContract.DeploymentWitness>(line[deploymentPrefix.Length..],
                     JsonSerializerOptions.Web))).ToArray();
+        const string dispatchPrefix = "Phase8 typed preflight dispatch: ";
+        var dispatchWitnesses = deploy.Observation.Split('\n', StringSplitOptions.TrimEntries)
+            .Where(line => line.StartsWith(dispatchPrefix, StringComparison.Ordinal))
+            .Select(line => Assert.IsType<Phase8DeploymentPreflightContract.DispatchWitness>(
+                JsonSerializer.Deserialize<Phase8DeploymentPreflightContract.DispatchWitness>(
+                    line[dispatchPrefix.Length..], Json))).ToArray();
+        Assert.Equal(3, dispatchWitnesses.Length);
+        Assert.Equal(3, deploymentWitnesses.Length);
+        for (var index = 0; index < deploymentWitnesses.Length; index++)
+            Phase8DeploymentPreflightContract.AssertDispatchPreserved(deploymentWitnesses[index].RequestId, dispatchWitnesses[index]);
+
         var ownershipLine = Assert.Single(ownership.Observation.Split('\n', StringSplitOptions.TrimEntries),
             line => line.StartsWith(ownershipPrefix, StringComparison.Ordinal));
         Phase8ExitEvidenceContract.AssertDeploymentAndOwnershipEvidence(candidate, host, deploy, deploymentWitnesses,

@@ -106,6 +106,64 @@ function Invoke-NativeDoltThreePeerObservation {
     if ($operationErrors.Count) { throw ($receipt.errors -join ' | ') }
 }
 
+function Get-NativeDoltWindowsStorage {
+    <#
+    .SYNOPSIS
+    Reads the kernel-reported volume capability, file identity and allocated extents of one staged file.
+    .NOTES
+    2026-12-22, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+    https://learn.microsoft.com/en-us/windows/desktop/api/FileAPI/nf-fileapi-getvolumeinformationbyhandlew
+    https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_get_retrieval_pointers
+    #>
+    param([string]$Path)
+
+    if (-not ('NativeDoltFixtureVolume' -as [type])) {
+        Add-Type -TypeDefinition @"
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+/// <summary>Reads volume identity and feature flags from an actual fixture file handle.</summary>
+public static class NativeDoltFixtureVolume
+{
+    /// <summary>Queries the Windows volume that backs an open file.</summary>
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetVolumeInformationByHandleW(SafeFileHandle file, IntPtr volumeName,
+        uint volumeNameSize, out uint serial, out uint maximumComponentLength, out uint flags,
+        IntPtr fileSystemName, uint fileSystemNameSize);
+
+    /// <summary>Returns the volume serial number and file-system flags.</summary>
+    public static uint[] Read(SafeFileHandle file)
+    {
+        if (!GetVolumeInformationByHandleW(file, IntPtr.Zero, 0, out uint serial, out _, out uint flags, IntPtr.Zero, 0))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        return new[] { serial, flags };
+    }
+}
+"@
+    }
+    $read=[IO.File]::Open($Path, 'Open', 'Read', 'Read')
+    try { $volume=[NativeDoltFixtureVolume]::Read($read.SafeFileHandle) } finally { $read.Dispose() }
+
+    $identityRows=@(& fsutil.exe file queryfileid $Path)
+    $identity=[regex]::Match(($identityRows -join ' '), '0x[0-9a-fA-F]+')
+    if ($LASTEXITCODE -ne 0 -or !$identity.Success) { throw "Cannot measure staged Dolt file identity: $Path" }
+
+    $canClone=[bool]($volume[1] -band 0x08000000)
+    $extents=@()
+    if ($canClone) {
+        $rows=@(& fsutil.exe file queryextents $Path)
+        if ($LASTEXITCODE -ne 0 -or !$rows.Count) { throw "Cannot measure allocated Dolt extents: $Path" }
+        $extents=@(foreach ($row in $rows) {
+            $hex=@([regex]::Matches($row, '0x[0-9a-fA-F]+') | ForEach-Object { $_.Value.ToLowerInvariant() })
+            if ($hex.Count -ne 3) { throw "Unrecognized allocated extent: $row" }
+            $hex -join ':'
+        })
+    }
+    return [ordered]@{ volume=$volume[0]; canClone=$canClone; fileId=$identity.Value.ToLowerInvariant(); extents=$extents }
+}
 function Copy-NativeDoltWindowsFixtureRuntime {
     <#
     .SYNOPSIS
@@ -157,7 +215,22 @@ function Copy-NativeDoltWindowsFixtureRuntime {
             (Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash -cne $hash) {
             throw "The staged Dolt fixture runtime differs from its verified source: $relative"
         }
-        $files[$relative]=[ordered]@{source=$source;target=$target;sha256=$hash}
+        $fileEvidence=[ordered]@{source=$source;target=$target;sha256=$hash}
+        if ($relative -ceq $imageRelative) {
+            $sourceStorage=Get-NativeDoltWindowsStorage -Path $source
+            $targetStorage=Get-NativeDoltWindowsStorage -Path $target
+            $sameVolume=$sourceStorage.volume -eq $targetStorage.volume
+            if ($entry.LinkType -or ($sameVolume -and $sourceStorage.fileId -ceq $targetStorage.fileId)) {
+                throw 'The scoped Dolt runtime is an alias of its source.'
+            }
+            if ($sameVolume -and $targetStorage.canClone -and
+                ($sourceStorage.extents -join ',') -cne ($targetStorage.extents -join ',')) {
+                throw 'The scoped Dolt executable failed to share verified source extents on the clone-capable volume.'
+            }
+            $fileEvidence.sourceStorage=$sourceStorage
+            $fileEvidence.targetStorage=$targetStorage
+        }
+        $files[$relative]=$fileEvidence
     }
     return [ordered]@{files=$files;retired=$false}
 }

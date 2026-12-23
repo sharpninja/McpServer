@@ -71,6 +71,53 @@ internal static class DoltRuntimeCacheContract
     /// <summary>Separates source alias refusal, named reflink evidence and the native fallback lifetime.</summary>
     internal sealed record ImageOwnership(bool SymbolicLinkRefused, bool HardLinkRefused,
         CloneImage[] CloneImages, FallbackLifetime Fallback);
+    /// <summary>Reports one independently retired Windows runtime and its underlying filesystem behavior.</summary>
+    /// <remarks>2026-12-22: TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+    internal sealed record WindowsRuntimeImage(string Root, string Path, bool SameVerifiedBytes, bool IndependentFile,
+        bool CloneCapable, bool SharedExtents, FallbackLifetime Lifetime, bool ParentAndSiblingPreserved);
+
+    /// <summary>Requires physical observations for all Windows roots and rejects same-content aliases.</summary>
+    /// <remarks>2026-12-22: TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+    internal static void AssertWindowsImageOwnership(bool symbolicLinkRefused, bool hardLinkRefused,
+        IReadOnlyList<WindowsRuntimeImage> images)
+    {
+        Assert.True(symbolicLinkRefused);
+        Assert.True(hardLinkRefused);
+        Assert.Equal(["Atlas", "lifecycle-a", "lifecycle-b"], images.Select(image => image.Root).Order(StringComparer.Ordinal));
+        Assert.Equal(images.Count, images.Select(image => image.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.All(images, image =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(image.Path));
+            Assert.True(image.SameVerifiedBytes && image.IndependentFile, image.Root);
+            Assert.Equal(image.CloneCapable, image.SharedExtents);
+            Assert.True(image.Lifetime.VerifiedPrivateCopy && image.Lifetime.Ready, image.Root);
+            Assert.True(image.Lifetime.ProcessExitedBeforeRetirement && image.Lifetime.ExecutableRetired, image.Root);
+            Assert.True(image.Lifetime.DataAndReceiptsPreserved && image.ParentAndSiblingPreserved, image.Root);
+        });
+    }
+
+    /// <summary>Checks file identity and complete source and target extent observations captured before retirement.</summary>
+    /// <remarks>2026-12-22: TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+    internal static void AssertWindowsFileStorage(WindowsFileStorage source, WindowsFileStorage target)
+    {
+        Assert.StartsWith("0x", source.FileId, StringComparison.Ordinal);
+        Assert.StartsWith("0x", target.FileId, StringComparison.Ordinal);
+        if (source.Volume == target.Volume)
+        {
+            Assert.NotEqual(source.FileId, target.FileId);
+            Assert.Equal(source.CanClone, target.CanClone);
+            if (target.CanClone)
+            {
+                Assert.NotEmpty(source.Extents);
+                Assert.Equal(source.Extents, target.Extents);
+            }
+        }
+    }
+
+    /// <summary>Kernel-derived volume capability, independent file identifier and physical extent tuples of a pinned image.</summary>
+    /// <remarks>2026-12-22: TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+    internal sealed record WindowsFileStorage(uint Volume, bool CanClone, string FileId, string[] Extents);
+
     /// <summary>Checks independently observed production or mock behavior against the acceptance criterion.</summary>
     internal static void AssertContract(Observation actual)
     {

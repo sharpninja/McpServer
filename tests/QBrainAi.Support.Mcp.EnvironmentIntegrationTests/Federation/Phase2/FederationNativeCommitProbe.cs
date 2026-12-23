@@ -133,7 +133,9 @@ public sealed partial class FederationLocalExecutionBindingTests
     internal static async Task VerifyPhase8PublicationWorkerAsync(FederationProjectRoute route,
         string connection, FederationNativeCloneRemote remote, string pin, string secret, FederationPublicationIntent intent,
         bool firstShare = false, Func<Phase8PublicationFailure, CancellationToken, Task>? recordFailure = null,
-        Action? workerVerified = null, Action? workerStopping = null)
+        Action? workerVerified = null, Action? workerStopping = null,
+        Func<Func<CancellationToken, Task<Phase8PublicationFailure>>, Task>? observeInterruption = null,
+        Func<Phase8PublicationFailure, CancellationToken, Task>? recordRecovery = null)
     {
         var settings = NativeWorkerSettings(route, remote, pin, secret);
         var tokens = new LocalTokenIssuer($"fed.project.{route.ProjectId:D}.read fed.project.{route.ProjectId:D}.publish");
@@ -144,7 +146,12 @@ public sealed partial class FederationLocalExecutionBindingTests
             await node.PrepareAsync();
             if (firstShare)
                 await node.RequestPhase8FirstShareAsync(intent, tokens.Issue(route.OwnerSubjectId));
+            if (observeInterruption is not null)
+                await observeInterruption(cancellation => node.ReadPhase8PublicationStateAsync(intent, cancellation));
             await node.ObservePhase8PublicationAsync(intent, recordFailure, firstShare);
+            if (recordRecovery is not null)
+                await recordRecovery(await node.ReadPhase8PublicationStateAsync(intent, TestContext.Current.CancellationToken),
+                    TestContext.Current.CancellationToken);
             workerVerified?.Invoke();
         }
         finally
@@ -190,7 +197,8 @@ public sealed partial class FederationLocalExecutionBindingTests
     /// <remarks>2026-12-13: TASK-FEDPH6-001, FR-MCP-178 ac-ThreeWriterCleanConvergence and TEST-MCP-226.</remarks>
     internal static async Task VerifyPhase6IncomingOriginAsync(FederationProjectRoute route,
         string connection, FederationNativeCloneRemote remote, string pin, string secret, string expectedHead,
-        Func<CancellationToken, Task<bool>> acknowledged, Func<string> readHubWork, Uri? controlOrigin = null)
+        Func<CancellationToken, Task<bool>> acknowledged, Func<string> readHubWork, Uri? controlOrigin = null,
+        TimeSpan? controlRequestTimeout = null)
     {
         var settings = NativeWorkerSettings(route, remote, pin, secret);
         settings[$"Mcp:Federation:InitialClone:{route.ProjectId:D}:Endpoint"] = remote.Endpoint.AbsoluteUri;
@@ -199,7 +207,7 @@ public sealed partial class FederationLocalExecutionBindingTests
         if (controlOrigin is not null)
             settings["Mcp:Federation:HubGatewayOrigin"] = controlOrigin.GetLeftPart(UriPartial.Authority);
         await using var node = new NativeLocalExecutionProbe(route.NodeId, "LocalProxy", editingSession: null,
-            issuer: new LocalTokenIssuer(), settings: settings, externalProject: connection);
+            issuer: new LocalTokenIssuer(), settings: settings, externalProject: connection, controlRequestTimeout: controlRequestTimeout);
         await node.PrepareAsync();
         await node.ObservePhase6IncomingAsync(expectedHead, acknowledged, readHubWork, route.Branch);
     }
@@ -994,6 +1002,22 @@ public sealed partial class FederationLocalExecutionBindingTests
         /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-175 ac-OfflineCommitDiscoveredAfterRestart and TEST-MCP-223.</remarks>
         internal Task ObservePhase8PublicationAsync(FederationPublicationIntent intent) =>
             ObservePhase8PublicationAsync(intent, recordFailure: null);
+
+        /// <summary>Reads the exact authored intent and local refs independently of the worker's response.</summary>
+        /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge.</remarks>
+        internal async Task<Phase8PublicationFailure> ReadPhase8PublicationStateAsync(FederationPublicationIntent intent,
+            CancellationToken cancellation)
+        {
+            var branch = Route.ForBranch(intent.Scope.Branch);
+            var actual = await CommitHistory.ReadPublicationIntentAsync(branch, intent.RequestId, cancellation);
+            Assert.Equal((intent.Scope, intent.RequestId, intent.Head, intent.Actor),
+                (actual.Scope, actual.RequestId, actual.Head, actual.Actor));
+            var store = Host.Services.GetRequiredService<FederationCommitIntentStore>();
+            var acknowledged = await store.IsAcknowledgedAsync(intent, cancellation);
+            var local = await CommitHistory.StatusAsync(branch, cancellation);
+            var main = await CommitHistory.StatusAsync(Route.ForBranch("main"), cancellation);
+            return new(!acknowledged, acknowledged, local.Local.Head, main.Local.Head);
+        }
 
         /// <summary>Reads the pending intent and exact local refs before reporting an observation timeout.</summary>
         /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>

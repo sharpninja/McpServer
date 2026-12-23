@@ -130,6 +130,45 @@ public sealed class DoltTestInstanceNativeBindingTests
         }
     }
 
+    /// <summary>Verifies Windows alias refusal and a live fallback executable on a volume without cloning.</summary>
+    /// <remarks>2026-12-22: TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+    [Fact]
+    [Trait("Platform", "Windows")]
+    public async Task WindowsRefusesAliasesAndRetiresAnIndependentFallback()
+    {
+        var root = FindRepositoryRoot();
+        var evidence = Path.Combine(root, "TestResults", "dolt-windows-fallback-" + Guid.NewGuid().ToString("N"));
+        var script = Path.Combine(root, "tests", "NukeBuild.IntegrationTests", "Fixtures", "Measure-DoltWindowsRuntimeFallback.ps1");
+        var start = new ProcessStartInfo("pwsh.exe") { WorkingDirectory = root };
+        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-File", script,
+                     "-RepositoryRoot", root, "-EvidenceRoot", evidence })
+            start.ArgumentList.Add(argument);
+
+        var result = await BoundedProcess.RunAsync(start, TimeSpan.FromMinutes(3), TestContext.Current.CancellationToken);
+        Assert.True(result.ExitCode == 0, $"Windows Dolt fallback evidence {evidence}. {result.Stdout}{result.Stderr}");
+        using var receipt = JsonDocument.Parse(result.Stdout);
+        var proof = receipt.RootElement;
+        Assert.True(proof.GetProperty("SymbolicLinkRefused").GetBoolean());
+        Assert.True(proof.GetProperty("HardLinkRefused").GetBoolean());
+        Assert.True(proof.GetProperty("ParentPinRetained").GetBoolean());
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var source = Assert.IsType<DoltRuntimeCacheContract.WindowsFileStorage>(
+            proof.GetProperty("SourceStorage").Deserialize<DoltRuntimeCacheContract.WindowsFileStorage>(options));
+        var target = Assert.IsType<DoltRuntimeCacheContract.WindowsFileStorage>(
+            proof.GetProperty("TargetStorage").Deserialize<DoltRuntimeCacheContract.WindowsFileStorage>(options));
+        DoltRuntimeCacheContract.AssertWindowsFileStorage(source, target);
+        Assert.False(target.CanClone);
+        var held = Assert.IsType<DoltRuntimeCacheContract.FallbackLifetime>(
+            proof.GetProperty("Fallback").Deserialize<DoltRuntimeCacheContract.FallbackLifetime>());
+        Assert.True(held.VerifiedPrivateCopy);
+        Assert.True(held.Ready);
+        Assert.True(held.ProcessExitedBeforeRetirement);
+        Assert.True(held.ExecutableRetired);
+        Assert.True(held.DataAndReceiptsPreserved);
+        TestContext.Current.TestOutputHelper?.WriteLine($"Windows Dolt fallback evidence {evidence}.");
+        TestContext.Current.TestOutputHelper?.WriteLine(result.Stdout);
+    }
+
     /// <summary>Verifies both generated roots received and retired their own exact pinned runtime files.</summary>
     /// <remarks>2026-12-22: TR-MCP-FEDERATION-013, TEST-MCP-234 ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
     private static void AssertGeneratedWindowsRuntimeRetired(string repository, string evidence)
@@ -158,6 +197,15 @@ public sealed class DoltTestInstanceNativeBindingTests
                 Assert.Equal(source, file.GetProperty("source").GetString(), ignoreCase: true);
                 Assert.Equal(target, file.GetProperty("target").GetString(), ignoreCase: true);
                 Assert.False(File.Exists(target));
+                if (relative.EndsWith(".exe", StringComparison.Ordinal))
+                {
+                    var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+                    var sourceStorage = Assert.IsType<DoltRuntimeCacheContract.WindowsFileStorage>(
+                        file.GetProperty("sourceStorage").Deserialize<DoltRuntimeCacheContract.WindowsFileStorage>(options));
+                    var targetStorage = Assert.IsType<DoltRuntimeCacheContract.WindowsFileStorage>(
+                        file.GetProperty("targetStorage").Deserialize<DoltRuntimeCacheContract.WindowsFileStorage>(options));
+                    DoltRuntimeCacheContract.AssertWindowsFileStorage(sourceStorage, targetStorage);
+                }
                 using var stream = File.OpenRead(source);
                 Assert.Equal(file.GetProperty("sha256").GetString(),
                     Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)));

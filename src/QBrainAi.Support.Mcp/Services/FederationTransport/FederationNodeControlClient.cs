@@ -23,6 +23,17 @@ internal sealed class FederationNodeControlClient : IDisposable
 
     /// <summary>Constructs the control transport with a single verified origin and certificate pin.</summary>
     internal FederationNodeControlClient(FederationOptions options, IConfiguration configuration)
+        : this(options, configuration, TimeSpan.FromSeconds(10))
+    {
+    }
+
+    /// <summary>Constructs the verified control transport with an explicit request budget for an isolated host.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-234 ac-RealHostAcceptanceMatrix. The gateway restart fixture can hold
+    /// a current report through the independent outage checks.</remarks>
+    /// <param name="options">The federation origin and certificate pin.</param>
+    /// <param name="configuration">The configuration used to resolve control and native transport settings.</param>
+    /// <param name="requestTimeout">The overall timeout for each control HTTP request.</param>
+    internal FederationNodeControlClient(FederationOptions options, IConfiguration configuration, TimeSpan requestTimeout)
     {
         _configuration = configuration;
         if (!Uri.TryCreate(options.HubGatewayOrigin, UriKind.Absolute, out var origin) ||
@@ -43,7 +54,7 @@ internal sealed class FederationNodeControlClient : IDisposable
         })
         {
             BaseAddress = origin,
-            Timeout = TimeSpan.FromSeconds(10),
+            Timeout = requestTimeout,
         };
     }
 

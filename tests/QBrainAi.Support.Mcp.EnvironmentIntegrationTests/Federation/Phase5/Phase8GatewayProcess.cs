@@ -134,7 +134,7 @@ internal sealed class Phase8GatewayProcess(Phase8GatewayProcess.Input input, Fun
         };
         start.ArgumentList.Add(entry.Assembly.Location);
         start.ArgumentList.Add("-method");
-        start.ArgumentList.Add(entry.FullName + "." + nameof(Phase8.Phase8GatewayReportRestartTests.GatewayRestartAtReportPreservesTheExactReceipt));
+        start.ArgumentList.Add(entry.FullName + "." + nameof(Phase8.Phase8GatewayReportRestartTests.GatewayRestartAtReportReplaysCurrentAndRejectsSupersededClaim));
         start.Environment[ChildMode] = ready;
         var child = Process.Start(start) ?? throw new InvalidOperationException("Could not start the owned gateway.");
         _child = child;

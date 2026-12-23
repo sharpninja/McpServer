@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using NukeBuild.Tests;
 using QBrainAi.Support.Mcp.Tests.Federation.Phase0;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase8;
@@ -135,6 +136,10 @@ internal static class Phase8ThreePeerFixture
                 Path.GetFullPath(file.Target), ignoreCase: true);
             Assert.True(File.Exists(file.Source));
             Assert.False(File.Exists(file.Target));
+            if (relative.EndsWith(".exe", StringComparison.Ordinal))
+                DoltRuntimeCacheContract.AssertWindowsFileStorage(
+                    Assert.IsType<DoltRuntimeCacheContract.WindowsFileStorage>(file.SourceStorage),
+                    Assert.IsType<DoltRuntimeCacheContract.WindowsFileStorage>(file.TargetStorage));
             using var source = File.OpenRead(file.Source);
             Assert.Equal(file.Sha256, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(source)));
         }
@@ -151,5 +156,6 @@ internal static class Phase8ThreePeerFixture
     private sealed record FixtureRuntime(Dictionary<string, FixtureRuntimeFile> Files, bool Retired);
 
     /// <summary>Paths and observed checksum of one private runtime file before fixture startup.</summary>
-    private sealed record FixtureRuntimeFile(string Source, string Target, string Sha256);
+    private sealed record FixtureRuntimeFile(string Source, string Target, string Sha256,
+        DoltRuntimeCacheContract.WindowsFileStorage? SourceStorage, DoltRuntimeCacheContract.WindowsFileStorage? TargetStorage);
 }

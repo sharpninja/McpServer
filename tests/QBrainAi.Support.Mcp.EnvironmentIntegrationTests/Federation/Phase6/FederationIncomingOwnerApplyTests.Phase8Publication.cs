@@ -13,6 +13,7 @@ using QBrainAi.Support.Mcp.Storage.Database;
 using static QBrainAi.Support.Mcp.Services.FederationDetachedRefTransfer;
 using Contract = QBrainAi.Support.Mcp.Tests.Federation.Phase6.FederationMergeReviewContract;
 using Feature = QBrainAi.Support.Mcp.Tests.Federation.Phase8.FederationThreePeerAcceptanceContract;
+using DeliveryTrace = QBrainAi.Support.Mcp.Tests.Federation.Phase8.FirstShareDeliveryTraceContract;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase6;
 
@@ -98,12 +99,13 @@ public sealed partial class FederationIncomingOwnerApplyTests
         bool restartWorkerAtReport = false, Func<Task>? restartDoltAtReport = null,
         bool restartApplicationAtReport = false, bool restartGatewayAtReport = false, bool restartIssuerAtReport = false,
         bool restartControlAtReport = false, bool restartAuditAtReport = false,
-        bool? interruptFirstShareAfterAcceptance = null)
+        bool? interruptFirstShareAfterAcceptance = null, bool? interruptContinuationAfterAcceptance = null, bool supersedeGatewayReport = false)
     {
         const string initialTitle = "Shared baseline";
         const string authoredTitle = "Explicitly published";
         const string hubDraftTitle = "Hub's unpublished draft";
         const string readTitle = "SELECT Title FROM TodoItems WHERE WorkspaceId='atlas' AND Id='T1'";
+        var continuationRequest = Guid.NewGuid();
         var token = TestContext.Current.CancellationToken;
         var directory = Directory.CreateTempSubdirectory("qbrain-fed-single-publisher-");
         try
@@ -200,10 +202,10 @@ public sealed partial class FederationIncomingOwnerApplyTests
                             return new Phase8SinglePublisherEvidence(project, routes['A'].NodeId, baseline, feature, [], null,
                                 FirstShareInterruption: interruption);
 
-                        var workflow = await ObserveFeatureContinuationAsync(hub, routes, a, b, h, shared,
-                            leases, control, baseline, feature, token);
+                        var (workflow, continuation) = await ObserveFeatureContinuationAsync(hub, routes, a, b, h, shared,
+                            leases, control, baseline, feature, continuationRequest, interruptContinuationAfterAcceptance, token);
                         return new Phase8SinglePublisherEvidence(project, routes['A'].NodeId, baseline, feature, [], null,
-                            FeatureWorkflow: workflow);
+                            FeatureWorkflow: workflow, ContinuationInterruption: continuation);
                     }
 
                     if (partition)
@@ -269,9 +271,11 @@ public sealed partial class FederationIncomingOwnerApplyTests
                 retainReviews: reviewConflict, restartWorkerAtReport: restartWorkerAtReport,
                 restartApplicationAtReport: restartApplicationAtReport, restartGatewayAtReport: restartGatewayAtReport,
                 restartIssuerAtReport: restartIssuerAtReport,
+                supersedeGatewayReport: supersedeGatewayReport,
                 restartControlAtReport: restartControlAtReport,
                 restartAuditAtReport: restartAuditAtReport,
                 interruptFirstShareAfterAcceptance: interruptFirstShareAfterAcceptance,
+                interruptContinuation: interruptContinuationAfterAcceptance is { } after ? (continuationRequest, after) : null,
                 restartDoltAtReport: restartDoltAtReport is null ? null : async () =>
                 {
                     await b.CloseAsync();
@@ -356,11 +360,12 @@ public sealed partial class FederationIncomingOwnerApplyTests
     /// <summary>Continues the public feature from a second peer and deliberately incorporates it through the authorized merge.</summary>
     /// <remarks>2026-12-20: TASK-FEDPH8-001 U08, FR-MCP-177, TR-MCP-FEDERATION-004,
     /// TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge. Reuses the mock-validated workflow readbacks.</remarks>
-    private static async Task<Feature.FeatureWorkflowReadback> ObserveFeatureContinuationAsync(
+    private static async Task<(Feature.FeatureWorkflowReadback Workflow, Phase8ContinuationEvidence? Interruption)>
+        ObserveFeatureContinuationAsync(
         FederationHubIdentityBindingTests.Phase8PublicationHub hub, IReadOnlyDictionary<char, FederationProjectRoute> routes,
         MySqlConnection a, MySqlConnection b, MySqlConnection h, MySqlConnection shared,
         FederationBranchEditLeaseStore leases, IServiceScopeFactory control, string baseline,
-        FederationHubPublicationReceipt first, CancellationToken token)
+        FederationHubPublicationReceipt first, Guid secondRequest, bool? interruptAfterAcceptance, CancellationToken token)
     {
         const string branch = "feature/search";
         var bFeature = routes['B'].ForBranch(branch);
@@ -387,13 +392,25 @@ public sealed partial class FederationIncomingOwnerApplyTests
             Database = shared.Database + "/" + branch,
         }.ConnectionString);
         await sharedFeature.OpenAsync(token);
-        var secondRequest = Guid.NewGuid();
+
         var f2 = await CommitPhase8DraftAsync(bFeature, selection.Head, "F2", secondRequest,
             () => ScalarAsync(featureConnection, "UPDATE TodoItems SET Priority='high' WHERE WorkspaceId='atlas' AND Id='T1'", token),
             sharedFeature, leases, control, token);
         // 2026-12-22: TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge.
-        var second = await hub.PublishContinuationAsync(bFeature, b.ConnectionString, secondRequest, f2,
-            first.PublishedHead, first.PublishedGeneration + 1, (baseline, ReadContinuationMainHeadsAsync));
+        Phase8ContinuationEvidence? interruption = null;
+        FederationHubPublicationReceipt second;
+        if (interruptAfterAcceptance.HasValue)
+        {
+            var observed = await hub.PublishInterruptedContinuationAsync(bFeature, b.ConnectionString, secondRequest, f2,
+                first.PublishedHead, first.PublishedGeneration + 1, ReadContinuationMainHeadsAsync);
+            second = observed.Receipt;
+            interruption = new(secondRequest, first.PublishedHead, f2, observed.Interrupted, observed.Recovered);
+        }
+        else
+        {
+            second = await hub.PublishContinuationAsync(bFeature, b.ConnectionString, secondRequest, f2,
+                first.PublishedHead, first.PublishedGeneration + 1, (baseline, ReadContinuationMainHeadsAsync));
+        }
 
         async Task<string[]> ReadContinuationMainHeadsAsync(CancellationToken cancellation)
         {
@@ -430,9 +447,9 @@ public sealed partial class FederationIncomingOwnerApplyTests
         var publicAfter = (await FederationHistorySql.ReadStateAsync(shared, token)).Head;
         var names = new[] { "FED-ATLAS-A", "FED-ATLAS-B", "FED-ATLAS-H" };
         var peerReadbacks = names.Select((name, index) => new Feature.FeaturePeerReadback(name, before[index], after[index])).ToArray();
-        return new(baseline, first.PublishedHead, f2, merged.Head, first.PublishedHead, second.PublishedHead, publicBefore,
+        return (new(baseline, first.PublishedHead, f2, merged.Head, first.PublishedHead, second.PublishedHead, publicBefore,
             publicAfter, parents, [ancestor], peerReadbacks, selection.EditBranch, selection.OtherBranch,
-            reviewedHead, selection.Head, merged.RefusalStatus, merged.RefusalCode);
+            reviewedHead, selection.Head, merged.RefusalStatus, merged.RefusalCode), interruption);
 
         async Task<string[]> ReadMainHeadsAsync()
         {
@@ -595,7 +612,13 @@ public sealed partial class FederationIncomingOwnerApplyTests
         FederationHubPublicationReceipt Publication, FederationHubIdentityBindingTests.Phase8ReceivedGeneration[] Receivers,
         FederationHistoryState? RetainedHubDraft, Phase8ConflictEvidence? ReviewedConflict = null,
         Phase8DirtyEvidence? DirtyIncoming = null, Phase8PartitionEvidence? Partition = null,
-        Feature.FeatureWorkflowReadback? FeatureWorkflow = null, Phase8FirstShareEvidence? FirstShareInterruption = null);
+        Feature.FeatureWorkflowReadback? FeatureWorkflow = null, Phase8FirstShareEvidence? FirstShareInterruption = null,
+        Phase8ContinuationEvidence? ContinuationInterruption = null);
+
+    /// <summary>Pairs the exact B publication with independently observed interrupted and recovered state.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge.</remarks>
+    internal sealed record Phase8ContinuationEvidence(Guid Request, string PreviousFeature, string Candidate,
+        DeliveryTrace.ContinuationRecoveryState Interrupted, DeliveryTrace.ContinuationRecoveryState Recovered);
 
     /// <summary>Pairs the fixture-authored request and F1 with observations from the native worker and hub.</summary>
     /// <remarks>2026-12-21: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>

@@ -93,6 +93,60 @@ public sealed class DoltRuntimeCacheTests
         else
             Assert.Throws<JsonException>(() => ReadImageOwnership(truncated));
     }
+    /// <summary>Accepts Windows ownership proof only with independent observations for each exact fixture root.</summary>
+    /// <remarks>2026-12-22: TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+    [Theory]
+    [InlineData("clone")]
+    [InlineData("fallback")]
+    [InlineData("hard-link")]
+    [InlineData("symbolic-link")]
+    [InlineData("same-file")]
+    [InlineData("wrong-bytes")]
+    [InlineData("atlas-extents")]
+    [InlineData("first-root-extents")]
+    [InlineData("second-root-extents")]
+    [InlineData("wrong-fallback-capability")]
+    [InlineData("missing-root")]
+    [InlineData("same-path")]
+    [InlineData("retired-before-exit")]
+    [InlineData("fallback-no-readiness")]
+    [InlineData("sibling-removed")]
+    [InlineData("receipts-removed")]
+    public void WindowsOwnedRootsVerifySharedExtentsAndRejectRuntimeAliases(string outcome)
+    {
+        var cloneCapable = outcome is not ("fallback" or "wrong-fallback-capability" or "fallback-no-readiness");
+        var lifetime = new FallbackLifetime(true, true, true, true, true);
+        WindowsRuntimeImage[] images =
+        [
+            new("Atlas", "F:/test/Atlas/dolt.exe", true, true, cloneCapable, cloneCapable, lifetime, true),
+            new("lifecycle-a", "F:/test/lifecycle-a/dolt.exe", true, true, cloneCapable, cloneCapable, lifetime, true),
+            new("lifecycle-b", "F:/test/lifecycle-b/dolt.exe", true, true, cloneCapable, cloneCapable, lifetime, true),
+        ];
+
+        images = outcome switch
+        {
+            "same-file" => [images[0] with { IndependentFile = false }, images[1], images[2]],
+            "wrong-bytes" => [images[0], images[1] with { SameVerifiedBytes = false }, images[2]],
+            "atlas-extents" => [images[0] with { SharedExtents = false }, images[1], images[2]],
+            "first-root-extents" => [images[0], images[1] with { SharedExtents = false }, images[2]],
+            "second-root-extents" => [images[0], images[1], images[2] with { SharedExtents = false }],
+            "wrong-fallback-capability" => [images[0], images[1], images[2] with { SharedExtents = true }],
+            "missing-root" => [images[0], images[1]],
+            "same-path" => [images[0], images[1], images[2] with { Path = images[0].Path }],
+            "retired-before-exit" => [images[0], images[1] with { Lifetime = lifetime with { ProcessExitedBeforeRetirement = false } }, images[2]],
+            "fallback-no-readiness" => [images[0], images[1], images[2] with { Lifetime = lifetime with { Ready = false } }],
+            "sibling-removed" => [images[0], images[1], images[2] with { ParentAndSiblingPreserved = false }],
+            "receipts-removed" => [images[0] with { Lifetime = lifetime with { DataAndReceiptsPreserved = false } }, images[1], images[2]],
+            _ => images,
+        };
+
+        void Verify() => AssertWindowsImageOwnership(outcome != "symbolic-link", outcome != "hard-link", images);
+        if (outcome is "clone" or "fallback")
+            Verify();
+        else
+            Assert.ThrowsAny<XunitException>(Verify);
+    }
+
     /// <summary>Provides authored evidence for two independent images and a clean fallback lifetime.</summary>
     private static ImageOwnership Ownership() =>
         new(true, true, [new("node-a/dolt", true, true), new("node-b/dolt", true, true)], new(true, true, true, true, true));

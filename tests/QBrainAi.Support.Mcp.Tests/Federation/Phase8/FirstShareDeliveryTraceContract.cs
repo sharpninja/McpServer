@@ -108,6 +108,49 @@ internal static class FirstShareDeliveryTraceContract
         Assert.Equal(receiptId.HasValue ? candidate : previousFeature, observed.PublicFeatureHead);
     }
 
+    /// <summary>Records independently read B intent, native refs, and durable acknowledgement at one observation point.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge.</remarks>
+    internal sealed record ContinuationRecoveryState(Guid RequestId, string LocalHead, string? StagingHead,
+        string PublicHead, IReadOnlyList<string> MainHeads, Guid? ReceiptId, int ReceiptCount,
+        bool Pending, bool Acknowledged);
+
+    /// <summary>Checks the forced interruption and automatic recovery of the same durable continuation intent.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge.</remarks>
+    internal static void AssertContinuationRecovery(Guid requestId, string previousFeature, string candidate,
+        string mainHead, bool acceptedBeforeInterruption, ContinuationRecoveryState interrupted,
+        ContinuationRecoveryState recovered)
+    {
+        Assert.NotEqual(Guid.Empty, requestId);
+        Assert.Equal(requestId, interrupted.RequestId);
+        Assert.Equal(requestId, recovered.RequestId);
+        Assert.Equal(candidate, interrupted.LocalHead);
+        Assert.Equal(candidate, recovered.LocalHead);
+        Assert.Equal(candidate, interrupted.StagingHead);
+        Assert.Equal([mainHead, mainHead, mainHead, mainHead], interrupted.MainHeads);
+        Assert.Equal(interrupted.MainHeads, recovered.MainHeads);
+        Assert.True(interrupted.Pending);
+        Assert.False(interrupted.Acknowledged);
+        Assert.False(recovered.Pending);
+        Assert.True(recovered.Acknowledged);
+        Assert.Equal(candidate, recovered.PublicHead);
+        Assert.Equal(1, recovered.ReceiptCount);
+        var finalReceipt = Assert.IsType<Guid>(recovered.ReceiptId);
+        Assert.NotEqual(Guid.Empty, finalReceipt);
+
+        if (acceptedBeforeInterruption)
+        {
+            Assert.Equal(candidate, interrupted.PublicHead);
+            Assert.Equal(1, interrupted.ReceiptCount);
+            Assert.Equal(finalReceipt, interrupted.ReceiptId);
+        }
+        else
+        {
+            Assert.Equal(previousFeature, interrupted.PublicHead);
+            Assert.Equal(0, interrupted.ReceiptCount);
+            Assert.Null(interrupted.ReceiptId);
+        }
+    }
+
     /// <summary>Verifies the exact expected stages, attribution, and independently read durable state.</summary>
     internal static void AssertWitness(Witness observed, Guid requestId, Origin origin, string localHead,
         string mainHead, Guid? receiptId, IReadOnlyList<Stage> expectedStages)

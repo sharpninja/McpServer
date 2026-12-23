@@ -44,7 +44,8 @@ public sealed partial class FederationHubIdentityBindingTests
         bool restartWorkerAtReport = false, Func<Task>? restartDoltAtReport = null,
         bool restartApplicationAtReport = false, bool restartGatewayAtReport = false, bool restartIssuerAtReport = false,
         bool restartControlAtReport = false, bool restartAuditAtReport = false,
-        bool? interruptFirstShareAfterAcceptance = null)
+        bool? interruptFirstShareAfterAcceptance = null,
+        (Guid Request, bool AfterAcceptance)? interruptContinuation = null, bool supersedeGatewayReport = false)
     {
         const string branch = "main";
         var scopeName = $"fed.project.{project:D}.publish";
@@ -68,7 +69,9 @@ public sealed partial class FederationHubIdentityBindingTests
         var primaryWriter = Assert.Single(writers, writer => writer.Label == primary);
         var firstShareGate = interruptFirstShareAfterAcceptance is { } afterAcceptance
             ? new Phase8FirstShareGate(project, primaryWriter.Request, afterAcceptance)
-            : null;
+            : interruptContinuation is { } continuation
+                ? new Phase8FirstShareGate(project, continuation.Request, continuation.AfterAcceptance)
+                : null;
         await using var databases = new OwnedSqlServerDatabases();
         using var reportControlStore = restartControlAtReport
             ? new LocalProjectDoltFixture(directory.CreateSubdirectory("report-control-store").FullName)
@@ -169,7 +172,7 @@ public sealed partial class FederationHubIdentityBindingTests
             return new(input, origin => CreateClient(origin, certificate));
         }
         var reportGate = restartWorkerAtReport || retainHeldReport
-            ? new Phase8ReportRestartGate(passHeldRequest: retainHeldReport)
+            ? new Phase8ReportRestartGate(passHeldRequest: retainHeldReport && !supersedeGatewayReport)
             : null;
         await using var host = await StartHostAsync(configuration);
         using var client = CreateClient(new Uri(address), certificate);
@@ -215,7 +218,7 @@ public sealed partial class FederationHubIdentityBindingTests
                 subscriptions, clone, readRemote, native.Remote, certificate.GetCertHashString(HashAlgorithmName.SHA256),
                 control.Provider, WithRefreshedReaderAsync, DisconnectPeer, token, reportGate, restartDoltAtReport, restartApplicationAtReport,
                 host.Services.GetService<FederationAuditLedger>(), () => reportGateway, issuerProcess, reportControlStore, reportAuditStore,
-                directory, firstShareGate, automaticRoot));
+                directory, firstShareGate, automaticRoot, supersedeGatewayReport));
         }
         catch (Xunit.Sdk.XunitException) when (automaticMerges || retainReviews)
         {
@@ -578,6 +581,10 @@ public sealed partial class FederationHubIdentityBindingTests
         /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker.</remarks>
         internal bool InterruptsBeforeAcceptance => !afterAcceptance;
 
+        /// <summary>Identifies the one fixture request whose delivery this gate interrupts.</summary>
+        /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge.</remarks>
+        internal bool Targets(Guid requestId) => request == requestId;
+
         /// <summary>Returns the first bound acceptance request after it reaches the chosen boundary.</summary>
         internal Task<FederationPublicationRequest> Interrupted => _interrupted.Task;
 
@@ -700,7 +707,7 @@ public sealed partial class FederationHubIdentityBindingTests
         Func<(FederationNativeCloneRemote Remote, Phase8GatewayProcess Process)?> currentReportGateway,
         Phase8GatewayProcess? reportIssuer, LocalProjectDoltFixture? reportControlStore,
         LocalProjectDoltFixture? reportAuditStore, DirectoryInfo directory, Phase8FirstShareGate? firstShareGate,
-        string? automaticRoot)
+        string? automaticRoot, bool supersedeGatewayReport)
     {
         /// <summary>Gets enrollment and initial polling evidence for the three isolated writers.</summary>
         /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-176 ac-DifferentHostPathsSameProject,
@@ -871,6 +878,89 @@ public sealed partial class FederationHubIdentityBindingTests
             }
         }
 
+        /// <summary>Exercises the enrolled feature writer's real worker at the two acceptance interruptions.</summary>
+        /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge.</remarks>
+        internal async Task<(FederationHubPublicationReceipt Receipt, DeliveryTrace.ContinuationRecoveryState Interrupted,
+            DeliveryTrace.ContinuationRecoveryState Recovered)> PublishInterruptedContinuationAsync(
+            FederationProjectRoute route, string connection, Guid requestId, string candidate, string previousHead,
+            long nextGeneration, Func<CancellationToken, Task<string[]>> readMains)
+        {
+            var gate = Assert.IsType<Phase8FirstShareGate>(firstShareGate);
+            var writer = Assert.Single(writers, item => item.Node == route.NodeId && item.Owner == route.OwnerSubjectId);
+            var request = new FederationPublicationRequest(project, route.Branch, requestId, candidate, previousHead, target.HubEpoch);
+            var intent = new FederationPublicationIntent(route.Scope, candidate, requestId, writer.Owner);
+            DeliveryTrace.ContinuationRecoveryState? interrupted = null;
+            DeliveryTrace.ContinuationRecoveryState? recovered = null;
+            Assert.Null(await enrollments.ReadPublicationReceiptAsync(writer.Node, request, token));
+
+            await refreshReader(route.Branch, () => FederationLocalExecutionBindingTests.VerifyPhase8PublicationWorkerAsync(
+                route, connection, writeRemote, certificatePin, writer.Secret, intent,
+                observeInterruption: ObserveInterruptionAsync,
+                recordRecovery: async (state, cancellation) =>
+                    recovered = await ReadStateAsync(state, stagingHead: null, cancellation)));
+
+            var finalReceipt = Assert.IsType<FederationHubPublicationReceipt>(
+                await enrollments.ReadPublicationReceiptAsync(writer.Node, request, token));
+            Assert.True(gate.Retried.IsCompletedSuccessfully, "The resumed worker received no retry receipt.");
+            Assert.Equal(finalReceipt, await gate.Retried);
+            return (finalReceipt, Assert.IsType<DeliveryTrace.ContinuationRecoveryState>(interrupted),
+                Assert.IsType<DeliveryTrace.ContinuationRecoveryState>(recovered));
+
+            async Task ObserveInterruptionAsync(Func<CancellationToken, Task<FederationLocalExecutionBindingTests.Phase8PublicationFailure>> readNode)
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                deadline.CancelAfter(TimeSpan.FromSeconds(60));
+                var cancellation = deadline.Token;
+                try
+                {
+                    Assert.Equal(request, await gate.Interrupted.WaitAsync(cancellation));
+                    var prepared = await gate.Prepared.WaitAsync(cancellation);
+                    Assert.Equal(request, prepared.Command);
+                    Assert.Equal(request, await enrollments.ReadPreparedPublicationAsync(
+                        writer.Node, project, route.Branch, requestId, candidate, cancellation));
+                    var slot = $"recovery-{requestId:N}";
+                    Assert.Equal($"atlas/{slot}", prepared.WirePath);
+                    var archive = Path.Combine(Assert.IsType<string>(automaticRoot), slot);
+                    var witness = directory.CreateSubdirectory("continuation-upload-witness").FullName;
+                    await RunLocalDoltAsync(witness, "clone", new Uri(archive).AbsoluteUri, "candidate");
+                    var csv = await RunLocalDoltAsync(Path.Combine(witness, "candidate"),
+                        "sql", "-r", "csv", "-q", "SELECT DOLT_HASHOF('HEAD') AS head");
+                    using var rows = new StringReader(csv);
+                    Assert.Equal("head", rows.ReadLine());
+                    var staging = Assert.IsType<string>(rows.ReadLine());
+                    Assert.Null(rows.ReadLine());
+                    interrupted = await ReadStateAsync(await readNode(cancellation), staging, cancellation);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }
+
+            async Task<DeliveryTrace.ContinuationRecoveryState> ReadStateAsync(
+                FederationLocalExecutionBindingTests.Phase8PublicationFailure state, string? stagingHead,
+                CancellationToken cancellation)
+            {
+                var receipt = await enrollments.ReadPublicationReceiptAsync(writer.Node, request, cancellation);
+                if (receipt is not null)
+                    Assert.Equal((requestId, target.HubEpoch, candidate, nextGeneration),
+                        (receipt.RequestId, receipt.HubEpoch, receipt.PublishedHead, receipt.PublishedGeneration));
+                await using var database = new MySqlConnection(publicConnection);
+                await database.OpenAsync(cancellation);
+                await using var query = database.CreateCommand();
+                query.CommandText = "SELECT hash FROM dolt_branches WHERE name = @name";
+                query.Parameters.AddWithValue("@name", route.Branch);
+                var feature = Assert.IsType<string>(await query.ExecuteScalarAsync(cancellation));
+                var mains = await readMains(cancellation);
+                Assert.Equal(state.LocalMainHead, mains[1]);
+                await using var control = FederationHubControlDbContext.Open(controlProvider);
+                var count = await control.Set<FederationHubPublication>().AsNoTracking()
+                    .CountAsync(row => row.NodeId == writer.Node && row.Generation != null, cancellation);
+                return new(requestId, state.LocalHead, stagingHead, feature, mains, receipt?.ReceiptId, count,
+                    state.Pending, state.Acknowledged);
+            }
+        }
+
         /// <summary>Checks that a project publish grant cannot prepare an exact feature without branch permission.</summary>
         /// <remarks>2026-12-20: TASK-FEDPH8-001, FR-MCP-177 / TR-MCP-FEDERATION-004 /
         /// TEST-MCP-225 ac-Phase8FirstFeatureShareThroughWorker. Reads the hub's durable request state after refusal.</remarks>
@@ -922,7 +1012,7 @@ public sealed partial class FederationHubIdentityBindingTests
                     certificatePin, writer.Secret, intent, firstShare: true, recordFailure: ReadFailureAsync,
                     workerVerified: () => trace.Add(DeliveryTrace.Stage.WorkerAcknowledged),
                     workerStopping: () => trace.Add(DeliveryTrace.Stage.FixtureStopsWorker));
-                if (firstShareGate is { } gate)
+                if (firstShareGate is { } gate && gate.Targets(intent.RequestId))
                     trace.AssertRecoveredAcceptance(gate.InterruptsBeforeAcceptance);
                 return await ReadFirstPublicationAsync(route, intent);
             }
@@ -1164,12 +1254,23 @@ public sealed partial class FederationHubIdentityBindingTests
             gate.Hold();
             try
             {
-                if (currentReportGateway() is { } gateway)
+                if (currentReportGateway() is { } supersededGateway && supersedeGatewayReport)
+                {
+                    await FederationLocalExecutionBindingTests.VerifyPhase8WorkerProcessReportAsync(route, connection,
+                        supersededGateway.Remote, certificatePin, writer.Secret, publication.PublishedHead, gate.FirstReport,
+                        async localHead =>
+                        {
+                            Assert.Equal(publication.PublishedHead, localHead);
+                            Assert.False(await ObserveHeldReportAsync(null, token));
+                        }, VerifyReplacementAsync, client.BaseAddress);
+                }
+                else if (currentReportGateway() is { } gateway)
                 {
                     await FederationLocalExecutionBindingTests.VerifyPhase6IncomingOriginAsync(route, connection,
                         gateway.Remote, certificatePin, writer.Secret, publication.PublishedHead,
                         cancellation => ObserveHeldReportAsync(null, cancellation),
-                        () => $"Held report: {prior?.RequestId}, accepted: {accepted?.ReceiptId}", client.BaseAddress);
+                        () => $"Held report: {prior?.RequestId}, accepted: {accepted?.ReceiptId}", client.BaseAddress,
+                        controlRequestTimeout: TimeSpan.FromMinutes(2));
                 }
                 else if (restartApplicationAtReport)
                 {
@@ -1410,6 +1511,8 @@ public sealed partial class FederationHubIdentityBindingTests
                     reportControlStore is not null || reportAuditStore is not null) &&
                     current.Worker > prior.WorkerEpoch)
                 {
+                    Assert.True(currentReportGateway() is null,
+                        $"The isolated current-claim fixture superseded worker epoch {prior.WorkerEpoch} with {current.Worker}.");
                     await VerifyReplacementAsync(cancellation);
                     return true;
                 }
@@ -1431,6 +1534,8 @@ public sealed partial class FederationHubIdentityBindingTests
                 Assert.Equal(publication, await enrollments.ReadPublicationReceiptAsync(publishedBy.Node, publicationRequest, cancellation));
                 await AssertPublicHeadAsync(route.Branch, publication.PublishedHead);
                 accepted = receipt;
+                if (currentReportGateway() is not null)
+                    TestContext.Current.TestOutputHelper?.WriteLine("Gateway report claim outcome: current");
                 TestContext.Current.TestOutputHelper?.WriteLine(
                     $"The ordinary worker sent the held report {receipt.RequestId} after {(currentReportGateway() is not null ? "gateway" : reportIssuer is not null ? "IdentityServer" : reportControlStore is not null ? "control-store" : reportAuditStore is not null ? "audit-store" : restartApplicationAtReport ? "application" : "Dolt")} replacement at worker epoch {receipt.WorkerEpoch}. " +
                     $"Replay returned the single durable report receipt {receipt.ReceiptId} without changing generation {desired}.");
@@ -1491,6 +1596,7 @@ public sealed partial class FederationHubIdentityBindingTests
                 {
                     var afterReplay = await ReadDoltRestartSnapshotsAsync([connection, publicConnection], cancellation);
                     Assert.Equal(beforeReplay, afterReplay);
+                    Assert.True(supersedeGatewayReport);
                     GatewayReport.AssertSuperseded(oldReport,
                         new(currentReceipt, current.Desired, current.Revision, JsonSerializer.Serialize(beforeReplay.Select(snapshot => snapshot.Refs))),
                         new(Assert.Single(after.Receipts), after.Desired, after.Revision, JsonSerializer.Serialize(afterReplay.Select(snapshot => snapshot.Refs))),
@@ -1500,6 +1606,8 @@ public sealed partial class FederationHubIdentityBindingTests
                 await AssertPublicHeadAsync(route.Branch, publication.PublishedHead);
                 Assert.Empty((await enrollments.PollAsync(project, route.Branch, writer.Node, writer.Owner, cancellation)).Subscriptions);
                 accepted = currentReceipt;
+                if (gatewayReplaced)
+                    TestContext.Current.TestOutputHelper?.WriteLine("Gateway report claim outcome: superseded");
                 TestContext.Current.TestOutputHelper?.WriteLine(
                     $"Worker report epoch {oldWorker} refused with 409 stale_worker_epoch after replacement claim {after.Worker}. " +
                     $"Old request {oldReport.RequestId}, replacement request {currentReceipt.RequestId}, unchanged report receipt {currentReceipt.ReceiptId}, " +

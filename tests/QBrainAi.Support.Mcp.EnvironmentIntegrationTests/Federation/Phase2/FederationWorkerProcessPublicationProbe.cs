@@ -259,15 +259,18 @@ public sealed partial class FederationLocalExecutionBindingTests
 
     /// <summary>Runs the normal receiving worker in two OS processes and verifies unchanged local branch data at report.</summary>
     /// <remarks>2026-12-21: TEST-MCP-234 ac-RealHostAcceptanceMatrix and TEST-MCP-229 ac-OldWorkerEpochCannotReportSuccess.
-    /// The hub independently observes the old and replacement worker fences.</remarks>
+    /// The hub independently observes the old and replacement worker fences.
+    /// 2026-12-22: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Permit the independently pinned control listener.</remarks>
     internal static async Task VerifyPhase8WorkerProcessReportAsync(FederationProjectRoute route, string connection,
         FederationNativeCloneRemote remote, string pin, string secret, string publishedHead,
         Task<FederationSyncCommand> firstReport, Func<string, Task> observeClosedNode,
-        Func<CancellationToken, Task> verifyReplacementReport)
+        Func<CancellationToken, Task> verifyReplacementReport, Uri? controlOrigin = null)
     {
         var workspace = Directory.CreateDirectory(Path.Combine(route.LocalPath, "publication-worker")).FullName;
         var settings = NativeWorkerSettings(route, remote, pin, secret);
         settings[$"Mcp:Federation:InitialClone:{route.ProjectId:D}:Endpoint"] = remote.Endpoint.AbsoluteUri;
+        if (controlOrigin is not null)
+            settings["Mcp:Federation:HubGatewayOrigin"] = controlOrigin.GetLeftPart(UriPartial.Authority);
         var input = new PublicationWorkerInput(workspace, route.NodeId, route.OwnerSubjectId, connection,
             Guid.Empty, secret, settings, false, publishedHead);
         await ReplacePhase8WorkerAsync(input, firstReport, observeClosedNode, verifyReplacementReport);

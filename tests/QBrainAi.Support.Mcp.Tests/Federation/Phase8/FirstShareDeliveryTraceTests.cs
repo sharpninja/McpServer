@@ -209,6 +209,66 @@ public sealed class FirstShareDeliveryTraceTests
             "feature-f2", Main, defect == "lost-accepted-receipt" ? Other : null));
     }
 
+    /// <summary>Accepts independently authored staged and recovered observations for both interruptions.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge.</remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SharedFeatureContinuationRetriesTheSameIntentAcrossNativeInterruptions(bool accepted)
+    {
+        var (interrupted, recovered) = ContinuationRecoveryFixture(accepted);
+        AssertContinuationRecovery(Request, Local, "feature-f2", Main, accepted, interrupted, recovered);
+    }
+
+    /// <summary>Rejects each missing or substituted continuation outcome despite other passing observations.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge.</remarks>
+    [Theory]
+    [InlineData("staging-missing", false)]
+    [InlineData("wrong-local-head", false)]
+    [InlineData("first-acceptance-too-early", false)]
+    [InlineData("early-receipt", false)]
+    [InlineData("lost-pending", false)]
+    [InlineData("wrong-main-during-interruption", false)]
+    [InlineData("wrong-main-after-recovery", true)]
+    [InlineData("wrong-request-after-retry", true)]
+    [InlineData("duplicate-receipt", true)]
+    [InlineData("replaced-receipt", true)]
+    [InlineData("missing-acknowledgement", true)]
+    [InlineData("wrong-public-head", true)]
+    public void RejectsIncompleteOrSubstitutedContinuationRecovery(string defect, bool accepted)
+    {
+        var (interrupted, recovered) = ContinuationRecoveryFixture(accepted);
+        (interrupted, recovered) = defect switch
+        {
+            "staging-missing" => (interrupted with { StagingHead = null }, recovered),
+            "wrong-local-head" => (interrupted with { LocalHead = Local }, recovered),
+            "first-acceptance-too-early" => (interrupted with { PublicHead = "feature-f2" }, recovered),
+            "early-receipt" => (interrupted with { ReceiptId = Other, ReceiptCount = 1 }, recovered),
+            "lost-pending" => (interrupted with { Pending = false }, recovered),
+            "wrong-main-during-interruption" => (interrupted with { MainHeads = [Main, "other", Main, Main] }, recovered),
+            "wrong-main-after-recovery" => (interrupted, recovered with { MainHeads = [Main, Main, Main, "other"] }),
+            "wrong-request-after-retry" => (interrupted, recovered with { RequestId = Other }),
+            "duplicate-receipt" => (interrupted, recovered with { ReceiptCount = 2 }),
+            "replaced-receipt" => (interrupted, recovered with { ReceiptId = Request }),
+            "missing-acknowledgement" => (interrupted, recovered with { Acknowledged = false }),
+            "wrong-public-head" => (interrupted, recovered with { PublicHead = Local }),
+            _ => throw new ArgumentOutOfRangeException(nameof(defect)),
+        };
+        Assert.ThrowsAny<XunitException>(() =>
+            AssertContinuationRecovery(Request, Local, "feature-f2", Main, accepted, interrupted, recovered));
+    }
+
+    /// <summary>Defines the fault and recovered state independently of the test assertion and runtime.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge.</remarks>
+    private static (ContinuationRecoveryState Interrupted, ContinuationRecoveryState Recovered) ContinuationRecoveryFixture(bool accepted)
+    {
+        const string next = "feature-f2";
+        string[] mainHeads = [Main, Main, Main, Main];
+        return (
+            new(Request, next, next, accepted ? next : Local, mainHeads, accepted ? Other : null, accepted ? 1 : 0, true, false),
+            new(Request, next, null, next, mainHeads, Other, 1, false, true));
+    }
+
     /// <summary>Defines known continuation outcomes without invoking the production state machine.</summary>
     private static ContinuationWitness Continuation(int stageCount, bool accepted)
     {

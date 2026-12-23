@@ -13,17 +13,23 @@ using System.Threading.Channels;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Primitives;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using MySqlConnector;
+using QBrainAi.Support.Mcp.Controllers;
 using QBrainAi.Support.Mcp.DatabaseMaintenance;
 using QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase2;
 using QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase3;
+using QBrainAi.Support.Mcp.Services;
 using QBrainAi.Support.Mcp.Storage;
 using QBrainAi.Support.Mcp.Storage.Database;
 using QBrainAi.Support.Mcp.Storage.Entities;
@@ -77,6 +83,7 @@ public sealed class Phase8DeploymentPreflightBindingTests
     {
         var timing = new ConcurrentQueue<(string Path, int Status)>();
         var pauses = Channel.CreateUnbounded<PreflightPause>();
+        var configurationWitness = new ConfigurationMutationWitness();
         var key = new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32));
         var settings = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
         {
@@ -103,10 +110,26 @@ public sealed class Phase8DeploymentPreflightBindingTests
             ["ConnectionStrings:maintenance-fixture"] = main,
         };
         await using var host = new Phase3SeedPlanningServiceTests.SeedPlanningHost(settings, key,
-            testServices: services => services.AddSingleton<IStartupFilter>(new RequestObservation(timing, pauses.Writer, settings.Keys)));
+            testServices: services =>
+            {
+                services.AddSingleton<IStartupFilter>(new RequestObservation(timing, settings.Keys));
+                services.Configure<MvcOptions>(options => options.Filters.Add(new TypedPreflightObservation(pauses.Writer, configurationWitness)));
+            },
+            testConfiguration: configuration => configuration.Add(configurationWitness));
         host.UseKestrel(0);
         using var http = host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
         http.BaseAddress = InstalledDiagnosticWrapper.GetSocketOrigin(host.Services);
+        var configuration = host.Services.GetRequiredService<IConfiguration>();
+        using var reloadObserver = ChangeToken.OnChange(configuration.GetReloadToken, configurationWitness.RecordMutation);
+        var catalog = host.Services.GetRequiredService<FederationProjectCatalog>();
+        var localRoute = Assert.IsType<FederationProjectRoute>(catalog.Find(root.FullName));
+        Assert.Equal(project, localRoute.ProjectId);
+        var leases = host.Services.GetRequiredService<FederationBranchEditLeaseStore>();
+        string ObserveReservation() => JsonSerializer.Serialize(new
+        {
+            projectId = localRoute.ProjectId,
+            active = leases.ReadMaintenanceFence(localRoute.Scope),
+        });
         await using (var scope = host.Services.CreateAsyncScope())
         {
             var control = scope.ServiceProvider.GetRequiredService<McpDbContext>();
@@ -199,6 +222,7 @@ public sealed class Phase8DeploymentPreflightBindingTests
             var before = await ObserveAsync();
             var identityBefore = await ObserveIdentityAsync();
             var serviceBefore = await ObserveServiceAsync(identityBefore);
+            var reservationBefore = ObserveReservation();
             timing.Clear();
             using var observationCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
             var entered = pauses.Reader.ReadAsync(observationCancellation.Token).AsTask();
@@ -232,6 +256,11 @@ public sealed class Phase8DeploymentPreflightBindingTests
             Contract.AssertObservedServiceInstance(serviceBefore, serviceAfter);
             var witness = new Contract.LifecycleWitness(pause.RequestId, identityBefore, identityInFlight, identityAfter);
             Contract.AssertDeploymentLifecycle(candidate.RequestId, witness);
+            var throughDispatch = new Contract.DispatchWitness(pause.RequestId, true, pause.ConfigurationRevision,
+                await pause.Completed.Task.WaitAsync(token), reservationBefore, ObserveReservation());
+            Contract.AssertDispatchPreserved(candidate.RequestId, throughDispatch);
+            TestContext.Current.TestOutputHelper?.WriteLine(
+                "Phase8 typed preflight dispatch: {0}", JsonSerializer.Serialize(throughDispatch, JsonSerializerOptions.Web));
             var deployment = new DeploymentWitness(scenario, preflights[0].Status, candidate.RequestId, witness);
             TestContext.Current.TestOutputHelper?.WriteLine(
                 "Phase8 deployment lifecycle v2: {0}", JsonSerializer.Serialize(deployment, JsonSerializerOptions.Web));
@@ -355,13 +384,65 @@ public sealed class Phase8DeploymentPreflightBindingTests
     /// <summary>Reports the unique fixture host instance and its observed lifecycle.</summary>
     private sealed record InstanceState(Guid InstanceId, int Starts, int Stops, string Configuration);
 
-    /// <summary>Signals arrival of the typed preflight and holds the original request during independent observation.</summary>
+    /// <summary>Holds the exact typed request and reports when the real controller action returned.</summary>
     /// <remarks>2026-12-22: TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch.</remarks>
-    private sealed record PreflightPause(Guid RequestId, TaskCompletionSource Continue);
+    private sealed record PreflightPause(Guid RequestId, long ConfigurationRevision, TaskCompletionSource Continue,
+        TaskCompletionSource<long> Completed);
+
+    /// <summary>Counts in-memory configuration writes even when their original values are restored.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch.</remarks>
+    private sealed class ConfigurationMutationWitness : ConfigurationProvider, IConfigurationSource
+    {
+        private long revision;
+
+        /// <summary>Returns the monotonically increasing configuration change count.</summary>
+        public long Revision => Interlocked.Read(ref revision);
+
+        /// <summary>Records a configuration provider reload or a programmatic write.</summary>
+        public void RecordMutation() => Interlocked.Increment(ref revision);
+
+        /// <inheritdoc />
+        public IConfigurationProvider Build(IConfigurationBuilder builder) => this;
+
+        /// <inheritdoc />
+        public override void Set(string key, string? value)
+        {
+            base.Set(key, value);
+            RecordMutation();
+        }
+    }
+
+    /// <summary>Measures the real typed controller action around dispatch, after MVC has bound its argument.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch.</remarks>
+    private sealed class TypedPreflightObservation(ChannelWriter<PreflightPause> pauses,
+        ConfigurationMutationWitness configuration) : IAsyncActionFilter
+    {
+        /// <inheritdoc />
+        public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
+        {
+            if (context.ActionDescriptor is not ControllerActionDescriptor action ||
+                action.ControllerTypeInfo.AsType() != typeof(FederationMaintenanceController) ||
+                action.MethodInfo.Name != nameof(FederationMaintenanceController.PreflightAsync))
+            {
+                await next();
+                return;
+            }
+
+            var request = Assert.IsType<FederationMaintenanceRequest>(context.ActionArguments["request"]);
+            var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var completed = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var token = context.HttpContext.RequestAborted;
+            await pauses.WriteAsync(new(request.RequestId, configuration.Revision, resume, completed), token);
+            await resume.Task.WaitAsync(token);
+            var executed = await next();
+            Assert.False(executed.Canceled);
+            completed.TrySetResult(configuration.Revision);
+        }
+    }
 
     /// <summary>Records readiness codes and exposes the instance identity and actual host lifecycle counters to the fixture.</summary>
     private sealed class RequestObservation(ConcurrentQueue<(string Path, int Status)> receipts,
-        ChannelWriter<PreflightPause> pauses, IEnumerable<string> settingKeys) : IStartupFilter
+        IEnumerable<string> settingKeys) : IStartupFilter
     {
         /// <inheritdoc />
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) =>
@@ -390,17 +471,6 @@ public sealed class Phase8DeploymentPreflightBindingTests
                     }
 
                     var path = context.Request.Path.Value;
-                    if (path == MaintenanceRoute + "preflight")
-                    {
-                        context.Request.EnableBuffering();
-                        var request = Assert.IsType<FederationMaintenanceRequest>(
-                            await context.Request.ReadFromJsonAsync<FederationMaintenanceRequest>(context.RequestAborted));
-                        context.Request.Body.Position = 0;
-                        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                        await pauses.WriteAsync(new(request.RequestId, resume), context.RequestAborted);
-                        await resume.Task.WaitAsync(context.RequestAborted);
-                    }
-
                     await nextRequest(context);
                     if (path?.StartsWith(MaintenanceRoute, StringComparison.Ordinal) == true)
                         receipts.Enqueue((path, context.Response.StatusCode));

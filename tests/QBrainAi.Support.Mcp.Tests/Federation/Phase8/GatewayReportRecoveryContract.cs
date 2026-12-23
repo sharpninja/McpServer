@@ -41,6 +41,33 @@ internal static class GatewayReportRecoveryContract
         Assert.Equal(expected, Assert.Single(actual.Subscriptions));
     }
 
+    /// <summary>Requires distinct exact-host executions for the two gateway claim outcomes.</summary>
+    /// <remarks>2026-12-22: FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234 ac-RealHostAcceptanceMatrix.</remarks>
+    internal static void AssertBothGatewayClaimStates(string candidate, IReadOnlyList<Phase8ExitCaseReadback> rows)
+    {
+        string[] hosts = ["LAB-OMARCHY", "PAYTON-LEGION2"];
+        string[] states = ["current", "superseded"];
+        var gateway = rows.Where(row => row.CaseId.StartsWith("restart/gateway/report/", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(4, gateway.Length);
+        Assert.Equal(4, gateway.Select(row => row.ExecutionId).Distinct().Count());
+        foreach (var host in hosts)
+        {
+            foreach (var state in states)
+            {
+                var observed = Assert.Single(gateway, row => row.Host == host
+                    && row.CaseId == $"restart/gateway/report/{state}");
+                Assert.Equal(candidate, observed.Candidate);
+                Assert.Equal("Passed", observed.Outcome);
+                Assert.NotEqual(Guid.Empty, observed.ExecutionId);
+                Assert.Contains(".GatewayRestartAtReportReplaysCurrentAndRejectsSupersededClaim(", observed.TestName,
+                    StringComparison.Ordinal);
+                Assert.Equal($"Gateway report claim outcome: {state}", Assert.Single(
+                    observed.Observation.Split('\n').Select(line => line.Trim()), line =>
+                        line.StartsWith("Gateway report claim outcome: ", StringComparison.Ordinal)));
+            }
+        }
+    }
+
     /// <summary>Checks fields shared by the original and successor report outcomes.</summary>
     private static void AssertReportIdentity(FederationSyncCommand held, FederationSyncOperationReceipt receipt)
     {

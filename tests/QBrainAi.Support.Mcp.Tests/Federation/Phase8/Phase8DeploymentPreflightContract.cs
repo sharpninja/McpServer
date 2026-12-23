@@ -50,6 +50,25 @@ internal static class Phase8DeploymentPreflightContract
         Assert.Equal(witness.Before, witness.After);
     }
 
+    /// <summary>Captures independent configuration notifications and typed reservation reads around one dispatch.</summary>
+    /// <remarks>2026-12-22: FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch.</remarks>
+    internal sealed record DispatchWitness(Guid RequestId, bool ObservedTypedDispatch, long ConfigurationRevisionBefore,
+        long ConfigurationRevisionAfter, string? ReservationBefore, string? ReservationAfter);
+
+    /// <summary>Rejects configuration mutations inside dispatch and requires unchanged independently read reservation state.</summary>
+    /// <remarks>2026-12-22: FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch.</remarks>
+    internal static void AssertDispatchPreserved(Guid requestId, DispatchWitness witness)
+    {
+        Assert.NotEqual(Guid.Empty, requestId);
+        Assert.Equal(requestId, witness.RequestId);
+        Assert.True(witness.ObservedTypedDispatch);
+        Assert.InRange(witness.ConfigurationRevisionBefore, 0L, long.MaxValue);
+        Assert.Equal(witness.ConfigurationRevisionBefore, witness.ConfigurationRevisionAfter);
+        Assert.False(string.IsNullOrWhiteSpace(witness.ReservationBefore));
+        Assert.False(string.IsNullOrWhiteSpace(witness.ReservationAfter));
+        Assert.Equal(witness.ReservationBefore, witness.ReservationAfter);
+    }
+
     /// <summary>Records the independently observed service identity, lifecycle and configuration without branch contents.</summary>
     internal sealed record ServiceIdentity(string Endpoint, Guid InstanceId, int Starts, int Stops, string Configuration);
 

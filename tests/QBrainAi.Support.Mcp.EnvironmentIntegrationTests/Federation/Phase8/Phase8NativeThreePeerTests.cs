@@ -5,6 +5,7 @@ using QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase5;
 using QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase6;
 using Merge = QBrainAi.Support.Mcp.Tests.Federation.Phase6.FederationMergeReviewContract;
 using Contract = QBrainAi.Support.Mcp.Tests.Federation.Phase8.FederationThreePeerAcceptanceContract;
+using DeliveryTrace = QBrainAi.Support.Mcp.Tests.Federation.Phase8.FirstShareDeliveryTraceContract;
 
 namespace QBrainAi.Support.Mcp.EnvironmentIntegrationTests.Federation.Phase8;
 
@@ -122,13 +123,18 @@ public sealed class Phase8ApplicationReportRestartTests(ITestOutputHelper output
 [Trait("Category", "Integration")]
 public sealed class Phase8GatewayReportRestartTests(ITestOutputHelper output)
 {
-    /// <summary>Verifies the original report after replacing the production native gateway on its own listener.</summary>
-    [Fact]
-    public async Task GatewayRestartAtReportPreservesTheExactReceipt()
+    /// <summary>Verifies each report claim outcome after restarting the native gateway on its original listener.</summary>
+    /// <param name="supersede">Whether the original receiving worker is terminated before the gateway is restarted.</param>
+    /// <remarks>2026-12-22: TEST-MCP-234 ac-RealHostAcceptanceMatrix. Bind distinct original executions for both claim outcomes.</remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GatewayRestartAtReportReplaysCurrentAndRejectsSupersededClaim(bool supersede)
     {
         if (Environment.GetEnvironmentVariable(Phase8GatewayProcess.ChildMode) is { } ready)
         {
-            await Phase8GatewayProcess.ServeAsync(ready);
+            if (!supersede)
+                await Phase8GatewayProcess.ServeAsync(ready);
             return;
         }
 
@@ -136,7 +142,7 @@ public sealed class Phase8GatewayReportRestartTests(ITestOutputHelper output)
         {
             var ports = peers.ToDictionary(peer => peer.Name[^1], peer => checked((uint)peer.Port));
             return await FederationIncomingOwnerApplyTests.ObserveSinglePublisherAsync(ports, author: 'A',
-                retainHubDraft: true, restartGatewayAtReport: true);
+                retainHubDraft: true, restartGatewayAtReport: true, supersedeGatewayReport: supersede);
         }, output);
         var receiver = Assert.Single(result.Receivers);
         Assert.Equal("node-b", receiver.Node);
@@ -395,6 +401,27 @@ public sealed class Phase8FeaturePublicationTests(ITestOutputHelper output)
         Contract.AssertFeatureWorkflow(workflow);
         output.WriteLine(JsonSerializer.Serialize(result.Publication));
         output.WriteLine(JsonSerializer.Serialize(workflow));
+    }
+
+    /// <summary>Proves the enrolled B worker recovers the same continued feature across each interruption.</summary>
+    /// <remarks>2026-12-22: TASK-FEDPH8-001, TEST-MCP-225 ac-Phase8SharedFeatureContinuationAndMerge.</remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SharedFeatureContinuationRetriesTheSameIntentAcrossNativeInterruptions(bool accepted)
+    {
+        var result = await Phase8ThreePeerFixture.RunAsync(async peers =>
+        {
+            var ports = peers.ToDictionary(peer => peer.Name[^1], peer => checked((uint)peer.Port));
+            return await FederationIncomingOwnerApplyTests.ObserveSinglePublisherAsync(
+                ports, author: 'A', retainHubDraft: false, firstFeaturePublication: true,
+                interruptContinuationAfterAcceptance: accepted);
+        }, output);
+
+        var proof = Assert.IsType<FederationIncomingOwnerApplyTests.Phase8ContinuationEvidence>(result.ContinuationInterruption);
+        DeliveryTrace.AssertContinuationRecovery(proof.Request, proof.PreviousFeature, proof.Candidate, result.Baseline,
+            accepted, proof.Interrupted, proof.Recovered);
+        output.WriteLine(JsonSerializer.Serialize(proof));
     }
 
     /// <summary>Checks both native interruption boundaries with the assertions used by the unit pre-test.</summary>

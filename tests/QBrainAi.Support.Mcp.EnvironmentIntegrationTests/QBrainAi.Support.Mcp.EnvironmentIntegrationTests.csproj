@@ -473,6 +473,7 @@
              Link="Shared/Federation/Phase6/FederationEffectAuditContract.cs" />
     <!-- 2026-12-21, TEST-MCP-233 ac-Phase8NativeRemoteRejectsWrongPinAndSan. Keep one TLS oracle for both test layers. -->
     <!-- 2026-12-21, TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch. Share preflight assertions with the unit pre-test. -->
+    <Compile Include="../Build.Tests/DoltRuntimeCacheContract.cs" Link="Shared/DoltRuntimeCacheContract.cs" />
     <Compile Include="../QBrainAi.Support.Mcp.Tests/Federation/Phase8/Phase8DeploymentPreflightContract.cs"
              Link="Shared/Federation/Phase8/Phase8DeploymentPreflightContract.cs" />
     <!-- 2026-12-21, TEST-MCP-235 ac-FullProjectRecoveryPreservesAllDomains. Share fixture-boundary assertions with the unit pre-test. -->

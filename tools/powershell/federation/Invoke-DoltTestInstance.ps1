@@ -91,10 +91,12 @@ function Assert-DoltRuntimeFile {
     .NOTES
     2026-12-21, TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
     2026-12-22: Check Linux file type and hard-link count before reading cached or owned bytes.
+    2026-12-22: Reject Windows hard-link aliases and use the same regular-file check for the pinned Windows executable.
     #>
     param([string]$Path, [string]$Hash)
     $item = Get-Item -LiteralPath $Path -Force
-    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        ($IsWindows -and $item.LinkType -eq 'HardLink')) {
         throw "The Dolt runtime file is not a regular file: $Path"
     }
     if ($IsLinux) {
@@ -244,7 +246,7 @@ function Get-DoltBinary {
         if (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
             Expand-Archive -LiteralPath $archive -DestinationPath $runtime -Force
         }
-        if ((Get-FileHash -LiteralPath $binaryPath -Algorithm SHA256).Hash -ne $binaryHash) { throw 'Cached Dolt test executable checksum mismatch.' }
+        Assert-DoltRuntimeFile -Path $binaryPath -Hash $binaryHash
     } else {
         $binaryPath = Get-DoltLinuxCacheImage -Runtime $runtime -Archive $archive -Entry $relativeBinary -Hash $binaryHash
     }

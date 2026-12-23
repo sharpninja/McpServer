@@ -125,6 +125,50 @@ public sealed class GatewayReportRecoveryContractTests
             "node-b", peer, HubEpoch, pending, actual));
     }
 
+    /// <summary>Accepts exactly one distinct current and superseded execution per host.</summary>
+    /// <remarks>2026-12-22: FR-MCP-186, TR-MCP-FEDERATION-013, TEST-MCP-234 ac-RealHostAcceptanceMatrix.</remarks>
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("missing-superseded")]
+    [InlineData("same-execution")]
+    [InlineData("other-host")]
+    [InlineData("worker-restart")]
+    [InlineData("other-candidate")]
+    [InlineData("mislabeled-outcome")]
+    [InlineData("unsupported-result")]
+    public void GatewayRestartAtReportReplaysCurrentAndRejectsSupersededClaim(string defect)
+    {
+        const string candidate = "verified-phase8-candidate";
+        var linuxCurrent = GatewayRow("LAB-OMARCHY", "current", candidate);
+        var linuxSuperseded = GatewayRow("LAB-OMARCHY", "superseded", candidate);
+        var windowsCurrent = GatewayRow("PAYTON-LEGION2", "current", candidate);
+        var windowsSuperseded = GatewayRow("PAYTON-LEGION2", "superseded", candidate);
+        var tested = defect switch
+        {
+            "complete" or "missing-superseded" => windowsSuperseded,
+            "same-execution" => windowsSuperseded with { ExecutionId = windowsCurrent.ExecutionId },
+            "other-host" => windowsSuperseded with { Host = linuxSuperseded.Host },
+            "worker-restart" => windowsSuperseded with { TestName = "WorkerRestartAtReportRefusesOldClaim" },
+            "other-candidate" => windowsSuperseded with { Candidate = "older-candidate" },
+            "mislabeled-outcome" => windowsSuperseded with { Observation = windowsCurrent.Observation },
+            "unsupported-result" => windowsSuperseded with { Outcome = "NotExecuted" },
+            _ => throw new ArgumentOutOfRangeException(nameof(defect)),
+        };
+        if (defect == "complete")
+            GatewayReportRecoveryContract.AssertBothGatewayClaimStates(candidate, [linuxCurrent, linuxSuperseded, windowsCurrent, tested]);
+        else
+            Assert.ThrowsAny<XunitException>(() => GatewayReportRecoveryContract.AssertBothGatewayClaimStates(candidate,
+                defect == "missing-superseded" ? [linuxCurrent, linuxSuperseded, windowsCurrent] :
+                    [linuxCurrent, linuxSuperseded, windowsCurrent, tested]));
+    }
+
+    /// <summary>Defines a gateway only observation with an independent original execution identifier.</summary>
+    /// <remarks>2026-12-22: TEST-MCP-234 ac-RealHostAcceptanceMatrix.</remarks>
+    private static Phase8ExitCaseReadback GatewayRow(string host, string state, string candidate) =>
+        new(host, $"restart/gateway/report/{state}", candidate,
+            $"Fixture.GatewayRestartAtReportReplaysCurrentAndRejectsSupersededClaim(outcome: \"{state}\")",
+            "Passed", new string('A', 64), $"Gateway report claim outcome: {state}") { ExecutionId = Guid.NewGuid() };
+
     /// <summary>Returns the frozen report request and its expected result fields.</summary>
     private static FederationSyncCommand Held() => new(Project, "main", HubEpoch, HeldRequest, 4, 8, "A1", "accepted");
 

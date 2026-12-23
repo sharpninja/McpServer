@@ -689,7 +689,7 @@ public sealed partial class FederationLocalExecutionBindingTests
         string node, string role, LeaseClock? clock = null, string? editingSession = "fixture-author",
         LocalTokenIssuer? issuer = null, ObservedEffectDependencies? effects = null,
         IReadOnlyDictionary<string, string?>? settings = null, string? externalProject = null, bool exposeWrapperFixture = false,
-        string? existingWorkspace = null) : ILocalExecutionProbe, IAsyncDisposable
+        string? existingWorkspace = null, TimeSpan? controlRequestTimeout = null) : ILocalExecutionProbe, IAsyncDisposable
     {
         private readonly string _workspace = existingWorkspace ?? Directory.CreateTempSubdirectory("phase2-local-").FullName;
         private readonly bool _ownsWorkspace = existingWorkspace is null;
@@ -1311,7 +1311,8 @@ public sealed partial class FederationLocalExecutionBindingTests
         private async Task OpenApplicationAsync()
         {
             var projectConnection = externalProject ?? _dolt?.ProjectConnection;
-            _host = new LocalProjectHost(_workspace, node, role, _branch, projectConnection, _upstream, clock, issuer, effects, settings, exposeWrapperFixture);
+            _host = new LocalProjectHost(_workspace, node, role, _branch, projectConnection, _upstream, clock, issuer, effects,
+                settings, exposeWrapperFixture, controlRequestTimeout);
             // 2026-12-18: TEST-MCP-236. Only explicitly selected installed wrapper fixtures need a real loopback socket.
             if (exposeWrapperFixture)
                 _host.UseKestrel(kestrel => kestrel.Listen(System.Net.IPAddress.Loopback, 0));
@@ -1361,7 +1362,7 @@ public sealed partial class FederationLocalExecutionBindingTests
     private sealed class LocalProjectHost(
         string workspace, string node, string role, string branch, string? dolt, UpstreamObservation upstream,
         LeaseClock? clock, LocalTokenIssuer? issuer, ObservedEffectDependencies? effects,
-        IReadOnlyDictionary<string, string?>? additionalSettings, bool exposeWrapperFixture)
+        IReadOnlyDictionary<string, string?>? additionalSettings, bool exposeWrapperFixture, TimeSpan? controlRequestTimeout)
         : WebApplicationFactory<McpApiEntryPoint>
     {
         /// <inheritdoc />
@@ -1434,6 +1435,19 @@ public sealed partial class FederationLocalExecutionBindingTests
             {
                 services.AddHttpClient(FederationProxyService.HttpClientName)
                     .ConfigurePrimaryHttpMessageHandler(() => new UpstreamHandler(upstream, exposeWrapperFixture));
+                // 2026-12-22: TEST-MCP-234 ac-RealHostAcceptanceMatrix. A deliberate gateway outage can exceed
+                // the ordinary control request budget while witnesses are collected. The isolated receiver owns that wait.
+                if (controlRequestTimeout is { } timeout)
+                {
+                    services.AddSingleton(provider =>
+                    {
+                        var configuration = provider.GetRequiredService<IConfiguration>();
+                        var federation = configuration.GetRequiredSection(FederationOptions.SectionName).Get<FederationOptions>()
+                            ?? throw new InvalidOperationException("The gateway report fixture requires federation options.");
+                        return new FederationNodeControlClient(federation, configuration, timeout);
+                    });
+                }
+
                 if (clock is not null)
                     services.AddSingleton<TimeProvider>(clock);
                 if (issuer is not null)

@@ -981,9 +981,11 @@ public sealed class Phase3SeedPlanningServiceTests
 
     /// <summary>Starts normal HTTP routing with local fixture JWT discovery and an isolated control database.</summary>
     /// <remarks>2026-12-15: FR-MCP-186 ac-DirtyDraftBlocksBinaryUpgrade. Reuse for hosted maintenance JWT validation.
+    /// 2026-12-22: TEST-MCP-234 ac-DeploymentPreflightBlocksDirtyOrUnattestedBranch. Allow a fixture-only configuration witness.
     /// </remarks>
     internal sealed class SeedPlanningHost(Dictionary<string, string?> settings, SymmetricSecurityKey key,
-        FederationHubEnrollmentStore? hub = null, Action<IServiceCollection>? testServices = null)
+        FederationHubEnrollmentStore? hub = null, Action<IServiceCollection>? testServices = null,
+        Action<IConfigurationBuilder>? testConfiguration = null)
         : WebApplicationFactory<McpApiEntryPoint>
     {
         internal const string Authority = "https://fixture-identity.invalid";
@@ -999,6 +1001,9 @@ public sealed class Phase3SeedPlanningServiceTests
         /// <inheritdoc />
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
+            if (testConfiguration is not null)
+                builder.ConfigureAppConfiguration((_, configuration) => testConfiguration(configuration));
+
             builder.ConfigureTestServices(services =>
             {
                 if (hub is not null)
