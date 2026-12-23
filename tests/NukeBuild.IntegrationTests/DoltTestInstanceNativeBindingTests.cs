@@ -169,6 +169,34 @@ public sealed class DoltTestInstanceNativeBindingTests
         TestContext.Current.TestOutputHelper?.WriteLine(result.Stdout);
     }
 
+    /// <summary>Binds the runtime path contract to the public native resolver on Windows.</summary>
+    /// <remarks>2026-12-23: TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+    [Fact]
+    [Trait("Platform", "Windows")]
+    public async Task WindowsResolveBinaryRefusesLinkedRuntimeDirectories()
+    {
+        var root = FindRepositoryRoot();
+        var evidence = Path.Combine(root, "TestResults", "dolt-windows-runtime-path-" + Guid.NewGuid().ToString("N"));
+        var script = Path.Combine(root, "tests", "NukeBuild.IntegrationTests", "Fixtures", "Measure-DoltWindowsRuntimeFallback.ps1");
+        var start = new ProcessStartInfo("pwsh.exe") { WorkingDirectory = root };
+        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-File", script,
+                     "-RepositoryRoot", root, "-EvidenceRoot", evidence, "-VerifyRuntimePathOnly" })
+            start.ArgumentList.Add(argument);
+
+        var result = await BoundedProcess.RunAsync(start, TimeSpan.FromMinutes(3), TestContext.Current.CancellationToken);
+        Assert.True(result.ExitCode == 0, $"Windows Dolt directory chain evidence {evidence}. {result.Stdout}{result.Stderr}");
+        using var receipt = JsonDocument.Parse(result.Stdout);
+        foreach (var path in new[] { "Ordinary", "dolt-windows-amd64", "dolt-windows-amd64/bin" })
+        {
+            var observation = Assert.IsType<DoltRuntimeCacheContract.WindowsRuntimePathObservation>(
+                receipt.RootElement.GetProperty(path).Deserialize<DoltRuntimeCacheContract.WindowsRuntimePathObservation>());
+            DoltRuntimeCacheContract.AssertWindowsRuntimePath(path != "Ordinary", observation);
+        }
+
+        TestContext.Current.TestOutputHelper?.WriteLine($"Windows Dolt directory chain evidence {evidence}.");
+        TestContext.Current.TestOutputHelper?.WriteLine(result.Stdout);
+    }
+
     /// <summary>Verifies both generated roots received and retired their own exact pinned runtime files.</summary>
     /// <remarks>2026-12-22: TR-MCP-FEDERATION-013, TEST-MCP-234 ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
     private static void AssertGeneratedWindowsRuntimeRetired(string repository, string evidence)

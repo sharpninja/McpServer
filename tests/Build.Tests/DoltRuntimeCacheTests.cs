@@ -147,6 +147,51 @@ public sealed class DoltRuntimeCacheTests
             Assert.ThrowsAny<XunitException>(Verify);
     }
 
+    /// <summary>Checks ordinary runtime resolution and independent refusal at both Windows path boundaries.</summary>
+    /// <param name="linkedDirectory">Whether the archive directory or its nested binary directory is linked.</param>
+    /// <param name="defect">An incorrect observable supplied by the mock, or an empty string for a valid result.</param>
+    /// <remarks>2026-12-23: TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData("dolt-windows-amd64", "")]
+    [InlineData("dolt-windows-amd64/bin", "")]
+    [InlineData(null, nameof(WindowsRuntimePathObservation.ResolvedOwnedExecutable))]
+    [InlineData("dolt-windows-amd64/bin", nameof(WindowsRuntimePathObservation.ResolvedOwnedExecutable))]
+    [InlineData("dolt-windows-amd64/bin", nameof(WindowsRuntimePathObservation.RefusedBeforeRuntimeAccess))]
+    [InlineData("dolt-windows-amd64/bin", nameof(WindowsRuntimePathObservation.ParentCachePreserved))]
+    [InlineData("dolt-windows-amd64/bin", nameof(WindowsRuntimePathObservation.SiblingPreserved))]
+    [InlineData("dolt-windows-amd64/bin", nameof(WindowsRuntimePathObservation.DataPreserved))]
+    [InlineData("dolt-windows-amd64/bin", nameof(WindowsRuntimePathObservation.ReceiptsPreserved))]
+    public void WindowsResolveBinaryRefusesLinkedRuntimeDirectories(string? linkedDirectory, string defect)
+    {
+        var expected = linkedDirectory is not null
+            ? new WindowsRuntimePathObservation(false, true, true, true, true, true)
+            : new WindowsRuntimePathObservation(true, false, true, true, true, true);
+        var actual = defect switch
+        {
+            "" => expected,
+            nameof(WindowsRuntimePathObservation.ResolvedOwnedExecutable) =>
+                expected with { ResolvedOwnedExecutable = !expected.ResolvedOwnedExecutable },
+            nameof(WindowsRuntimePathObservation.RefusedBeforeRuntimeAccess) =>
+                expected with { RefusedBeforeRuntimeAccess = false },
+            nameof(WindowsRuntimePathObservation.ParentCachePreserved) =>
+                expected with { ParentCachePreserved = false },
+            nameof(WindowsRuntimePathObservation.SiblingPreserved) =>
+                expected with { SiblingPreserved = false },
+            nameof(WindowsRuntimePathObservation.DataPreserved) =>
+                expected with { DataPreserved = false },
+            nameof(WindowsRuntimePathObservation.ReceiptsPreserved) =>
+                expected with { ReceiptsPreserved = false },
+            _ => throw new ArgumentOutOfRangeException(nameof(defect)),
+        };
+
+        if (defect.Length == 0)
+            AssertWindowsRuntimePath(linkedDirectory is not null, actual);
+        else
+            Assert.ThrowsAny<XunitException>(() => AssertWindowsRuntimePath(linkedDirectory is not null, actual));
+    }
+
+
     /// <summary>Provides authored evidence for two independent images and a clean fallback lifetime.</summary>
     private static ImageOwnership Ownership() =>
         new(true, true, [new("node-a/dolt", true, true), new("node-b/dolt", true, true)], new(true, true, true, true, true));

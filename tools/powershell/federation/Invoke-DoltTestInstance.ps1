@@ -202,6 +202,36 @@ function Remove-DoltRunImage {
     }
 }
 
+function Assert-DoltWindowsRuntimeDirectoryChain {
+    <#
+    .SYNOPSIS
+    Refuses any existing linked or non-directory component of the pinned runtime layout.
+    .PARAMETER Runtime
+    The already checked runtime directory of the test registry.
+    .PARAMETER RelativeBinary
+    The pinned executable location relative to the runtime directory.
+    .NOTES
+    2026-12-23: TR-MCP-FEDERATION-013, TEST-MCP-234, ac-DoltTestRuntimeReusesVerifiedImage.
+    Check parent directories in order before looking up the cached binary or extracting the pinned archive.
+    #>
+    param([string]$Runtime, [string]$RelativeBinary)
+
+    $directory = $Runtime
+    foreach ($component in ([IO.Path]::GetDirectoryName($RelativeBinary) -split '[/\\]')) {
+        $directory = Join-Path $directory $component
+        try {
+            $attributes = [IO.File]::GetAttributes($directory)
+        } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+            return
+        }
+
+        if (($attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            !$attributes.HasFlag([IO.FileAttributes]::Directory)) {
+            throw "Invalid Dolt test runtime directory: $directory"
+        }
+    }
+}
+
 function Get-DoltBinary {
     param([string]$Registry)
 
@@ -220,6 +250,9 @@ function Get-DoltBinary {
     [void][IO.Directory]::CreateDirectory($runtime)
     if ((Get-Item -LiteralPath $runtime -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw "Linked Dolt test runtime: $runtime"
+    }
+    if ($IsWindows) {
+        Assert-DoltWindowsRuntimeDirectoryChain -Runtime $runtime -RelativeBinary $relativeBinary
     }
     if ($IsLinux) {
         $image = Join-Path $runtime "dolt-linux-$binaryHash"
@@ -245,6 +278,7 @@ function Get-DoltBinary {
     if ($IsWindows) {
         if (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
             Expand-Archive -LiteralPath $archive -DestinationPath $runtime -Force
+            Assert-DoltWindowsRuntimeDirectoryChain -Runtime $runtime -RelativeBinary $relativeBinary
         }
         Assert-DoltRuntimeFile -Path $binaryPath -Hash $binaryHash
     } else {

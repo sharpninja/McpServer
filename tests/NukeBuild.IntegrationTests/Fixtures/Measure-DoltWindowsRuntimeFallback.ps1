@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact='Low')]
-param([Parameter(Mandatory)][string]$RepositoryRoot,[Parameter(Mandatory)][string]$EvidenceRoot)
+param([Parameter(Mandatory)][string]$RepositoryRoot,[Parameter(Mandatory)][string]$EvidenceRoot,[switch]$VerifyRuntimePathOnly)
 
 <#
 .SYNOPSIS
@@ -45,6 +45,81 @@ $resolver=Join-Path $repo 'tools/powershell/federation/Invoke-DoltTestInstance.p
 $owned=[Collections.Generic.List[string]]::new()
 $staged=Copy-NativeDoltWindowsFixtureRuntime -Parent $repo -Root $root -OwnedFiles $owned
 $file=$staged.files['dolt-windows-amd64/bin/dolt.exe']
+if ($VerifyRuntimePathOnly) {
+    $registry = 'TestResults/dolt-test-instances/runtime'
+    $packageDirectory = 'dolt-windows-amd64'
+    $parentArchive = $staged.files['dolt-windows-amd64.zip'].source
+    $siblingMarkers = @($file.source, $parentArchive, $file.target)
+    $expectedHashes = @{}
+    foreach ($marker in $siblingMarkers) {
+        $expectedHashes[$marker] = (Get-FileHash -LiteralPath $marker).Hash
+    }
+
+    $ordinaryData = Join-Path $root 'ordinary-data.txt'
+    $ordinaryLog = Join-Path $evidence 'ordinary-diagnostic.txt'
+    [IO.File]::WriteAllText($ordinaryData, 'ordinary fixture data')
+    [IO.File]::WriteAllText($ordinaryLog, 'ordinary fixture receipt')
+    $ordinaryDataHash = (Get-FileHash -LiteralPath $ordinaryData).Hash
+    $ordinaryLogHash = (Get-FileHash -LiteralPath $ordinaryLog).Hash
+    $resolved = & $resolver -Operation ResolveBinary -RepositoryRoot $root | ConvertFrom-Json
+    $observations = [ordered]@{
+        Ordinary = [ordered]@{
+            ResolvedOwnedExecutable = [IO.Path]::GetFullPath($resolved.path) -ieq [IO.Path]::GetFullPath($file.target) -and
+                $resolved.sha256 -ceq $file.sha256
+            RefusedBeforeRuntimeAccess = $false
+            ParentCachePreserved = (Get-FileHash -LiteralPath $file.source).Hash -ceq $expectedHashes[$file.source] -and
+                (Get-FileHash -LiteralPath $parentArchive).Hash -ceq $expectedHashes[$parentArchive]
+            SiblingPreserved = (Get-FileHash -LiteralPath $file.target).Hash -ceq $expectedHashes[$file.target]
+            DataPreserved = (Get-FileHash -LiteralPath $ordinaryData).Hash -ceq $ordinaryDataHash
+            ReceiptsPreserved = (Get-FileHash -LiteralPath $ordinaryLog).Hash -ceq $ordinaryLogHash
+        }
+    }
+    foreach ($relative in $packageDirectory, "$packageDirectory/bin") {
+        $caseRoot = Join-Path $root ('path-' + [guid]::NewGuid().ToString('N'))
+        $runtimeRoot = Join-Path $caseRoot $registry
+        $junction = Join-Path $runtimeRoot $relative
+        $targetDirectory = Join-Path (Join-Path $root $registry) $relative
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $junction))
+        $data = Join-Path $caseRoot 'identity-data.txt'
+        $log = Join-Path $evidence ((Split-Path -Leaf $relative) + '-protected-diagnostic.txt')
+        [IO.File]::WriteAllText($data, 'independent fixture data')
+        [IO.File]::WriteAllText($log, 'independent fixture receipt')
+        $dataHash = (Get-FileHash -LiteralPath $data).Hash
+        $logHash = (Get-FileHash -LiteralPath $log).Hash
+        $null = New-Item -ItemType Junction -Path $junction -Target $targetDirectory
+        try {
+            $refused = $false
+            $accepted = $false
+            try {
+                $null = & $resolver -Operation ResolveBinary -RepositoryRoot $caseRoot
+                $accepted = $true
+            } catch {
+                if ($_.Exception.Message -ine "Invalid Dolt test runtime directory: $junction") { throw }
+                $refused = $true
+            }
+            $observations[$relative] = [ordered]@{
+                ResolvedOwnedExecutable = $accepted
+                RefusedBeforeRuntimeAccess = $refused -and
+                    !(Test-Path -LiteralPath (Join-Path $runtimeRoot 'dolt-windows-amd64.zip.download')) -and
+                    !(Test-Path -LiteralPath (Join-Path $runtimeRoot 'dolt-windows-amd64.zip'))
+                ParentCachePreserved = (Get-FileHash -LiteralPath $file.source).Hash -ceq $expectedHashes[$file.source] -and
+                (Get-FileHash -LiteralPath $parentArchive).Hash -ceq $expectedHashes[$parentArchive]
+                SiblingPreserved = (Get-FileHash -LiteralPath $file.target).Hash -ceq $expectedHashes[$file.target]
+                DataPreserved = (Get-FileHash -LiteralPath $data).Hash -ceq $dataHash
+                ReceiptsPreserved = (Get-FileHash -LiteralPath $log).Hash -ceq $logHash
+            }
+        } finally {
+            if ([IO.File]::GetAttributes($junction).HasFlag([IO.FileAttributes]::ReparsePoint)) {
+                [IO.Directory]::Delete($junction)
+            }
+        }
+    }
+    Remove-NativeDoltWindowsFixtureRuntime -Root $root -OwnedFiles $owned
+    $observations | ConvertTo-Json -Depth 6 > (Join-Path $evidence 'windows-runtime-directory-chain.json')
+    $observations | ConvertTo-Json -Depth 6 -Compress
+    return
+}
+
 if ($file.targetStorage.canClone) { throw 'The fixture temp volume supports block cloning and cannot prove the copy fallback.' }
 
 $alternate=$file.target + '.alias-source'

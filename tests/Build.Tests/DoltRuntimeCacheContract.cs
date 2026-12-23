@@ -71,6 +71,27 @@ internal static class DoltRuntimeCacheContract
     /// <summary>Separates source alias refusal, named reflink evidence and the native fallback lifetime.</summary>
     internal sealed record ImageOwnership(bool SymbolicLinkRefused, bool HardLinkRefused,
         CloneImage[] CloneImages, FallbackLifetime Fallback);
+    /// <summary>Records public Windows resolver results and refusal-side effects for one runtime path.</summary>
+    /// <remarks>2026-12-23: TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+    internal sealed record WindowsRuntimePathObservation(
+        bool ResolvedOwnedExecutable, bool RefusedBeforeRuntimeAccess, bool ParentCachePreserved,
+        bool SiblingPreserved, bool DataPreserved, bool ReceiptsPreserved);
+
+    /// <summary>Requires the expected public resolution result and preservation of independent artifacts.</summary>
+    /// <param name="linkedDirectory">Whether the supplied path includes a linked runtime directory.</param>
+    /// <param name="observation">The independently observed resolution and artifact state.</param>
+    /// <remarks>2026-12-23: TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
+    internal static void AssertWindowsRuntimePath(bool linkedDirectory, WindowsRuntimePathObservation observation)
+    {
+        Assert.Equal(!linkedDirectory, observation.ResolvedOwnedExecutable);
+        Assert.Equal(linkedDirectory, observation.RefusedBeforeRuntimeAccess);
+        Assert.True(observation.ParentCachePreserved);
+        Assert.True(observation.SiblingPreserved);
+        Assert.True(observation.DataPreserved);
+        Assert.True(observation.ReceiptsPreserved);
+    }
+
+
     /// <summary>Reports one independently retired Windows runtime and its underlying filesystem behavior.</summary>
     /// <remarks>2026-12-22: TR-MCP-FEDERATION-013 and TEST-MCP-234 ac-DoltTestRuntimeReusesVerifiedImage.</remarks>
     internal sealed record WindowsRuntimeImage(string Root, string Path, bool SameVerifiedBytes, bool IndependentFile,
