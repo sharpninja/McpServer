@@ -36,6 +36,7 @@
         "Clean",
         "CleanupPhase0IdentityLinux",
         "Compile",
+        "DeployFederationContainer",
         "DeployQBAgentTool",
         "InstallOllama",
         "InstallReplTool",
@@ -53,6 +54,7 @@
         "PublishNuGet",
         "PublishTrustedThirdParty",
         "Restore",
+        "StageFederationContainer",
         "StartDoltTestInstance",
         "StartServer",
         "StopDoltTestInstance",
@@ -189,6 +191,26 @@
         "ExcludeLiveOllamaInference": {
           "type": "boolean",
           "description": "Exclude live QuadBrain Ollama inference cases from MigrationIntegrationTests"
+        },
+        "FederationContainerDataDirectory": {
+          "type": "string",
+          "description": "Existing persistent Linux directory to mount at /data"
+        },
+        "FederationContainerEnvironmentFile": {
+          "type": "string",
+          "description": "Existing protected runtime environment file for the Linux container"
+        },
+        "FederationContainerImageId": {
+          "type": "string",
+          "description": "Exact staged Docker image ID authorized for the first Linux container deployment"
+        },
+        "FederationContainerTag": {
+          "type": "string",
+          "description": "Local image tag for the combined Linux QBrain and Dolt package"
+        },
+        "FederationContainerWorkspaceDirectory": {
+          "type": "string",
+          "description": "Existing Linux workspace directory to mount at /workspace"
         },
         "FederationMaintenanceRequestFile": {
           "type": "string",

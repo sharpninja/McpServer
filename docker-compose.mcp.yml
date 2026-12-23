@@ -1,40 +1,34 @@
+# TASK-FEDCUT-001, TEST-MCP-234. One service owns QBrain and Dolt.
 services:
   qbrain-ai:
     build:
       context: .
       dockerfile: Dockerfile
-    image: qbrain-ai:latest
+    image: ${QBRAIN_IMAGE:-qbrain-ai:latest}
     container_name: qbrain-ai
     ports:
-      - "7147:7147"
+    - 7147:7147
     volumes:
-      - ${MCP_WORKSPACE:-.}:/workspace:ro
-      - qbrain-ai-data:/data
+    - ${MCP_WORKSPACE:-.}:/workspace:ro
+    - qbrain-ai-data:/data
     env_file:
-      - .env
+    - .env
     environment:
-      - ASPNETCORE_ENVIRONMENT=Production
-      # Mcp__* defaults: a compose override of the same name replaces them.
-      # A canonical environment value still wins that tie.
-      - Mcp__Port=7147
-      - Mcp__RepoRoot=/workspace
-      - Mcp__DataSource=mcp.db
-      - Mcp__DataDirectory=/data
-      - VectorIndex__IndexPath=/data/vector.idx
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:7147/health"]
-      interval: 30s
-      timeout: 3s
-      start_period: 10s
-      retries: 3
+    - ASPNETCORE_ENVIRONMENT=Production
+    - Mcp__Port=7147
+    - Mcp__RepoRoot=/workspace
+    - Mcp__DataSource=mcp.db
+    - Mcp__DataDirectory=/data
+    - VectorIndex__IndexPath=/data/vector.idx
+    - Mcp__Database__Provider=${Mcp__Database__Provider:-sqlite}
     restart: unless-stopped
     networks:
-      - qbrain-ai-network
-
+    - qbrain-ai-network
+    init: true
+    stop_grace_period: 30s
 volumes:
   qbrain-ai-data:
     driver: local
-
 networks:
   qbrain-ai-network:
     driver: bridge

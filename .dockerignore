@@ -23,3 +23,10 @@ _tmp_*
 .version
 appsettings.Development.json
 appsettings.Staging.json
+
+.git
+.worktrees
+.env
+.env.*
+**/appsettings.yaml
+**/appsettings.Local.*
