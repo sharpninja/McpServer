@@ -15,7 +15,6 @@ Workspace-scoped AI agent infrastructure for .NET: context retrieval, TODO orche
 - **Products** - host-local `PROD-*` workspace groups that share FR/TR/TEST/layers into effective queries and `product-requirements` context without copying rows
 - **Use cases** - workspace-scoped use-case modeling with FR Realizes links, coverage, UML canvas graph (schema v1), sequence diagrams, first-party UI at `/usecases/`, REST + MCP + typed client
 - **Multi-provider storage** - SQLite, SQL Server, and PostgreSQL with startup migrations enabled by default; `Mcp:Database:AutoMigrate=false` requires an administrator to apply pending migrations before startup
-- **Federation** - the Dolt-backed hub supports enrollment, guarded publication, polling and reporting, and audit ingestion. See the [Federation implementation status](docs/context/federation.md#dolt-backed-hub) for the current validation and rollout state.
 - **Workspace path rekey** - offline, backup-gated maintenance for converting stored Windows workspace keys to canonical forward-slash paths before normal startup
 - **REPL CLI tool** - `qbrain-ai-repl` for interactive use and agent STDIO access via single-line JSON request envelopes
 - **Agent memory** - workspace-scoped remember/recall/explore/promote/consolidate/revert plus compat CRUD. All eight official plugins inject a raw `REQUIRED MEMORIES` block at host-supported request boundaries. Default CI bench stays Grok; `./build.ps1 BenchMemory -Plugin all` is unblocked after H7a `agree:true`. Multi-turn v2 uses tokens as the primary metric (`docs/benchmarks/`).
@@ -308,6 +307,7 @@ failure names the `InstallOllama` target, which stages the portable binaries and
 | [Azure Pipelines](docs/AZURE-PIPELINES.md) | CI/CD variables and retention |
 | [Permanent local audit storage](docs/Operations/permanent-local-audit-sqlserver.md) | Audit migration, SQL Server runtime role, and local-only export policy |
 | [Workspace path rekey](docs/workspace-path-rekey.md) | Offline backup, rehearsal, apply, and validation workflow for canonical workspace keys |
+| [Federation](https://github.com/sharpninja/McpServer/wiki/Federation) | Forwarding roles and Dolt-backed hub validation and rollout status |
 
 ## License
 
